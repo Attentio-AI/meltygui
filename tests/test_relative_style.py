@@ -22,8 +22,8 @@ class Base:
         self.told = []
         self.seats = {}
 
-    def restyle(self, rule, tint=None, portal=False):
-        self.told.append((rule, tint, portal))
+    def restyle(self, rule, tint=None, portal=False, base=None):
+        self.told.append((rule, tint, portal) if base is None else (rule, tint, portal, base))
 
     def begin_view(self, width, height, x, y, label):
         pass
@@ -95,6 +95,24 @@ def test_a_run_is_told_the_nearest_rule_its_tint_and_whether_it_floats(rules):
     assert owner.captures[2].told == [(outer, (0.1, 0.2, 0.3, 1.0), False)]
     assert owner.captures[3].told == [(inner, None, True)]             # a rule further in
     assert owner.captures[4].told == [(None, None, False)]             # no @style above it: as written
+
+
+def test_a_base_is_told_to_the_view_it_was_given_to(rules, monkeypatch):
+    monkeypatch.setattr(relative_style, 'BASES', {})
+
+    def view():
+        pass
+    view.__gui__ = True
+    view.__gui_definition__ = (view, {})
+    view.__module__, view.__qualname__ = 'app', 'view1'
+    style(base=(0.9, 0.9, 0.9))(view)
+    owner, levels = surface({1: 0, 2: 1})
+    for node in owner.captures:
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert owner.captures[1].told == [(relative_style.written, None, False, (0.9, 0.9, 0.9))]
+    assert owner.captures[2].told == [(relative_style.written, None, False)]      # the views inside follow it
+    with pytest.raises(TypeError):
+        style(base=0.5)
 
 
 def test_an_immediate_root_gives_its_rule_to_every_view(rules):

@@ -1533,6 +1533,18 @@ working example.
     any fill; an immediate root's own drawing is not styled; a `tint` that
     ends above white stops at white, because the raster takes a tint inside
     0 to 1; fonts are not relative yet.
+- **A base colour** (2026-12-01): "can you show me a version with different
+  base background tints and so I can see how the legibility of the text
+  looks?" Built for that by Claude, **not reviewed and not asked for by
+  name**: `@style(base=(r, g, b))` paints the view below it with that colour
+  in place of what it sits on, and everything follows by its offset
+  (`DrawCapture.restyle(..., base=)` in the binding). `background` became
+  optional beside it (`parent + delta`). What the screenshots showed, for him
+  to decide on: with a plain offset the lab's light text is legible on dark
+  bases (contrast of a key 9.9 on the window, 9.3 on plum, 8.2 on a 0.25
+  grey), weak on a 0.45 grey (4.6, a value 3.4) and gone on a light base
+  (1.3): an offset written for a dark background cannot carry to a light
+  one.
 
 ## Sources
 
