@@ -140,7 +140,7 @@ class ColorPickerState(DictConversion):
             r, g, b = self.color[:3]
             previous = self.coordinates.get(tab)
             if tab == "wide":
-                coords = hdr_color.p3_hsv_from_extended(r, g, b)
+                coords = hdr_color.wide_hsv_from_extended(r, g, b)
             elif tab == "extended":
                 coords = hdr_color.srgb_extension_coords(
                     r, g, b, hue_hint=previous[0] if previous is not None else None)

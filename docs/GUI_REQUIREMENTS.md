@@ -1439,6 +1439,27 @@ working example.
     it clips at `Toggles.HDR.vertex_range` (64 times white) where the field
     does not; the band's range is read when the picker runs, so a change of
     the desktop's white shows at its next run; no Metal path.
+- **Full Rec. 2020, nothing clamped** (2026-12-01): "let's get everything in
+  meltygui unclamped and full rec2020. Fix the color picker so we can see the
+  full range." Every earlier "P3" above is now Rec. 2020:
+  - The vertex colour pipe carries Rec. 2020 primaries on its log curve
+    (`hdr_color.pack_color`, `GLSL_DECODE`, the Rust raster's `wide` matrix,
+    `MetalShaders.metal`), and `@style` works in extended Rec. 2020
+    (relative_style.h).
+  - A view's `tint` is any extended sRGB colour: above white and outside sRGB
+    reach the raster as they are (it was refused outside 0..1, and a styled
+    one was cut to it).
+  - Every selector's gamut is Rec. 2020: the `HDR` square and its hue bar,
+    the strip of `SRGB_PLUS`, the edge of the perceptual fields (`REACH` 0.5,
+    `DYNAMIC_REACH` 0.45), `within`. The caption names the smallest gamut
+    that holds the colour: `sRGB`, `P3` or `2020`.
+  - Images keep the gamut their file names (image_load.py `tagged`: cICP,
+    nclx, ICC primaries and curves, HLG, 16-bit PNGs), folder icons too, and
+    a screenshot that holds anything brighter than white or outside sRGB is
+    saved as a 16-bit Rec. 2020 PQ PNG (`_save_linear`).
+  - Left as they were: the colour-map ramps (lut_model.py, drawn for a P3
+    panel), the iOS launcher icons (the Home Screen is P3), macOS output
+    (SDR sRGB, no EDR path).
 
 ## 18. Styling
 
@@ -1517,8 +1538,9 @@ working example.
   it each view's rule and tint and seats the views inside when a parent's
   fills changed. `@style(background=lambda parent, delta: ...)` is unchanged
   for the caller. Choices he did not make, to review:
-  - "HDR P3" is taken as extended Display P3: P3 primaries, the sRGB curve,
-    no ceiling (what `hdr_color.p3` builds), not linear light, so that a
+  - "HDR P3" was taken as extended Display P3, and since 2026-12-01 as
+    extended Rec. 2020 (section 17): Rec. 2020 primaries, the sRGB curve,
+    no ceiling, not linear light, so that a
     constant step looks even. A result outside sRGB is packed on the HDR
     curve; only black is a floor.
   - Every opaque filled rectangle at least 4 px on a side is a level (the

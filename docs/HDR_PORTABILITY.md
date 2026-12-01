@@ -85,8 +85,8 @@ Used only by `DYNAMIC_PERCEPTUAL`. Every row is this fork's.
 | `PEAK` | 32 | The most a picker shows, in multiples of white |
 | `CEILING` | 10,000 | Nits at which Jzazbz, a PQ space, ends |
 | `NOMINAL` | 203 | Nits of white at which the dynamic hue bar's colours are found |
-| the gamut | Display P3 | "What the display can show", and the channels `hardware_max` is measured in. Not the panel's real primaries |
-| `REACH`, `DYNAMIC_REACH` | 0.4, 0.36 | The chroma at the right edge of the perceptual fields |
+| the gamut | Rec. 2020 | What a display can be sent, and the channels `hardware_max` is measured in. Not the panel's real primaries |
+| `REACH`, `DYNAMIC_REACH` | 0.5, 0.45 | The chroma at the right edge of the perceptual fields |
 
 The picker's texture is OpenGL (`Picture`: `GL_RGBA16F`). The `@gui` retained
 host has no Metal path at all.

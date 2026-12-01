@@ -1,4 +1,4 @@
-"""A colour: a chip that opens a picker for the whole Display P3 gamut, up to 32 times white.
+"""A colour: a chip that opens a picker for the whole Rec. 2020 gamut, up to 32 times white.
 
     changed, model.tint = draw_color(model.tint, name='tint', left=8.0, top=8.0, width=60.0)
     changed, model.tint = draw_color_picker(model.tint, name='tint', left=8.0, top=40.0)
@@ -12,14 +12,14 @@ view that is passed nothing starts from, is filled up from `START` and returned 
 - `draw_color_picker`: the picker. It composes the views below and keeps where the marker and the
   hue bar stand (`hue`, `spot`), so that grey and black, which have no hue, do not move them.
   `selector=` says which colours its field lays out:
-    - `meltygui.HDR` (the default): one Display P3 square, saturation across and value down, with
-      the HDR band above it and the part sRGB reaches outlined. The hue bar is P3 hue.
+    - `meltygui.HDR` (the default): one Rec. 2020 square, saturation across and value down, with
+      the HDR band above it and the part sRGB reaches outlined. The hue bar is Rec. 2020 hue.
     - `meltygui.SRGB_PLUS`: the classic sRGB square bottom left, the same rows going on to the
-      edge of P3 right of it, the HDR band above both. The hue bar is sRGB hue.
+      edge of Rec. 2020 right of it, the HDR band above both. The hue bar is sRGB hue.
     - `meltygui.SRGB`: the classic sRGB square alone; a colour outside it is shown at its edge.
     - `meltygui.PERCEPTUAL`: Oklch. Lightness up and chroma across, each in equal perceived steps
       and on one scale for every hue, so the field is the shape of that hue's gamut: empty where
-      P3 ends, sRGB outlined, a line at white. The hue bar is Oklch hue. Turning the hue leaves
+      Rec. 2020 ends, sRGB outlined, a line at white. The hue bar is Oklch hue. Turning the hue leaves
       the marker where it is; a chroma the new hue cannot reach is cut to its edge and remembered.
     - `meltygui.DYNAMIC_PERCEPTUAL`: an experiment. The same layout in JzCzhz, the perceptual
       space of absolute light, on axes that stand still: the top is `headroom` times white at full
@@ -63,7 +63,7 @@ from meltygui.view.common.value_view import PAD, ROUND, ROW, SLATE, box, draw_fl
 # Levers: sizes in logical pixels.
 PEAK = 32.0                     # the brightest colour a picker can show, in multiples of white: 5 stops
 SQUARE = 180.0                  # side of the sRGB square
-WIDE = 34.0                     # width of the P3 quadrants right of it
+WIDE = 34.0                     # width of the Rec. 2020 quadrants right of it
 ACROSS = SQUARE + WIDE          # width of a field at its own size: `HDR` and `SRGB` lay their one square over all of it
 NARROWEST = 24.0                # the least a field that wraps its shape is wide
 LEAST = 150.0                   # the least a picker that wraps is wide: room for a channel's number and the caption
@@ -72,10 +72,10 @@ TEXELS = 180                    # side of the `HDR` field's picture, which is st
 GRAIN = 1.0                     # pixels of the `PERCEPTUAL` field per texel: 2.5 ms a bake at 1.0, 0.7 ms at 2.0
 DYNAMIC_GRAIN = 1.5             # the same for `DYNAMIC_PERCEPTUAL`: 3.3 ms a bake at 1.5, 1.8 ms at 2.0
 EDGE = 32                       # samples along a row in each of the two passes that find where its gamut ends
-DYNAMIC_REACH = 0.36            # JzCzhz chroma at the right edge of its field: the most P3 has at 10,000 nits
+DYNAMIC_REACH = 0.45            # JzCzhz chroma at the right edge of its field: the most Rec. 2020 has at 10,000 nits (0.436)
 CEILING = 10000.0               # nits at which Jzazbz ends (PQ): its field shows nothing brighter
 NOMINAL = 203.0                 # nits of white the `DYNAMIC_PERCEPTUAL` hue bar's colours are found at
-REACH = 0.4                     # Oklch chroma at the right edge of the `PERCEPTUAL` field, at white's lightness
+REACH = 0.5                     # Oklch chroma at the right edge of the `PERCEPTUAL` field, at white's lightness (Rec. 2020 has 0.46)
 TURN = 2.0 * math.pi            # a hue of 1.0 as an Oklch angle
 BAND = 72.0                     # height of the HDR quadrants above it at `PEAK`: the pixels per stop
 TINY = 1e-6                     # stops of a band that is not there, for the maths that divides by them
@@ -97,7 +97,7 @@ UNDER_WIDTH = 3.0
 LIGHT = (1.0, 1.0, 1.0)               # the markers, and a chip's light checker squares
 DARK = (0.0, 0.0, 0.0)                # the markers' outer ring
 GREY = (0.6, 0.6, 0.6)                # a chip's dark checker squares
-SHADES = 24                     # segments of the hue bar; more follow the P3 edge more closely
+SHADES = 24                     # segments of the hue bar; more follow the gamut's edge more closely
 
 
 def white():
@@ -185,7 +185,7 @@ Selector = namedtuple('Selector', 'bake pick mark locate color shade span aspect
 
 
 def sunk(room):
-    """Rows of the whole sRGB / P3 square that are cut off above the field (a headroom under 1.0)."""
+    """Rows of the whole sRGB / Rec. 2020 square that are cut off above the field (a headroom under 1.0)."""
     return SQUARE - room.square
 
 
@@ -246,8 +246,8 @@ def srgb_shade(hue):
     return colorsys.hsv_to_rgb(hue, 1.0, 1.0)
 
 
-# `SRGB_PLUS`: that square, P3 right of it, HDR above both. A spot is (saturation, depth, value,
-# exposure): `depth` is how far into the P3 part it is (0.0 inside the square), `exposure` the
+# `SRGB_PLUS`: that square, Rec. 2020 right of it, HDR above both. A spot is (saturation, depth, value,
+# exposure): `depth` is how far into the wide part it is (0.0 inside the square), `exposure` the
 # multiple of white (1.0 under the band).
 def plus_bake(hue, room):
     pixels = hdr_color.srgb_plus_linear(hue, int(SQUARE), int(WIDE), int(room.band), spread(room))
@@ -278,11 +278,11 @@ def plus_color(hue, spot, room=None):
 
 
 def plus_shade(hue):
-    """Full saturation and value at the edge of P3: the far corner of the square's top row."""
+    """Full saturation and value at the edge of Rec. 2020: the far corner of the square's top row."""
     return hdr_color.extended_from_srgb_extension(hue, 1.0, 1.0, 1.0)
 
 
-# `HDR`: one Display P3 square under the band. A spot is (saturation, value, exposure).
+# `HDR`: one Rec. 2020 square under the band. A spot is (saturation, value, exposure).
 def hdr_bake(hue, room):
     whole_height = room.band + SQUARE
     share = room.band / whole_height
@@ -310,23 +310,23 @@ def hdr_mark(spot, room):
 
 
 def hdr_locate(rgb, hue, room=None):
-    found, saturation, value, exposure = hdr_color.p3_hsv_from_extended(*rgb)
+    found, saturation, value, exposure = hdr_color.wide_hsv_from_extended(*rgb)
     if saturation > FAINT and value > FAINT:
         hue = found
     return hue, (saturation, value, exposure)
 
 
 def hdr_color_of(hue, spot, room=None):
-    return hdr_color.extended_from_p3_hsv(hue, spot[0], spot[1], spot[2])
+    return hdr_color.extended_from_wide_hsv(hue, spot[0], spot[1], spot[2])
 
 
 def hdr_shade(hue):
-    return hdr_color.extended_from_p3_hsv(hue, 1.0, 1.0)
+    return hdr_color.extended_from_wide_hsv(hue, 1.0, 1.0)
 
 
 # `PERCEPTUAL`: Oklch. A spot is (chroma, lightness): the chroma asked for, which `perceptual_color`
 # cuts to what the hue reaches. Lightness 1.0 is white; the field's top row is `summit(room)`.
-VIVID = {}                      # hue -> the most vivid P3 colour of that Oklch hue, as the bar asked
+VIVID = {}                      # hue -> the most vivid Rec. 2020 colour of that Oklch hue, as the bar asked
 
 
 def summit(room):
@@ -390,7 +390,7 @@ def perceptual_aspect(room):
 
 
 def perceptual_shade(hue):
-    """The colour with the most chroma P3 has at this hue, under white. Found once per hue
+    """The colour with the most chroma Rec. 2020 has at this hue, under white. Found once per hue
     (0.1 ms) on a coarse field and kept in `VIVID`."""
     found = VIVID.get(hue)
     if found is None:
@@ -406,7 +406,7 @@ def perceptual_shade(hue):
 # `DYNAMIC_PERCEPTUAL`: JzCzhz, of emitted nits. A spot is (chroma Cz, lightness Jz) of the light
 # the panel emits, both absolute: the same colour stands elsewhere when the brightness changes, and
 # the same spot is another colour value. `sent` and `seen` are the two ways between them.
-DYNAMIC_VIVID = {}              # hue -> the most vivid P3 colour of that JzCzhz hue at `NOMINAL` nits
+DYNAMIC_VIVID = {}              # hue -> the most vivid Rec. 2020 colour of that JzCzhz hue at `NOMINAL` nits
 
 
 def sent(nits, room):
@@ -463,7 +463,7 @@ def brink(lightness, hue, room, headroom):
     of `EDGE` samples along the row, the second between the last one inside and the first one
     outside."""
     import numpy as np
-    to_p3 = np.asarray(hdr_color.SRGB_TO_P3).T
+    to_wide = np.asarray(hdr_color.SRGB_TO_BT2020).T
     send, light = bounds(room, headroom)
     low = 0.0
     high = DYNAMIC_REACH
@@ -472,10 +472,10 @@ def brink(lightness, hue, room, headroom):
         nits, over = hdr_color.jzczhz_nits(lightness, chromas, hue * TURN)
         # The floor and the ceiling on the light itself, and on what is sent for it where the
         # output ends (jzczhz_field_linear).
-        emitted = nits @ to_p3
+        emitted = nits @ to_wide
         inside = hdr_color.above_zero(emitted) & (emitted.max(-1) <= light * (1.0 + 1e-4)) & ~over
         if send < BOUNDLESS:
-            inside &= (sent(nits, room) @ to_p3).max(-1) <= send * (1.0 + 1e-4)
+            inside &= (sent(nits, room) @ to_wide).max(-1) <= send * (1.0 + 1e-4)
         if not inside[0]:
             return low
         if inside.all():
@@ -548,7 +548,7 @@ def dynamic_aspect(room):
 
 
 def dynamic_shade(hue):
-    """The colour with the most chroma P3 has at this hue under a white of `NOMINAL` nits. Found
+    """The colour with the most chroma Rec. 2020 has at this hue under a white of `NOMINAL` nits. Found
     once per hue on a coarse field and kept in `DYNAMIC_VIVID`."""
     found = DYNAMIC_VIVID.get(hue)
     if found is None:
@@ -603,28 +603,30 @@ def shorn(pixels, room):
 
 
 def within(pixels, limit):
-    """`pixels` (a baked field) with every texel made clear whose brightest P3 channel is more
+    """`pixels` (a baked field) with every texel made clear whose brightest Rec. 2020 channel is more
     than `limit` times white: light the hardware does not have is not drawn."""
     import numpy as np
-    wide = pixels[..., :3] @ np.asarray(hdr_color.SRGB_TO_P3, dtype=np.float32).T
+    wide = pixels[..., :3] @ np.asarray(hdr_color.SRGB_TO_BT2020, dtype=np.float32).T
     pixels[..., 3] *= wide.max(-1) <= limit * (1.0 + 1e-4)
     return pixels
 
 
 def caption(color, nits=None):
     """The text under the channels: the hex code of an sRGB colour, else how bright it is (the
-    multiple of white its brightest P3 channel reaches, and that in nits where white is `nits`:
-    this display's when none is given) and which gamut it needs."""
+    multiple of white its brightest Rec. 2020 channel reaches, and that in nits where white is `nits`:
+    this display's when none is given) and the smallest gamut that holds it."""
     if nits is None:
         nits = white()
     rgb = color[:3]
     if all(0.0 <= channel <= 1.0 for channel in rgb):
         return '#' + ''.join(f'{int(round(channel * 255.0)):02x}' for channel in color)
-    # The brightest of the display's own primaries: what the panel is asked for.
-    peak = max(hdr_color.linear_srgb_to_p3(tuple(hdr_color.srgb_to_linear(channel) for channel in rgb)))
+    linear = tuple(hdr_color.srgb_to_linear(channel) for channel in rgb)
+    peak = max(hdr_color.linear_srgb_to_bt2020(linear))
     gamut = 'sRGB'
     if min(rgb) < 0.0:
         gamut = 'P3'
+        if min(hdr_color.linear_srgb_to_p3(linear)) < -1e-4 * max(peak, 1.0):
+            gamut = '2020'
     return f'{peak:.1f}x  {peak * nits:.0f} nits  {gamut}'
 
 

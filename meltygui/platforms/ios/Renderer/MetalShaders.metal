@@ -37,10 +37,11 @@ float4 decode_color(uint packed, float range, float octaves) {
     float3 color;
     if (packed & 0x80000000) color=srgb_linear(code/255);
     else {
-        float3 p3=select(float3(0), range*exp2(octaves*((code-1)/254-1)), code>=0.5);
-        color=float3x3(float3(1.2247453,-0.0420581,-0.0196423),
-                       float3(-0.2249044,1.0420810,-0.0786549),
-                       float3(0,0,1.0985372))*p3;
+        // Rec. 2020 primaries on the log curve (hdr_color.py: BT2020_TO_SRGB, by column).
+        float3 wide=select(float3(0), range*exp2(octaves*((code-1)/254-1)), code>=0.5);
+        color=float3x3(float3(1.6604909,-0.1245504,-0.0181507),
+                       float3(-0.5876409,1.1328998,-0.1005789),
+                       float3(-0.0728499,-0.0083494,1.1187296))*wide;
     }
     return float4(color*alpha,alpha);
 }

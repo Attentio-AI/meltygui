@@ -151,12 +151,12 @@ def test_an_immediate_root_gives_its_rule_to_every_view(rules):
     assert owner.captures[1].told == [(rule, None, False)]
 
 
-def test_a_tint_is_the_one_its_run_styled_held_to_what_the_raster_takes(rules):
+def test_a_tint_is_the_one_its_run_styled_as_bright_and_wide_as_the_rule_made_it(rules):
     owner, levels = surface({1: 0})
     owner.stack.append(1)
     assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.2, 0.2, 0.2, 1.0)
     owner.captures[1].tint = (0.3, 1.4, -0.1)
-    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.3, 1.0, 0.0, 1.0)
+    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.3, 1.4, -0.1, 1.0)
     assert levels.tint((0.2, 0.2, 0.2, 0.5)) == (0.2, 0.2, 0.2, 0.5)
 
 

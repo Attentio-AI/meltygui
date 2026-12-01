@@ -362,10 +362,13 @@ def _capture_points(window, left, top, w, h, name):
     gl.glPixelStorei(gl.GL_PACK_ALIGNMENT, 1)
     # A window that presents float buffers has no back buffer: its frame is read from the scene.
     import meltygui.core.graphics.scene_target as scene_target
+    path = _shot_path(name)
     data = scene_target.read_presented(x0, y_bottom, pw, ph)
-    if data is None:
-        gl.glReadBuffer(gl.GL_BACK)
-        data = gl.glReadPixels(x0, y_bottom, pw, ph, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE)
+    if data is not None:
+        _save_linear(path, np.flipud(data))
+        return str(path)
+    gl.glReadBuffer(gl.GL_BACK)
+    data = gl.glReadPixels(x0, y_bottom, pw, ph, gl.GL_RGBA, gl.GL_UNSIGNED_BYTE)
 
     if isinstance(data, bytes):
         arr = np.frombuffer(data, dtype=np.uint8)
@@ -374,9 +377,36 @@ def _capture_points(window, left, top, w, h, name):
     arr = arr.reshape(ph, pw, 4)
     arr = np.flipud(arr)  # bottom-left -> top-left origin
 
-    path = _shot_path(name)
-    Image.fromarray(arr, "RGBA").save(path)
+    # A PQ window's back buffer holds Rec. 2020 PQ codes: the PNG says so, or a reader takes them for sRGB.
+    from PIL import PngImagePlugin
+    from meltygui.core.graphics import wayland_color
+    notes = PngImagePlugin.PngInfo()
+    if wayland_color.applied() == 'pq':
+        notes.add(b'cICP', bytes((9, 16, 0, 1)))
+    Image.fromarray(arr, "RGBA").save(path, pnginfo=notes)
     return str(path)
+
+
+SHOT_WHITE = 203.0      # nits a colour of 1.0 is written at in an HDR screenshot (BT.2408, what readers divide by)
+
+
+def _save_linear(path, linear):
+    """Linear light (h, w, 4) float32, straight alpha, row 0 on top, as a PNG that loses nothing: 8-bit
+    sRGB when every pixel is inside sRGB, else 16-bit Rec. 2020 PQ with a cICP chunk
+    (image_load.write_png16), which keeps what is brighter than white or outside sRGB."""
+    import numpy as np
+    from PIL import Image
+    rgb = linear[..., :3]
+    if rgb.min() < -1e-3 or rgb.max() > 1.0 + 1e-3:
+        from meltygui import image_load
+        image_load.write_png16(path, linear, SHOT_WHITE)
+        return
+    rgb = np.clip(rgb, 0.0, 1.0)
+    encoded = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(rgb, 1.0 / 2.4) - 0.055)
+    out = np.empty(linear.shape, dtype=np.uint8)
+    out[..., :3] = np.round(encoded * 255.0)
+    out[..., 3] = np.round(np.clip(linear[..., 3], 0.0, 1.0) * 255.0)
+    Image.fromarray(out, "RGBA").save(path)
 
 
 def _shot_path(window_name):
@@ -424,21 +454,12 @@ def _capture_tile(name):
     # Content is top-anchored in a possibly bottom-padded texture: the logical
     # w x h pixels live in the texture rows [alloc_h - h, alloc_h), not at y=0.
     alloc_h = _tile_pixel_size(tile, allocated=True)[1]
-    # Tiles hold LINEAR scRGB (fp16, hdr_color.py): read floats and sRGB-encode
-    # for the PNG the way the presentation pass does for the screen.
+    # Tiles hold LINEAR scRGB (fp16, hdr_color.py): read floats, saved as they are (_save_linear).
     data = gl.glReadPixels(0, int(alloc_h) - int(h), int(w), int(h), gl.GL_RGBA, gl.GL_FLOAT)
     gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, Melty.default_framebuffer())  # restore main frame's target
 
-    lin = np.asarray(data, dtype=np.float32).reshape(-1, 4)
-    rgb = np.clip(lin[:, :3], 0.0, 1.0)
-    enc = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(rgb, 1.0 / 2.4) - 0.055)
-    arr = np.empty((lin.shape[0], 4), dtype=np.uint8)
-    arr[:, :3] = np.round(enc * 255.0)
-    arr[:, 3] = np.round(np.clip(lin[:, 3], 0.0, 1.0) * 255.0)
-    arr = arr.ravel()
-    arr = arr.reshape(int(h), int(w), 4)
-    arr = np.flipud(arr)  # GL origin is bottom-left -> top-left
+    lin = np.flipud(np.asarray(data, dtype=np.float32).reshape(int(h), int(w), 4))  # GL origin is bottom-left -> top-left
 
     path = _shot_path(mw.name)
-    Image.fromarray(arr, "RGBA").save(path)
+    _save_linear(path, lin)
     return str(path)

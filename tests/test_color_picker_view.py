@@ -8,7 +8,7 @@ import pytest
 
 from editor_host import Host
 from meltygui import hdr_color
-from meltygui.view.common.color_picker_view import BAND, BAR, GAP, PEAK, SQUARE, WIDE
+from meltygui.view.common.color_picker_view import BAND, BAR, GAP, PEAK, REACH, SQUARE, WIDE
 from meltygui.hdr_color import DYNAMIC_PERCEPTUAL, HDR, PERCEPTUAL, SRGB, SRGB_PLUS
 from meltygui.view.common.color_picker_view import ACROSS, LEAST, SELECTORS, bar, field
 from meltygui.view.common.color_picker_view import caption, draw_color, draw_color_picker, extent, scale, white
@@ -111,13 +111,13 @@ def test_a_list_is_edited_in_place_and_keeps_its_alpha(show):
 def test_a_drag_from_the_square_into_the_quadrants_leaves_srgb_and_white(show):
     host = show(picker, (1.0, 0.0, 0.0))
     host.frame((CORNER[0] + 90.0, CORNER[1] + 90.0), True)
-    host.frame((CORNER[0] + SQUARE + WIDE, CORNER[1] + 90.0))   # the far edge of the P3 quadrant
+    host.frame((CORNER[0] + SQUARE + WIDE, CORNER[1] + 90.0))   # the far edge of the Rec. 2020 quadrant
     host.frame()
     assert min(color(host)) < 0.0 and max(color(host)) <= 1.0
-    host.frame((CORNER[0] + SQUARE + WIDE, FIELD[1]))           # its top corner: P3 red at the ceiling
+    host.frame((CORNER[0] + SQUARE + WIDE, FIELD[1]))           # its top corner: Rec. 2020 red at the ceiling
     host.frame()
     host.frame(down=False)
-    peak = max(hdr_color.srgb_to_linear(channel) for channel in color(host))
+    peak = max(hdr_color.linear_srgb_to_bt2020(tuple(hdr_color.srgb_to_linear(channel) for channel in color(host))))
     assert min(color(host)) < 0.0 and peak == pytest.approx(PEAK, rel=0.25)
 
 
@@ -220,11 +220,13 @@ def test_the_srgb_selector_is_the_square_alone_and_stays_inside_srgb(show):
     assert spot == (1.0, 1.0)                                           # outside sRGB: shown at its edge
 
 
-def test_the_hdr_selector_is_one_p3_square_under_the_band(show):
+def test_the_hdr_selector_is_one_rec2020_square_under_the_band(show):
     host = show(picker, hdr_color.p3(1.0, 0.0, 0.0), selector=HDR)
-    host.click(FIELD[0] + ACROSS - 1.0, CORNER[1] + 1.0)                # the square's top right: P3 red
+    host.click(FIELD[0] + ACROSS - 1.0, CORNER[1] + 1.0)                # the square's top right: Rec. 2020 red
     host.frame()
-    assert color(host) == pytest.approx(hdr_color.p3(1.0, 0.0, 0.0), abs=0.03)
+    linear = [hdr_color.srgb_to_linear(channel) for channel in color(host)]     # a pixel inside the edge
+    assert linear == pytest.approx(hdr_color.linear_bt2020_to_srgb((1.0, 0.0, 0.0)), abs=0.08)
+    assert caption(list(color(host))).endswith('2020')
     host.click(FIELD[0] + 1.0, FIELD[1] + 1.0)                          # the band's top left: white at the ceiling
     host.frame()
     red, green, blue = color(host)
@@ -467,7 +469,7 @@ def test_a_perceptual_field_gives_chroma_and_lightness_the_same_length(show):
     for size in (dict(width=None, height=None), dict(width=600.0, height=500.0), dict(width=300.0, height=700.0)):
         host = show(sized, value, selector=PERCEPTUAL, **size)
         left, upper, wide, high = rect(host, field)
-        chroma_shown = 0.4 * top * kind.span(hue, room)                 # the chroma at the field's right edge
+        chroma_shown = REACH * top * kind.span(hue, room)                 # the chroma at the field's right edge
         assert wide / chroma_shown == pytest.approx(high / top, rel=0.01)       # pixels per unit, both ways
 
 

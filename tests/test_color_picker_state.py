@@ -51,7 +51,7 @@ def test_native_picker_upload_matches_top_down_picking_coordinates(monkeypatch, 
 
 def picked(tab, h, s, v):
     if tab == "wide":
-        return hdr_color.extended_from_p3_hsv(h, s, v), (h, s, v, 1.0)
+        return hdr_color.extended_from_wide_hsv(h, s, v), (h, s, v, 1.0)
     if tab == "extended":
         return hdr_color.extended_from_srgb_extension(h, s, v, 0.0, 1.0), (h, s, v, 0.0, 1.0)
     return colorsys.hsv_to_rgb(h, s, v), (h, s, v)
@@ -104,7 +104,7 @@ def test_tab_switch_uses_owned_color_and_pickers_are_independent():
     first.current_coordinates("srgb")
     first.edit((0.0, 1.0, 0.0), (1 / 3, 1.0, 1.0))
     first.begin((1.0, 0.0, 0.0))
-    assert first.current_coordinates("wide") == pytest.approx(hdr_color.p3_hsv_from_extended(0, 1, 0))
+    assert first.current_coordinates("wide") == pytest.approx(hdr_color.wide_hsv_from_extended(0, 1, 0))
     assert first.current_coordinates("srgb") == (1 / 3, 1.0, 1.0)
     assert second.current_coordinates("srgb") == (2 / 3, 1.0, 1.0)
 
