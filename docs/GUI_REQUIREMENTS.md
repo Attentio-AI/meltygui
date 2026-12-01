@@ -1440,6 +1440,54 @@ working example.
     does not; the band's range is read when the picker runs, so a change of
     the desktop's white shows at its next run; no Metal path.
 
+## 18. Styling
+
+- **Styling stays out of `@gui`** (2026-11-30). "With @renderfunc, styling was
+  deeply part of the framework. Part of the @gui redesign motivation is getting
+  as much out of the framework and at the same time getting as much out of the
+  users hands as possible." When views own their look "I inevitably end up with
+  a tangled mess where there's no clear owner of styles."
+- **Styles are relative values** (2026-11-30). "When I'm designing a ui in my
+  head I'm thinking in relative units, ie this header should be 2pts larger
+  than its sub heading ... I usually care about the contrast ratio between
+  element and background more than I care about the actual color referenced to
+  black." The system "stores everything internally as a relative value".
+- **It is applied to the draw list, not written into views** (2026-11-30): "no
+  code changes to the client apps like tile-view, and no code changes to @gui.
+  I want to do it by intercepting the imgui draw list and manipulating rects
+  and rendered text prior to them being drawn ... our relative styles should
+  just work for both regular imgui rendering code and meltygui code alike."
+  His leads: clip pushes and pops give the view hierarchy and depth; a
+  rectangle's colour becomes relative by tracking the background under it; a
+  pushed font can become relative the same way. Code changes go "inside
+  meltygui where we already intercept the drawlist" and, where ImGui's
+  internals are needed, into the binding fork.
+- **The first prototype is two things** (2026-11-30): "cascading background
+  colors that change with depth" and "an interface to provide lambda functions
+  that describe the local dynamics of things like background color, how it
+  changes from parent to child".
+- Built the same day (by Claude; **Lukas has not reviewed it**):
+  `@style(background=lambda parent, delta: ...)` from `meltygui`, above
+  `@os_window` or `@gui` ([relative_style.py](../meltygui/core/styling/relative_style.py),
+  tests [test_relative_style.py](../tests/test_relative_style.py), demo
+  `~/Desktop/cleanslate/style_demo.py`). Choices he did not make, to review:
+  - A level is a view that paints a background (its `tint`, or a fill it opens
+    with that covers it), not every clip scope: a view that paints nothing
+    sits on its parent's level, so no background is invented.
+  - The rule is called per channel with the parent's background and the
+    view's own offset from it as written, so `parent + delta` is the app
+    unchanged and a tint or a hover colour keeps its difference.
+  - Everything else a view draws moves by what its level moved, in sRGB
+    channels, not in contrast ratio.
+  - It runs in the capture bridge (`RetainedGui._capture`, `_background`,
+    `flush`), in Python with numpy, where a view's draw list is handed to
+    Rust; no change to the Rust extension or the binding.
+  - Open: fills inside one view (the boxes of a nested dict) move but are no
+    level of their own; an immediate root's own drawing and wide (HDR)
+    colours are left as written; a colour that is data (the chip of
+    `draw_color`) moves like chrome; fonts are not relative yet; the cost per
+    view wants a native pass.
+
 ## Sources
 
 Conversations read, by local date. Claude ids are the first eight characters
