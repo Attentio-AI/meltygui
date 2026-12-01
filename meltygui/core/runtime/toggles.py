@@ -2067,7 +2067,7 @@ class Toggles:
             falloff = 26.696          # px the glow radiates out past the match edge
             opacity = 0.176           # peak opacity, % at the cutout edge
             falloff_exp = 2.105       # >1 = bright inside the word, then drops off fast
-            inner_pad = 0.00         # px the cutout is grown beyond the match rect
+            inner_pad = -0.79         # px the cutout is grown beyond the match rect
             cutout_radius = 5.0       # corner radius of the rounded cutout
             rings = 86                # radial tessellation steps (higher = smoother)
             corner_segments = 15       # arc subdivisions in each rounded cutout corner
