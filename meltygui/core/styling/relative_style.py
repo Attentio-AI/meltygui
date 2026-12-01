@@ -2,7 +2,7 @@
 
     from meltygui import os_window, style
 
-    @style(background=lambda parent, delta: parent + delta + 0.03)
+    @style(background=lambda parent, delta: parent + delta + 0.03, base=(0.10, 0.12, 0.16))
     @os_window
     def app():
         ...
@@ -20,39 +20,58 @@ widgets alike.
 - A view sits on the fill of its parent that holds it; a popup or a floating window where the view
   that declares it sits; a root view on the window's background, which no rule moves. A view is
   drawn over all its parent draws, so its parent seats it as the parent's run ends (`Levels.settle`).
+- `base` is the one colour that is not relative: the view below `@style` is painted with it, in
+  place of what it sits on, and everything follows by its offset. A Melty colour, `(r, g, b)`.
 - Channels are extended Display P3: P3 primaries, the sRGB curve, no ceiling. A colour that ends
   above white is drawn as an HDR colour; only black is a floor.
 
 Where things are, and how to change them:
-- `STYLES`: view name -> its rule. `EDITS` counts the rows written; a surface that sees another
-  count runs its views again (`Levels.refresh`), which is how an edited rule shows.
+- `STYLES`: view name -> its rule; `BASES`: view name -> its base. `EDITS` counts the rows
+  written; a surface that sees another count runs its views again (`Levels.refresh`), which is how
+  an edited rule shows.
 - `Levels`: what one surface (a RetainedGui) keeps. `capture` makes the recorder of a view: its
   `begin_view` tells the binding the rule and the tint of the run, its `end_view` runs the views
   inside again when the fills they sit on changed.
 - What is a level, and the colour math: relative_style.h of the binding (`STYLE_LEAST`,
   `STYLE_EDGE`, `Style::fill`, `Style::mark`). A further rule (a font size) is a keyword of
   `style`, handed to the binding where `begin_view` hands it `background`.
-- Left as written: images, and what an immediate root (`use_cache=False`) draws itself.
+- Left as written: images, and what an immediate root (`use_cache=False`) draws itself. Such a
+  root is no view, so it can give its views a rule but not a `base`.
 """
 from meltygui.core.rendering.gui_prototype import _renderer_name
 
 # view name (`_renderer_name`) -> background(parent, delta)
 STYLES = {}
+# view name -> the colour that view's ground is drawn as, for the views given a `base`
+BASES = {}
 # How many rows were written (`style`). A surface that sees another count runs its views again.
 EDITS = [0]
 
 
-def style(*, background):
+def written(parent, delta):
+    """The rule that draws a fill as its code wrote it: what `@style` uses without a `background`."""
+    return parent + delta
+
+
+def style(*, background=written, base=None):
     """Give the view below, and every view inside it, a rule for its backgrounds.
     `background(parent, delta)` returns one channel of a fill's colour: `parent` is that channel
-    of the fill it is drawn on, `delta` its own offset from it as the code wrote it."""
+    of the fill it is drawn on, `delta` its own offset from it as the code wrote it.
+    `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on."""
     if not callable(background):
         raise TypeError('@style(background=...) takes a function of (parent, delta)')
+    if base is not None and len(base) != 3:
+        raise TypeError('@style(base=...) takes a colour, (r, g, b)')
 
     def register(view):
         if not getattr(view, '__gui__', False):
             raise TypeError('@style goes above @gui or @os_window')
-        STYLES[_renderer_name(view.__gui_definition__[0])] = background
+        name = _renderer_name(view.__gui_definition__[0])
+        STYLES[name] = background
+        if base is None:
+            BASES.pop(name, None)
+        else:
+            BASES[name] = base
         EDITS[0] += 1
         return view
     return register
@@ -66,14 +85,17 @@ def recorder(base):
         name = ''           # the view's row in STYLES
         portal = False      # a popup or a floating window
         rule = None         # the rule of the nearest @style at or above the view
-        edits = -1          # EDITS when `rule` was found
+        ground = None       # the base its own @style gives it
+        edits = -1          # EDITS when `rule` and `ground` were found
 
         def begin_view(self, width, height, x, y, label):
             levels = self.levels
             if self.edits != EDITS[0]:
                 self.rule = levels.rule(self.node, self.name)
+                self.ground = BASES.get(self.name)
                 self.edits = EDITS[0]
-            self.restyle(self.rule, levels.backdrop(self.node) if self.rule is not None else None, self.portal)
+            self.restyle(self.rule, levels.backdrop(self.node) if self.rule is not None else None, self.portal,
+                         self.ground)
             base.begin_view(self, width, height, x, y, label)
 
         def end_view(self, end_if_idle):
