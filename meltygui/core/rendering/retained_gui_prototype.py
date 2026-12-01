@@ -20,6 +20,7 @@ from meltygui.core.rendering.gui_prototype import (
     _bind_native, _new_native, _renderer_name, _check_position_arguments, ABSENT, positional, bind_positional)
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
+from meltygui.core.styling import relative_style
 
 
 def _same(a, b):
@@ -196,6 +197,9 @@ class RetainedGui:
         self.wakers = self.drain = None
         self.renderers = []
         self.captures = {}
+        # The relative styles of this surface (`@style`, core/styling/relative_style.py): it makes the
+        # captures, which hand their draw lists to it, and moves a tint with its level.
+        self.levels = relative_style.Levels(self)
         self.states = {}
         self.backgrounds = {}
         self.texture_refs = {}
@@ -825,7 +829,7 @@ class RetainedGui:
 
     def _capture(self, node):
         if node not in self.captures:
-            self.captures[node] = self.imgui.DrawCapture(f'gui-capture-{id(self)}-{node}')
+            self.captures[node] = self.levels.capture(node)
         return self.captures[node]
 
     def _execute(self, node, *, independent):
@@ -907,7 +911,7 @@ class RetainedGui:
         background = tuple(tint) + ((1.,) if len(tint) == 3 else ())
         if len(background) != 4 or any(not math.isfinite(c) or not 0 <= c <= 1 for c in background):
             raise ValueError('prototype tint must be RGB or RGBA components in 0..1')
-        return background
+        return self.levels.tint(background) if relative_style.STYLES else background
 
     def _commit_regions(self, node):
         # Hit regions staged by the body replace the previous execution's.
@@ -1103,6 +1107,7 @@ class RetainedGui:
                 self.graph.invalidate_node(node)
         if self.drain is not None:
             self.drain()
+        self.levels.refresh()
         while self.woken:
             node = self.woken.popleft()
             if node in self.records:
