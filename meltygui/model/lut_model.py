@@ -59,6 +59,7 @@ def hdr_ramp(hue_at, peak=16.0, chroma=1.0, white_from=0.55, n=1024):
     from meltygui.hdr_color import linear_to_srgb
     from meltygui.hdr_color import oklab_max_chroma
     from meltygui.hdr_color import oklab_to_linear
+    from meltygui.hdr_color import SRGB_TO_P3
     peak_lightness = _cbrt(peak)
     out = []
     for i in range(n):
@@ -67,7 +68,7 @@ def hdr_ramp(hue_at, peak=16.0, chroma=1.0, white_from=0.55, n=1024):
         hue = hue_at(u)
         w = min(1.0, max(0.0, (u - white_from) / (1.0 - white_from)))
         envelope = 1.0 - w * w * (3.0 - 2.0 * w)
-        c = chroma * envelope * oklab_max_chroma(lightness, hue, peak) if chroma else 0.0
+        c = chroma * envelope * oklab_max_chroma(lightness, hue, peak, gamut=SRGB_TO_P3) if chroma else 0.0
         lin = oklab_to_linear((lightness, c * math.cos(hue), c * math.sin(hue)))
         out += [linear_to_srgb(v) for v in lin]
     return out
@@ -164,6 +165,7 @@ def hdr_diverging(hue_neg, hue_pos, peak=16.0, top=0.79, chroma=1.0,
     from meltygui.hdr_color import linear_to_srgb
     from meltygui.hdr_color import oklab_max_chroma
     from meltygui.hdr_color import oklab_to_linear
+    from meltygui.hdr_color import SRGB_TO_P3
     end = top * _cbrt(peak)
     out = []
     for i in range(n):
@@ -173,7 +175,7 @@ def hdr_diverging(hue_neg, hue_pos, peak=16.0, top=0.79, chroma=1.0,
         lightness = center + t * (end - center)
         w = min(1.0, t / pale)
         envelope = w * w * (3.0 - 2.0 * w)
-        c = chroma * envelope * oklab_max_chroma(lightness, hue, peak)
+        c = chroma * envelope * oklab_max_chroma(lightness, hue, peak, gamut=SRGB_TO_P3)
         lin = oklab_to_linear((lightness, c * math.cos(hue), c * math.sin(hue)))
         out += [linear_to_srgb(x) for x in lin]
     return out

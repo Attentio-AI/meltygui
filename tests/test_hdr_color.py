@@ -75,11 +75,12 @@ def test_hdr_pack_uses_the_flag_and_round_trips_within_a_code():
         assert not packed & HC.SDR_BIT
         r, g, b, a = HC.unpack_color(packed)
         assert abs(a - 0.5) <= 0.5 / 127
-        lin_in = tuple(HC.srgb_to_linear(c) for c in color)
-        lin_out = tuple(HC.srgb_to_linear(c) for c in (r, g, b))
+        # Compared where the codes are: on Rec. 2020 primaries.
+        lin_in = HC.linear_srgb_to_bt2020(tuple(HC.srgb_to_linear(c) for c in color))
+        lin_out = HC.linear_srgb_to_bt2020(tuple(HC.srgb_to_linear(c) for c in (r, g, b)))
         # one log-curve step is 2^(12/254) ≈ 3.3 %; allow half of it per component
         for i in range(3):
-            if abs(lin_in[i]) > 1e-3:
+            if abs(lin_in[i]) > 1e-2 * max(lin_in):         # (P3 red is a hair outside Rec. 2020: its blue is -0.001)
                 assert abs(lin_out[i] / lin_in[i] - 1.0) < 0.02, (color, lin_in, lin_out)
             else:
                 assert abs(lin_out[i]) < 0.02
@@ -92,8 +93,8 @@ def test_hdr_ceiling_and_zero_codes():
     assert top & 0xFF == 255 and (top >> 8) & 0xFF == 255
     r, g, b, _ = HC.unpack_color(top)
     assert abs(HC.srgb_to_linear(r) - rng) / rng < 0.02
-    # HDR colour with a zero channel: code 0 decodes to linear 0 (P3 green at 4x has no P3 red)
-    packed = HC.pack_color(*HC.p3(0, 1, 0, scale=4))
+    # HDR colour with a zero channel: code 0 decodes to linear 0 (Rec. 2020 green at 4x has no Rec. 2020 red)
+    packed = HC.pack_color(*HC.extended_from_wide_hsv(1.0 / 3.0, 1.0, 1.0, 4.0))
     assert packed & 0xFF == 0
 
 
@@ -198,8 +199,10 @@ def test_glsl_decode_matches_python(gl_context):
         gl.glDrawArrays(gl.GL_TRIANGLES, 0, 3)
         px = gl.glReadPixels(4, 4, 1, 1, gl.GL_RGBA, gl.GL_FLOAT)
         got = [float(v) for v in np.asarray(px).ravel()]
+        # Compared where the codes are: on Rec. 2020 primaries.
+        got[:3], want_lin = HC.linear_srgb_to_bt2020(got[:3]), HC.linear_srgb_to_bt2020(want_lin)
         for i in range(3):
-            if abs(want_lin[i]) > 0.01:
+            if abs(want_lin[i]) > 0.01 * max(want_lin):
                 assert abs(got[i] / want_lin[i] - 1.0) < 0.03, (color, got, want_lin)
             else:
                 assert abs(got[i] - want_lin[i]) < 0.03, (color, got, want_lin)
@@ -209,16 +212,19 @@ def test_glsl_decode_matches_python(gl_context):
 
 # test the wide picker color model --------------------------------------------------
 
-def test_p3_hsv_round_trip_covers_sdr_p3_and_bright():
-    for color in ((0.2, 0.5, 0.8), (1.0, 1.0, 1.0), HC.p3(1, 0, 0), HC.white(4.0), HC.p3(0, 1, 0, scale=3)):
-        h, s, v, e = HC.p3_hsv_from_extended(*color)
+def test_wide_hsv_round_trip_covers_sdr_p3_rec2020_and_bright():
+    rec2020_red = tuple(HC.linear_to_srgb(c) for c in HC.linear_bt2020_to_srgb((1.0, 0.0, 0.0)))
+    for color in ((0.2, 0.5, 0.8), (1.0, 1.0, 1.0), HC.p3(0, 0, 1), HC.white(4.0), HC.p3(0, 1, 0, scale=3), rec2020_red):
+        h, s, v, e = HC.wide_hsv_from_extended(*color)
         assert 0.0 <= s <= 1.0 + 1e-6 and 0.0 <= v <= 1.0 + 1e-6 and e >= 1.0
-        back = HC.extended_from_p3_hsv(h, s, v, e)
+        back = HC.extended_from_wide_hsv(h, s, v, e)
         assert _close(back, color, 2e-3), (color, back)
-    # white(4) is v=1 at exposure 4; P3 red is saturation 1 at exposure 1
-    assert abs(HC.p3_hsv_from_extended(*HC.white(4.0))[3] - 4.0) < 1e-6
-    h, s, v, e = HC.p3_hsv_from_extended(*HC.p3(1, 0, 0))
+    # white(4) is v=1 at exposure 4; Rec. 2020 red is saturation 1 at exposure 1
+    assert abs(HC.wide_hsv_from_extended(*HC.white(4.0))[3] - 4.0) < 1e-6
+    h, s, v, e = HC.wide_hsv_from_extended(*rec2020_red)
     assert abs(s - 1.0) < 1e-6 and abs(v - 1.0) < 1e-6 and abs(e - 1.0) < 1e-6
+    # P3 green is well inside Rec. 2020: it is not at the square's edge
+    assert HC.wide_hsv_from_extended(*HC.p3(0, 1, 0))[1] < 0.9
 
 
 def test_srgb_limit_is_below_one_for_saturated_hues_and_one_at_black():

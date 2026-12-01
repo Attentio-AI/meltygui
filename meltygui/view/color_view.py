@@ -495,8 +495,8 @@ def color_picker_width() -> int:
 
 
 def _draw_wide_picker(input_value, draw_state, gl_state, info, picker_state):
-    """The Wide tab: P3 HSV + exposure (hdr_color.p3_hsv_from_extended). The
-    square's X is P3 saturation, its top `picker_top_fraction` is exposure
+    """The Wide tab: Rec. 2020 HSV + exposure (hdr_color.wide_hsv_from_extended). The
+    square's X is Rec. 2020 saturation, its top `picker_top_fraction` is exposure
     (2^max_stops at the top, white at the seam), the rest the classic value
     axis. The sRGB outline is the gamut edge for the current hue
     (hdr_color.srgb_region_outline). HSV belongs to picker_state."""
@@ -539,13 +539,13 @@ def _draw_wide_picker(input_value, draw_state, gl_state, info, picker_state):
         s, v, exposure = _wide_pick((mx - sx0) / SQ, (my - sy0) / SQ, top_fraction, max_stops)
         hsv_changed = True
 
-    # --- hue bar: P3 hues at full saturation ---
+    # --- hue bar: Rec. 2020 hues at full saturation ---
     imgui.same_line(spacing=GAP)
     hx0, hy0 = imgui.get_cursor_screen_pos()
     for i in range(12):
         t0, t1 = i / 12.0, (i + 1) / 12.0
-        c0 = (*hdr_color.p3(*imgui.color_convert_hsv_to_rgb(t0, 1, 1)), 1)
-        c1 = (*hdr_color.p3(*imgui.color_convert_hsv_to_rgb(t1, 1, 1)), 1)
+        c0 = (*hdr_color.extended_from_wide_hsv(t0, 1, 1), 1)
+        c1 = (*hdr_color.extended_from_wide_hsv(t1, 1, 1), 1)
         dl.add_rect_filled_multicolor(hx0, hy0 + SQ * t0, hx0 + BAR_W, hy0 + SQ * t1, c0, c0, c1, c1)
     imgui.invisible_button("##whue", BAR_W, SQ)
     if imgui.is_item_active():
@@ -568,7 +568,7 @@ def _draw_wide_picker(input_value, draw_state, gl_state, info, picker_state):
     dl.add_rect(hx0 - 1, hmy - 2, hx0 + BAR_W + 1, hmy + 2, white, thickness=1.5)
 
     if hsv_changed:
-        r, g, b = hdr_color.extended_from_p3_hsv(h, s, v, exposure)
+        r, g, b = hdr_color.extended_from_wide_hsv(h, s, v, exposure)
         changed = True
 
     # --- channel rows: extended sRGB, so they read past 1 and below 0 ---
@@ -599,7 +599,7 @@ def _draw_wide_picker(input_value, draw_state, gl_state, info, picker_state):
         request_render()
         return True, None
     imgui.same_line()
-    gamut = "sRGB" if all(0.0 <= c <= 1.0 for c in (r, g, b)) else ("P3" if exposure <= 1.0 else "P3 HDR")
+    gamut = "sRGB" if all(0.0 <= c <= 1.0 for c in (r, g, b)) else ("Rec. 2020" if exposure <= 1.0 else "Rec. 2020 HDR")
     imgui.text_colored(f"{exposure:.2f}× white  {gamut}", *Tint.subtle_text())
     if info:
         imgui.dummy(0, 2)
@@ -785,7 +785,7 @@ def _draw_extended_picker(input_value, draw_state, gl_state, info, picker_state)
         readout = (f"#{ri:02x}{gi:02x}{bi:02x}{int(round(a * 255)):02x}"
                    if has_alpha else f"#{ri:02x}{gi:02x}{bi:02x}")
     else:
-        gamut = "sRGB" if x <= 0.0 else "P3"
+        gamut = "sRGB" if x <= 0.0 else "Rec. 2020"
         readout = f"{exposure:.2f}× white  " + (gamut if exposure <= 1.0 else gamut + " HDR")
     imgui.text_colored(readout, *Tint.subtle_text())
     if info:

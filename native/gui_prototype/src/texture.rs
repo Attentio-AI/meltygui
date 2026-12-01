@@ -279,13 +279,13 @@ pub struct TextureCache {
     format: u32,
     packed: bool,
     hdr: (f32, f32),
-    p3: [f32; 9],
+    wide: [f32; 9],
     gamma: f32,
     atlas: u32,
     tap: f32,
     packed_loc: i32,
     hdr_loc: i32,
-    p3_loc: i32,
+    wide_loc: i32,
     gamma_loc: i32,
     atlas_loc: i32,
     tap_loc: i32,
@@ -303,13 +303,13 @@ pub struct TextureCache {
 // colour, mean coverage on the backdrop) where it is transparent there.
 const VERTEX: &str = "#version 330 core
 layout(location=0) in vec2 pos;layout(location=1) in vec2 uv;layout(location=2) in vec4 col;
-uniform vec2 size;uniform int melty;uniform vec2 hdr;uniform mat3 p3;
+uniform vec2 size;uniform int melty;uniform vec2 hdr;uniform mat3 wide;
 out vec2 UV;out vec4 Color;
 vec3 lin(vec3 c){return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(0.04045,c));}
 vec4 decode(vec4 c){
   float abyte=c.a*255.0;bool sdr=abyte>=127.5;float alpha=(sdr?abyte-128.0:abyte)/127.0;vec3 rgb;
   if(sdr){rgb=lin(c.rgb);}else{vec3 code=c.rgb*255.0;
-    vec3 v=hdr.x*exp2(hdr.y*((code-1.0)/254.0-1.0));v*=step(0.5,code);rgb=p3*v;}
+    vec3 v=hdr.x*exp2(hdr.y*((code-1.0)/254.0-1.0));v*=step(0.5,code);rgb=wide*v;}
   return vec4(rgb*alpha,alpha);}
 void main(){UV=uv;Color=melty==1?decode(col):col;
   gl_Position=vec4(pos.x/size.x*2.-1.,1.-pos.y/size.y*2.,0.,1.);}";
@@ -400,13 +400,13 @@ impl TextureCache {
                 format: 0x8058,
                 packed: false,
                 hdr: (1., 1.),
-                p3: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                wide: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
                 gamma: 1.,
                 atlas: 0,
                 tap: 0.,
                 packed_loc: glGetUniformLocation(p, b"melty\0".as_ptr().cast()),
                 hdr_loc: glGetUniformLocation(p, b"hdr\0".as_ptr().cast()),
-                p3_loc: glGetUniformLocation(p, b"p3\0".as_ptr().cast()),
+                wide_loc: glGetUniformLocation(p, b"wide\0".as_ptr().cast()),
                 gamma_loc: glGetUniformLocation(p, b"gamma\0".as_ptr().cast()),
                 atlas_loc: glGetUniformLocation(p, b"atlas\0".as_ptr().cast()),
                 tap_loc: glGetUniformLocation(p, b"tap\0".as_ptr().cast()),
@@ -432,13 +432,13 @@ impl TextureCache {
     }
     /// Render Melty's packed vertex colours (hdr_color.py) in linear light
     /// into half-float targets. Call before the first capture: existing
-    /// targets keep their format. `p3` is the column-major P3 to sRGB matrix,
+    /// targets keep their format. `wide` is the column-major Rec. 2020 to sRGB matrix,
     /// `atlas` the font atlas texture whose glyph coverage takes `gamma`.
-    fn melty_colors(&mut self, range: f32, octaves: f32, p3: [f32; 9], gamma: f32, atlas: u32) {
+    fn melty_colors(&mut self, range: f32, octaves: f32, wide: [f32; 9], gamma: f32, atlas: u32) {
         self.packed = true;
         self.format = 0x881A;
         self.hdr = (range, octaves);
-        self.p3 = p3;
+        self.wide = wide;
         self.gamma = gamma;
         self.atlas = atlas;
     }
@@ -905,8 +905,8 @@ impl TextureCache {
             }
             let (mut r, mut g, mut b, a) = background;
             if self.packed {
-                // A tint is an sRGB colour; the target holds linear light.
-                let linear = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+                // A tint is an extended sRGB colour (over 1 is HDR, under 0 wide gamut); the target holds linear light.
+                let linear = |c: f32| { let a = c.abs(); (if a <= 0.04045 { a / 12.92 } else { ((a + 0.055) / 1.055).powf(2.4) }).copysign(c) };
                 (r, g, b) = (linear(r), linear(g), linear(b));
             }
             glClearColor(r * a, g * a, b * a, a);
@@ -920,7 +920,7 @@ impl TextureCache {
             glUniform1i(self.resolve_loc, 0);
             glUniform1i(self.packed_loc, self.packed as i32);
             glUniform2f(self.hdr_loc, self.hdr.0, self.hdr.1);
-            glUniformMatrix3fv(self.p3_loc, 1, 0, self.p3.as_ptr());
+            glUniformMatrix3fv(self.wide_loc, 1, 0, self.wide.as_ptr());
             glUniform1f(self.gamma_loc, self.gamma);
             glUniform1f(self.tap_loc, self.tap);
             glUniform1i(self.atlas_loc, 0);

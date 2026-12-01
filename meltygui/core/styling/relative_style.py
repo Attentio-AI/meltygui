@@ -30,8 +30,8 @@ widgets alike.
   window's corners count as 0, and so do a `tint`'s: the raster paints a tint sharp.
 - Each property is found by itself: a `@style` further in that gives only `radius` keeps the
   `background` of the one around it.
-- Channels are extended Display P3: P3 primaries, the sRGB curve, no ceiling. A colour that ends
-  above white is drawn as an HDR colour; only black is a floor.
+- Channels are extended Rec. 2020: Rec. 2020 primaries, the sRGB curve, no ceiling. A colour that
+  ends above white is drawn as an HDR colour; only black is a floor.
 
 Where things are, and how to change them:
 - `STYLES`: view name -> what its `@style` gave, by keyword. `EDITS` counts the rows written; a
@@ -203,14 +203,14 @@ class Levels:
         return None
 
     def tint(self, background):
-        """A view's `tint` as its run styled it (RetainedGui._background, as the run ends). The
-        raster takes a tint inside 0 to 1, so one that ends brighter stops at white there."""
+        """A view's `tint` as its run styled it (RetainedGui._background, as the run ends): an
+        extended sRGB colour, as bright and as wide as the rule made it."""
         owner = self.owner
         scope = owner.captures.get(owner.stack[-1])
         styled = scope.tint if scope.__class__ is self.kind else None
         if styled is None or len(background) > 3 and background[3] < 1.0:
             return background
-        return (min(1.0, max(0.0, styled[0])), min(1.0, max(0.0, styled[1])), min(1.0, max(0.0, styled[2])), 1.0)
+        return (styled[0], styled[1], styled[2], 1.0)
 
     def settle(self, scope):
         """A view drew other fills than in its last run: each view inside is seated on the fill

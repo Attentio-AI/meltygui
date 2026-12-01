@@ -294,8 +294,9 @@ def present(width: int, height: int) -> bool:
 
 def read_presented(x: int, y: int, width: int, height: int):
     """What a screenshot reads from the back buffer, for a window that has none (it presents float
-    buffers): the rect of the scene as 8 bit sRGB, premultiplied, rows bottom up, as a
-    (height, width, 4) uint8 array. None for every other window: read GL_BACK."""
+    buffers): the rect of the scene as linear light with straight alpha, rows bottom up, as a
+    (height, width, 4) float32 array, as bright and as wide as it was drawn. None for every other
+    window: read GL_BACK."""
     backend = _float_backend()
     window = backend.get_current_context() if backend is not None else None
     if not getattr(window, "float", False) or not _STATE["fbo"]:
@@ -308,9 +309,8 @@ def read_presented(x: int, y: int, width: int, height: int):
     pixels = np.frombuffer(data, dtype=np.float32) if isinstance(data, bytes) else np.asarray(data, dtype=np.float32)
     pixels = pixels.reshape(int(height), int(width), 4)
     alpha = np.clip(pixels[..., 3:], 0.0, 1.0)
-    straight = np.clip(np.where(alpha > 0.0, pixels[..., :3] / np.maximum(alpha, 1e-6), 0.0), 0.0, 1.0)
-    encoded = np.where(straight <= 0.0031308, straight * 12.92, 1.055 * straight ** (1.0 / 2.4) - 0.055)
-    return (np.concatenate([encoded * alpha, alpha], -1) * 255.0 + 0.5).astype(np.uint8)
+    straight = np.where(alpha > 0.0, pixels[..., :3] / np.maximum(alpha, 1e-6), 0.0)
+    return np.concatenate([straight, alpha], -1)
 
 
 def shutdown() -> None:

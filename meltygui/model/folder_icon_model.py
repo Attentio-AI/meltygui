@@ -166,13 +166,14 @@ class IconPixels:
     format: str = 'rgba8srgb'
 
 
-def hdr_icon_pixels(path, size, rgb, alpha, primaries):
-    """Resize PQ artwork in premultiplied linear light, retaining HDR and gamut."""
+def hdr_icon_pixels(path, size, rgb, alpha, tag):
+    """Resize HDR or wide-gamut artwork in premultiplied linear light, retaining HDR and gamut.
+    `tag` is what the file says its colour is (image_load.tagged)."""
     import numpy as np
-    from meltygui.image_load import pq_to_linear
+    from meltygui.image_load import to_linear
 
     # PQ artwork uses the BT.2408 203-nit reference, like our image viewer.
-    linear, _ = pq_to_linear(rgb, primaries, 203)
+    linear, _ = to_linear(rgb, *tag, 203)
     opacity = (np.ones(rgb.shape[:2], dtype=np.float32) if alpha is None else
                alpha.astype(np.float32) / np.iinfo(alpha.dtype).max)
     rgba = np.concatenate((linear * opacity[..., None], opacity[..., None]), axis=-1)
@@ -195,18 +196,21 @@ def hdr_icon_pixels(path, size, rgb, alpha, primaries):
 def decode_icon(path, size=ICON_SIZE):
     """CPU only. GdkPixbuf supplies SVG support without starting a GUI or shell."""
     def pixels(source):
-        from meltygui.image_load import png_pq_cicp, read_png16, icc_pq_cicp
+        from meltygui.image_load import plain, read_png16, tagged
         data = source.read_bytes()
-        pq = png_pq_cicp(None, data)
-        if pq and pq[0] == 16:
-            rgb, alpha, _ = read_png16(None, data)
-            return hdr_icon_pixels(path, size, rgb, alpha, pq[1])
         with Image.open(io.BytesIO(data)) as image:
-            primaries = pq[1] if pq else icc_pq_cicp(image.info.get('icc_profile'))
-            if primaries is not None:
+            # Anything but ordinary sRGB (PQ, HLG, Display P3, Rec. 2020) is kept as float light.
+            tag = tagged(data[:65536], image.info.get('icc_profile'))
+            if not plain(*tag):
                 import numpy as np
+                if data[:8] == b'\x89PNG\r\n\x1a\n' and data[24] == 16:
+                    try:
+                        rgb, alpha, _ = read_png16(None, data)
+                        return hdr_icon_pixels(path, size, rgb, alpha, tag)
+                    except ValueError:
+                        pass    # grey or interlaced: Pillow's 8 bits
                 rgba = np.asarray(image.convert('RGBA'))
-                return hdr_icon_pixels(path, size, rgba[..., :3], rgba[..., 3], primaries)
+                return hdr_icon_pixels(path, size, rgba[..., :3], rgba[..., 3], tag)
             image.thumbnail((size, size), Image.Resampling.LANCZOS)
             image = image.convert('RGBA')
             return IconPixels(path, image.width, image.height, image.tobytes())

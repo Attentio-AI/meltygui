@@ -9,8 +9,8 @@ What to look at:
 - The picker beside them is the same view, called without `popup=`: it edits `Paint.fill` too, so
   a drag in either shows in the other.
 - In the picker (`selector=meltygui.SRGB_PLUS`): the square is sRGB, the strip right of it reaches the
-  edge of P3, the band above both reaches 32 times white. Drag from the square into either. The
-  chips open the default, `meltygui.HDR`: one P3 square under the band, the sRGB part outlined.
+  edge of Rec. 2020, the band above both reaches 32 times white. Drag from the square into either. The
+  chips open the default, `meltygui.HDR`: one Rec. 2020 square under the band, the sRGB part outlined.
 """
 from meltygui import SRGB_PLUS, gui, os_window, imgui, save
 from meltygui.hdr_color import p3

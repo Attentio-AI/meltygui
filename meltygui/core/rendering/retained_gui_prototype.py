@@ -872,7 +872,7 @@ class RetainedGui:
         import meltygui_imgui as imgui
         from meltygui import hdr_color
         hdr_range, octaves = hdr_color._curve_params()
-        matrix = hdr_color.P3_TO_SRGB
+        matrix = hdr_color.BT2020_TO_SRGB
         self._ensure_gpu().melty_colors(
             float(hdr_range), float(octaves), [float(matrix[row][column]) for column in range(3) for row in range(3)],
             1., int(imgui.get_io().fonts.texture_id))
@@ -909,8 +909,8 @@ class RetainedGui:
     def _background(self, state, arguments):
         tint = state.get('tint', arguments.get('tint', _CLEAR))
         background = tuple(tint) + ((1.,) if len(tint) == 3 else ())
-        if len(background) != 4 or any(not math.isfinite(c) or not 0 <= c <= 1 for c in background):
-            raise ValueError('prototype tint must be RGB or RGBA components in 0..1')
+        if len(background) != 4 or any(not math.isfinite(c) for c in background) or not 0 <= background[3] <= 1:
+            raise ValueError('prototype tint must be RGB or RGBA: an extended sRGB colour, alpha in 0..1')
         return self.levels.tint(background) if relative_style.STYLES else background
 
     def _commit_regions(self, node):

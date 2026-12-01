@@ -66,6 +66,30 @@ def test_packed_colors_decode_to_linear_light(gl_context):
         cache.close()
 
 
+def test_rec2020_colors_and_tints_keep_their_gamut(gl_context):
+    """A colour at the edge of Rec. 2020, as a vertex colour and as a view's tint, reaches the
+    target with the light it stands for: far outside sRGB (negative channels), nothing clipped."""
+    cache, ids = melty_cache(), {}
+    green = hdr_color.extended_from_wide_hsv(1.0 / 3.0, 1.0, 1.0)          # Rec. 2020 green
+    red = hdr_color.extended_from_wide_hsv(0.0, 1.0, 1.0, 2.0)             # Rec. 2020 red, twice white
+
+    @cache.gui(width=40, height=20, tint=red)
+    def swatch():
+        ids['node'] = cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (*green, 1.0))
+    try:
+        swatch()
+        image = linear_pixels(cache.gpu.texture(ids['node']), 40, 20)
+        expected = hdr_color.linear_bt2020_to_srgb((0.0, 1.0, 0.0))
+        assert expected[0] < -0.5
+        np.testing.assert_allclose(image[10, 10, :3], expected, atol=TOLERANCE)
+        expected = hdr_color.linear_bt2020_to_srgb((2.0, 0.0, 0.0))
+        assert expected[1] < -0.2
+        np.testing.assert_allclose(image[10, 30, :3], expected, rtol=0.02, atol=TOLERANCE)
+    finally:
+        cache.close()
+
+
 def test_plain_colors_stay_the_default(gl_context):
     cache, ids = RetainedGui(calibration=False), {}
 
