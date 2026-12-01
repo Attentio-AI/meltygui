@@ -1,5 +1,6 @@
-"""Relative styles (core/styling/relative_style.py): on draw lists built here, with no window and
-no GL, and at the end through the real capture and raster, which needs a reserved desktop.
+"""Relative styles (core/styling/relative_style.py): what the surface tells the binding, on stand-ins
+with no window, and at the end the real path through capture and raster, which needs a reserved
+desktop. The styling itself is tested in meltygui-imgui (tests/test_relative_style.py).
 
     .venv/bin/pytest tests/test_relative_style.py
 """
@@ -9,85 +10,58 @@ import numpy
 import pytest
 
 from meltygui.core.styling import relative_style
-from meltygui.core.styling.relative_style import Levels, backdrop, recolor, recorder, resolve, style
-
-WHITE = (0.5, 0.25)             # the atlas's white pixel
-ATLAS = object()                # the atlas's texture id
-OPAQUE = 0xFF000000             # the SDR bit over full alpha
-VERTEX = numpy.dtype([('x', '<f4'), ('y', '<f4'), ('u', '<f4'), ('v', '<f4'), ('color', '<u4')])
-COMMAND = numpy.dtype({'names': ['clip', 'texture', 'vertex', 'index', 'count'],
-                       'formats': ['4<f4', '<u8', '<u4', '<u4', '<u4'], 'offsets': [0, 16, 24, 28, 32], 'itemsize': 56})
-IMGUI = SimpleNamespace(get_io=lambda: SimpleNamespace(fonts=SimpleNamespace(texture_id=ATLAS)),
-                        get_font_tex_uv_white_pixel=lambda: WHITE,
-                        get_style_color_vec_4=lambda which: (0.1, 0.1, 0.1, 1.0), COLOR_WINDOW_BACKGROUND=2)
+from meltygui.core.styling.relative_style import Levels, recorder, style
 
 
-def packed(red, green, blue, top=0xFF):
-    return top << 24 | blue << 16 | green << 8 | red
+class Base:
+    """What the styles use of the binding's DrawCapture."""
+    moved = False
+    tint = None
 
+    def __init__(self, identity):
+        self.told = []
+        self.seats = {}
 
-def drawn(vertices, clip=(0.0, 0.0, 100.0, 20.0), commands=None):
-    """A draw list as DrawCapture.buffers lists it, and the arrays that hold its memory.
-    `vertices`: (x, y, u, v, colour) rows; `commands`: (texture, first index, index count) rows."""
-    held = numpy.array(vertices, VERTEX)
-    indices = numpy.arange(len(held), dtype='<u4')
-    rows = numpy.zeros(len(commands or [0]), COMMAND)
-    for at, (texture, start, count) in enumerate(commands or [(ATLAS, 0, len(held))]):
-        rows[at] = (clip, id(texture), 0, start, count)
-    item = (rows.ctypes.data, len(rows), held.ctypes.data, len(held), indices.ctypes.data, len(indices))
-    return item, (held, indices, rows)
+    def restyle(self, rule, tint=None, portal=False):
+        self.told.append((rule, tint, portal))
 
+    def begin_view(self, width, height, x, y, label):
+        pass
 
-def rectangle(left, top, right, bottom, color, u=WHITE[0], v=WHITE[1]):
-    return [(left, top, u, v, color), (right, top, u, v, color), (right, bottom, u, v, color), (left, bottom, u, v, color)]
+    def end_view(self, end_if_idle):
+        return 1.0, 1.0, False, ()
+
+    def seat(self, child, x, y):
+        return self.seats.get(child.node, 0)
+
+    def close(self):
+        pass
 
 
 def surface(parents, portals=()):
     """A RetainedGui as far as the styles read it: `parents` is node -> parent."""
     owner = SimpleNamespace(
-        captures={}, stack=[], states={}, invocations={}, capture_children={}, imgui=IMGUI,
+        captures={}, stack=[], states={}, invocations={}, capture_children={}, woken=[], later=[],
         records={node: (None, None, SimpleNamespace(__module__='app', __qualname__=f'view{node}')) for node in parents},
-        imgui_input=SimpleNamespace(root=None), woken=[],
-        graph=SimpleNamespace(parent=parents.__getitem__, is_portal=lambda node: node in portals))
+        imgui_input=SimpleNamespace(root=None), executor=SimpleNamespace(forget_capture=lambda node: None),
+        imgui=SimpleNamespace(DrawCapture=Base, forget_styles=lambda: None, set_style_curve=lambda *curve: None),
+        graph=SimpleNamespace(parent=parents.__getitem__, is_portal=lambda node: node in portals,
+                              origin=lambda node: (10.0 * node, 0.0)))
     owner.graph.invalidate_node = owner.woken.append
-    owner.executor = SimpleNamespace(forget_capture=lambda node: None)
+    owner.wake_next = owner.later.append
     levels = Levels(owner)
-    levels.kind = recorder(Base)
-    relative_style.STYLES['an app with a style'] = None
     for node, parent in parents.items():
         owner.captures[node] = levels.capture(node)
         owner.capture_children.setdefault(parent, set()).add(node)
     return owner, levels
 
 
-def run(scope, vertices):
-    """One run of a view that drew `vertices`: a fresh draw list, as every run records one."""
-    item, scope.memory = drawn(vertices)
-    scope.listed = [item]
-    scope.end_view(True)
-    return scope.memory[0]
-
-
-class Base:
-    """What the styles use of the binding's DrawCapture."""
-    listed = ()
-    idle = True
-
-    def __init__(self, identity):
-        pass
-
-    def end_view(self, end_if_idle):
-        return 1.0, 1.0, False, (self.listed if self.idle else None)
-
-    def buffers(self):
-        return self.listed
-
-
 @pytest.fixture(autouse=True)
 def rules():
-    """Each test writes its own rows."""
+    """Each test writes its own rows; one is there from the start, so views get a styled recorder."""
     kept = dict(relative_style.STYLES)
     relative_style.STYLES.clear()
+    relative_style.STYLES['another app'] = None
     yield relative_style.STYLES
     relative_style.STYLES.clear()
     relative_style.STYLES.update(kept)
@@ -109,104 +83,48 @@ def test_style_writes_a_row_by_view_name():
         style(background=rule)(lambda: None)
 
 
-def test_recolor_moves_plain_colours_and_keeps_the_rest():
-    wide = packed(10, 20, 30, top=0x40)                 # no SDR bit: a wide colour
-    vertices = (rectangle(0, 0, 10, 10, packed(10, 250, 100, top=0xC0))        # half see-through
-                + rectangle(0, 0, 10, 10, wide)
-                + rectangle(0, 0, 10, 10, packed(255, 255, 255), u=0.0, v=0.0))  # an image's corners
-    item, (held, _, _) = drawn(vertices, commands=[(ATLAS, 0, 8), (object(), 8, 4)])
-    recolor(IMGUI, [item], (0.1, 0.1, -0.5))
-    assert held['color'][0] == packed(10 + 26, 255, 0, top=0xC0)        # clipped at both ends, alpha as it was
-    assert held['color'][4] == wide
-    assert held['color'][8] == packed(255, 255, 255)
+def test_a_run_is_told_the_nearest_rule_its_tint_and_whether_it_floats(rules):
+    owner, levels = surface({1: 0, 2: 1, 3: 2, 4: 0}, portals={3})
+    outer, inner = (lambda parent, delta: parent), (lambda parent, delta: delta)
+    rules['app:view1'], rules['app:view3'] = outer, inner
+    owner.invocations[2] = (None, {'tint': (0.1, 0.2, 0.3, 1.0)})
+    owner.invocations[1] = (None, {'tint': (0.1, 0.2, 0.3, 0.5)})      # see-through: no level of its own
+    for node in owner.captures:
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert owner.captures[1].told == [(outer, None, False)]
+    assert owner.captures[2].told == [(outer, (0.1, 0.2, 0.3, 1.0), False)]
+    assert owner.captures[3].told == [(inner, None, True)]             # a rule further in
+    assert owner.captures[4].told == [(None, None, False)]             # no @style above it: as written
 
 
-def test_backdrop_is_the_tint_or_the_fill_a_view_opens_with():
-    owner, _ = surface({1: 0})
-    grey = packed(51, 51, 51)
-    fill, kept = drawn(rectangle(0, 0, 100, 20, grey) + rectangle(4, 4, 30, 16, packed(255, 0, 0)))
-    assert backdrop(owner, 1, [fill]) == (0.2, 0.2, 0.2)
-    # A rounded fill is feathered: every second vertex is the same colour, clear.
-    corners = rectangle(0, 0, 100, 20, grey)
-    feathered, kept_too = drawn([row for corner in corners for row in (corner, corner[:4] + (grey & 0xFFFFFF,))])
-    assert backdrop(owner, 1, [feathered]) == (0.2, 0.2, 0.2)
-    for other in (rectangle(0, 0, 60, 20, grey),                                        # stops short of the view
-                  rectangle(0, 0, 100, 20, grey, u=0.9),                                # text or an image
-                  rectangle(0, 0, 100, 20, packed(51, 51, 51, top=0xC0)),               # see-through
-                  [(0, 0, *WHITE, grey), (0, 0, *WHITE, grey & 0xFFFFFF), (100, 20, *WHITE, grey & 0xFFFFFF), (0, 20, *WHITE, grey)]):   # an outline
-        item, kept_other = drawn(other)
-        assert backdrop(owner, 1, [item]) is None
-    owner.invocations[1] = (None, {'tint': (0.3, 0.4, 0.5, 1.0)})
-    assert backdrop(owner, 1, [fill]) == (0.3, 0.4, 0.5)
-    owner.invocations[1] = (None, {'tint': (0.3, 0.4, 0.5, 0.5)})      # a see-through tint is no background
-    assert backdrop(owner, 1, [fill]) == (0.2, 0.2, 0.2)
-
-
-def test_levels_follow_the_rule_from_parent_to_child(rules):
-    owner, levels = surface({1: 0, 2: 1, 3: 2, 4: 3})
-    rules['app:view1'] = lambda parent, delta: parent + delta + 0.05
-    first = resolve(levels, owner.captures[1], (0.3, 0.1, 0.1))        # written 0.2 over the window's 0.1
-    assert first[1] == pytest.approx((0.35, 0.15, 0.15))
-    assert resolve(levels, owner.captures[2], None) == first           # paints nothing: its parent's level
-    third = resolve(levels, owner.captures[3], (0.3, 0.1, 0.1))        # the same colour as written: one step on
-    assert third[1] == pytest.approx((0.4, 0.2, 0.2))
-    rules['app:view4'] = lambda parent, delta: 2.0                     # a rule further in, held to 0..1
-    assert resolve(levels, owner.captures[4], (0.0, 0.0, 0.0))[1] == (1.0, 1.0, 1.0)
-
-
-def test_parent_plus_delta_is_the_app_as_written(rules):
-    owner, levels = surface({1: 0, 2: 1})
-    rules['app:view1'] = lambda parent, delta: parent + delta
-    resolve(levels, owner.captures[1], (0.6, 0.2, 0.0))
-    level = resolve(levels, owner.captures[2], (0.1, 0.9, 0.4))
-    assert level[1] == pytest.approx(level[0])
-
-
-def test_a_view_without_a_rule_above_it_is_left_alone(rules):
-    owner, levels = surface({1: 0, 2: 0})
-    rules['app:view2'] = lambda parent, delta: parent + 0.5
-    scope = owner.captures[1]
-    held = run(scope, rectangle(0, 0, 100, 20, packed(51, 51, 51)))
-    assert scope.shift is None
-    assert held['color'][0] == packed(51, 51, 51)
-
-
-def test_a_popup_sits_where_its_anchor_sits(rules):
-    owner, levels = surface({1: 0, 2: 1, 3: 2}, portals={3})
-    rules['app:view1'] = lambda parent, delta: parent + delta + 0.05
-    resolve(levels, owner.captures[1], (0.1, 0.1, 0.1))
-    anchor = resolve(levels, owner.captures[2], (0.1, 0.1, 0.1))
-    popup = resolve(levels, owner.captures[3], (0.1, 0.1, 0.1))
-    assert popup[1] == pytest.approx(anchor[1])
-
-
-def test_a_run_restyles_once_and_moves_its_tint(rules):
+def test_an_immediate_root_gives_its_rule_to_every_view(rules):
     owner, levels = surface({1: 0})
-    rules['app:view1'] = lambda parent, delta: parent + delta + 0.1
-    scope = owner.captures[1]
-    item, (held, _, _) = drawn(rectangle(0, 0, 100, 20, packed(51, 51, 51)) + rectangle(4, 4, 30, 16, packed(200, 200, 200)))
-    scope.listed = [item]
-    scope.idle = False                      # a live widget: the lists are handed over by buffers()
-    scope.end_view(False)
-    assert held['color'][0] == packed(51, 51, 51)
-    scope.buffers()
-    scope.buffers()                         # a second read moves nothing
-    assert held['color'][0] == packed(77, 77, 77)          # 0.1 written over 0.1: one step over the window
-    assert held['color'][4] == packed(226, 226, 226)       # what is drawn on it keeps its offset
+    rule = lambda parent, delta: parent
+    rules['app:root'] = rule
+    owner.imgui_input.root = 'app:root'
+    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert owner.captures[1].told == [(rule, None, False)]
+
+
+def test_a_tint_is_the_one_its_run_styled_held_to_what_the_raster_takes(rules):
+    owner, levels = surface({1: 0})
     owner.stack.append(1)
-    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == pytest.approx((0.3, 0.3, 0.3, 1.0))
+    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.2, 0.2, 0.2, 1.0)
+    owner.captures[1].tint = (0.3, 1.4, -0.1)
+    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.3, 1.0, 0.0, 1.0)
+    assert levels.tint((0.2, 0.2, 0.2, 0.5)) == (0.2, 0.2, 0.2, 0.5)
 
 
-def test_children_run_again_when_their_level_moved(rules):
-    owner, levels = surface({1: 0, 2: 1})
-    rules['app:view1'] = lambda parent, delta: parent + delta + 0.1
-    parent, child = owner.captures[1], owner.captures[2]
-    run(parent, rectangle(0, 0, 100, 20, packed(51, 51, 51)))
-    run(child, rectangle(0, 0, 100, 20, packed(51, 51, 51)))
-    run(parent, rectangle(0, 0, 100, 20, packed(51, 51, 51)))          # the same background: nobody runs
-    assert owner.woken == []
-    run(parent, rectangle(0, 0, 100, 20, packed(102, 102, 102)))
-    assert owner.woken == [2]
+def test_views_inside_are_seated_when_the_fills_changed(rules):
+    owner, levels = surface({1: 0, 2: 1, 3: 1, 4: 1})
+    parent = owner.captures[1]
+    parent.seats = {2: 1, 3: 2}
+    parent.end_view(True)
+    assert owner.woken == [] and owner.later == []                     # the same fills as last time
+    parent.moved = True
+    parent.end_view(True)
+    assert owner.woken == [2]                                          # styled on another level: runs now
+    assert owner.later == [3]                                          # ran in this frame already: runs in the next
 
 
 def test_an_edited_rule_runs_every_view_again(rules):
@@ -218,7 +136,7 @@ def test_an_edited_rule_runs_every_view_again(rules):
     assert sorted(owner.woken) == [1, 2]
 
 
-def test_a_view_recorded_before_the_first_style_gets_a_recorder_that_restyles(rules):
+def test_a_view_recorded_before_the_first_style_gets_a_recorder_that_takes_one(rules):
     owner, levels = surface({1: 0})
     closed = []
     owner.captures[1] = SimpleNamespace(close=lambda: closed.append(1))     # the binding's own recorder
@@ -230,12 +148,11 @@ def test_a_view_recorded_before_the_first_style_gets_a_recorder_that_restyles(ru
 def test_an_app_without_a_style_records_with_the_binding(rules):
     owner, levels = surface({1: 0})
     rules.clear()
-    owner.imgui = SimpleNamespace(DrawCapture=Base)
     assert type(levels.capture(1)) is Base
 
 
-def test_a_styled_view_reaches_the_raster_moved(rules, monkeypatch):
-    """The real path: a tinted view with a child, recorded, restyled and drawn by the Rust raster."""
+def test_styled_views_reach_the_raster(rules, monkeypatch):
+    """The real path: a tinted view, a box in it, text and a child view in the box, a wide colour."""
     from OpenGL import GL as gl
     import meltygui_imgui as imgui
     from conftest import _ensure_gl_context
@@ -247,20 +164,20 @@ def test_a_styled_view_reaches_the_raster_moved(rules, monkeypatch):
     _ensure_gl_context()
     cache, nodes = RetainedGui(calibration=False), {}
     cache.melty_colors()
-    bright = hdr_color.white(2.0)[:3]
 
     @cache.gui(width=20, height=20)
     def chip():
         nodes['chip'] = cache.current
-        imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0.3, 0.3, 0.3, 1.0))
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0.2, 0.2, 0.2, 1.0))
 
-    @cache.gui(width=80, height=20, tint=(0.2, 0.2, 0.2, 1.0))
+    @cache.gui(width=120, height=40, tint=(0.2, 0.2, 0.2, 1.0))
     def card():
         nodes['card'] = cache.current
         draw_list = imgui.get_window_draw_list()
-        draw_list.add_rect_filled(0, 0, 20, 20, (0.5, 0.4, 0.3, 1.0))
-        draw_list.add_rect_filled(20, 0, 40, 20, (*bright, 1.0))
-        chip(left=60, top=0)
+        draw_list.add_rect_filled(40, 0, 120, 40, (0.2, 0.2, 0.2, 1.0))        # a box: a level on the tint
+        draw_list.add_rect_filled(50, 4, 53, 36, (0.5, 0.5, 0.5, 1.0))         # thin: a mark on the box
+        draw_list.add_rect_filled(4, 4, 14, 36, (0.9, 0.9, 0.9, 1.0))          # a level on the tint, past white
+        chip(left=90, top=10)
 
     def pixels(node, width, height):
         previous = int(gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D))
@@ -271,17 +188,19 @@ def test_a_styled_view_reaches_the_raster_moved(rules, monkeypatch):
         finally:
             gl.glBindTexture(gl.GL_TEXTURE_2D, previous)
 
-    def linear(*color):
-        return [hdr_color.srgb_to_linear(channel) for channel in color]
+    def light(grey):
+        return [hdr_color.srgb_to_linear(grey)] * 3
 
     rules[_renderer_name(card)] = lambda parent, delta: parent + delta + 0.1
     try:
         card()
-        image = pixels(nodes['card'], 80, 20)
-        numpy.testing.assert_allclose(image[10, 50, :3], linear(0.3, 0.3, 0.3), atol=0.02)      # its tint, a step up
-        numpy.testing.assert_allclose(image[10, 10, :3], linear(0.6, 0.5, 0.4), atol=0.02)      # a fill on it, with it
-        numpy.testing.assert_allclose(image[10, 30, :3], linear(*bright), rtol=0.05)            # a wide colour, as written
-        # The child's fill is 0.1 over the tint as written: 0.1 over the card, and its own step.
-        numpy.testing.assert_allclose(pixels(nodes['chip'], 20, 20)[10, 10, :3], linear(0.5, 0.5, 0.5), atol=0.02)
+        image = pixels(nodes['card'], 120, 40)
+        numpy.testing.assert_allclose(image[20, 30, :3], light(0.3), atol=0.02)     # the tint: a step over the window
+        numpy.testing.assert_allclose(image[20, 70, :3], light(0.4), atol=0.02)     # the box in it: another
+        numpy.testing.assert_allclose(image[20, 51, :3], light(0.7), atol=0.02)     # a mark keeps its 0.3 over the box
+        numpy.testing.assert_allclose(image[20, 9, :3], light(1.1), rtol=0.05)      # 0.7 over the tint, a step: past white
+        assert image[20, 9, 0] > 1.0                                                # and not held at white
+        # The child sits on the box, 0.4: its own fill of the same colour is one more step.
+        numpy.testing.assert_allclose(pixels(nodes['chip'], 20, 20)[10, 10, :3], light(0.5), atol=0.02)
     finally:
         cache.close()

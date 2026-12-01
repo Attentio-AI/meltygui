@@ -1466,7 +1466,8 @@ working example.
   colors that change with depth" and "an interface to provide lambda functions
   that describe the local dynamics of things like background color, how it
   changes from parent to child".
-- Built the same day (by Claude; **Lukas has not reviewed it**):
+- The first attempt, built the same day by Claude and since replaced (see
+  his review and the second attempt below):
   `@style(background=lambda parent, delta: ...)` from `meltygui`, above
   `@os_window` or `@gui` ([relative_style.py](../meltygui/core/styling/relative_style.py),
   tests [test_relative_style.py](../tests/test_relative_style.py), demo
@@ -1503,6 +1504,35 @@ working example.
     Python pass, 8.86 ms for 513 views against the 8.33 ms frame.
   - "It sounds like we need native code updates to make this work." The
     Python pass in the capture bridge is not the design.
+- **The second attempt** (2026-12-01): "Imgui fork is the right move. I want
+  the same system for fills and text. Let's do simple offset for both." The
+  styling is native code in the binding fork, where a shape is known as it is
+  drawn; text is not given a rule of its own kind (no contrast ratio): like a
+  fill it keeps its plain offset from what it is drawn on.
+- Built the same day (by Claude; **Lukas has not reviewed it**), replacing
+  the Python pass: meltygui-imgui 2.0.7 styles each shape as `ImDrawList`
+  draws it (`relative_style.h`, hooks in `imgui_draw.cpp`, state on the
+  view's `DrawCapture`), and
+  [relative_style.py](../meltygui/core/styling/relative_style.py) only tells
+  it each view's rule and tint and seats the views inside when a parent's
+  fills changed. `@style(background=lambda parent, delta: ...)` is unchanged
+  for the caller. Choices he did not make, to review:
+  - "HDR P3" is taken as extended Display P3: P3 primaries, the sRGB curve,
+    no ceiling (what `hdr_color.p3` builds), not linear light, so that a
+    constant step looks even. A result outside sRGB is packed on the HDR
+    curve; only black is a floor.
+  - Every opaque filled rectangle at least 4 px on a side is a level (the
+    rule gives its colour), and so is a `tint`. Everything else, text
+    included, is the level under it plus its written offset. A thinner or
+    see-through rectangle is such a mark too.
+  - A view sits on the fill of its parent that holds it. A child is drawn
+    over all its parent draws, so the parent seats it as its own run ends; a
+    child that was drawn before the box around it (a branch of
+    `draw_collection`) is restyled in the next frame, not twice in one.
+  - Open: a colour that is data (the chip of `draw_color`) is a level like
+    any fill; an immediate root's own drawing is not styled; a `tint` that
+    ends above white stops at white, because the raster takes a tint inside
+    0 to 1; fonts are not relative yet.
 
 ## Sources
 
