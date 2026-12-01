@@ -1545,6 +1545,14 @@ working example.
   grey), weak on a 0.45 grey (4.6, a value 3.4) and gone on a light base
   (1.3): an offset written for a dark background cannot carry to a light
   one.
+- **The background sets the tone; everything else is referenced to it**
+  (2026-12-01). Text and marks take on the hue of what they are drawn on,
+  because they get the same offset the background got. Asked whether that
+  was wanted: "No that is what I wanted, very much by design I'm glad you
+  don't try to work around that feature. The intent is for background color
+  to set the tone and everything else to be referenced to it." So the
+  offset is not to be split into lightness and chroma, and text is not to be
+  given its hue back.
 
 ## Sources
 
