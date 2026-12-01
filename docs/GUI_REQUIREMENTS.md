@@ -1553,6 +1553,25 @@ working example.
   to set the tone and everything else to be referenced to it." So the
   offset is not to be split into lightness and chroma, and text is not to be
   given its hue back.
+- **Corner radius is the next relative property** (2026-12-01): "we have
+  two properties we can override, text color and background color. The next
+  one that comes to mind and feels analogous is corner radius. Basically the
+  same thing we did with color, let's make this a 4d tuple so we can drive
+  corners independently." Built the same day (by Claude; **not reviewed**),
+  meltygui-imgui 2.0.8: `@style(radius=lambda parent, delta: ...)`. A
+  rectangle's corners are four radii (top left, top right, bottom right,
+  bottom left, pixels) and the rule is called for each, with that corner of
+  the level it is drawn on and its own written offset; an outline or thin
+  fill keeps its written offset, so it follows its fill. Each corner is
+  drawn with its own radius. Each property is now found by itself, so an
+  inner `@style(radius=...)` keeps an outer `background`. To review: one
+  rule serves all four corners and is not told which corner it is asked for
+  (as `background` is not told the channel), so corners differ only where
+  the written shape or the level under it differs; a `tint` stays sharp,
+  because the raster paints it; there is no base radius.
+- **2.0.7 was published** on his word (2026-12-01: "go ahead and publish"),
+  from the commit with `base`; 2.0.8 (radius) is on disk only. meltygui's
+  pin is `>=2.0.7,<2.0.9` so both satisfy it.
 
 ## Sources
 

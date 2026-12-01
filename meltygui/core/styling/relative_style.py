@@ -2,7 +2,8 @@
 
     from meltygui import os_window, style
 
-    @style(background=lambda parent, delta: parent + delta + 0.03, base=(0.10, 0.12, 0.16))
+    @style(background=lambda parent, delta: parent + delta + 0.03, base=(0.10, 0.12, 0.16),
+           radius=lambda parent, delta: parent + delta + 2.0)
     @os_window
     def app():
         ...
@@ -22,59 +23,66 @@ widgets alike.
   drawn over all its parent draws, so its parent seats it as the parent's run ends (`Levels.settle`).
 - `base` is the one colour that is not relative: the view below `@style` is painted with it, in
   place of what it sits on, and everything follows by its offset. A Melty colour, `(r, g, b)`.
+- `radius(parent, delta)` is the same for corners: a rectangle's corners are four radii (top left,
+  top right, bottom right, bottom left, in pixels) and the rule is called for each, with that
+  corner of the level it is drawn on and its own offset from it as written. An outline or a thin
+  fill keeps its written offset from the fill under it, so it follows that fill's shape. The
+  window's corners count as 0, and so do a `tint`'s: the raster paints a tint sharp.
+- Each property is found by itself: a `@style` further in that gives only `radius` keeps the
+  `background` of the one around it.
 - Channels are extended Display P3: P3 primaries, the sRGB curve, no ceiling. A colour that ends
   above white is drawn as an HDR colour; only black is a floor.
 
 Where things are, and how to change them:
-- `STYLES`: view name -> its rule; `BASES`: view name -> its base. `EDITS` counts the rows
-  written; a surface that sees another count runs its views again (`Levels.refresh`), which is how
-  an edited rule shows.
+- `STYLES`: view name -> what its `@style` gave, by keyword. `EDITS` counts the rows written; a
+  surface that sees another count runs its views again (`Levels.refresh`), which is how an edited
+  rule shows.
 - `Levels`: what one surface (a RetainedGui) keeps. `capture` makes the recorder of a view: its
   `begin_view` tells the binding the rule and the tint of the run, its `end_view` runs the views
   inside again when the fills they sit on changed.
 - What is a level, and the colour math: relative_style.h of the binding (`STYLE_LEAST`,
-  `STYLE_EDGE`, `Style::fill`, `Style::mark`). A further rule (a font size) is a keyword of
-  `style`, handed to the binding where `begin_view` hands it `background`.
+  `STYLE_EDGE`, `Style::fill`, `Style::mark`, `Style::turned`). A further rule (a font size) is a
+  keyword of `style`, found with `Levels.rule` and handed to the binding in `begin_view`.
 - Left as written: images, and what an immediate root (`use_cache=False`) draws itself. Such a
   root is no view, so it can give its views a rule but not a `base`.
 """
 from meltygui.core.rendering.gui_prototype import _renderer_name
 
-# view name (`_renderer_name`) -> background(parent, delta)
+# view name (`_renderer_name`) -> {'background': rule, 'radius': rule, 'base': colour}, each or None
 STYLES = {}
-# view name -> the colour that view's ground is drawn as, for the views given a `base`
-BASES = {}
 # How many rows were written (`style`). A surface that sees another count runs its views again.
 EDITS = [0]
 
 
 def written(parent, delta):
-    """The rule that draws a fill as its code wrote it: what `@style` uses without a `background`."""
+    """The rule that draws a thing as its code wrote it: the `background` of a styled view that
+    was given none."""
     return parent + delta
 
 
-def style(*, background=written, base=None):
-    """Give the view below, and every view inside it, a rule for its backgrounds.
+def style(*, background=None, base=None, radius=None):
+    """Give the view below, and every view inside it, rules for what it draws.
     `background(parent, delta)` returns one channel of a fill's colour: `parent` is that channel
     of the fill it is drawn on, `delta` its own offset from it as the code wrote it.
+    `radius(parent, delta)` returns one corner's radius of a fill, the same way, in pixels.
     `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on."""
-    if not callable(background):
-        raise TypeError('@style(background=...) takes a function of (parent, delta)')
+    for name, rule in (('background', background), ('radius', radius)):
+        if rule is not None and not callable(rule):
+            raise TypeError(f'@style({name}=...) takes a function of (parent, delta)')
     if base is not None and len(base) != 3:
         raise TypeError('@style(base=...) takes a colour, (r, g, b)')
 
     def register(view):
         if not getattr(view, '__gui__', False):
             raise TypeError('@style goes above @gui or @os_window')
-        name = _renderer_name(view.__gui_definition__[0])
-        STYLES[name] = background
-        if base is None:
-            BASES.pop(name, None)
-        else:
-            BASES[name] = base
+        STYLES[_renderer_name(view.__gui_definition__[0])] = {'background': background, 'radius': radius, 'base': base}
         EDITS[0] += 1
         return view
     return register
+
+
+# The row of a view without a `@style`.
+NOTHING = {'background': None, 'radius': None, 'base': None}
 
 
 def recorder(base):
@@ -84,18 +92,29 @@ def recorder(base):
         node = 0
         name = ''           # the view's row in STYLES
         portal = False      # a popup or a floating window
-        rule = None         # the rule of the nearest @style at or above the view
+        rule = None         # the `background` of the nearest @style at or above the view that gives one
+        radius = None       # the `radius` of the nearest that gives one
         ground = None       # the base its own @style gives it
-        edits = -1          # EDITS when `rule` and `ground` were found
+        edits = -1          # EDITS when those were found
 
         def begin_view(self, width, height, x, y, label):
             levels = self.levels
             if self.edits != EDITS[0]:
-                self.rule = levels.rule(self.node, self.name)
-                self.ground = BASES.get(self.name)
+                self.radius = levels.rule(self.node, self.name, 'radius')
+                if self.radius is not None and not hasattr(levels.owner.imgui, 'STYLE_RADIUS'):
+                    raise RuntimeError('@style(radius=...) needs meltygui-imgui 2.0.8: install the binding of '
+                                       '~/Desktop/meltygui-imgui into the environment that runs this app')
+                self.ground = (STYLES.get(self.name) or NOTHING)['base']
+                self.rule = levels.rule(self.node, self.name, 'background')
+                if self.rule is None and (self.radius is not None or levels.rule(self.node, self.name, 'base') is not None):
+                    # Under a `radius` or a `base` alone, colours are relative too, and drawn as written.
+                    self.rule = written
                 self.edits = EDITS[0]
-            self.restyle(self.rule, levels.backdrop(self.node) if self.rule is not None else None, self.portal,
-                         self.ground)
+            tint = levels.backdrop(self.node) if self.rule is not None else None
+            if self.radius is None:
+                self.restyle(self.rule, tint, self.portal, self.ground)
+            else:
+                self.restyle(self.rule, tint, self.portal, self.ground, self.radius)
             base.begin_view(self, width, height, x, y, label)
 
         def end_view(self, end_if_idle):
@@ -157,18 +176,19 @@ class Levels:
                 owner.captures.pop(node).close()
             owner.graph.invalidate_node(node)
 
-    def rule(self, node, name):
-        """The rule of the nearest `@style` at or above a view. An immediate root is no view: its
-        row is found by the name the surface keeps (`ImGuiInput.root`)."""
+    def rule(self, node, name, kind):
+        """The `kind` ('background', 'radius') of the nearest `@style` at or above a view that
+        gives one. An immediate root is no view: its row is found by the name the surface keeps
+        (`ImGuiInput.root`)."""
         owner = self.owner
         while True:
-            rule = STYLES.get(name)
+            rule = (STYLES.get(name) or NOTHING)[kind]
             if rule is not None:
                 return rule
-            node = owner.graph.parent(node)
             if not node:
-                return STYLES.get(owner.imgui_input.root)
-            name = _renderer_name(owner.records[node][2])
+                return None
+            node = owner.graph.parent(node)
+            name = _renderer_name(owner.records[node][2]) if node else owner.imgui_input.root
 
     def backdrop(self, node):
         """A view's own opaque background as its code wrote it (its `tint`), or None: its first level."""
