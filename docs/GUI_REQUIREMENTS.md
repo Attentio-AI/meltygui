@@ -1487,6 +1487,22 @@ working example.
     colours are left as written; a colour that is data (the chip of
     `draw_color`) moves like chrome; fonts are not relative yet; the cost per
     view wants a native pass.
+- **His review of that prototype** (2026-12-01), which overrules the choices
+  listed above where they differ:
+  - "srgb is wrong. melty always works in hdr p3 colors." The relative math
+    is done in Melty's HDR P3 colours, not in sRGB channels.
+  - "Text should not clamp ... that should have been part of the original
+    implementation." Text that runs out of range is a defect, not an open
+    item.
+  - Shapes inside one view are levels too: the nested dicts of
+    `~/Desktop/tile-view/theming_lab.py` must cascade with no change to that
+    file. "That's the point of this prototype. There is no gap in the theming
+    lab. The point of this exercise is to make this work with no changes to
+    theming lab." Calling it a gap for later was wrong.
+  - "The performance numbers are not good enough." About 10 us a view in the
+    Python pass, 8.86 ms for 513 views against the 8.33 ms frame.
+  - "It sounds like we need native code updates to make this work." The
+    Python pass in the capture bridge is not the design.
 
 ## Sources
 
