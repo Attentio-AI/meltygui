@@ -438,6 +438,8 @@ class RetainedGui:
         self.shared_natives.append(shared)
         decoration_keyed, decoration_key = 'key' in decoration, decoration.get('key')
         decoration_name = decoration.get('name')
+        # The views whose body pushes a style (`with style(...)`): the views they call are told it below.
+        telling = self.levels.telling
 
         @wraps(func)
         def wrapper(input_value=ABSENT, /, *more, **kwargs):
@@ -473,7 +475,8 @@ class RetainedGui:
             # that is bound: every other declaration may finish natively.
             scope = geometry.cell_scope
             outcome = declared.declare(parent, renderer_id, keyed, key, kwargs.get('name', decoration_name),
-                                       generation[0], scope is None or scope[0].owner != parent,
+                                       generation[0],
+                                       (scope is None or scope[0].owner != parent) and not (telling and parent in telling),
                                        place is None,
                                        not geometry.frozen, self.auto_layout, input_value, kwargs,
                                        geometry.bindings)
@@ -1048,6 +1051,7 @@ class RetainedGui:
 
     def _drop_capture(self, node):
         self.executor.forget_capture(node)
+        self.levels.telling.discard(node)
         self.raster_policy.retire(node)
         info = self.capture_info.pop(node, None)
         if info is not None:

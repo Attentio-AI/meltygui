@@ -67,6 +67,10 @@ Where things are, and how to change them:
   keep the open ones per view (`Levels.stacks`); the binding is told the rules of the rest of the
   run (`DrawCapture.rules`). A view called meanwhile is told them as it is declared (`Levels.tell`,
   from the view wrapper of RetainedGui) and finds them in `Levels.rule` after its own `@style`.
+  An unchanged child call never reaches that wrapper, so a body's pushes are kept in order per
+  run (`Levels.fresh`, last run in `Levels.spans`) with the views called under each (`called`):
+  a push whose rules differ from the same push of the last run tells them itself (`Levels.push`),
+  and a body whose number of pushes changed runs once more in full (`Levels.telling`).
   Outside any view (an immediate root) they wait in `LOOSE` for the views called there.
 - `Levels`: what one surface (a RetainedGui) keeps. `capture` makes the recorder of a view: its
   `begin_view` tells the binding the rule and the tint of the run, its `end_view` runs the views
@@ -186,6 +190,8 @@ class style:
             raise RuntimeError('style.push outside a view, with no pop: nothing ends it there')
         LOOSE.append(over(LOOSE[-1] if LOOSE else NOTHING, self))
         OPEN[0] += 1
+        for surface in SURFACES:
+            surface.telling.add(0)      # no body to keep the order of: the views called here are told one by one
 
     def pop(self):
         """End this style: the last one pushed that is still on."""
@@ -216,9 +222,10 @@ class style:
 
 
 def over(below, pushed):
-    """The row of a pushed style: each property its own, or the one of the push under it."""
+    """The row of a pushed style: each property its own, or the one of the push under it. `called`
+    are the views called under it (`Levels.tell`), kept from run to run (`Levels.push`)."""
     return {'background': pushed.background or below['background'], 'radius': pushed.radius or below['radius'],
-            'base': None, 'by': pushed}
+            'base': None, 'by': pushed, 'called': set()}
 
 
 def recorder(base):
@@ -237,8 +244,10 @@ def recorder(base):
 
         def begin_view(self, width, height, x, y, label):
             levels = self.levels
-            if levels.stacks:
-                levels.close(self.node)
+            if self.node in levels.fresh:
+                levels.close(self.node, False)
+            if levels.telling and self.node in levels.telling:
+                levels.full.add(self.node)
             if self.edits != EDITS[0]:
                 self.radius = levels.rule(self.node, self.name, 'radius')
                 if self.radius is not None and not hasattr(levels.owner.imgui, 'STYLE_RADIUS'):
@@ -265,8 +274,9 @@ def recorder(base):
 
         def end_view(self, end_if_idle):
             ended = base.end_view(self, end_if_idle)
-            if self.levels.stacks:
-                self.levels.close(self.node)
+            levels = self.levels
+            if self.node in levels.fresh or self.node in levels.spans:
+                levels.close(self.node, True)
             if self.moved:
                 self.levels.settle(self)
             if not self.seated:
@@ -278,7 +288,7 @@ def recorder(base):
 
 class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
-    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'pushers', '__weakref__')
+    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'pushers', 'telling', 'full', 'fresh', 'spans', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
@@ -287,6 +297,16 @@ class Levels:
         self.stacks = {}        # running view -> the rows of the styles pushed in its body (`over`), last on top
         self.pushed = {}        # view -> the row that was on top where it was called
         self.blocks = set()     # views whose body pushed a style under no @style: styled, as written
+        # A view called under a pushed style is told it in RetainedGui's wrapper (`tell`), which an
+        # unchanged call does not reach: it is finished natively. So the pushes of a body are kept
+        # in order, each with the views called under it, and a push that has other rules than the
+        # same one of the last run tells those views itself (`push`).
+        self.fresh = {}         # running view -> the rows it has pushed in this run, in order
+        self.spans = {}         # view -> the rows of its last finished run
+        # Where that order cannot be relied on (a body pushed more or fewer styles than in its last
+        # run, or pushes outside any view: 0), the views called there take the whole wrapper for a run.
+        self.telling = set()
+        self.full = set()       # the views of `telling` whose run began so: all they call is told anew
         self.pushers = {}       # rule -> the views whose body pushed it: they run again when it answers anew (`turn`)
         SURFACES.add(self)
 
@@ -360,7 +380,23 @@ class Levels:
             raise RuntimeError('a pushed style needs meltygui-imgui 2.0.9 (DrawCapture.rules): install the binding '
                                'of ~/Desktop/meltygui-imgui into the environment that runs this app')
         stack = self.stacks.setdefault(node, [])
-        stack.append(over(stack[-1] if stack else NOTHING, pushed))
+        row = over(stack[-1] if stack else NOTHING, pushed)
+        stack.append(row)
+        # The same push of the last run, by its place in the body: the views called under that one
+        # are called under this one, and told here when its rules are other ones.
+        rows = self.fresh.setdefault(node, [])
+        last = self.spans.get(node, ())
+        if node not in self.full and len(rows) < len(last):
+            old = last[len(rows)]
+            row['called'] = called = old['called']
+            if old['background'] is not row['background'] or old['radius'] is not row['radius']:
+                for child in tuple(called):
+                    if child in owner.records and child in self.pushed:
+                        self.pushed[child] = row
+                        self.again(child)
+                    else:
+                        called.discard(child)
+        rows.append(row)
         for rule in (pushed.background, pushed.radius):
             if rule is not None:
                 self.pushers.setdefault(rule, set()).add(node)
@@ -407,11 +443,27 @@ class Levels:
             row = stack[-1] if stack else NOTHING
             scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius)
 
-    def close(self, node):
-        """A view's run begins or has ended: the styles its body left pushed are over."""
+    def close(self, node, ended):
+        """A view's run begins or has ended: the styles its body left pushed are over. Ended, its
+        pushes are kept for the next run to compare with. A body that pushed more or fewer than in
+        its last run called views under other pushes than they were told: it runs once more, in the
+        next frame, with all it calls told anew."""
         stack = self.stacks.pop(node, None)
         if stack:
             OPEN[0] -= len(stack)
+        rows = self.fresh.pop(node, ())
+        if not ended:
+            return
+        if node in self.full:
+            self.full.discard(node)
+            self.telling.discard(node)
+        elif len(rows) != len(self.spans.get(node, ())):
+            self.telling.add(node)
+            self.owner.wake_next(node)
+        if rows:
+            self.spans[node] = rows
+        else:
+            self.spans.pop(node, None)
 
     def tell(self, node, parent):
         """A view is called (RetainedGui's wrapper, while a style is pushed anywhere or a view was
@@ -424,10 +476,17 @@ class Levels:
             if old is None:
                 return False
             del self.pushed[node]
-        elif old is not None and old['background'] is row['background'] and old['radius'] is row['radius']:
-            return False
         else:
+            row['called'].add(node)
             self.pushed[node] = row
+            if old is not None and old['background'] is row['background'] and old['radius'] is row['radius']:
+                return False
+        self.again(node)
+        return True
+
+    def again(self, node):
+        """A view is under another style than it ran with: it and all inside it find their rules
+        anew and run again."""
         owner = self.owner
         pending = [node]
         while pending:
@@ -437,7 +496,6 @@ class Levels:
                 scope.edits = -1
             owner.graph.invalidate_node(node)
             pending.extend(owner.capture_children.get(node, ()))
-        return True
 
     def backdrop(self, node):
         """A view's own opaque background as its code wrote it (its `tint`), or None: its first level."""

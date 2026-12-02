@@ -1642,6 +1642,24 @@ working example.
   about 0.12 ms per run of the styled root (1.66 to 1.78 ms, root only),
   nothing in an idle frame. What stays: the body that pushes the rule (or
   the view under the `@style`) has to run for the new value to show.
+- **A changed push reaches the views called inside it** (2026-12-02). His
+  lab view kept a number in its own state, captured it in the lambda of a
+  `with style(...)` block and drew a dict inside: the dict kept the old
+  colours, because an unchanged child call is finished natively and never
+  heard of the new rule. "Lets fix gap 2. My code isn't ideal, but that's
+  the point. The client side code should be very forgiving to write." Built
+  the same day by Claude: a body's pushes are kept in order per run with the
+  views called under each; a push whose rules differ from the same push of
+  the last run tells those views itself, and a body whose number of pushes
+  changed runs once more with every child call taking the whole wrapper.
+  Rejected first attempt: every child of a pushing body takes the whole
+  wrapper every run (about 5.6 us a child, the 512 view parent 1.65 to
+  4.5 ms). Measured with a body calling 512 views: block unchanged 1.16 ms
+  against 1.16 to 1.17 ms without a block; block with another captured
+  value each run 8.4 to 9.4 ms against 6.9 to 7.0 ms for the same 512 views
+  redrawn without a block; idle 0.012 ms. Not changed: a view that writes
+  its own state in its body does not run again for it, so a captured
+  parameter can be one step behind the value just written.
 
 ## Sources
 
