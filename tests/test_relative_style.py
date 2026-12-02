@@ -456,3 +456,78 @@ def test_a_pushed_style_reaches_the_raster(rules, monkeypatch, bare):
         assert runs == ['card']                                 # the lambda of the block is the same rule: its view stays
     finally:
         cache.close()
+
+
+@pytest.mark.parametrize('how', ['block', 'decorator'])
+def test_a_rule_that_reads_a_live_value_shows_it_when_its_body_runs(rules, monkeypatch, how):
+    """A rule reads a setting instead of capturing it: when the body that pushes it (or the view
+    under its `@style`) runs again, what was drawn with the old answers is drawn with the new ones,
+    the view inside included, and nothing runs after that."""
+    import meltygui_imgui as imgui
+    from conftest import _ensure_gl_context
+    from meltygui.core.rendering.gui_prototype import _renderer_name
+    from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+    from meltygui.core.runtime.toggles import Toggles
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
+    _ensure_gl_context()
+    cache, nodes, runs = RetainedGui(calibration=False), {}, []
+
+    class Setting:
+        step = 0.1
+
+    cache.melty_colors()
+    imgui.forget_styles()
+
+    @cache.gui(width=20, height=20)
+    def chip():
+        nodes['chip'] = cache.current
+        runs.append('chip')
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0.2, 0.2, 0.2, 1.0))
+
+    def content():
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 100, 40, (0.2, 0.2, 0.2, 1.0))
+        chip(left=40, top=10)
+
+    @cache.gui(width=100, height=40)
+    def card():
+        nodes['card'] = cache.current
+        runs.append('card')
+        if how == 'block':
+            with style(background=lambda parent, delta: parent + delta + Setting.step):
+                content()
+        else:
+            content()
+
+    if how == 'decorator':
+        rules[_renderer_name(card)] = row(lambda parent, delta: parent + delta + Setting.step)
+
+    def frame():
+        cache._take_later()
+        cache.flush()
+        with cache.frame():
+            card()
+        cache.flush()
+
+    def shown():
+        return (pixels(cache, nodes['card'], 100, 40)[20, 10, :3], pixels(cache, nodes['chip'], 20, 20)[10, 10, :3])
+
+    try:
+        for _ in range(4):
+            frame()
+        box, inner = shown()
+        numpy.testing.assert_allclose(box, light(0.3), atol=0.02)
+        numpy.testing.assert_allclose(inner, light(0.4), atol=0.02)
+        Setting.step = 0.2                                     # the setting changes, and its view runs
+        cache.invalidate(card)
+        del runs[:]
+        frame()
+        frame()
+        box, inner = shown()
+        numpy.testing.assert_allclose(box, light(0.4), atol=0.02)
+        numpy.testing.assert_allclose(inner, light(0.6), atol=0.02)
+        assert runs.count('card') == 1
+        del runs[:]
+        frame()
+        assert runs == []                                   # the same answers: nothing runs
+    finally:
+        cache.close()

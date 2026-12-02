@@ -52,9 +52,12 @@ A style can also hold for a part of a view's body, pushed and popped by hand:
   as above. It is no level: the fills drawn before it stay what things sit on.
 - Pushes nest and are popped last first. One still on when the body ends, ends with it.
 - `base` is not taken: a part of a body has no rectangle to paint.
-- A rule's answers are kept, so a rule is a function of its two arguments and of what it captured
-  when it was made. Rules with the same code and the same captured values are one rule (`kept`),
-  which is what makes a lambda written in the body as cheap as a named one.
+- A rule's answers are kept, and rules with the same code and the same captured values are one
+  rule (`kept`), which is what makes a lambda written in the body as cheap as a named one.
+- A rule may read what is outside it (a setting, a slider's value): where it comes into force, a
+  push or the run of the view under its `@style`, it is asked again for what it has answered
+  (`recheck`, once a frame), and when an answer is another one the views drawn with it run again.
+  What it read has to run that body: a change no view runs for shows with the next run.
 
 Where things are, and how to change them:
 - `STYLES`: view name -> what its `@style` gave, by keyword. `EDITS` counts the rows written; a
@@ -74,6 +77,7 @@ Where things are, and how to change them:
 - Left as written: images, and what an immediate root (`use_cache=False`) draws itself. Such a
   root is no view, so it can give its views a rule but not a `base`.
 """
+import sys
 import weakref
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
@@ -120,6 +124,17 @@ def kept(rule):
     return RULES.setdefault(key, rule)
 
 
+def recheck(rule, levels, node):
+    """A rule comes into force in `node` of `levels` (None: outside a view). It may read what is
+    outside it, so the binding asks it again for all it has answered, once a frame; when an answer
+    is another one, the views drawn with the old ones run again (`Levels.turn`)."""
+    binding = sys.modules.get('meltygui_imgui')
+    changed = getattr(binding, 'style_changed', None)
+    if changed is not None and changed(rule):
+        for surface in SURFACES:
+            surface.turn(rule, node if surface is levels else 0)
+
+
 def running():
     """The Levels of the surface whose view is running, or None."""
     for levels in SURFACES:
@@ -162,6 +177,9 @@ class style:
         if self.base is not None:
             raise TypeError('a pushed style takes no base: base goes with @style above a view')
         levels = running()
+        for rule in (self.background, self.radius):
+            if rule is not None:
+                recheck(rule, levels, levels.owner.stack[-1] if levels is not None else 0)
         if levels is not None:
             return levels.push(self)
         if len(LOOSE) >= DEEPEST:
@@ -213,6 +231,7 @@ def recorder(base):
         rule = None         # the `background` of the nearest @style at or above the view that gives one
         radius = None       # the `radius` of the nearest that gives one
         ground = None       # the base its own @style gives it
+        own = ()            # the rules its own @style gives: asked again as each run begins (`recheck`)
         edits = -1          # EDITS when those were found
         seated = False      # its parent has seated it (Levels.seat)
 
@@ -225,7 +244,9 @@ def recorder(base):
                 if self.radius is not None and not hasattr(levels.owner.imgui, 'STYLE_RADIUS'):
                     raise RuntimeError('@style(radius=...) needs meltygui-imgui 2.0.8: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
-                self.ground = (STYLES.get(self.name) or NOTHING)['base']
+                row = STYLES.get(self.name) or NOTHING
+                self.ground = row['base']
+                self.own = tuple(rule for rule in (row['background'], row['radius']) if rule is not None)
                 self.rule = levels.rule(self.node, self.name, 'background')
                 if self.rule is None and (self.radius is not None or self.node in levels.blocks
                                           or levels.rule(self.node, self.name, 'base') is not None):
@@ -233,6 +254,8 @@ def recorder(base):
                     # So is a view whose body pushes a style: the fills before the push are its levels.
                     self.rule = written
                 self.edits = EDITS[0]
+            for rule in self.own:
+                recheck(rule, levels, self.node)
             tint = levels.backdrop(self.node) if self.rule is not None else None
             if self.radius is None:
                 self.restyle(self.rule, tint, self.portal, self.ground)
@@ -255,7 +278,7 @@ def recorder(base):
 
 class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
-    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', '__weakref__')
+    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'pushers', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
@@ -264,6 +287,7 @@ class Levels:
         self.stacks = {}        # running view -> the rows of the styles pushed in its body (`over`), last on top
         self.pushed = {}        # view -> the row that was on top where it was called
         self.blocks = set()     # views whose body pushed a style under no @style: styled, as written
+        self.pushers = {}       # rule -> the views whose body pushed it: they run again when it answers anew (`turn`)
         SURFACES.add(self)
 
     def capture(self, node):
@@ -337,6 +361,9 @@ class Levels:
                                'of ~/Desktop/meltygui-imgui into the environment that runs this app')
         stack = self.stacks.setdefault(node, [])
         stack.append(over(stack[-1] if stack else NOTHING, pushed))
+        for rule in (pushed.background, pushed.radius):
+            if rule is not None:
+                self.pushers.setdefault(rule, set()).add(node)
         OPEN[0] += 1
         if scope.__class__ is not self.kind:
             # No view of this app has a recorder that takes a style: all get one (`refresh`).
@@ -349,6 +376,26 @@ class Levels:
             owner.wake_next(node)
         else:
             self.tell_run()
+
+    def turn(self, rule, node):
+        """A rule answers anew (`recheck`, as it comes into force in `node`; 0: on another surface,
+        or outside a view): the views drawn with its old answers run again. Those inside `node` in
+        this frame, as its body calls them; the others in the next, since they may have run in this one."""
+        owner = self.owner
+        users = set(self.pushers.get(rule, ()))
+        for user, scope in owner.captures.items():
+            if scope.__class__ is self.kind and (scope.rule is rule or scope.radius is rule):
+                users.add(user)
+        inside, pending = set(), list(owner.capture_children.get(node, ())) if node else []
+        while pending:
+            child = pending.pop()
+            inside.add(child)
+            pending.extend(owner.capture_children.get(child, ()))
+        for user in users:
+            if user in inside:
+                owner.graph.invalidate_node(user)
+            elif user != node and user not in owner.stack and user in owner.records:
+                owner.wake_next(user)
 
     def tell_run(self):
         """Tell the binding the rules of the rest of the running view's run: the push on top, and
