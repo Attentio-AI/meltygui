@@ -1601,6 +1601,33 @@ working example.
   the colors of the surrounding widgets. That's how I want it to work." This
   closes the open item above ("a colour that is data"): the chip and the
   picker are levels like the rest, not exempt from the rule or the base.
+- **A style can be pushed and popped by hand** (2026-12-02): "We need a way
+  to manually push and pop styles." After reviewing the proposed interface:
+  "Please go ahead and add the with interface for styles. Add a second push
+  and pop interface as well for cases where I might want more control when
+  the style is added and removed." Built the same day by Claude (**not
+  reviewed**), meltygui-imgui 2.0.9 (`DrawCapture.rules`): `style(...)` is
+  one object that decorates a view, opens a block (`with RAISED:`) and has
+  `RAISED.push()` / `RAISED.pop()`. A pushed style is the nearest one for the
+  shapes the body draws until it is popped and for the views called
+  meanwhile; each property by itself; it is no level. Demo
+  `~/Desktop/cleanslate/style_block_demo.py`. Choices he did not make, from
+  the proposal he answered with "go ahead", to review:
+  - Push and pop are methods of the style object, not functions of their
+    own. `pop` out of order raises; a push still on when the body ends, ends
+    with it; a block that is left by an exception also ends what the body
+    pushed inside it.
+  - A lambda written in the body is the same rule as the one of the last run
+    when its code and what it captured are the same, so it costs what a
+    named one does. A rule is taken to be a function of its two arguments
+    and of what it captured when it was made.
+  - `base` is refused in a pushed style (`TypeError`): a part of a body has
+    no rectangle to paint.
+  - A view under no `@style` whose body pushes one is styled (as written
+    outside the push) from the run after its first push, which comes in the
+    next frame: one frame as written.
+  - An immediate root's own drawing stays as written; a style pushed there
+    holds for the views called there.
 
 ## Sources
 

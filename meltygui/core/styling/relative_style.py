@@ -33,10 +33,38 @@ widgets alike.
 - Channels are extended Rec. 2020: Rec. 2020 primaries, the sRGB curve, no ceiling. A colour that
   ends above white is drawn as an HDR colour; only black is a floor.
 
+A style can also hold for a part of a view's body, pushed and popped by hand:
+
+    RAISED = style(background=lambda parent, delta: parent + delta + 0.08)
+
+    @gui
+    def draw_panel(input_value: dict):
+        with RAISED:                        # or: with style(background=lambda parent, delta: ...):
+            imgui.button('lighter')         # what the body draws in the block
+            draw_any(input_value)           # and every view called in it
+
+        RAISED.push()                       # the same, where a block does not fit the code
+        imgui.button('lighter')
+        RAISED.pop()
+
+- A pushed style is the nearest one for what is drawn until it is popped: for the shapes of the
+  body, and for the views called there as a `@style` above them would be. Each property by itself,
+  as above. It is no level: the fills drawn before it stay what things sit on.
+- Pushes nest and are popped last first. One still on when the body ends, ends with it.
+- `base` is not taken: a part of a body has no rectangle to paint.
+- A rule's answers are kept, so a rule is a function of its two arguments and of what it captured
+  when it was made. Rules with the same code and the same captured values are one rule (`kept`),
+  which is what makes a lambda written in the body as cheap as a named one.
+
 Where things are, and how to change them:
 - `STYLES`: view name -> what its `@style` gave, by keyword. `EDITS` counts the rows written; a
   surface that sees another count runs its views again (`Levels.refresh`), which is how an edited
   rule shows.
+- Pushed styles: `style.push` / `style.pop` find the surface whose view is running (`running`) and
+  keep the open ones per view (`Levels.stacks`); the binding is told the rules of the rest of the
+  run (`DrawCapture.rules`). A view called meanwhile is told them as it is declared (`Levels.tell`,
+  from the view wrapper of RetainedGui) and finds them in `Levels.rule` after its own `@style`.
+  Outside any view (an immediate root) they wait in `LOOSE` for the views called there.
 - `Levels`: what one surface (a RetainedGui) keeps. `capture` makes the recorder of a view: its
   `begin_view` tells the binding the rule and the tint of the run, its `end_view` runs the views
   inside again when the fills they sit on changed.
@@ -46,6 +74,8 @@ Where things are, and how to change them:
 - Left as written: images, and what an immediate root (`use_cache=False`) draws itself. Such a
   root is no view, so it can give its views a rule but not a `base`.
 """
+import weakref
+
 from meltygui.core.rendering.gui_prototype import _renderer_name
 
 # view name (`_renderer_name`) -> {'background': rule, 'radius': rule, 'base': colour}, each or None
@@ -60,29 +90,117 @@ def written(parent, delta):
     return parent + delta
 
 
-def style(*, background=None, base=None, radius=None):
-    """Give the view below, and every view inside it, rules for what it draws.
+# The row of a view without a `@style`.
+NOTHING = {'background': None, 'radius': None, 'base': None}
+# What tells two rules apart (`kept`) -> the one function that is asked for all that are the same.
+RULES = {}
+MOST = 4096             # rules kept before all are dropped and every view runs again
+# The Levels of every surface: the one whose view is running takes a pushed style (`running`).
+SURFACES = weakref.WeakSet()
+# The styles pushed outside any view (the body of an immediate root), for the views called there.
+LOOSE = []
+DEEPEST = 64            # pushes outside a view before one is taken for a push that is never popped
+# How many pushed styles are on, everywhere: 0 costs a view call nothing (RetainedGui's wrapper).
+OPEN = [0]
+
+
+def kept(rule):
+    """The one function kept for a rule: a lambda written in a body is another object in every run,
+    and it is the same rule when its code and what it captured are the same. One that captured a
+    value with no hash, or is no plain function, is itself."""
+    try:
+        key = rule.__code__, rule.__defaults__, tuple(cell.cell_contents for cell in rule.__closure__ or ())
+        hash(key)
+    except (AttributeError, TypeError, ValueError):
+        key = id(rule)
+    if key not in RULES and len(RULES) >= MOST:
+        # The binding keeps answers by the function's address: none may be given to another rule.
+        RULES.clear()
+        EDITS[0] += 1
+    return RULES.setdefault(key, rule)
+
+
+def running():
+    """The Levels of the surface whose view is running, or None."""
+    for levels in SURFACES:
+        if levels.owner.stack:
+            return levels
+    return None
+
+
+class style:
+    """Rules for what is drawn: above a view (`@style(...)` over `@gui` or `@os_window`) for that
+    view and every view inside it, or around a part of a body (`with style(...):`, or `push()`
+    and `pop()`) for what is drawn there and the views called there.
     `background(parent, delta)` returns one channel of a fill's colour: `parent` is that channel
     of the fill it is drawn on, `delta` its own offset from it as the code wrote it.
     `radius(parent, delta)` returns one corner's radius of a fill, the same way, in pixels.
-    `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on."""
-    for name, rule in (('background', background), ('radius', radius)):
-        if rule is not None and not callable(rule):
-            raise TypeError(f'@style({name}=...) takes a function of (parent, delta)')
-    if base is not None and len(base) != 3:
-        raise TypeError('@style(base=...) takes a colour, (r, g, b)')
+    `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on:
+    above a view only."""
+    __slots__ = ('background', 'base', 'radius')
 
-    def register(view):
+    def __init__(self, *, background=None, base=None, radius=None):
+        for name, rule in (('background', background), ('radius', radius)):
+            if rule is not None and not callable(rule):
+                raise TypeError(f'style({name}=...) takes a function of (parent, delta)')
+        if base is not None and len(base) != 3:
+            raise TypeError('style(base=...) takes a colour, (r, g, b)')
+        self.background = background if background is None else kept(background)
+        self.radius = radius if radius is None else kept(radius)
+        self.base = base
+
+    def __call__(self, view):
         if not getattr(view, '__gui__', False):
             raise TypeError('@style goes above @gui or @os_window')
-        STYLES[_renderer_name(view.__gui_definition__[0])] = {'background': background, 'radius': radius, 'base': base}
+        STYLES[_renderer_name(view.__gui_definition__[0])] = {
+            'background': self.background, 'radius': self.radius, 'base': self.base}
         EDITS[0] += 1
         return view
-    return register
+
+    def push(self):
+        """This style holds from here on, until `pop`, or until the body that is running ends."""
+        if self.base is not None:
+            raise TypeError('a pushed style takes no base: base goes with @style above a view')
+        levels = running()
+        if levels is not None:
+            return levels.push(self)
+        if len(LOOSE) >= DEEPEST:
+            raise RuntimeError('style.push outside a view, with no pop: nothing ends it there')
+        LOOSE.append(over(LOOSE[-1] if LOOSE else NOTHING, self))
+        OPEN[0] += 1
+
+    def pop(self):
+        """End this style: the last one pushed that is still on."""
+        self.leave(True)
+
+    def leave(self, strict):
+        levels = running()
+        stack = LOOSE if levels is None else levels.stacks.get(levels.owner.stack[-1], ())
+        if not any(row['by'] is self for row in stack):
+            raise RuntimeError('style.pop: this style is not pushed here')
+        if strict and stack[-1]['by'] is not self:
+            raise RuntimeError('style.pop: a style pushed after this one is still on')
+        while True:
+            ended = stack.pop()
+            OPEN[0] -= 1
+            if ended['by'] is self:
+                break
+        if levels is not None:
+            levels.tell_run()
+
+    def __enter__(self):
+        self.push()
+        return self
+
+    def __exit__(self, *error):
+        # A body that raised may have left its own pushes on: they end with the block.
+        self.leave(False)
 
 
-# The row of a view without a `@style`.
-NOTHING = {'background': None, 'radius': None, 'base': None}
+def over(below, pushed):
+    """The row of a pushed style: each property its own, or the one of the push under it."""
+    return {'background': pushed.background or below['background'], 'radius': pushed.radius or below['radius'],
+            'base': None, 'by': pushed}
 
 
 def recorder(base):
@@ -100,6 +218,8 @@ def recorder(base):
 
         def begin_view(self, width, height, x, y, label):
             levels = self.levels
+            if levels.stacks:
+                levels.close(self.node)
             if self.edits != EDITS[0]:
                 self.radius = levels.rule(self.node, self.name, 'radius')
                 if self.radius is not None and not hasattr(levels.owner.imgui, 'STYLE_RADIUS'):
@@ -107,8 +227,10 @@ def recorder(base):
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
                 self.ground = (STYLES.get(self.name) or NOTHING)['base']
                 self.rule = levels.rule(self.node, self.name, 'background')
-                if self.rule is None and (self.radius is not None or levels.rule(self.node, self.name, 'base') is not None):
+                if self.rule is None and (self.radius is not None or self.node in levels.blocks
+                                          or levels.rule(self.node, self.name, 'base') is not None):
                     # Under a `radius` or a `base` alone, colours are relative too, and drawn as written.
+                    # So is a view whose body pushes a style: the fills before the push are its levels.
                     self.rule = written
                 self.edits = EDITS[0]
             tint = levels.backdrop(self.node) if self.rule is not None else None
@@ -120,6 +242,8 @@ def recorder(base):
 
         def end_view(self, end_if_idle):
             ended = base.end_view(self, end_if_idle)
+            if self.levels.stacks:
+                self.levels.close(self.node)
             if self.moved:
                 self.levels.settle(self)
             if not self.seated:
@@ -131,18 +255,22 @@ def recorder(base):
 
 class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
-    __slots__ = ('owner', 'edits', 'kind')
+    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
         self.edits = EDITS[0]
         self.kind = None        # the recorder class, made with the first capture: the binding loads late
+        self.stacks = {}        # running view -> the rows of the styles pushed in its body (`over`), last on top
+        self.pushed = {}        # view -> the row that was on top where it was called
+        self.blocks = set()     # views whose body pushed a style under no @style: styled, as written
+        SURFACES.add(self)
 
     def capture(self, node):
         """The recorder of one view (RetainedGui._capture): the binding's own until an app has a
         style, so an app without one runs the code it always did."""
         owner = self.owner
-        if not STYLES:
+        if not STYLES and not self.blocks:
             return owner.imgui.DrawCapture(f'gui-capture-{id(owner)}-{node}')
         if self.kind is None:
             if not hasattr(owner.imgui.DrawCapture, 'restyle'):
@@ -180,18 +308,89 @@ class Levels:
             owner.graph.invalidate_node(node)
 
     def rule(self, node, name, kind):
-        """The `kind` ('background', 'radius') of the nearest `@style` at or above a view that
-        gives one. An immediate root is no view: its row is found by the name the surface keeps
+        """The `kind` ('background', 'radius') of the nearest style at or above a view that gives
+        one: its own `@style`, then the one pushed where it is called, then its parent's the same
+        way. An immediate root is no view: its row is found by the name the surface keeps
         (`ImGuiInput.root`)."""
         owner = self.owner
+        pushed = self.pushed
         while True:
             rule = (STYLES.get(name) or NOTHING)[kind]
+            if rule is None and pushed:
+                rule = (pushed.get(node) or NOTHING)[kind]
             if rule is not None:
                 return rule
             if not node:
                 return None
             node = owner.graph.parent(node)
             name = _renderer_name(owner.records[node][2]) if node else owner.imgui_input.root
+
+    def push(self, pushed):
+        """`style.push` in the body of the view that is running: the rest of its run is drawn with
+        it. A view that is not styled yet (no `@style` above it, or an app with none at all) is,
+        from its next run: that one comes in the next frame."""
+        owner = self.owner
+        node = owner.stack[-1]
+        scope = owner.captures.get(node)
+        if scope.__class__ is self.kind and scope.rule is not None and not hasattr(scope, 'rules'):
+            raise RuntimeError('a pushed style needs meltygui-imgui 2.0.9 (DrawCapture.rules): install the binding '
+                               'of ~/Desktop/meltygui-imgui into the environment that runs this app')
+        stack = self.stacks.setdefault(node, [])
+        stack.append(over(stack[-1] if stack else NOTHING, pushed))
+        OPEN[0] += 1
+        if scope.__class__ is not self.kind:
+            # No view of this app has a recorder that takes a style: all get one (`refresh`).
+            self.blocks.add(node)
+            EDITS[0] += 1
+            owner.wake_next(node)
+        elif scope.rule is None:
+            self.blocks.add(node)
+            scope.edits = -1
+            owner.wake_next(node)
+        else:
+            self.tell_run()
+
+    def tell_run(self):
+        """Tell the binding the rules of the rest of the running view's run: the push on top, and
+        under it what the run began with."""
+        node = self.owner.stack[-1]
+        scope = self.owner.captures.get(node)
+        if scope.__class__ is self.kind and scope.rule is not None:
+            stack = self.stacks.get(node)
+            row = stack[-1] if stack else NOTHING
+            scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius)
+
+    def close(self, node):
+        """A view's run begins or has ended: the styles its body left pushed are over."""
+        stack = self.stacks.pop(node, None)
+        if stack:
+            OPEN[0] -= len(stack)
+
+    def tell(self, node, parent):
+        """A view is called (RetainedGui's wrapper, while a style is pushed anywhere or a view was
+        told one): the row on top where it is called is its own from here on. True when that is
+        another than it was called under before; the view and all inside it then run again."""
+        stack = self.stacks.get(parent) if parent else LOOSE
+        row = stack[-1] if stack else None
+        old = self.pushed.get(node)
+        if row is None:
+            if old is None:
+                return False
+            del self.pushed[node]
+        elif old is not None and old['background'] is row['background'] and old['radius'] is row['radius']:
+            return False
+        else:
+            self.pushed[node] = row
+        owner = self.owner
+        pending = [node]
+        while pending:
+            node = pending.pop()
+            scope = owner.captures.get(node)
+            if scope.__class__ is self.kind:
+                scope.edits = -1
+            owner.graph.invalidate_node(node)
+            pending.extend(owner.capture_children.get(node, ()))
+        return True
 
     def backdrop(self, node):
         """A view's own opaque background as its code wrote it (its `tint`), or None: its first level."""
