@@ -445,6 +445,8 @@ def pane(input_value: dict, views=(blank,), hand=None, going=False, width=0.0, h
     in three corners, and the join preview over them. A new size is not a change of the tile's
     dict: `draw_tiles` owns the layout, runs when a divider moves and writes the sizes itself.
     Reporting one would run every view of this dict, `draw_tiles` and its caller a second time."""
+    if callable(views):                             # one view given bare: built here, so the cache never compares it
+        views = (views,)
     view = chosen(input_value, views)
     head = 0.0
     picked = False
@@ -512,7 +514,7 @@ def place(node, views, hand, layouts):
 @gui(listen=(), no_save=('hand',))
 def draw_tiles(input_value: dict, views=(blank,), hand=None, draw_state=None, cache=None):
     """The tree of tiles over the whole view. `views` are the `@gui` views a tile can show, each
-    given the tile's dict: keep them in a module constant. Returns (True, tree) when a tile was
+    given the tile's dict: keep them in a module constant, or pass one view bare. Returns (True, tree) when a tile was
     split or joined, another view was picked, a tile's view changed its dict, the sizes of a
     split are new, or `mend` completed the tree."""
     if hand is None:                # the corner drag in progress, shared with every grip

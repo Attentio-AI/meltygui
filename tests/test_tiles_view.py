@@ -1,4 +1,7 @@
 """The tree edits and the pointer tests of draw_tiles (meltygui/view/common/tiles_view.py)."""
+import pytest
+
+from meltygui.view.common import tiles_view
 from meltygui.view.common.tiles_view import GAP, REACH, aim, blank, chosen, find, join, mend, merge, split, tidy, title, track, under
 
 
@@ -140,3 +143,39 @@ def test_mend_replaces_an_id_that_is_no_int_and_keeps_the_others():
     root = {'id': 'root', 'cells': [{'id': 7}, {'id': None}, {'id': [1]}]}
     assert mend(root)
     assert ids(root)[0] == 7 and sorted([root['id'], *ids(root)[1:]]) == [8, 9, 10]
+
+
+class Stub:
+    """Stands in for imgui and the draw list under `pane`'s body."""
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: self
+
+
+@pytest.mark.parametrize('views', [draw_big_scene, (draw_big_scene,), [draw_big_scene]])
+def test_one_view_bare_or_in_a_sequence_shows_in_every_tile_without_a_dropdown(monkeypatch, views):
+    shown, picked = [], []
+    monkeypatch.setattr(tiles_view, 'imgui', Stub())
+    monkeypatch.setattr(tiles_view, 'grip', lambda **kwargs: None)
+    monkeypatch.setattr(tiles_view, 'draw_dropdown', lambda *args, **kwargs: picked.append(args) or (False, args[0]))
+    view = lambda tile, **kwargs: shown.append((tile['id'], kwargs['top'])) or (False, tile)
+    view.__name__ = 'draw_big_scene'
+    if callable(views):
+        views = view
+    else:
+        views = type(views)([view])
+    for tile in ({'id': 1}, {'id': 2, 'view': 'renamed'}, {'id': 3, 'view': 'blank'}):
+        tiles_view.pane.__wrapped__(tile, views=views, hand={}, width=200.0, height=100.0)
+    assert shown == [(1, 0.0), (2, 0.0), (3, 0.0)] and not picked
+
+
+def test_several_views_keep_the_dropdown(monkeypatch):
+    shown, picked = [], []
+    monkeypatch.setattr(tiles_view, 'imgui', Stub())
+    monkeypatch.setattr(tiles_view, 'grip', lambda **kwargs: None)
+    monkeypatch.setattr(tiles_view, 'draw_dropdown', lambda *args, **kwargs: picked.append(kwargs['choices']) or (False, args[0]))
+    one = lambda tile, **kwargs: shown.append(('one', kwargs['top'])) or (False, tile)
+    two = lambda tile, **kwargs: shown.append(('two', kwargs['top'])) or (False, tile)
+    one.__name__, two.__name__ = 'draw_one', 'draw_two'
+    views = (one, two)
+    tiles_view.pane.__wrapped__({'id': 1, 'view': 'draw_two'}, views=views, hand={}, width=200.0, height=100.0)
+    assert shown == [('two', tiles_view.HEAD)] and picked == [views]
