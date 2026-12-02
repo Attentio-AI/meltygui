@@ -146,7 +146,7 @@ def draw_str(input_value: str = ..., editable=True, field=None, *, name: str = .
 
 def draw_tiles(input_value: dict = ..., views=..., hand=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """The tree of tiles over the whole view. `views` are the `@gui` views a tile can show, each
-    given the tile's dict: keep them in a module constant. Returns (True, tree) when a tile was
+    given the tile's dict: keep them in a module constant, or pass one view bare. Returns (True, tree) when a tile was
     split or joined, another view was picked, a tile's view changed its dict, the sizes of a
     split are new, or `mend` completed the tree."""
 
