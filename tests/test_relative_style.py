@@ -458,7 +458,7 @@ def test_a_pushed_style_reaches_the_raster(rules, monkeypatch, bare):
         cache.close()
 
 
-@pytest.mark.parametrize('how', ['block', 'decorator'])
+@pytest.mark.parametrize('how', ['block', 'captured', 'decorator'])
 def test_a_rule_that_reads_a_live_value_shows_it_when_its_body_runs(rules, monkeypatch, how):
     """A rule reads a setting instead of capturing it: when the body that pushes it (or the view
     under its `@style`) runs again, what was drawn with the old answers is drawn with the new ones,
@@ -495,6 +495,10 @@ def test_a_rule_that_reads_a_live_value_shows_it_when_its_body_runs(rules, monke
         if how == 'block':
             with style(background=lambda parent, delta: parent + delta + Setting.step):
                 content()
+        elif how == 'captured':
+            step = Setting.step                     # read in the body: each value is another rule
+            with style(background=lambda parent, delta: parent + delta + step):
+                content()                           # the view called here is told, though its call is the same
         else:
             content()
 
@@ -529,5 +533,59 @@ def test_a_rule_that_reads_a_live_value_shows_it_when_its_body_runs(rules, monke
         del runs[:]
         frame()
         assert runs == []                                   # the same answers: nothing runs
+    finally:
+        cache.close()
+
+
+def test_a_view_is_told_when_the_push_around_its_call_comes_or_goes(rules, monkeypatch):
+    """The call of the view inside is the same in every run, so it is finished natively and never
+    reaches the wrapper that tells it: a body that pushes another number of styles than in its last
+    run runs once more, in the next frame, with all it calls told anew."""
+    import meltygui_imgui as imgui
+    from conftest import _ensure_gl_context
+    from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+    from meltygui.core.runtime.toggles import Toggles
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
+    _ensure_gl_context()
+    cache, nodes, runs, lifted = RetainedGui(calibration=False), {}, [], [False]
+    cache.melty_colors()
+    lift = style(background=lambda parent, delta: parent + delta + 0.1)
+
+    @cache.gui(width=20, height=20)
+    def chip():
+        nodes['chip'] = cache.current
+        runs.append('chip')
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0.2, 0.2, 0.2, 1.0))
+
+    @cache.gui(width=100, height=40)
+    def card():
+        runs.append('card')
+        if lifted[0]:
+            lift.push()
+        chip(left=40, top=10)
+
+    def frame():
+        cache._take_later()
+        cache.flush()
+        with cache.frame():
+            card()
+        cache.flush()
+
+    def shown():
+        return pixels(cache, nodes['chip'], 20, 20)[10, 10, :3]
+
+    try:
+        for _ in range(3):
+            frame()
+        numpy.testing.assert_allclose(shown(), light(0.2), atol=0.02)
+        for lifted[0], grey in ((True, 0.3), (False, 0.2)):
+            cache.invalidate(card)
+            frame()
+            frame()
+            numpy.testing.assert_allclose(shown(), light(grey), atol=0.02)
+            del runs[:]
+            frame()
+            frame()
+            assert runs == []                               # told, and the native path again
     finally:
         cache.close()
