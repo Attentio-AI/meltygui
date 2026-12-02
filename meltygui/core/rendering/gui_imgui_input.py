@@ -225,6 +225,13 @@ class ImGuiInput:
                     event.wheel_x += wheel[1]
                     self.wake(node)
         counts = [self.count(button, position) for button in pressed]
+        if self.grab is not None and cache.geometry.gesture is not None:
+            # A divider the same press reached drags instead (gui_layout_prototype.py `pointer`): the view
+            # was told the press, not the drag, which would run it at its old size before the resize.
+            event = inputs.get(self.grab)
+            if event is not None:
+                event.held = 0
+            self.grab = None
         grab = self.grab
         event = inputs.get(grab)
         if event is not None and grab in cache.records:
@@ -385,12 +392,13 @@ class ImGuiInput:
             if self.shape is not None:
                 from meltygui.core.input import mouse_cursor
                 mouse_cursor.request(self.shape)
-        dirty = {previous_blur}  # settle the old context's synthetic outside click
-        # The pointer is the layout's while it drags an edge or a window, and the host's in a frame
-        # that resizes the OS window (`resizing`): its moves run no view, and no hover is settled. A
-        # view the drag resizes runs for that, once, with its new size (a run here would be at the
-        # old one). A press or release still runs them: a right click acts on release.
-        gesture = ((resizing or self.cache.geometry.gesture is not None)
+        dirty = set()
+        # The pointer is the layout's while it drags an edge or a window, the host's in a frame that
+        # resizes the OS window (`resizing`), and a view's while it holds a drag it asked for (`grab`,
+        # a tile's corner): its moves run no view, and no hover or blur is settled. A view the drag
+        # resizes runs for that, once, with its new size (a run here would be at the old one). A
+        # press or release still runs them: a right click acts on release.
+        gesture = ((resizing or self.cache.geometry.gesture is not None or self.grab is not None)
                    and old is not None and old[1] == buttons)
         if gesture:
             self.gestured.update((previous_hover, self.hover, self.capture))
@@ -404,6 +412,7 @@ class ImGuiInput:
             dirty.add(self.focus)
         dirty.update(self.active)
         (self.gestured if gesture else dirty).update(self.settle_hover)
+        (self.gestured if gesture else dirty).add(previous_blur)  # settle the old context's synthetic outside click
         self.settle_hover.clear()
         for node in dirty:
             # A view with an Event runs for what it was told, never on raw samples.
