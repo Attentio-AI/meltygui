@@ -1594,6 +1594,13 @@ working example.
 - **2.0.7 was published** on his word (2026-12-01: "go ahead and publish"),
   from the commit with `base`; 2.0.8 (radius) is on disk only. meltygui's
   pin is `>=2.0.7,<2.0.9` so both satisfy it.
+- **A colour swatch is styled like any fill** (2026-12-02). Asked whether the
+  chip of `draw_color` showing a shifted colour under `@style` is a defect:
+  "The swatch showing a different color is not an issue, that is by design.
+  It shows the local color picker then, and the colors it displays will match
+  the colors of the surrounding widgets. That's how I want it to work." This
+  closes the open item above ("a colour that is data"): the chip and the
+  picker are levels like the rest, not exempt from the rule or the base.
 
 ## Sources
 
