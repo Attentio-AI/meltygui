@@ -1274,8 +1274,11 @@ class RetainedGui:
         self._frame_started = time.monotonic()
         self._take_later()
         self.imgui_input.process(imgui.get_io(), resizing)
-        # Resolve actual widget ownership before allowing background gestures.
-        self.flush()
+        # Resolve actual widget ownership before allowing background gestures. While the layout
+        # drags an edge, its last move below may still resize what this sample woke: they run
+        # once, after it, in the host's flush.
+        if self.geometry.gesture is None:
+            self.flush()
         if self.geometry.gesture is None:
             self.pointer(imgui.get_mouse_pos())
         claims=self.imgui_input.pointer_claims.get(self.imgui_input.mouse_owner,(False,False))
