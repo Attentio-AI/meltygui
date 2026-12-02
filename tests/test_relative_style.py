@@ -37,6 +37,9 @@ class Base:
     def end_view(self, end_if_idle):
         return 1.0, 1.0, False, ()
 
+    def rules(self, rule, radius=None):
+        self.told.append(('now', rule, radius))
+
     def seat(self, child, x, y):
         return self.seats.get(child.node, 0)
 
@@ -75,6 +78,9 @@ def rules():
     relative_style.STYLES.clear()
     relative_style.STYLES['another app'] = dict(relative_style.NOTHING)
     yield relative_style.STYLES
+    relative_style.SURFACES.clear()         # a stand-in left with a running view is no surface of the next test
+    del relative_style.LOOSE[:]
+    relative_style.OPEN[0] = 0
     relative_style.STYLES.clear()
     relative_style.STYLES.update(kept)
 
@@ -197,6 +203,87 @@ def test_an_app_without_a_style_records_with_the_binding(rules):
     assert type(levels.capture(1)) is Base
 
 
+def test_a_pushed_style_is_told_for_the_rest_of_the_run_and_popped_last_first(rules):
+    owner, levels = surface({1: 0})
+    own, lift, square = (lambda parent, delta: parent), (lambda parent, delta: parent + 1), (lambda parent, delta: 0.0)
+    rules['app:view1'] = row(own)
+    scope = owner.captures[1]
+    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    owner.stack.append(1)
+    raised, squared = style(background=lift), style(radius=square)
+    with raised:
+        assert scope.told[-1] == ('now', lift, None)
+        squared.push()                                          # only a radius: the background under it holds
+        assert scope.told[-1] == ('now', lift, square)
+        with pytest.raises(RuntimeError):
+            raised.pop()                                        # not the last one pushed
+        squared.pop()
+        assert scope.told[-1] == ('now', lift, None)
+    assert scope.told[-1] == ('now', own, None)                 # what the run began with
+    with pytest.raises(RuntimeError):
+        raised.pop()                                            # not pushed
+    with pytest.raises(TypeError):
+        style(base=(0.1, 0.1, 0.1)).push()                      # nothing to paint in a part of a body
+    raised.push()                                               # left on: it ends with the body
+    assert relative_style.OPEN[0] == 1
+    scope.end_view(True)
+    assert relative_style.OPEN[0] == 0 and not levels.stacks
+
+
+def test_rules_with_the_same_code_and_captures_are_one_rule(rules):
+    def made(step):
+        return style(background=lambda parent, delta: parent + delta + step)
+    assert made(0.1).background is made(0.1).background         # a lambda written in a body, run after run
+    assert made(0.1).background is not made(0.2).background
+    holds = lambda parent, delta, table=[]: parent              # what it captured has no hash: it is itself
+    assert style(background=holds).background is holds
+
+
+def test_a_view_called_under_a_pushed_style_has_it_until_it_is_called_without(rules):
+    owner, levels = surface({1: 0, 2: 1, 3: 2})
+    own, lift = (lambda parent, delta: parent), (lambda parent, delta: parent + 1)
+    rules['app:view1'] = row(own)
+    for node in (1, 2, 3):
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    owner.stack.append(1)
+    assert not levels.tell(2, 1)                                # nothing pushed: nothing to tell
+    with style(background=lift):
+        assert levels.tell(2, 1) and owner.woken == [2, 3]      # it and the view inside it run again
+        assert not levels.tell(2, 1)                            # the same rule in the next run: nothing new
+    for node in (2, 3):
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+        assert owner.captures[node].told[-1] == (lift, None, False)
+    assert levels.tell(2, 1) and not levels.pushed              # called outside the block again
+    owner.captures[3].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert owner.captures[3].told[-1] == (own, None, False)
+
+
+def test_a_style_pushed_outside_a_view_is_for_the_views_called_there(rules):
+    owner, levels = surface({1: 0})
+    lift = lambda parent, delta: parent + 1
+    with style(background=lift):                                # the body of an immediate root: no view runs
+        assert levels.tell(1, 0)
+    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert owner.captures[1].told[-1] == (lift, None, False)
+    assert not relative_style.LOOSE and relative_style.OPEN[0] == 0
+
+
+def test_a_view_under_no_style_is_styled_from_the_run_after_its_first_push(rules):
+    owner, levels = surface({1: 0})
+    lift = lambda parent, delta: parent + 1
+    scope = owner.captures[1]
+    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert scope.told == [(None, None, False)]                  # as written, and nothing to push on
+    owner.stack.append(1)
+    with style(background=lift):
+        pass
+    assert owner.later == [1] and scope.told == [(None, None, False)]
+    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert scope.told[-1] == (relative_style.written, None, False)
+    with style(background=lift):
+        assert scope.told[-1] == ('now', lift, None)
+
+
 def pixels(cache, node, width, height):
     """A view's texture as linear RGBA floats, top row first."""
     from OpenGL import GL as gl
@@ -301,5 +388,71 @@ def test_a_view_mounted_after_its_parent_ran_sits_on_the_parent_fill(rules, monk
         # The box is a step over the window, 0.3; the chip's own fill of the same colour one more over the box.
         numpy.testing.assert_allclose(pixels(cache, nodes['column'], 120, math.ceil(cache.graph.rect(nodes['column'])[3]))[45, 60, :3], light(0.3), atol=0.02)
         numpy.testing.assert_allclose(pixels(cache, nodes['chip'], 20, 20)[10, 10, :3], light(0.4), atol=0.02)
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize('bare', [False, True])
+def test_a_pushed_style_reaches_the_raster(rules, monkeypatch, bare):
+    """The real path, under no `@style`, and (`bare`) in an app that has none at all: a block and a
+    push style the fills drawn in them and the view called there, and nothing else."""
+    import meltygui_imgui as imgui
+    from conftest import _ensure_gl_context
+    from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+    from meltygui.core.runtime.toggles import Toggles
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
+    _ensure_gl_context()
+    if bare:
+        rules.clear()
+    cache, nodes, runs = RetainedGui(calibration=False), {}, []
+    cache.melty_colors()
+    lift = style(background=lambda parent, delta: parent + delta + 0.1)
+
+    @cache.gui(width=20, height=20)
+    def chip(input_value: str):
+        nodes[input_value] = cache.current
+        runs.append(input_value)
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0.2, 0.2, 0.2, 1.0))
+
+    @cache.gui(width=200, height=40)
+    def card():
+        nodes['card'] = cache.current
+        runs.append('card')
+        draw_list = imgui.get_window_draw_list()
+        draw_list.add_rect_filled(0, 0, 40, 40, (0.2, 0.2, 0.2, 1.0))           # before the block: as written
+        with style(background=lambda parent, delta: parent + delta + 0.1):      # written here, in every run
+            draw_list.add_rect_filled(50, 0, 90, 40, (0.2, 0.2, 0.2, 1.0))
+            chip('in', left=60, top=10)
+        lift.push()
+        draw_list.add_rect_filled(100, 0, 140, 40, (0.2, 0.2, 0.2, 1.0))
+        lift.pop()
+        draw_list.add_rect_filled(150, 0, 190, 40, (0.2, 0.2, 0.2, 1.0))        # after: as written
+        chip('out', left=160, top=10)
+
+    def frame():
+        cache._take_later()
+        cache.flush()
+        with cache.frame():
+            card()
+        cache.flush()
+
+    try:
+        for _ in range(4):
+            frame()
+        image = pixels(cache, nodes['card'], 200, 40)
+        numpy.testing.assert_allclose(image[20, 20, :3], light(0.2), atol=0.02)
+        numpy.testing.assert_allclose(image[20, 55, :3], light(0.3), atol=0.02)     # in the block: a step
+        numpy.testing.assert_allclose(image[20, 120, :3], light(0.3), atol=0.02)    # between push and pop: a step
+        numpy.testing.assert_allclose(image[20, 155, :3], light(0.2), atol=0.02)
+        # The view called in the block sits on the styled box and has the rule: one more step. The other is as written.
+        numpy.testing.assert_allclose(pixels(cache, nodes['in'], 20, 20)[10, 10, :3], light(0.4), atol=0.02)
+        numpy.testing.assert_allclose(pixels(cache, nodes['out'], 20, 20)[10, 10, :3], light(0.2), atol=0.02)
+        assert relative_style.OPEN[0] == 0
+        del runs[:]
+        frame()
+        assert runs == []                                                           # settled: nothing runs when idle
+        cache.invalidate(card)
+        frame()
+        assert runs == ['card']                                 # the lambda of the block is the same rule: its view stays
     finally:
         cache.close()

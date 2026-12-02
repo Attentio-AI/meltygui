@@ -687,6 +687,9 @@ class RetainedGui:
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
             pending, dirty = flags & 1, flags & 2
+            if relative_style.OPEN[0] or self.levels.pushed:
+                # A style pushed around this call (`with style(...)`) is this view's from here on.
+                if self.levels.tell(node, parent): dirty = True
             invocations = self.invocations
             previous = invocations.get(node)
             if previous is None:
@@ -911,7 +914,7 @@ class RetainedGui:
         background = tuple(tint) + ((1.,) if len(tint) == 3 else ())
         if len(background) != 4 or any(not math.isfinite(c) for c in background) or not 0 <= background[3] <= 1:
             raise ValueError('prototype tint must be RGB or RGBA: an extended sRGB colour, alpha in 0..1')
-        return self.levels.tint(background) if relative_style.STYLES else background
+        return self.levels.tint(background) if relative_style.STYLES or self.levels.blocks else background
 
     def _commit_regions(self, node):
         # Hit regions staged by the body replace the previous execution's.
