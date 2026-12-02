@@ -4,6 +4,7 @@ desktop. The styling itself is tested in meltygui-imgui (tests/test_relative_sty
 
     .venv/bin/pytest tests/test_relative_style.py
 """
+import math
 from types import SimpleNamespace
 
 import numpy
@@ -196,12 +197,27 @@ def test_an_app_without_a_style_records_with_the_binding(rules):
     assert type(levels.capture(1)) is Base
 
 
+def pixels(cache, node, width, height):
+    """A view's texture as linear RGBA floats, top row first."""
+    from OpenGL import GL as gl
+    previous = int(gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D))
+    gl.glBindTexture(gl.GL_TEXTURE_2D, cache.gpu.texture(node))
+    try:
+        data = gl.glGetTexImage(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA, gl.GL_FLOAT)
+        return numpy.flipud(numpy.frombuffer(data, dtype=numpy.float32).reshape(height, width, 4))
+    finally:
+        gl.glBindTexture(gl.GL_TEXTURE_2D, previous)
+
+
+def light(grey):
+    from meltygui import hdr_color
+    return [hdr_color.srgb_to_linear(grey)] * 3
+
+
 def test_styled_views_reach_the_raster(rules, monkeypatch):
     """The real path: a tinted view, a box in it, text and a child view in the box, a wide colour."""
-    from OpenGL import GL as gl
     import meltygui_imgui as imgui
     from conftest import _ensure_gl_context
-    from meltygui import hdr_color
     from meltygui.core.rendering.gui_prototype import _renderer_name
     from meltygui.core.rendering.retained_gui_prototype import RetainedGui
     from meltygui.core.runtime.toggles import Toggles
@@ -224,28 +240,66 @@ def test_styled_views_reach_the_raster(rules, monkeypatch):
         draw_list.add_rect_filled(4, 4, 14, 36, (0.9, 0.9, 0.9, 1.0))          # a level on the tint, past white
         chip(left=90, top=10)
 
-    def pixels(node, width, height):
-        previous = int(gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D))
-        gl.glBindTexture(gl.GL_TEXTURE_2D, cache.gpu.texture(node))
-        try:
-            data = gl.glGetTexImage(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA, gl.GL_FLOAT)
-            return numpy.flipud(numpy.frombuffer(data, dtype=numpy.float32).reshape(height, width, 4))
-        finally:
-            gl.glBindTexture(gl.GL_TEXTURE_2D, previous)
-
-    def light(grey):
-        return [hdr_color.srgb_to_linear(grey)] * 3
-
     rules[_renderer_name(card)] = row(lambda parent, delta: parent + delta + 0.1)
     try:
         card()
-        image = pixels(nodes['card'], 120, 40)
+        image = pixels(cache, nodes['card'], 120, 40)
         numpy.testing.assert_allclose(image[20, 30, :3], light(0.3), atol=0.02)     # the tint: a step over the window
         numpy.testing.assert_allclose(image[20, 70, :3], light(0.4), atol=0.02)     # the box in it: another
         numpy.testing.assert_allclose(image[20, 51, :3], light(0.7), atol=0.02)     # a mark keeps its 0.3 over the box
         numpy.testing.assert_allclose(image[20, 9, :3], light(1.1), rtol=0.05)      # 0.7 over the tint, a step: past white
         assert image[20, 9, 0] > 1.0                                                # and not held at white
         # The child sits on the box, 0.4: its own fill of the same colour is one more step.
-        numpy.testing.assert_allclose(pixels(nodes['chip'], 20, 20)[10, 10, :3], light(0.5), atol=0.02)
+        numpy.testing.assert_allclose(pixels(cache, nodes['chip'], 20, 20)[10, 10, :3], light(0.5), atol=0.02)
+    finally:
+        cache.close()
+
+
+def test_a_view_mounted_after_its_parent_ran_sits_on_the_parent_fill(rules, monkeypatch):
+    """A list that grows (a dict row opened): the view it mounts below its old height runs after it,
+    alone, and is styled on the box that holds it once the next frame has run it again."""
+    import meltygui_imgui as imgui
+    from conftest import _ensure_gl_context
+    from meltygui.core.rendering.gui_prototype import _renderer_name
+    from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+    from meltygui.core.runtime.toggles import Toggles
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
+    _ensure_gl_context()
+    cache, nodes, opened, alone = RetainedGui(calibration=False), {}, [False], []
+    cache.melty_colors()
+
+    @cache.gui(width=20, height=20)
+    def chip():
+        nodes['chip'] = cache.current
+        alone.append(len(cache.stack) == 1)
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0.2, 0.2, 0.2, 1.0))
+
+    @cache.gui(width=120, height=None, scroll=True)
+    def column():
+        nodes['column'] = cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 120, 60 if opened[0] else 20, (0.2, 0.2, 0.2, 1.0))
+        imgui.dummy(120, 20)
+        if opened[0]:
+            chip(left=10, top=30)
+            imgui.dummy(120, 40)
+
+    def frame():
+        cache._take_later()
+        cache.flush()
+        with cache.frame():
+            column()
+        cache.flush()
+
+    rules[_renderer_name(column)] = row(lambda parent, delta: parent + delta + 0.1)
+    try:
+        frame()
+        opened[0] = True
+        cache.invalidate(column)
+        frame()
+        assert alone == [True]                              # mounted after the column's run, on its own
+        frame()
+        # The box is a step over the window, 0.3; the chip's own fill of the same colour one more over the box.
+        numpy.testing.assert_allclose(pixels(cache, nodes['column'], 120, math.ceil(cache.graph.rect(nodes['column'])[3]))[45, 60, :3], light(0.3), atol=0.02)
+        numpy.testing.assert_allclose(pixels(cache, nodes['chip'], 20, 20)[10, 10, :3], light(0.4), atol=0.02)
     finally:
         cache.close()

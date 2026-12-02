@@ -96,6 +96,7 @@ def recorder(base):
         radius = None       # the `radius` of the nearest that gives one
         ground = None       # the base its own @style gives it
         edits = -1          # EDITS when those were found
+        seated = False      # its parent has seated it (Levels.seat)
 
         def begin_view(self, width, height, x, y, label):
             levels = self.levels
@@ -121,6 +122,8 @@ def recorder(base):
             ended = base.end_view(self, end_if_idle)
             if self.moved:
                 self.levels.settle(self)
+            if not self.seated:
+                self.levels.seat(self)
             return ended
 
     return Capture
@@ -211,6 +214,22 @@ class Levels:
         if styled is None or len(background) > 3 and background[3] < 1.0:
             return background
         return (styled[0], styled[1], styled[2], 1.0)
+
+    def seat(self, scope):
+        """A view's first run is done. Inside its parent's run it took the fill drawn so far, and that
+        run's `settle` seats it. Alone (mounted after its parent ran, as a list that grows runs the
+        rows it culled) it took the window's background: the parent's last run seats it here, and it
+        runs again in the next frame."""
+        scope.seated = True
+        owner = self.owner
+        parent = owner.graph.parent(scope.node)
+        if not parent or parent in owner.stack:
+            return
+        held = owner.captures.get(parent)
+        if held.__class__ is self.kind:
+            (left, top), (x, y) = owner.graph.origin(parent), owner.graph.origin(scope.node)
+            if held.seat(scope, x - left, y - top):
+                owner.wake_next(scope.node)
 
     def settle(self, scope):
         """A view drew other fills than in its last run: each view inside is seated on the fill
