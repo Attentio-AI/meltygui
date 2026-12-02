@@ -1628,6 +1628,20 @@ working example.
     next frame: one frame as written.
   - An immediate root's own drawing stays as written; a style pushed there
     holds for the views called there.
+- **A rule may read live state** (2026-12-02). A block whose lambda read
+  `StyleInputs.bg_delta` showed a new value only after a restart: "I would
+  expect this to work, but it doesn't." A rule's answers were kept for good,
+  and a lambda with the same code and captures counted as the same rule, so
+  it was never asked again. Asked whether it can be fixed "without a big
+  performance penalty", then: "Alright lets fix it." Built the same day by
+  Claude, meltygui-imgui 2.0.10 (`style_changed`): where a rule comes into
+  force (a push, or the run of the view under its `@style`) it is asked
+  again for what it has answered, at most once a frame; when an answer is
+  another one, its answers are dropped and the views drawn with them run
+  again. Measured on the 512 view case with every fill another colour:
+  about 0.12 ms per run of the styled root (1.66 to 1.78 ms, root only),
+  nothing in an idle frame. What stays: the body that pushes the rule (or
+  the view under the `@style`) has to run for the new value to show.
 
 ## Sources
 
