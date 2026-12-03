@@ -53,7 +53,8 @@ A style can also hold for a part of a view's body, pushed and popped by hand:
 - Pushes nest and are popped last first. One still on when the body ends, ends with it.
 - `base` is not taken: a part of a body has no rectangle to paint.
 - A rule's answers are kept, and rules with the same code and the same captured values are one
-  rule (`kept`), which is what makes a lambda written in the body as cheap as a named one.
+  rule (`kept`), which is what makes a lambda written in the body as cheap as a named one. A rule
+  lives as long as a style, a pushed row or a view holds it; its answers go with it (`gone`).
 - A rule may read what is outside it (a setting, a slider's value): where it comes into force, a
   push or the run of the view under its `@style`, it is asked again for what it has answered
   (`recheck`, once a frame), and when an answer is another one the views drawn with it run again.
@@ -101,8 +102,12 @@ def written(parent, delta):
 # The row of a view without a `@style`.
 NOTHING = {'background': None, 'radius': None, 'base': None}
 # What tells two rules apart (`kept`) -> the one function that is asked for all that are the same.
-RULES = {}
-MOST = 4096             # rules kept before all are dropped and every view runs again
+# It holds no rule: one goes when the last style, pushed row or view that held it does (`gone`).
+RULES = weakref.WeakValueDictionary()
+# The addresses of the rules whose end is told to the binding (`gone`).
+WATCHED = set()
+# The rules that take no weak reference: held for good, so that no other rule gets their address.
+PINNED = {}
 # The Levels of every surface: the one whose view is running takes a pushed style (`running`).
 SURFACES = weakref.WeakSet()
 # The styles pushed outside any view (the body of an immediate root), for the views called there.
@@ -118,14 +123,30 @@ def kept(rule):
     value with no hash, or is no plain function, is itself."""
     try:
         key = rule.__code__, rule.__defaults__, tuple(cell.cell_contents for cell in rule.__closure__ or ())
-        hash(key)
+        same = RULES.get(key)
     except (AttributeError, TypeError, ValueError):
-        key = id(rule)
-    if key not in RULES and len(RULES) >= MOST:
-        # The binding keeps answers by the function's address: none may be given to another rule.
-        RULES.clear()
-        EDITS[0] += 1
-    return RULES.setdefault(key, rule)
+        key = same = None
+    if same is not None:
+        return same
+    address = id(rule)
+    if address not in WATCHED and address not in PINNED:
+        try:
+            weakref.finalize(rule, gone, address).atexit = False
+            WATCHED.add(address)
+        except TypeError:
+            PINNED[address] = rule
+    if key is not None:
+        RULES[key] = rule
+    return rule
+
+
+def gone(address):
+    """The rule at `address` was freed. The binding keeps answers by that address, and the next
+    rule made may get it: its answers are dropped (meltygui-imgui: `forget_style`)."""
+    WATCHED.discard(address)
+    forget = getattr(sys.modules.get('meltygui_imgui'), 'forget_style', None)
+    if forget is not None:
+        forget(address)
 
 
 def recheck(rule, levels, node):
@@ -288,7 +309,7 @@ def recorder(base):
 
 class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
-    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'pushers', 'telling', 'full', 'fresh', 'spans', '__weakref__')
+    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'telling', 'full', 'fresh', 'spans', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
@@ -307,7 +328,6 @@ class Levels:
         # run, or pushes outside any view: 0), the views called there take the whole wrapper for a run.
         self.telling = set()
         self.full = set()       # the views of `telling` whose run began so: all they call is told anew
-        self.pushers = {}       # rule -> the views whose body pushed it: they run again when it answers anew (`turn`)
         SURFACES.add(self)
 
     def capture(self, node):
@@ -317,8 +337,8 @@ class Levels:
         if not STYLES and not self.blocks:
             return owner.imgui.DrawCapture(f'gui-capture-{id(owner)}-{node}')
         if self.kind is None:
-            if not hasattr(owner.imgui.DrawCapture, 'restyle'):
-                raise RuntimeError('@style needs meltygui-imgui 2.0.7 (DrawCapture.restyle): install the binding '
+            if not hasattr(owner.imgui, 'forget_style'):
+                raise RuntimeError('@style needs meltygui-imgui 2.0.11 (forget_style): install the binding '
                                    'of ~/Desktop/meltygui-imgui into the environment that runs this app')
             self.kind = recorder(owner.imgui.DrawCapture)
             self.curve()
@@ -397,9 +417,6 @@ class Levels:
                     else:
                         called.discard(child)
         rows.append(row)
-        for rule in (pushed.background, pushed.radius):
-            if rule is not None:
-                self.pushers.setdefault(rule, set()).add(node)
         OPEN[0] += 1
         if scope.__class__ is not self.kind:
             # No view of this app has a recorder that takes a style: all get one (`refresh`).
@@ -418,7 +435,9 @@ class Levels:
         or outside a view): the views drawn with its old answers run again. Those inside `node` in
         this frame, as its body calls them; the others in the next, since they may have run in this one."""
         owner = self.owner
-        users = set(self.pushers.get(rule, ()))
+        # The views whose body pushed it in their last run, then the views that run with it.
+        users = {user for user, rows in self.spans.items()
+                 if any(row['by'].background is rule or row['by'].radius is rule for row in rows)}
         for user, scope in owner.captures.items():
             if scope.__class__ is self.kind and (scope.rule is rule or scope.radius is rule):
                 users.add(user)
