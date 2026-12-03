@@ -53,7 +53,7 @@ def surface(parents, portals=()):
         captures={}, stack=[], states={}, invocations={}, capture_children={}, woken=[], later=[],
         records={node: (None, None, SimpleNamespace(__module__='app', __qualname__=f'view{node}')) for node in parents},
         imgui_input=SimpleNamespace(root=None), executor=SimpleNamespace(forget_capture=lambda node: None),
-        imgui=SimpleNamespace(DrawCapture=Base, forget_styles=lambda: None, forget_style=lambda address: None, set_style_curve=lambda *curve: None,
+        imgui=SimpleNamespace(DrawCapture=Base, forget_styles=lambda: None, forget_style=lambda address: None, style_arguments=lambda rule=None: ('parent', 'delta'), set_style_curve=lambda *curve: None,
                               STYLE_RADIUS=True),
         graph=SimpleNamespace(parent=parents.__getitem__, is_portal=lambda node: node in portals,
                               origin=lambda node: (10.0 * node, 0.0)))
@@ -655,3 +655,14 @@ def test_a_rule_that_is_no_function_is_itself(rules, monkeypatch):
     last = id(part)
     del part
     assert gone == [last] and len(relative_style.WATCHED) == watched
+
+
+def test_a_rule_names_its_arguments():
+    """A rule is given the arguments its signature names (meltygui-imgui: `style_arguments`), and a
+    name that is none of them is refused where the style is written."""
+    style(background=lambda parent: parent, radius=lambda: 2.0)
+    style(background=lambda delta, parent, lift=0.1: parent + delta + lift)
+    with pytest.raises(TypeError, match='parent, delta'):
+        style(background=lambda parent, depth: parent)
+    with pytest.raises(TypeError, match='parent, delta'):
+        style(radius=lambda corner: corner)

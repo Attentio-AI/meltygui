@@ -30,6 +30,9 @@ widgets alike.
   window's corners count as 0, and so do a `tint`'s: the raster paints a tint sharp.
 - Each property is found by itself: a `@style` further in that gives only `radius` keeps the
   `background` of the one around it.
+- A rule is given the arguments its signature names, in any order: `lambda parent, delta: ...`,
+  `lambda parent: ...`, `lambda: 4.0`. A name that is none of them is a `TypeError` where the
+  style is written (`named`).
 - Channels are extended Rec. 2020: Rec. 2020 primaries, the sRGB curve, no ceiling. A colour that
   ends above white is drawn as an HDR colour; only black is a floor.
 
@@ -76,6 +79,8 @@ Where things are, and how to change them:
 - `Levels`: what one surface (a RetainedGui) keeps. `capture` makes the recorder of a view: its
   `begin_view` tells the binding the rule and the tint of the run, its `end_view` runs the views
   inside again when the fills they sit on changed.
+- The arguments a rule can name: `STYLE_ARGUMENTS` in relative_style.h of the binding. One line
+  there adds one, for every rule, and nothing here changes (`named` asks the binding).
 - What is a level, and the colour math: relative_style.h of the binding (`STYLE_LEAST`,
   `STYLE_EDGE`, `Style::fill`, `Style::mark`, `Style::turned`). A further rule (a font size) is a
   keyword of `style`, found with `Levels.rule` and handed to the binding in `begin_view`.
@@ -115,6 +120,13 @@ LOOSE = []
 DEEPEST = 64            # pushes outside a view before one is taken for a push that is never popped
 # How many pushed styles are on, everywhere: 0 costs a view call nothing (RetainedGui's wrapper).
 OPEN = [0]
+
+
+def named(rule):
+    """The arguments `rule` is given, as its signature names them, or None without the binding.
+    TypeError for a name the binding does not have (meltygui-imgui: `style_arguments`)."""
+    arguments = getattr(sys.modules.get('meltygui_imgui'), 'style_arguments', None)
+    return None if arguments is None else arguments(rule)
 
 
 def kept(rule):
@@ -175,6 +187,7 @@ class style:
     `background(parent, delta)` returns one channel of a fill's colour: `parent` is that channel
     of the fill it is drawn on, `delta` its own offset from it as the code wrote it.
     `radius(parent, delta)` returns one corner's radius of a fill, the same way, in pixels.
+    A rule takes the arguments it names (`named`): both, one or none of them, in any order.
     `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on:
     above a view only."""
     __slots__ = ('background', 'base', 'radius')
@@ -182,7 +195,9 @@ class style:
     def __init__(self, *, background=None, base=None, radius=None):
         for name, rule in (('background', background), ('radius', radius)):
             if rule is not None and not callable(rule):
-                raise TypeError(f'style({name}=...) takes a function of (parent, delta)')
+                raise TypeError(f'style({name}=...) takes a function of the arguments it names (parent, delta)')
+            if rule is not None:
+                named(rule)
         if base is not None and len(base) != 3:
             raise TypeError('style(base=...) takes a colour, (r, g, b)')
         self.background = background if background is None else kept(background)
@@ -337,8 +352,8 @@ class Levels:
         if not STYLES and not self.blocks:
             return owner.imgui.DrawCapture(f'gui-capture-{id(owner)}-{node}')
         if self.kind is None:
-            if not hasattr(owner.imgui, 'forget_style'):
-                raise RuntimeError('@style needs meltygui-imgui 2.0.11 (forget_style): install the binding '
+            if not hasattr(owner.imgui, 'style_arguments'):
+                raise RuntimeError('@style needs meltygui-imgui 2.0.12 (style_arguments): install the binding '
                                    'of ~/Desktop/meltygui-imgui into the environment that runs this app')
             self.kind = recorder(owner.imgui.DrawCapture)
             self.curve()
