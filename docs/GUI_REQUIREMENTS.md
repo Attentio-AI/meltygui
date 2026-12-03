@@ -1692,11 +1692,31 @@ working example.
   work is in the drawlist capture and meltygui-imgui, and a plain ImGui
   widget takes a margin too. Not decided: whether the gap between two
   siblings is one margin or two.
-- **A rule's arguments are a list that is easy to add to** (2026-12-03,
-  decided, **not built**). On what a margin's lambda is given: "I can feel us
-  baking this 2 argument decision deeper and deeper into the code. I want
-  adding and changing these arguments to be easy. It can be a fixed list but
-  it needs to be 1 line of code to add a new lambda argument."
+- **A rule's arguments are a list that is easy to add to** (2026-12-03). On
+  what a margin's lambda is given: "I can feel us baking this 2 argument
+  decision deeper and deeper into the code. I want adding and changing these
+  arguments to be easy. It can be a fixed list but it needs to be 1 line of
+  code to add a new lambda argument." Proposed: a rule is given the arguments
+  its signature names, from one list in the binding. "Ok that sounds good,
+  lets do that." Built the same day by Claude (**not reviewed**),
+  meltygui-imgui 2.0.12: the list is `STYLE_ARGUMENTS` in `relative_style.h`
+  (`parent`, `delta`), `lambda parent: ...` and `lambda: 4.0` are rules, the
+  order is the rule's own, and a name that is not on the list is a
+  `TypeError` where the style is written (`style_arguments`,
+  [relative_style.py](../meltygui/core/styling/relative_style.py) `named`).
+  An argument a rule does not name does not tell its answers apart. Measured
+  per fill in the binding (`tests/benchmark_relative_style.py`, 64 fills, a
+  colour and a radius rule), before and after: answers kept 508 and 504 ns,
+  answers new 790 and 783 ns, asked again 210 and 210 ns; the 512 view
+  `@gui` redraw 3.67 and 3.58 ms. A rule whose code is replaced in place (a
+  hotswap) with other arguments drops its answers and is asked anew. Choices he did not
+  make, to review:
+  - A parameter with a default is not an argument (`lambda parent, k=2:`),
+    and arguments are passed by position: a keyword-only one needs a default.
+  - Only a plain function is read by its signature; any other callable (a
+    `partial`, an object with `__call__`) is given `(parent, delta)`.
+  - `parent` and `delta` are filled where a rule is asked, per property; a
+    line in the list is enough for an argument read from the view that draws.
 
 ## 19. Procedural textures
 
