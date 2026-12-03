@@ -53,7 +53,7 @@ def surface(parents, portals=()):
         captures={}, stack=[], states={}, invocations={}, capture_children={}, woken=[], later=[],
         records={node: (None, None, SimpleNamespace(__module__='app', __qualname__=f'view{node}')) for node in parents},
         imgui_input=SimpleNamespace(root=None), executor=SimpleNamespace(forget_capture=lambda node: None),
-        imgui=SimpleNamespace(DrawCapture=Base, forget_styles=lambda: None, set_style_curve=lambda *curve: None,
+        imgui=SimpleNamespace(DrawCapture=Base, forget_styles=lambda: None, forget_style=lambda address: None, set_style_curve=lambda *curve: None,
                               STYLE_RADIUS=True),
         graph=SimpleNamespace(parent=parents.__getitem__, is_portal=lambda node: node in portals,
                               origin=lambda node: (10.0 * node, 0.0)))
@@ -589,3 +589,69 @@ def test_a_view_is_told_when_the_push_around_its_call_comes_or_goes(rules, monke
             assert runs == []                               # told, and the native path again
     finally:
         cache.close()
+
+
+def test_a_rule_goes_with_the_last_thing_that_holds_it(rules, monkeypatch):
+    import sys
+    gone = []
+    monkeypatch.setitem(sys.modules, 'meltygui_imgui', SimpleNamespace(forget_style=gone.append))
+    edits, known = relative_style.EDITS[0], len(relative_style.RULES)
+    held = None
+    for step in range(5000):                # a slider dragged: every value it passes is another rule
+        held = style(background=lambda parent, delta, step=step: parent + delta + step)
+    assert len(relative_style.RULES) == known + 1               # only the one a style still holds
+    assert len(gone) == 4999                                    # the binding dropped the others' answers
+    assert relative_style.EDITS[0] == edits                     # and no view ran again for it
+    last = id(held.background)
+    del held
+    assert gone[-1] == last and len(relative_style.RULES) == known
+
+
+def test_a_pushed_rule_is_kept_until_the_body_pushes_another(rules, monkeypatch):
+    import sys
+    gone = []
+    monkeypatch.setitem(sys.modules, 'meltygui_imgui', SimpleNamespace(forget_style=gone.append))
+    owner, levels = surface({1: 0})
+    rules['app:view1'] = row(lambda parent, delta: parent)
+    scope = owner.captures[1]
+
+    def run(step):
+        """The body of view 1, with a block whose rule captured `step`."""
+        scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+        owner.stack.append(1)
+        with style(background=lambda parent, delta: parent + delta + step):
+            told = scope.told[-1][1]
+        owner.stack.pop()
+        scope.end_view(True)
+        del scope.told[:]                       # the stand-in's notes hold the rules it was told
+        return id(told)
+
+    first = run(0.1)
+    assert run(0.1) == first and not gone       # the same rule run after run: its answers are kept
+    second = run(0.2)
+    assert gone == [first]                      # the body pushes another: the old one goes
+    assert run(0.2) == second and gone == [first]
+
+
+def test_a_rule_that_is_no_function_is_itself(rules, monkeypatch):
+    import functools
+    import sys
+    gone = []
+    monkeypatch.setitem(sys.modules, 'meltygui_imgui', SimpleNamespace(forget_style=gone.append))
+
+    class Fixed:
+        __slots__ = ()                          # takes no weak reference
+
+        def __call__(self, parent, delta):
+            return parent
+
+    fixed = Fixed()
+    assert style(background=fixed).background is fixed
+    part = functools.partial(lambda step, parent, delta: parent + delta + step, 0.1)
+    watched = len(relative_style.WATCHED)
+    for run in range(3):                        # a named one, given to a style in every run
+        assert style(background=part).background is part
+    assert len(relative_style.WATCHED) == watched + 1
+    last = id(part)
+    del part
+    assert gone == [last] and len(relative_style.WATCHED) == watched

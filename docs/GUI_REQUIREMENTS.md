@@ -1660,6 +1660,21 @@ working example.
   redrawn without a block; idle 0.012 ms. Not changed: a view that writes
   its own state in its body does not run again for it, so a captured
   parameter can be one step behind the value just written.
+- **A rule lives only while something draws with it** (2026-12-03). Every
+  rule was kept for good (each value a slider passed left one behind, with
+  its answers in the binding) and at 4096 all were dropped and every view ran
+  again. Asked why they were kept: so that a lambda written in a body is the
+  same rule run after run, and so that no other rule gets the address the
+  binding keeps its answers by, not to remember old slider values. "Ok let's
+  fix that one." Built the same day by Claude, meltygui-imgui 2.0.11
+  (`forget_style(address)`): the table of rules holds none of them (`RULES`
+  is weak), a rule goes with the last style, pushed row or view that holds
+  it, and its answers in the binding go with it (`gone`). A slider that
+  returns to a value asks the rule again. Measured on a block over 64 views
+  dragged through 6000 values: 1 rule kept at the end against 1904, 2.06 ms
+  a step both before and after. Not changed: a view that was removed still
+  holds the row it was last called under (`Levels.pushed`), and the binding
+  still keeps every pair a living rule answered.
 
 ## 19. Procedural textures
 
