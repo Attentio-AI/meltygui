@@ -1684,9 +1684,14 @@ working example.
   style(margin=4) every view would be constant margin 4 from its parent edge.
   I'd want lambda to work for variable margin." So: a plain value is a
   constant margin for every view under the style, a lambda gives one that
-  varies, siblings are pushed, and `@gui` gets no margin parameter. Not
-  decided: what the lambda is given, whether the gap between two siblings is
-  one margin or two, and what a block does for plain ImGui widgets.
+  varies, siblings are pushed, and `@gui` gets no margin parameter. Shown
+  that placing a view with a margin would take a call from the `@gui`
+  wrapper: "No hook in @gui. This needs to work for bare imgui widgets as
+  well. We override drawlist in melty, that's where we work if you need a
+  python side modification." "Or you can put it in our imgui fork." So the
+  work is in the drawlist capture and meltygui-imgui, and a plain ImGui
+  widget takes a margin too. Not decided: what the lambda is given, and
+  whether the gap between two siblings is one margin or two.
 
 ## 19. Procedural textures
 
