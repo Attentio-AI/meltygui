@@ -1690,8 +1690,13 @@ working example.
   well. We override drawlist in melty, that's where we work if you need a
   python side modification." "Or you can put it in our imgui fork." So the
   work is in the drawlist capture and meltygui-imgui, and a plain ImGui
-  widget takes a margin too. Not decided: what the lambda is given, and
-  whether the gap between two siblings is one margin or two.
+  widget takes a margin too. Not decided: whether the gap between two
+  siblings is one margin or two.
+- **A rule's arguments are a list that is easy to add to** (2026-12-03,
+  decided, **not built**). On what a margin's lambda is given: "I can feel us
+  baking this 2 argument decision deeper and deeper into the code. I want
+  adding and changing these arguments to be easy. It can be a fixed list but
+  it needs to be 1 line of code to add a new lambda argument."
 
 ## 19. Procedural textures
 
