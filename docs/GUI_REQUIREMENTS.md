@@ -1675,6 +1675,18 @@ working example.
   a step both before and after. Not changed: a view that was removed still
   holds the row it was last called under (`Levels.pushed`), and the binding
   still keeps every pair a living rule answered.
+- **A margin is a style, and it is real** (2026-12-03, decided, **not
+  built**). "I'd like to add a new margin style that actually shifts the view
+  around." Asked whether it only moves what is drawn or takes room: "it would
+  be a real margin, I want it to push siblings. I want it to stay outside
+  @gui though." On what it means next to a relative colour: "Margin is kinda
+  already relative without propagating anything else", and "with
+  style(margin=4) every view would be constant margin 4 from its parent edge.
+  I'd want lambda to work for variable margin." So: a plain value is a
+  constant margin for every view under the style, a lambda gives one that
+  varies, siblings are pushed, and `@gui` gets no margin parameter. Not
+  decided: what the lambda is given, whether the gap between two siblings is
+  one margin or two, and what a block does for plain ImGui widgets.
 
 ## 19. Procedural textures
 
