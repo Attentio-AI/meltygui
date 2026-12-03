@@ -1661,6 +1661,25 @@ working example.
   its own state in its body does not run again for it, so a captured
   parameter can be one step behind the value just written.
 
+## 19. Procedural textures
+
+- **Textures for UI backgrounds are a public view** (2026-12-03). "I'd like to
+  create a prototype procedural texture generator. I'll be using this to
+  generate background texture for ui... texture need to render fast, in real
+  time... make them reusable in melty without boilerplate or complexity. I
+  should be able to remember off the top of my head how to use the textures
+  and they should look like opengl primitives." Built as one view,
+  `draw_texture(kind, color=, scale=, size=, angle=)`
+  ([texture_view.py](../meltygui/view/common/texture_view.py)): the kinds are
+  named like the primitives ('points', 'lines', 'grid', 'triangles', 'quads',
+  'noise') and all take the same four parameters. One cell is baked into a
+  small repeating texture and the view is one quad of it; a bake happens only
+  for a new kind, scale or size. "Look like opengl primitives" was read both
+  ways, as the names of the kinds and as one plain call; he has not confirmed
+  either. The interface is to be iterated on in
+  `~/Desktop/procedural-textures`. Desktop GL only so far (as the colour
+  picker's `Picture`).
+
 ## Sources
 
 Conversations read, by local date. Claude ids are the first eight characters

@@ -3,6 +3,7 @@ from collections.abc import Callable
 from meltygui.model.display_model import Display
 from meltygui.state.editor_state import EditorState
 from enum import Enum
+from meltygui.view.common.texture_view import Tile
 from meltygui.view.common.dict_view import Tree
 from meltygui.core.rendering.gui_any import is_default_for as is_default_for
 from meltygui.core.rendering.shaped import Shaped as Shaped
@@ -142,6 +143,12 @@ def draw_none(input_value: None = None, *, name: str = ..., key: str | int | tup
 
 def draw_str(input_value: str = ..., editable=True, field=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """A line of text: click to type. A text of several lines, or a very long one, is shown read only."""
+
+
+def draw_texture(input_value: str = ..., tile: Tile = ..., color=(0.5, 0.5, 0.5, 0.25), scale=16.0, size=1.0, angle=0.0, owned=False, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """The pattern `input_value` (one of `KINDS`) over the whole view, in `color`: marks `scale`
+    apart and `size` across, in logical pixels, turned by `angle` degrees. A kind that is not
+    known, such as the '' a view that is passed nothing starts from, becomes 'points'."""
 
 
 def draw_tiles(input_value: dict = ..., views=..., hand=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
