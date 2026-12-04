@@ -40,6 +40,23 @@ class Base:
     def rules(self, rule, radius=None):
         self.told.append(('now', rule, radius))
 
+    inset = False       # the view keeps a margin clear inside its rectangle
+    cascaded = False    # its last run drew containers: a layout position is drawn elsewhere
+
+    def remargin(self, margin=None, scrolls=False):
+        self.told.append(('margin', margin))
+        self.scrolls = scrolls
+
+    def margins(self, margin=None):
+        self.told.append(('margins', margin))
+
+    def surround(self, above):
+        self.told.append(('around', above.node))
+
+    def paint(self, colour, wide, tall):
+        self.painted = colour, wide, tall
+        return self.inset
+
     def seat(self, child, x, y):
         return self.seats.get(child.node, 0)
 
@@ -47,15 +64,16 @@ class Base:
         pass
 
 
-def surface(parents, portals=()):
+def surface(parents, portals=(), scrolling=()):
     """A RetainedGui as far as the styles read it: `parents` is node -> parent."""
     owner = SimpleNamespace(
         captures={}, stack=[], states={}, invocations={}, capture_children={}, woken=[], later=[],
         records={node: (None, None, SimpleNamespace(__module__='app', __qualname__=f'view{node}')) for node in parents},
         imgui_input=SimpleNamespace(root=None), executor=SimpleNamespace(forget_capture=lambda node: None),
         imgui=SimpleNamespace(DrawCapture=Base, forget_styles=lambda: None, forget_style=lambda address: None, style_arguments=lambda rule=None: ('parent', 'delta'), set_style_curve=lambda *curve: None,
-                              STYLE_RADIUS=True),
+                              STYLE_RADIUS=True, STYLE_MARGIN=True, STYLE_CASCADE=True),
         graph=SimpleNamespace(parent=parents.__getitem__, is_portal=lambda node: node in portals,
+                              is_scrollable=lambda node: node in scrolling,
                               origin=lambda node: (10.0 * node, 0.0)))
     owner.graph.invalidate_node = owner.woken.append
     owner.wake_next = owner.later.append
@@ -66,9 +84,9 @@ def surface(parents, portals=()):
     return owner, levels
 
 
-def row(background=None, radius=None, base=None):
+def row(background=None, radius=None, base=None, margin=None):
     """What a `@style` writes for its view."""
-    return {'background': background, 'radius': radius, 'base': base}
+    return {'background': background, 'radius': radius, 'base': base, 'margin': margin}
 
 
 @pytest.fixture(autouse=True)
@@ -93,7 +111,7 @@ def test_style_writes_a_row_by_view_name():
     before = relative_style.EDITS[0]
     rule = lambda parent, delta: parent
     assert style(background=rule)(view) is view
-    assert relative_style.STYLES[f'{view.__module__}:{view.__qualname__}'] == {'background': rule, 'radius': None, 'base': None}
+    assert relative_style.STYLES[f'{view.__module__}:{view.__qualname__}'] == row(rule)
     assert relative_style.EDITS[0] == before + 1
     with pytest.raises(TypeError):
         style(background=0.5)
@@ -222,8 +240,6 @@ def test_a_pushed_style_is_told_for_the_rest_of_the_run_and_popped_last_first(ru
     assert scope.told[-1] == ('now', own, None)                 # what the run began with
     with pytest.raises(RuntimeError):
         raised.pop()                                            # not pushed
-    with pytest.raises(TypeError):
-        style(base=(0.1, 0.1, 0.1)).push()                      # nothing to paint in a part of a body
     raised.push()                                               # left on: it ends with the body
     assert relative_style.OPEN[0] == 1
     scope.end_view(True)
@@ -256,6 +272,48 @@ def test_a_view_called_under_a_pushed_style_has_it_until_it_is_called_without(ru
     assert levels.tell(2, 1) and not levels.pushed              # called outside the block again
     owner.captures[3].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
     assert owner.captures[3].told[-1] == (own, None, False)
+
+
+def test_a_pushed_base_is_for_the_views_called_under_it_at_any_depth(rules):
+    owner, levels = surface({1: 0, 2: 1, 3: 2, 4: 3})
+    own = lambda parent, delta: parent
+    paper, ink = (0.9, 0.9, 0.8), (0.1, 0.1, 0.2)
+    rules['app:view1'] = row(own, base=(0.5, 0.5, 0.5))
+    for node in (1, 2, 3, 4):
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    owner.stack.append(1)
+    with style(base=paper):
+        assert levels.tell(2, 1) and owner.woken == [2, 3, 4]       # it and the views inside it run again
+        assert not levels.tell(2, 1)                                # the same base in the next run: nothing new
+        owner.captures[2].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+        assert owner.captures[2].told[-1] == (own, None, False, paper)
+        owner.stack.append(2)
+        owner.captures[3].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+        assert owner.captures[3].told[-1] == (own, None, False)     # the views inside follow it: no base of their own
+        with style(base=ink):                                       # a base in a view under a base
+            assert levels.tell(3, 2)
+            owner.captures[3].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+            assert owner.captures[3].told[-1] == (own, None, False, ink)
+            with style(background=own):                             # a push over it gives no base: the one under it holds
+                assert levels.tell(4, 2)
+                owner.captures[4].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+                assert owner.captures[4].told[-1] == (own, None, False, ink)
+        owner.stack.pop()
+    owner.woken.clear()
+    with style(base=ink):                                           # another base where it is called: told anew
+        assert levels.tell(2, 1) and 2 in owner.woken
+    assert levels.tell(2, 1) and 2 not in levels.pushed             # called outside a block again
+    owner.captures[2].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert owner.captures[2].told[-1] == (own, None, False)
+
+
+def test_a_base_pushed_outside_a_view_is_for_the_views_called_there(rules):
+    owner, levels = surface({1: 0})
+    paper = (0.9, 0.9, 0.8)
+    with style(base=paper):                                         # the body of an immediate root: no view runs
+        assert levels.tell(1, 0)
+    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert owner.captures[1].told[-1] == (relative_style.written, None, False, paper)
 
 
 def test_a_style_pushed_outside_a_view_is_for_the_views_called_there(rules):
@@ -663,6 +721,151 @@ def test_a_rule_names_its_arguments():
     style(background=lambda parent: parent, radius=lambda: 2.0)
     style(background=lambda delta, parent, lift=0.1: parent + delta + lift)
     with pytest.raises(TypeError, match='parent, delta'):
-        style(background=lambda parent, depth: parent)
+        style(background=lambda parent, width: parent)
     with pytest.raises(TypeError, match='parent, delta'):
         style(radius=lambda corner: corner)
+
+
+FOUR = (4.0, 4.0, 4.0, 4.0)
+
+
+def test_a_margin_is_a_number_four_sides_or_a_rule():
+    assert style(margin=4).margin == FOUR
+    assert style(margin=(1, 2, 3, 4)).margin == (1.0, 2.0, 3.0, 4.0)
+    rule = lambda parent: parent + 2.0
+    assert style(margin=rule).margin is relative_style.kept(rule)
+    for wrong in ((1, 2), '4', -1, (1, 2, 3, -4)):
+        with pytest.raises(TypeError):
+            style(margin=wrong)
+    with pytest.raises(TypeError, match='parent, delta'):
+        style(margin=lambda width: 1.0)
+    picks = lambda parent, kind, depth: parent + 4.0 if kind == 'box' and depth < 2 else None
+    assert relative_style.named(picks) == ('parent', 'kind', 'depth')      # which elements take it is the rule's to say
+    assert style(margin=picks).margin is relative_style.kept(picks)
+
+
+def test_a_run_is_told_the_nearest_margin_when_it_is_another(rules):
+    owner, levels = surface({1: 0, 2: 1, 3: 0})
+    rules['app:view1'] = row(margin=FOUR)
+    for node in (1, 2, 3):
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert ('margin', FOUR) in owner.captures[1].told and ('margin', FOUR) in owner.captures[2].told
+    assert not any(told[0] == 'margin' for told in owner.captures[3].told)
+    # A margin alone styles no colour: the view is drawn as it was without one.
+    assert owner.captures[1].told[-1][0] is None
+    told = len(owner.captures[1].told)
+    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert [entry[0] for entry in owner.captures[1].told[told:]] == [None]      # four sides are told once
+    rules['app:view1'] = row(margin=None)
+    relative_style.EDITS[0] += 1
+    levels.refresh()
+    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert ('margin', None) in owner.captures[1].told
+
+
+def test_a_pushed_margin_is_told_for_the_rest_of_the_run(rules):
+    owner, levels = surface({1: 0, 2: 1})
+    rules['app:view1'] = row(lambda parent, delta: parent)
+    scope = owner.captures[1]
+    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    owner.stack.append(1)
+    with style(margin=4):
+        assert scope.told[-1] == ('margins', FOUR)
+        assert levels.tell(2, 1)                                # a view called in the block has it
+        assert levels.rule(2, 'app:view2', 'margin') == FOUR
+        with style(margin=(1, 2, 3, 4)):
+            assert scope.told[-1] == ('margins', (1.0, 2.0, 3.0, 4.0))
+        assert scope.told[-1] == ('margins', FOUR)
+    assert scope.told[-1] == ('margins', None)                  # what the run began with
+    scope.end_view(True)
+    # The same margin written again in the next run tells the views called under it nothing new.
+    owner.woken.clear()
+    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    with style(margin=4):
+        assert not levels.tell(2, 1)
+    assert not owner.woken
+
+
+def test_an_inset_view_has_the_binding_paint_its_tint(rules):
+    owner, levels = surface({1: 0})
+    owner.stack.append(1)
+    scope = owner.captures[1]
+    owner.invocations[1] = (None, {'width': None, 'height': 40.0})
+    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.2, 0.2, 0.2, 1.0)        # not inset: the raster paints it
+    scope.inset = True
+    assert levels.tint((0.2, 0.2, 0.2, 0.5)) == (0.0, 0.0, 0.0, 0.0)
+    assert scope.painted == ((0.2, 0.2, 0.2, 0.5), True, False)             # as wide as its content
+    scope.tint = (0.3, 1.4, -0.1)
+    owner.invocations[1] = (None, {'width': 100.0, 'height': None, 'wrap_height': 8192.0})
+    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.0, 0.0, 0.0, 0.0)
+    assert scope.painted == ((0.3, 1.4, -0.1, 1.0), False, True)            # as the run styled it
+    del scope.painted
+    assert levels.tint((0.0, 0.0, 0.0, 0.0)) == (0.0, 0.0, 0.0, 0.0) and not hasattr(scope, 'painted')
+
+
+def test_a_margin_rule_is_told_as_each_run_begins_with_the_view_around(rules):
+    """A rule's code can be replaced in place, and its answer is made of the margin of the view
+    around it: both are the binding's to find, each run."""
+    owner, levels = surface({1: 0, 2: 1})
+    rule = relative_style.kept(lambda parent: parent + 2.0)
+    rules['app:view1'] = row(margin=rule)
+    child = owner.captures[2]
+    for _ in range(2):
+        told = len(child.told)
+        child.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+        assert [entry[:2] for entry in child.told[told:]][:2] == [('margin', rule), ('around', 1)]
+    told = len(owner.captures[1].told)
+    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert not any(entry[0] == 'around' for entry in owner.captures[1].told[told:])      # a root has none
+
+
+def test_a_pushed_margin_alone_styles_no_colour(rules):
+    owner, levels = surface({1: 0})
+    scope = owner.captures[1]
+    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    owner.stack.append(1)
+    with style(margin=4):
+        assert scope.told[-1] == ('margins', FOUR)              # in this run, with no rule of colours
+    assert scope.told[-1] == ('margins', None) and not owner.later
+    scope.end_view(True)
+    del owner.later[:]                                          # (a body with another number of pushes runs once more)
+    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert scope.rule is None
+    with style(background=lambda parent, delta: parent):        # a colour pushed there styles it, from its next run
+        pass
+    assert owner.later == [1]
+
+
+def test_a_view_that_cascades_is_told_to_the_graph_once(rules):
+    owner, levels = surface({1: 0})
+    told = []
+    owner.graph.cascade = lambda node, capture: told.append((node, capture))
+    scope = owner.captures[1]
+    scope.begin_view(10, 10, 0, 0, b'')
+    scope.end_view(True)
+    assert told == []
+    scope.cascaded = True
+    for _ in range(2):
+        scope.begin_view(10, 10, 0, 0, b'')
+        scope.end_view(True)
+    assert told == [(1, scope)]
+    scope.cascaded = False
+    scope.begin_view(10, 10, 0, 0, b'')
+    scope.end_view(True)
+    assert told == [(1, scope), (1, None)]
+
+
+def test_a_view_with_a_margin_is_told_the_view_around_it_as_each_run_begins(rules):
+    owner, levels = surface({1: 0, 2: 1})
+    rules['app:view1'] = row(margin=FOUR)
+    for _ in range(2):
+        owner.captures[2].begin_view(10, 10, 0, 0, b'')
+    assert owner.captures[2].told.count(('around', 1)) == 2     # its pointer is read through that view
+
+
+def test_a_view_that_scrolls_is_told_so_with_its_margin(rules):
+    owner, levels = surface({1: 0, 2: 1}, scrolling={2})
+    rules['app:view1'] = row(margin=FOUR)
+    for node in (1, 2):
+        owner.captures[node].begin_view(10, 10, 0, 0, b'')
+    assert not owner.captures[1].scrolls and owner.captures[2].scrolls      # its containers have room past its height

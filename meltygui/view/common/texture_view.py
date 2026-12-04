@@ -5,11 +5,13 @@
     draw_texture('lines', name='hatch', angle=45.0, size=2.0, tint=(0.1, 0.1, 0.12, 1.0))
 
 The value is the kind, one of `KINDS`, named like the primitives of OpenGL: 'points', 'lines',
-'grid', 'triangles', 'quads' and 'noise'. Every kind takes the same four parameters:
+'grid', 'triangles', 'quads', 'noise', 'rings', 'diamonds' and 'brick'. Every kind takes the
+same four parameters:
 
 - `color`: what the pattern is drawn in, over whatever is under the view (`tint=` gives it a fill).
 - `scale`: the distance from one mark to the next, in logical pixels. For noise, the size of a grain.
-- `size`: the diameter of a point and the width of a line, in logical pixels (the others have none).
+- `size`: point diameter or stroke width, in logical pixels. Diamonds, triangles, quads and noise
+  ignore it. For brick, `scale` is the brick width and `size` is the mortar width.
 - `angle`: degrees the whole pattern is turned by, clockwise.
 
 Call it first in a body: what is drawn after it is on top. It takes no input.
@@ -86,6 +88,33 @@ def quads(period, size):
     return ((cell[:, None] + cell[None, :]) % 2).astype('float32')
 
 
+def rings(period, size):
+    from numpy import arange, clip, hypot
+    offset = arange(period, dtype='float32') + 0.5 - period * 0.5
+    distance = hypot(offset[:, None], offset[None, :])
+    radius = period / 3.0
+    return clip(size * 0.5 + 0.5 - abs(distance - radius), 0.0, min(size, 1.0))
+
+
+def diamonds(period, size):
+    from numpy import arange, clip
+    offset = abs(arange(period, dtype='float32') + 0.5 - period * 0.5)
+    distance = offset[:, None] + offset[None, :]
+    return clip((period * 0.375 - distance) * math.sqrt(0.5) + 0.5, 0.0, 1.0)
+
+
+def brick(period, size):
+    from numpy import concatenate, maximum, roll
+    rise = max(period // 2, 1)
+    joint = band(period, size)
+    width = min(size, rise)
+    pixels = int(round(width))
+    # Place the mortar where the vertical joints switch sides.
+    shift = (rise - pixels) // 2 + pixels // 2
+    mortar = roll(band(rise, width), -shift)[:, None]
+    return concatenate((maximum(mortar, joint), maximum(mortar, roll(joint, period // 2))))
+
+
 def noise(period, size):
     """Smooth random grains `period` pixels across, with `OCTAVES` finer layers on them."""
     from numpy import arange, floor
@@ -116,7 +145,10 @@ def noise(period, size):
 
 
 # kind -> the function that bakes one cell of it
-BAKERS = {'points': points, 'lines': lines, 'grid': grid, 'triangles': triangles, 'quads': quads, 'noise': noise}
+BAKERS = {
+    'points': points, 'lines': lines, 'grid': grid, 'triangles': triangles, 'quads': quads, 'noise': noise,
+    'rings': rings, 'diamonds': diamonds, 'brick': brick,
+}
 KINDS = tuple(BAKERS)
 
 

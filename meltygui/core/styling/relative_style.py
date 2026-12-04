@@ -28,6 +28,19 @@ widgets alike.
   corner of the level it is drawn on and its own offset from it as written. An outline or a thin
   fill keeps its written offset from the fill under it, so it follows that fill's shape. The
   window's corners count as 0, and so do a `tint`'s: the raster paints a tint sharp.
+- `margin` is room, in pixels: a number, four sides `(left, top, right, bottom)`, or a rule asked
+  for each side, with `parent` the margin of the view around it (`delta` is 0: no code writes a
+  margin). It is around every view under the style and around every ImGui widget their bodies
+  lay out, so two things that follow each other are two margins and ImGui's own spacing apart.
+  A view as large as its content is that much larger, and so pushes what follows it; one that
+  fills keeps the margin clear inside the room it was given. Not given one: what an immediate
+  root lays out itself, and what a body draws with the draw list at a place of its own choosing.
+  A margin rule says which elements take it by naming `kind`: `'view'` (a view or an ImGui
+  widget), `'box'` (a fill the body painted that holds one), `'rect'` (a painted fill that holds
+  none) or `'line'` (a thin painted fill), and `depth`, how many margins are around it. It answers
+  None for one that takes none: what is on that sees the margin around it, where 0 is a margin of
+  no room. A number, and a rule that names no `kind`, are for views and boxes:
+  `margin=lambda parent, kind: parent + 4 if kind != 'line' else None`.
 - Each property is found by itself: a `@style` further in that gives only `radius` keeps the
   `background` of the one around it.
 - A rule is given the arguments its signature names, in any order: `lambda parent, delta: ...`,
@@ -54,7 +67,9 @@ A style can also hold for a part of a view's body, pushed and popped by hand:
   body, and for the views called there as a `@style` above them would be. Each property by itself,
   as above. It is no level: the fills drawn before it stay what things sit on.
 - Pushes nest and are popped last first. One still on when the body ends, ends with it.
-- `base` is not taken: a part of a body has no rectangle to paint.
+- A pushed `base` is for the views called there, each painted with it as under a `@style` of
+  its own, at any depth: a style with a base inside a style with another is how looks nest. The
+  shapes of the body itself have no rectangle to paint and stay on the fills they are drawn on.
 - A rule's answers are kept, and rules with the same code and the same captured values are one
   rule (`kept`), which is what makes a lambda written in the body as cheap as a named one. A rule
   lives as long as a style, a pushed row or a view holds it; its answers go with it (`gone`).
@@ -79,8 +94,18 @@ Where things are, and how to change them:
 - `Levels`: what one surface (a RetainedGui) keeps. `capture` makes the recorder of a view: its
   `begin_view` tells the binding the rule and the tint of the run, its `end_view` runs the views
   inside again when the fills they sit on changed.
+- Who takes a margin: `Style::room` in relative_style.h of the binding; the kinds: `_style_kinds`
+  in its core.pyx.
 - The arguments a rule can name: `STYLE_ARGUMENTS` in relative_style.h of the binding. One line
   there adds one, for every rule, and nothing here changes (`named` asks the binding).
+- The margin: retained_capture.h of the binding (`margin_enter` for a view, `lay` for the items
+  of a body, `paint` for the tint of a view that keeps a margin clear inside its rectangle) and
+  `ImGui::ItemSize` / `ImGui::SameLine` in imgui.cpp. Here it is a keyword like the others
+  (`sides` reads it), told in `begin_view` (`remargin`) and with a push (`tell_run`: `margins`).
+- The margin of the fills a body paints itself: `cascade` in retained_capture.h. A fill that
+  holds an item is a container: inset, and what is drawn on it moves with it. A view whose run
+  drew some is told to the graph (`end_view`: `RetainedGraph.cascade`), which asks the capture
+  where a child is drawn (`remap`) and what is under the pointer (`unmap`, `RetainedGraph.local`).
 - What is a level, and the colour math: relative_style.h of the binding (`STYLE_LEAST`,
   `STYLE_EDGE`, `Style::fill`, `Style::mark`, `Style::turned`). A further rule (a font size) is a
   keyword of `style`, found with `Levels.rule` and handed to the binding in `begin_view`.
@@ -92,7 +117,7 @@ import weakref
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
 
-# view name (`_renderer_name`) -> {'background': rule, 'radius': rule, 'base': colour}, each or None
+# view name (`_renderer_name`) -> {'background': rule, 'radius': rule, 'base': colour, 'margin': rule or four sides}, each or None
 STYLES = {}
 # How many rows were written (`style`). A surface that sees another count runs its views again.
 EDITS = [0]
@@ -105,7 +130,9 @@ def written(parent, delta):
 
 
 # The row of a view without a `@style`.
-NOTHING = {'background': None, 'radius': None, 'base': None}
+NOTHING = {'background': None, 'radius': None, 'base': None, 'margin': None}
+# What the raster is given for the tint of a view that paints it itself (`Levels.tint`).
+CLEAR = (0.0, 0.0, 0.0, 0.0)
 # What tells two rules apart (`kept`) -> the one function that is asked for all that are the same.
 # It holds no rule: one goes when the last style, pushed row or view that held it does (`gone`).
 RULES = weakref.WeakValueDictionary()
@@ -127,6 +154,24 @@ def named(rule):
     TypeError for a name the binding does not have (meltygui-imgui: `style_arguments`)."""
     arguments = getattr(sys.modules.get('meltygui_imgui'), 'style_arguments', None)
     return None if arguments is None else arguments(rule)
+
+
+def sides(margin):
+    """A margin as the binding takes it: a rule, or four sides in pixels (left, top, right,
+    bottom). A number is all four."""
+    if margin is None:
+        return None
+    if callable(margin):
+        named(margin)
+        return kept(margin)
+    try:
+        four = (float(margin),) * 4 if isinstance(margin, (int, float)) else tuple(float(side) for side in margin)
+    except (TypeError, ValueError):
+        four = ()
+    if len(four) != 4 or not all(0.0 <= side < float('inf') for side in four):
+        raise TypeError('style(margin=...) takes pixels, four sides of them (left, top, right, bottom) '
+                        'or a function of the arguments it names (parent, kind, depth)')
+    return four
 
 
 def kept(rule):
@@ -188,11 +233,14 @@ class style:
     of the fill it is drawn on, `delta` its own offset from it as the code wrote it.
     `radius(parent, delta)` returns one corner's radius of a fill, the same way, in pixels.
     A rule takes the arguments it names (`named`): both, one or none of them, in any order.
+    `margin` is the room around every view and ImGui widget under the style, in pixels: a number,
+    four sides `(left, top, right, bottom)`, or a rule asked for each side with `parent` the
+    margin of the view around it.
     `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on:
     above a view only."""
-    __slots__ = ('background', 'base', 'radius')
+    __slots__ = ('background', 'base', 'radius', 'margin')
 
-    def __init__(self, *, background=None, base=None, radius=None):
+    def __init__(self, *, background=None, base=None, radius=None, margin=None):
         for name, rule in (('background', background), ('radius', radius)):
             if rule is not None and not callable(rule):
                 raise TypeError(f'style({name}=...) takes a function of the arguments it names (parent, delta)')
@@ -203,22 +251,21 @@ class style:
         self.background = background if background is None else kept(background)
         self.radius = radius if radius is None else kept(radius)
         self.base = base
+        self.margin = sides(margin)
 
     def __call__(self, view):
         if not getattr(view, '__gui__', False):
             raise TypeError('@style goes above @gui or @os_window')
         STYLES[_renderer_name(view.__gui_definition__[0])] = {
-            'background': self.background, 'radius': self.radius, 'base': self.base}
+            'background': self.background, 'radius': self.radius, 'base': self.base, 'margin': self.margin}
         EDITS[0] += 1
         return view
 
     def push(self):
         """This style holds from here on, until `pop`, or until the body that is running ends."""
-        if self.base is not None:
-            raise TypeError('a pushed style takes no base: base goes with @style above a view')
         levels = running()
-        for rule in (self.background, self.radius):
-            if rule is not None:
+        for rule in (self.background, self.radius, self.margin):
+            if callable(rule):
                 recheck(rule, levels, levels.owner.stack[-1] if levels is not None else 0)
         if levels is not None:
             return levels.push(self)
@@ -261,11 +308,13 @@ def over(below, pushed):
     """The row of a pushed style: each property its own, or the one of the push under it. `called`
     are the views called under it (`Levels.tell`), kept from run to run (`Levels.push`)."""
     return {'background': pushed.background or below['background'], 'radius': pushed.radius or below['radius'],
-            'base': None, 'by': pushed, 'called': set()}
+            'base': pushed.base or below['base'], 'margin': below['margin'] if pushed.margin is None else pushed.margin,
+            'by': pushed, 'called': set()}
 
 
 def recorder(base):
     """The binding's DrawCapture, told its style as each run begins."""
+    cascades = hasattr(base, 'cascaded')    # meltygui-imgui 2.0.14: the fills a view writes take the margin
     class Capture(base):
         levels = None       # the Levels of its surface
         node = 0
@@ -273,6 +322,10 @@ def recorder(base):
         portal = False      # a popup or a floating window
         rule = None         # the `background` of the nearest @style at or above the view that gives one
         radius = None       # the `radius` of the nearest that gives one
+        margin = None       # the `margin` of the nearest that gives one: a rule or four sides
+        edged = None        # the margin the binding was last told for its runs (`remargin`)
+        spaced = False      # a pushed margin is on in the run that is drawing (`Levels.tell_run`)
+        flowing = False     # the graph was told its drawing moved what it laid out (`cascaded`)
         ground = None       # the base its own @style gives it
         own = ()            # the rules its own @style gives: asked again as each run begins (`recheck`)
         edits = -1          # EDITS when those were found
@@ -289,11 +342,16 @@ def recorder(base):
                 if self.radius is not None and not hasattr(levels.owner.imgui, 'STYLE_RADIUS'):
                     raise RuntimeError('@style(radius=...) needs meltygui-imgui 2.0.8: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
+                self.margin = levels.rule(self.node, self.name, 'margin')
+                if self.margin is not None and not hasattr(levels.owner.imgui, 'STYLE_CASCADE'):
+                    raise RuntimeError('style(margin=...) needs meltygui-imgui 2.0.14: install the binding of '
+                                       '~/Desktop/meltygui-imgui into the environment that runs this app')
                 row = STYLES.get(self.name) or NOTHING
-                self.ground = row['base']
-                self.own = tuple(rule for rule in (row['background'], row['radius']) if rule is not None)
+                # Its own, or the one pushed where it is called: a base is for the view under it alone.
+                self.ground = row['base'] or (levels.pushed.get(self.node) or NOTHING)['base']
+                self.own = tuple(rule for rule in (row['background'], row['radius'], row['margin']) if callable(rule))
                 self.rule = levels.rule(self.node, self.name, 'background')
-                if self.rule is None and (self.radius is not None or self.node in levels.blocks
+                if self.rule is None and (self.radius is not None or self.node in levels.blocks and self.node not in levels.spacing
                                           or levels.rule(self.node, self.name, 'base') is not None):
                     # Under a `radius` or a `base` alone, colours are relative too, and drawn as written.
                     # So is a view whose body pushes a style: the fills before the push are its levels.
@@ -302,6 +360,20 @@ def recorder(base):
             for rule in self.own:
                 recheck(rule, levels, self.node)
             tint = levels.backdrop(self.node) if self.rule is not None else None
+            margin = self.margin
+            if callable(margin) or margin != self.edged:
+                # A rule's code can be replaced in place: told as each run begins. A view that
+                # scrolls has room for the margins of its containers past its height.
+                self.remargin(margin, margin is not None and levels.owner.graph.is_scrollable(self.node))
+            if margin is not None:
+                # The view around this one may have run without it, and this one may run alone: a
+                # rule is asked with that view's margin as it is now, and the pointer is read
+                # through the containers that view drew.
+                above = levels.owner.captures.get(levels.owner.graph.parent(self.node))
+                if above.__class__ is levels.kind:
+                    self.surround(above)
+            self.edged = margin
+            self.spaced = False
             if self.radius is None:
                 self.restyle(self.rule, tint, self.portal, self.ground)
             else:
@@ -315,6 +387,11 @@ def recorder(base):
                 levels.close(self.node, True)
             if self.moved:
                 self.levels.settle(self)
+            if cascades and self.cascaded != self.flowing:
+                # Its containers moved what it laid out, or no longer do: the graph asks this
+                # capture where a child is drawn and what is under the pointer (`remap`, `unmap`).
+                self.flowing = self.cascaded
+                levels.owner.graph.cascade(self.node, self if self.flowing else None)
             if not self.seated:
                 self.levels.seat(self)
             return ended
@@ -324,7 +401,7 @@ def recorder(base):
 
 class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
-    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'telling', 'full', 'fresh', 'spans', '__weakref__')
+    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'full', 'fresh', 'spans', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
@@ -333,6 +410,7 @@ class Levels:
         self.stacks = {}        # running view -> the rows of the styles pushed in its body (`over`), last on top
         self.pushed = {}        # view -> the row that was on top where it was called
         self.blocks = set()     # views whose body pushed a style under no @style: styled, as written
+        self.spacing = set()    # those of them that pushed only margins: no colour of theirs is styled
         # A view called under a pushed style is told it in RetainedGui's wrapper (`tell`), which an
         # unchanged call does not reach: it is finished natively. So the pushes of a body are kept
         # in order, each with the views called under it, and a push that has other rules than the
@@ -424,7 +502,8 @@ class Levels:
         if node not in self.full and len(rows) < len(last):
             old = last[len(rows)]
             row['called'] = called = old['called']
-            if old['background'] is not row['background'] or old['radius'] is not row['radius']:
+            if (old['background'] is not row['background'] or old['radius'] is not row['radius']
+                    or old['margin'] != row['margin'] or old['base'] != row['base']):
                 for child in tuple(called):
                     if child in owner.records and child in self.pushed:
                         self.pushed[child] = row
@@ -433,13 +512,17 @@ class Levels:
                         called.discard(child)
         rows.append(row)
         OPEN[0] += 1
+        coloured = pushed.background is not None or pushed.radius is not None
         if scope.__class__ is not self.kind:
             # No view of this app has a recorder that takes a style: all get one (`refresh`).
+            if not coloured and node not in self.blocks:
+                self.spacing.add(node)
             self.blocks.add(node)
             EDITS[0] += 1
             owner.wake_next(node)
-        elif scope.rule is None:
+        elif scope.rule is None and coloured:
             self.blocks.add(node)
+            self.spacing.discard(node)
             scope.edits = -1
             owner.wake_next(node)
         else:
@@ -452,9 +535,9 @@ class Levels:
         owner = self.owner
         # The views whose body pushed it in their last run, then the views that run with it.
         users = {user for user, rows in self.spans.items()
-                 if any(row['by'].background is rule or row['by'].radius is rule for row in rows)}
+                 if any(row['by'].background is rule or row['by'].radius is rule or row['by'].margin is rule for row in rows)}
         for user, scope in owner.captures.items():
-            if scope.__class__ is self.kind and (scope.rule is rule or scope.radius is rule):
+            if scope.__class__ is self.kind and (scope.rule is rule or scope.radius is rule or scope.margin is rule):
                 users.add(user)
         inside, pending = set(), list(owner.capture_children.get(node, ())) if node else []
         while pending:
@@ -472,10 +555,14 @@ class Levels:
         under it what the run began with."""
         node = self.owner.stack[-1]
         scope = self.owner.captures.get(node)
-        if scope.__class__ is self.kind and scope.rule is not None:
+        if scope.__class__ is self.kind:
             stack = self.stacks.get(node)
             row = stack[-1] if stack else NOTHING
-            scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius)
+            if scope.rule is not None:
+                scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius)
+            if row['margin'] is not None or scope.spaced:
+                scope.margins(scope.margin if row['margin'] is None else row['margin'])
+                scope.spaced = row['margin'] is not None
 
     def close(self, node, ended):
         """A view's run begins or has ended: the styles its body left pushed are over. Ended, its
@@ -513,7 +600,8 @@ class Levels:
         else:
             row['called'].add(node)
             self.pushed[node] = row
-            if old is not None and old['background'] is row['background'] and old['radius'] is row['radius']:
+            if (old is not None and old['background'] is row['background'] and old['radius'] is row['radius']
+                    and old['margin'] == row['margin'] and old['base'] == row['base']):
                 return False
         self.again(node)
         return True
@@ -549,9 +637,15 @@ class Levels:
         owner = self.owner
         scope = owner.captures.get(owner.stack[-1])
         styled = scope.tint if scope.__class__ is self.kind else None
-        if styled is None or len(background) > 3 and background[3] < 1.0:
-            return background
-        return (styled[0], styled[1], styled[2], 1.0)
+        if not (styled is None or len(background) > 3 and background[3] < 1.0):
+            background = (styled[0], styled[1], styled[2], 1.0)
+        if scope.__class__ is self.kind and background[3] > 0.0:
+            # A view that keeps a margin clear inside its rectangle paints its tint itself, inside
+            # it: the raster would paint the whole rectangle.
+            asked = (owner.invocations.get(owner.stack[-1]) or (None, NOTHING))[1]
+            if scope.paint(background, asked.get('width', 0.0) is None, asked.get('height', 0.0) is None):
+                return CLEAR
+        return background
 
     def seat(self, scope):
         """A view's first run is done. Inside its parent's run it took the fill drawn so far, and that

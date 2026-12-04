@@ -91,6 +91,9 @@ pub struct RetainedGraph {
     woken: Vec<u64>,
     // Views whose returned edit their caller has not passed back yet (`settle`).
     settling: HashSet<u64>,
+    // Views whose drawing moved what they laid out (a margin's containers), each with its capture
+    // (`cascade`): `remap` says where a layout rectangle is drawn, `unmap` what is drawn at a point.
+    cascades: HashMap<u64, Py<PyAny>>,
 }
 
 impl RetainedGraph {
@@ -152,6 +155,7 @@ impl RetainedGraph {
         if let Some(n) = self.nodes.remove(&id) {
             self.visibility_revision += 1;
             self.placements.remove(&id);
+            self.cascades.remove(&id);
             if let Some(children)=self.placements.get_mut(&n.parent) {children.remove(&id);}
             self.geometry.remove(py,id);
             self.dirty_set.remove(&id);self.unclipped_dirty.remove(&id);self.compose_set.remove(&id);self.portals.remove(&(n.z,id));
@@ -193,29 +197,59 @@ impl RetainedGraph {
             let Some(n)=self.nodes.get(&current) else {return false;};
             if n.portal || n.parent==0 {return true;}
             let parent=n.parent;
-            let r=self.geometry.rect(py,parent);
-            let s=self.geometry.scroll(py,parent);
-            if !intersects(self.geometry.rect(py,current),(s.0,s.1,r.2,r.3)) {return false;}
+            let sight=self.sight(py,parent);
+            if !intersects(self.geometry.rect(py,current),sight) {return false;}
             current=parent;
         }
     }
     fn collect_visible(&mut self, py: Python<'_>, id:u64, out:&mut Vec<u64>) {
         out.push(id);
-        for child in self.geometry.visible_children(py,id) {
+        let sight=self.sight(py,id);
+        for child in self.geometry.children(py,id,sight) {
             if !self.nodes[&child].portal {self.collect_visible(py,child,out);}
         }
     }
-    fn hit_branch(&mut self, py: Python<'_>, id:u64, x:f64,y:f64, origin:(f64,f64), out:&mut Vec<(u64,f64,f64)>) {
+    /// The part of `id`'s layout whose children are in sight: its viewport, and `grown` more above
+    /// it when it cascades, since its margins push what was laid out there down into the viewport.
+    /// Culling (`in_sight`, `collect_visible`) and composing (`visible_children`) share it.
+    fn sight(&mut self,py:Python<'_>,id:u64)->(f64,f64,f64,f64) {
+        let (view,scroll,grown)=(self.geometry.rect(py,id),self.geometry.scroll(py,id),self.grown(py,id));
+        (scroll.0,scroll.1-grown,view.2,view.3+grown)
+    }
+    /// `x`, `y` is the pointer as the views above `id` laid it out, `moved` how far that is from
+    /// where it is drawn: a hit's origin is given `moved` further, so the pointer less that origin
+    /// is the point of the view's own layout. A view that cascades is asked what is drawn there.
+    #[allow(clippy::too_many_arguments)]
+    fn hit_branch(&mut self, py: Python<'_>, id:u64, x:f64,y:f64, origin:(f64,f64), moved:(f64,f64), out:&mut Vec<(u64,f64,f64)>) {
         let r=self.geometry.rect(py,id);
         if x<origin.0 || y<origin.1 || x>=origin.0+r.2 || y>=origin.1+r.3 {return;}
+        let (mut x,mut y,mut moved)=(x,y,moved);
+        if let Some(capture)=self.cascades.get(&id).map(|capture|capture.clone_ref(py)) {
+            if let Ok(found)=capture.bind(py).call_method1(intern!(py,"unmap"),(x-origin.0,y-origin.1)) {
+                match found.extract::<Option<(f64,f64)>>() {
+                    Ok(Some(inside)) => {
+                        let at=(origin.0+inside.0,origin.1+inside.1);
+                        moved=(moved.0+x-at.0,moved.1+y-at.1);x=at.0;y=at.1;
+                    }
+                    // Over a container's margin: on the view, on none of its children.
+                    Ok(None) => {out.push((id,origin.0+moved.0,origin.1+moved.1));return;}
+                    Err(_) => {}
+                }
+            }
+        }
         let scroll=self.geometry.scroll(py,id);
         let local=(x-origin.0+scroll.0,y-origin.1+scroll.1);
         for child in self.geometry.children(py,id,(local.0,local.1,0.000001,0.000001)).into_iter().rev() {
             if self.nodes[&child].portal {continue;}
             let c=self.geometry.rect(py,child);let o=self.geometry.offset(py,child);
-            self.hit_branch(py,child,x,y,(origin.0-scroll.0+c.0+o.0,origin.1-scroll.1+c.1+o.1),out);
+            self.hit_branch(py,child,x,y,(origin.0-scroll.0+c.0+o.0,origin.1-scroll.1+c.1+o.1),moved,out);
         }
-        out.push((id,origin.0,origin.1));
+        out.push((id,origin.0+moved.0,origin.1+moved.1));
+    }
+    /// How much taller its containers' margins made what `id` drew (the capture's `grown`).
+    fn grown(&self,py:Python<'_>,id:u64)->f64 {
+        self.cascades.get(&id).and_then(|capture|capture.bind(py).getattr(intern!(py,"grown")).ok())
+            .and_then(|grown|grown.extract().ok()).unwrap_or(0.)
     }
 }
 
@@ -239,6 +273,7 @@ impl RetainedGraph {
             visibility_revision: 0,
             woken: Vec::new(),
             settling: HashSet::default(),
+            cascades: HashMap::default(),
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -769,11 +804,53 @@ impl RetainedGraph {
         if content && relative_to!=0 {let s=self.geometry.scroll(py,relative_to);b.0-=s.0;b.1-=s.1;}
         Ok((a.0-b.0,a.1-b.1))
     }
+    /// The children of a scrolling view that are in sight, each with where it is drawn in the view.
+    /// One that cascades says where (`remap`); its margins push down what was laid out above the
+    /// viewport by no more than `grown`, so that much more is looked through.
     fn visible_children(&mut self,py:Python<'_>,id:u64)->Vec<(u64,f64,f64,f64,f64)> {
         self.sync(py);let scroll=self.geometry.scroll(py,id);
-        self.geometry.visible_children(py,id).into_iter().filter(|c|!self.nodes[c].portal).map(|c|{
-            let r=self.geometry.rect(py,c);(c,r.0-scroll.0,r.1-scroll.1,r.2,r.3)
+        let Some(capture)=self.cascades.get(&id).map(|capture|capture.clone_ref(py)) else {
+            return self.geometry.visible_children(py,id).into_iter().filter(|c|!self.nodes[c].portal).map(|c|{
+                let r=self.geometry.rect(py,c);(c,r.0-scroll.0,r.1-scroll.1,r.2,r.3)
+            }).collect();
+        };
+        let sight=self.sight(py,id);
+        self.geometry.children(py,id,sight).into_iter().filter(|c|!self.nodes[c].portal).map(|c|{
+            let r=self.geometry.rect(py,c);
+            let laid=(r.0-scroll.0,r.1-scroll.1,r.2,r.3);
+            let drawn=capture.bind(py).call_method1(intern!(py,"remap"),laid).and_then(|drawn|drawn.extract::<(f64,f64,f64,f64)>()).unwrap_or(laid);
+            (c,drawn.0,drawn.1,drawn.2,drawn.3)
         }).collect()
+    }
+    /// The point of `id`'s own layout that is drawn at `x`, `y` of the surface: read through each
+    /// view around it that cascades, and through `id` itself, as `hits` reads the pointer.
+    fn local(&mut self,py:Python<'_>,id:u64,x:f64,y:f64)->(f64,f64) {
+        self.sync(py);
+        let own=self.geometry.origin(py,id);
+        if self.cascades.is_empty() {return (x-own.0,y-own.1);}
+        let mut chain=vec![];
+        let mut current=id;
+        while let Some(node)=self.nodes.get(&current) {
+            if self.cascades.contains_key(&current) {chain.push(current);}
+            if node.portal || node.parent==0 {break;}
+            current=node.parent;
+        }
+        let (mut x,mut y)=(x,y);
+        for node in chain.into_iter().rev() {
+            let origin=self.geometry.origin(py,node);
+            let capture=self.cascades[&node].clone_ref(py);
+            if let Ok(found)=capture.bind(py).call_method1(intern!(py,"unmap"),(x-origin.0,y-origin.1)) {
+                if let Ok(Some(inside))=found.extract::<Option<(f64,f64)>>() {x=origin.0+inside.0;y=origin.1+inside.1;}
+            }
+        }
+        (x-own.0,y-own.1)
+    }
+    /// `capture` draws `id` and moved what the view laid out, or None: it is drawn where it was laid out.
+    #[pyo3(signature=(id,capture))]
+    fn cascade(&mut self,id:u64,capture:Option<Py<PyAny>>) {
+        if !self.nodes.contains_key(&id) {return;}
+        match capture {Some(capture)=>{self.cascades.insert(id,capture);} None=>{self.cascades.remove(&id);}}
+        self.composition(id);
     }
     /// Changes to geometry, topology or portal protection invalidate eviction eligibility.
     fn visibility_revision(&mut self,py:Python<'_>)->u64 {
@@ -795,7 +872,8 @@ impl RetainedGraph {
         let (_,hits)=self.hits(py,x,y);
         for (id,_,_) in hits {
             if !self.nodes[&id].scrollable {continue;}
-            let old=self.geometry.scroll(py,id);let max=self.geometry.scroll_limit(py,id);
+            let old=self.geometry.scroll(py,id);let mut max=self.geometry.scroll_limit(py,id);
+            max.1+=self.grown(py,id);
             let next=((old.0+dx).clamp(0.,max.0),(old.1+dy).clamp(0.,max.1));
             if old!=next {
                 let state=self.geometry.state(py,id);let mut state=state.borrow_mut(py);
@@ -898,9 +976,9 @@ impl RetainedGraph {
             if p.0<=x && x<p.0+r.2 && p.1-o.1<=y && y<p.1+r.3 {portal=Some(id);break;}
         }
         let mut hits=vec![];
-        if let Some(id)=portal {let p=self.geometry.origin(py,id);self.hit_branch(py,id,x,y,p,&mut hits);}
+        if let Some(id)=portal {let p=self.geometry.origin(py,id);self.hit_branch(py,id,x,y,p,(0.,0.),&mut hits);}
         else {for id in self.geometry.roots().into_iter().rev() {
-            if !self.nodes[&id].portal {let p=self.geometry.origin(py,id);self.hit_branch(py,id,x,y,p,&mut hits);}
+            if !self.nodes[&id].portal {let p=self.geometry.origin(py,id);self.hit_branch(py,id,x,y,p,(0.,0.),&mut hits);}
         }}
         (portal,hits)
     }
@@ -919,6 +997,7 @@ impl RetainedGraph {
     fn clear(&mut self, py: Python<'_>) {
         if !self.nodes.is_empty() {self.visibility_revision += 1;}
         self.placements.clear();
+        self.cascades.clear();
         self.retired.extend(self.nodes.keys().copied());
         for id in self.nodes.keys() {self.geometry.remove(py,*id);}
         self.dirty_set.clear();self.unclipped_dirty.clear();self.compose_set.clear();self.portals.clear();
@@ -928,6 +1007,7 @@ impl RetainedGraph {
     }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.identities)?;
+        for capture in self.cascades.values() {visit.call(capture)?;}
         for (id,n) in &self.nodes {
             visit.call(self.geometry.state_ref(*id))?;
             visit.call(&n.identity)?;
@@ -943,6 +1023,7 @@ impl RetainedGraph {
     }
     fn __clear__(&mut self, py: Python<'_>) {
         self.placements.clear();
+        self.cascades.clear();
         self.geometry=Geometry::default();self.dirty_set.clear();self.unclipped_dirty.clear();self.compose_set.clear();self.portals.clear();
         self.nodes.clear();
         self.aliases.clear();

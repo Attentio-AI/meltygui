@@ -321,3 +321,53 @@ def test_column_hit_and_drag_follow_scrolled_owner_without_body_reexecution():
         assert calls == before
     finally:
         cache.close()
+
+
+class Cascade:
+    """A capture whose containers moved what is drawn 5 right and 7 down, and cut it to 150 wide
+    (meltygui-imgui: DrawCapture.remap, unmap)."""
+    grown = 7.0
+
+    def remap(self, x, y, width, height):
+        return x + 5, y + 7, min(width, 150.0), height
+
+    def unmap(self, x, y):
+        return None if y < 7 else (x - 5, y - 7)
+
+
+def test_a_view_that_cascades_says_where_its_children_are_drawn():
+    cache, state, calls, ids, _ = list_scene(10)
+    try:
+        viewport = ids['viewport']
+        assert cache.graph.visible_children(viewport)[0] == (ids[0], 0, 0, 200, 20)
+        cache.graph.cascade(viewport, Cascade())
+        assert cache.graph.visible_children(viewport)[0] == (ids[0], 5, 7, 150, 20)
+        # The pointer at 10, 10 is over what row 0 wrote at 5, 3: the row is drawn at 5, 7.
+        assert cache.graph.hits(10, 10)[1] == [(ids[0], 5, 7), (viewport, 5, 7)]
+        assert cache.graph.hits(10, 3)[1] == [(viewport, 0, 0)]         # over a margin: no child
+        # The input handler reads the pointer the same way: in each view's own layout.
+        assert cache.imgui_input.local(ids[0], (10, 10)) == (5, 3)
+        assert cache.imgui_input.local(ids[1], (10, 30)) == (5, 3)
+        assert cache.imgui_input.local(viewport, (10, 30)) == (5, 23)
+        cache.graph.cascade(viewport, None)
+        assert cache.graph.visible_children(viewport)[0] == (ids[0], 0, 0, 200, 20)
+        assert cache.graph.hits(10, 10)[1] == [(ids[0], 0, 0), (viewport, 0, 0)]
+        assert cache.imgui_input.local(ids[1], (10, 30)) == (10, 10)
+    finally:
+        cache.close()
+
+
+def test_a_child_a_cascade_draws_in_the_viewport_is_in_sight():
+    """Row 19 is laid out just above the viewport and pushed into it: it is run and kept like the
+    rows laid out in it (composing a child that was culled raised 'missing retained reference')."""
+    cache, state, calls, ids, _ = list_scene()
+    try:
+        viewport = ids['viewport']
+        cache.graph.cascade(viewport, Cascade())
+        state.scroll_offset = (0, 400)
+        cache.flush()
+        drawn = {child[0] for child in cache.graph.visible_children(viewport)}
+        assert len(drawn) == 6 and drawn <= set(cache.graph.visible_nodes())
+        assert set(calls) == {*range(5), *range(19, 25), 'viewport'}
+    finally:
+        cache.close()
