@@ -66,6 +66,13 @@ def test_quads_are_a_checker_of_the_period():
     assert cover[0, 0] == 0.0 and cover[0, 4] == 1.0 and cover[4, 0] == 1.0 and cover[4, 4] == 0.0
 
 
+def test_brick_mortar_meets_the_staggered_joints_at_course_boundaries():
+    cover = BAKERS['brick'](16, 1.0)
+    assert numpy.flatnonzero((cover == 1.0).all(axis=1)).tolist() == [0, 8]
+    assert numpy.flatnonzero(cover[1]).tolist() == [7]
+    assert numpy.flatnonzero(cover[9]).tolist() == [15]
+
+
 def test_noise_tiles():
     cover = BAKERS['noise'](16, 0.0)
     step = numpy.abs(numpy.diff(cover, axis=1)).max()

@@ -1675,8 +1675,7 @@ working example.
   a step both before and after. Not changed: a view that was removed still
   holds the row it was last called under (`Levels.pushed`), and the binding
   still keeps every pair a living rule answered.
-- **A margin is a style, and it is real** (2026-12-03, decided, **not
-  built**). "I'd like to add a new margin style that actually shifts the view
+- **A margin is a style, and it is real** (2026-12-03). "I'd like to add a new margin style that actually shifts the view
   around." Asked whether it only moves what is drawn or takes room: "it would
   be a real margin, I want it to push siblings. I want it to stay outside
   @gui though." On what it means next to a relative colour: "Margin is kinda
@@ -1690,8 +1689,120 @@ working example.
   well. We override drawlist in melty, that's where we work if you need a
   python side modification." "Or you can put it in our imgui fork." So the
   work is in the drawlist capture and meltygui-imgui, and a plain ImGui
-  widget takes a margin too. Not decided: whether the gap between two
-  siblings is one margin or two.
+  widget takes a margin too. After the rule arguments: "Lets do the next step
+  now. imgui fork update and style(margin= support". Built the same day by
+  Claude (**not reviewed**), meltygui-imgui 2.0.13:
+  `style(margin=4)`, `style(margin=(left, top, right, bottom))` or
+  `style(margin=lambda parent: ...)`, above a view or as a block
+  ([relative_style.py](../meltygui/core/styling/relative_style.py) `sides`;
+  `retained_capture.h` `margin_enter`, `lay`, `paint`; `ImGui::ItemSize` and
+  `ImGui::SameLine`; demo `~/Desktop/cleanslate/style_margin_demo.py`). No
+  line of `@gui` changed: a view as large as its content measures larger and
+  the layout that was there pushes what follows, a view that fills keeps the
+  margin clear inside the room it was given. Measured per ImGui item laid
+  out, before and after: 52.8 and 52.6 ns, 53.8 ns under a margin. Choices he
+  did not make, to review:
+  - Two things that follow each other are two margins and ImGui's spacing
+    apart: margins do not collapse.
+  - The margin is around a view and around each ImGui widget alike, so under
+    `@style(margin=4)` a view's first widget is 4 inside the view, which is
+    4 inside its parent.
+  - A view called where a margin already spaces the items is placed by that
+    flow, and keeps clear inside its rectangle only what its own margin is
+    more (a `@style(margin=10)` view inside a margin of 4: 6).
+  - A rule is asked per side with `parent` the margin of the view around it;
+    `delta` is 0. A margin is never under 0.
+  - A view that keeps a margin clear inside its rectangle (its own, or the
+    right and bottom of the view it fills) has its tint drawn by the binding
+    inside the margin, and the raster is given none for it.
+  - A margin alone styles no colour: `margin=0` draws the app as without it.
+  - A floating window or a popup is in no flow: its margin is the one around
+    its own items, and it keeps none clear inside its rectangle.
+  - Not done: the pointer over a margin that is inside a view's rectangle
+    still belongs to that view (hover, right click, scroll); an immediate
+    root's own widgets, and what a body places itself with the draw list,
+    take no margin; a view called with `left=` / `top=` is where the call
+    put it, with no margin around it; the rows of an ImGui table and the
+    widgets of an ImGui child window are not spaced by it; `same_line` with
+    a spacing of its own keeps that spacing; a `min_height` taller than the
+    content leaves the tint short; a margin rule that raises is reported
+    once, then its last answer stands (as for the other rules).
+- **A margin cascades into nested containers** (2026-12-03). On
+  `~/Desktop/tile-view/theming_lab.py`, with `margin=lambda parent, delta:
+  parent + delta + m` around `draw_any(a_dict)`: "I'm not seeing the margin
+  cascade like I would expect. The nested containers still have 0 margin
+  relative to their parent." The margin as first built spaced what ImGui's
+  flow places and inset a view's rectangle; `draw_collection` is one view
+  that paints the box of each nested dict and places every row at coordinates
+  of its own. How it is met, his decisions:
+  - "No gui per node offset, but yes we need drawlist cascade. We use push
+    clip to determine where we are in the view stack. Inputs should be
+    remapped to correct for the offset."
+  - The children of a scrolling view are placed by the graph and are not in
+    its draw list. Proposed: compose asks the view's capture where a layout
+    position is drawn, the same remap input uses, nothing stored per node. "I
+    think that sounds fine, as long as there's no client code that needs to
+    change."
+  - "Profile before and after."
+
+  Built the same day by Claude (**not reviewed**), meltygui-imgui 2.0.14; no
+  view and no caller changed, the lab runs as it was written:
+  - In the binding (`relative_style.h` `Level`, `Style::space`, `Style::item`;
+    `retained_capture.h` `cascade`, `place`, `remap`, `unmap`): a fill a
+    view's code writes under a margin is a container when it holds an item (an
+    ImGui widget, or a view called on it). Its left and right are inset by its
+    margin, it is moved down by its top margin, what follows it on the fill
+    under it by its top and bottom margin more, and what is drawn on it (text,
+    shapes, the clip and image of a view called there) moves with it; a
+    clip moves with the first shape drawn in it. Its
+    margin is the rule asked with `parent` the margin of the fill it sits on.
+    The draw list is moved once as the run ends.
+  - In `@gui`'s graph (`retained.rs` `cascade`, `local`, `hit_branch`,
+    `visible_children`): a view whose run drew containers is told to the
+    graph by the style recorder
+    ([relative_style.py](../meltygui/core/styling/relative_style.py)
+    `end_view`). Compose asks its capture where a scrolling view's child is
+    drawn (`remap`); the hit test and the input handler
+    (`ImGuiInput.local`) ask it what is drawn under the pointer (`unmap`).
+    The graph keeps every position as it was laid out.
+  - Measured before and after. Per fill in the binding
+    (`tests/benchmark_relative_style.py`): answers kept 506 to 532 and 478 to
+    502 ns, answers new 783 to 812 and 765 to 781 ns, asked again 209 to 221
+    and 206 to 212 ns (the levels are hashed a word at a time now). `@gui`
+    redraw (`benchmark_gui_redraw.py --trees 5:4,2:512 --hot --frames 600`,
+    mean, two runs each): 512 views 4.01 and 4.11 ms before, 3.73 and 3.94 ms
+    after; 341 views 2.58 and 2.52 ms before, 2.70 and 2.70 ms after. The
+    binding alone, old against new under the old MeltyGUI, three runs each:
+    341 views 2.58 to 2.66 and 2.56 to 2.75 ms, 512 views 3.72 to 4.15 and
+    3.87 to 4.15 ms. Runs of one build differ by that much, so no difference
+    is shown either way.
+
+  Choices he did not make, to review:
+  - Which fills are containers: only those written through the draw list by
+    the view's code, and only when an item is laid on them. A knob, a
+    swatch or a selection is a mark and moves with the fill under it; the
+    frames ImGui draws for its widgets are never containers (the flow margin
+    spaces those).
+  - A fill from the view's top left across its whole width is the view's own
+    background: it is not inset.
+  - Down pushes, across insets: a container keeps its written height and
+    what is under it moves down; its width shrinks and what is on it is not
+    laid out again, so a view called on it is cut where the container ends.
+  - A margin needs room: in a view of a fixed height that does not scroll,
+    the containers stay as written when one and the margin under it would
+    reach past that height (an enum field's selection is not pushed out of
+    its field).
+  - The pointer over a container's margin is over the view and over none of
+    its children.
+  - Not done: a view's own background painted at coordinates does not keep
+    the view's own margin clear (its nested boxes do cascade); a scrolling
+    view that draws only the rows in sight (the dict view) does not count the
+    margins of boxes that have scrolled out above, so by the code rows shift
+    by a margin as a box leaves and the scroll range is that much off (the
+    tester's wheel steps over a 200 pixel dict reached the last row and showed
+    no jump; the frames between were not looked at); the fills of an
+    ImGui child window inside a view are not moved; a container beside
+    another one pushes what is under both by the sum of their margins.
 - **A rule's arguments are a list that is easy to add to** (2026-12-03). On
   what a margin's lambda is given: "I can feel us baking this 2 argument
   decision deeper and deeper into the code. I want adding and changing these
@@ -1717,6 +1828,60 @@ working example.
     `partial`, an object with `__call__`) is given `(parent, delta)`.
   - `parent` and `delta` are filled where a rule is asked, per property; a
     line in the list is enough for an argument read from the view that draws.
+- **Which elements a margin rule applies to** (2026-12-03). The rule says:
+  it names `kind` and decides, and answers None for one that takes no margin
+  (`margin=lambda parent, kind: parent + 4 if kind != 'line' else None`). His
+  decisions:
+  - "Can you think about how we could make style flexible enough to define
+    rules like which elements get margin within the lambda?" and "I want to
+    get the interface right, it should feel simple, easy to remove and
+    powerful."
+  - "I don't like the distinction between view and widget. I'd rather just
+    have view and make it apply to both": a `@gui` view and an ImGui widget
+    are both the kind `view`.
+  - "ok i'm good with that, let's implement", to what was proposed: the kinds
+    `view`, `box` (a fill the body painted that holds a view), `rect` (a
+    painted fill that holds none) and `line` (a thin painted fill); `depth`,
+    how many margins are around it, as a second argument a rule can name; None
+    is no element, so what is on it sees the margin around it, and 0 is a
+    margin of no room.
+  - Built in the binding (2.0.15: `Style::room`, `Style::line`,
+    `RetainedCapture::cascade`, `_style_kinds` in core.pyx). A fill's margin is
+    asked as the run ends, when it is known which fills hold a view. Nothing in
+    MeltyGUI changes but the guide text and the binding it accepts.
+  - Choices he did not make, to review: a number, and a rule that names no
+    `kind`, are for views and boxes, as before; a rule's None also leaves a
+    colour or a corner as written; `depth` counts the views around and the
+    boxes of the view that draws, not the boxes of a view further out; a line
+    is a fill thinner than `STYLE_LEAST` (4 px), and is asked for only by a
+    rule that names `kind`; a `background` or `radius` rule that names `kind`
+    or `depth` is not refused and is given a stale value.
+  - Measured against a build of the commit before, run in turn. Per fill in
+    the binding (`tests/benchmark_relative_style.py`, three runs), before and
+    after: answers kept 470 to 490 and 466 to 479 ns, answers new 747 to 785
+    and 733 to 741 ns, asked again 206 to 224 and 193 to 202 ns (a rule's key
+    is two arguments larger and is hashed a word at a time now). The `@gui`
+    redraw (`tests/benchmark_gui_redraw.py`, mean, two runs): 341 views 2.53
+    and 2.42 before, 2.55 and 2.48 ms after; 512 views 3.57 and 3.57 before,
+    3.64 and 3.65 ms after, with raw drawing, which the binding's styles are
+    no part of, as much slower in the same runs (0.33 to 0.34 ms).
+  - Not done: rows a view places at coordinates take no margin of their own.
+- **A pushed style takes a `base`, at any depth** (2026-12-03). "Base
+  shouldn't raise, it should work at any depth. That's how we will have
+  different styles embedded within one another." `with style(base=...)`
+  paints each view called there with it, as a `@style` of its own would, also
+  in a view that is itself under a base; a push over it that gives none keeps
+  it (`over`, `Capture.begin_view` in relative_style.py). Choice he did not
+  make: the shapes the body itself draws in the block are not repainted (a
+  part of a body has no rectangle) and stay on the fills they are drawn on.
+- **What is on an inset box ends where the box ends** (2026-12-03). "Let's
+  fix the right side clipping issue": a fill that takes no margin of its own,
+  a line or a see-through fill across an inset box was moved with it and
+  stuck out on its right. In the binding (2.0.16, `RetainedCapture::ends`,
+  `place`): a fill's own rectangle and outline take its drawn rectangle
+  whether it is a container or not, any other solid shape is cut at the right
+  of the nearest level that held it as written, and so are clips and the
+  views called there (`remap`). Text is not cut: a glyph is not narrowed.
 
 ## 19. Procedural textures
 

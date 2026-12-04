@@ -111,10 +111,10 @@ class ImGuiInput:
             self.cache.request_frame()
 
     def local(self, node, position):
-        """A surface position in `node`'s own coordinates."""
+        """A surface position in `node`'s own coordinates: where its body laid out what is drawn
+        there (a margin's containers move what a view draws: RetainedGraph.local)."""
         cache = self.cache
-        x, y = cache.position(node)
-        return position[0] - cache.origin[0] - x, position[1] - cache.origin[1] - y
+        return cache.graph.local(node, position[0] - cache.origin[0], position[1] - cache.origin[1])
 
     def owner(self, node, asks):
         """The innermost view from `node` outward whose body asked about one of `asks` (bits of core/input/event.py)."""
