@@ -100,7 +100,9 @@ impl Declarations {
             Some(module) => Some(Rc::new(Api {
                 cursor: module.getattr(intern!(py, "get_cursor_screen_pos"))?.unbind(),
                 set_cursor: module.getattr(intern!(py, "set_cursor_screen_pos"))?.unbind(),
-                dummy: module.getattr(intern!(py, "dummy"))?.unbind(),
+                // A child's room. The binding tells it from what a body lays out itself, so a
+                // view that scrolls finds its children on the fills it paints (child_dummy).
+                dummy: module.getattr(intern!(py, "child_dummy")).or_else(|_| module.getattr(intern!(py, "dummy")))?.unbind(),
                 draw_list: module.getattr(intern!(py, "get_window_draw_list"))?.unbind(),
                 content_region: module.getattr(intern!(py, "get_content_region_available"))?.unbind(),
             })),

@@ -106,6 +106,8 @@ Where things are, and how to change them:
   holds an item is a container: inset, and what is drawn on it moves with it. A view whose run
   drew some is told to the graph (`end_view`: `RetainedGraph.cascade`), which asks the capture
   where a child is drawn (`remap`) and what is under the pointer (`unmap`, `RetainedGraph.local`).
+  A view that scrolls says how far as each run begins (`rescroll`): its children are laid out
+  where they scroll, its fills painted where they are drawn.
 - What is a level, and the colour math: relative_style.h of the binding (`STYLE_LEAST`,
   `STYLE_EDGE`, `Style::fill`, `Style::mark`, `Style::turned`). A further rule (a font size) is a
   keyword of `style`, found with `Levels.rule` and handed to the binding in `begin_view`.
@@ -176,10 +178,13 @@ def sides(margin):
 
 def kept(rule):
     """The one function kept for a rule: a lambda written in a body is another object in every run,
-    and it is the same rule when its code and what it captured are the same. One that captured a
-    value with no hash, or is no plain function, is itself."""
+    and it is the same rule when its code, its defaults and what it captured are the same, and a
+    method when it is bound to the same thing as well. One that holds a value with no hash, or is
+    no plain function or method, is itself."""
     try:
-        key = rule.__code__, rule.__defaults__, tuple(cell.cell_contents for cell in rule.__closure__ or ())
+        bound, keywords = getattr(rule, '__self__', None), rule.__kwdefaults__
+        key = (rule.__code__, rule.__defaults__, tuple(cell.cell_contents for cell in rule.__closure__ or ()),
+               None if bound is None else id(bound), tuple(keywords.items()) if keywords else None)
         same = RULES.get(key)
     except (AttributeError, TypeError, ValueError):
         key = same = None
@@ -315,6 +320,7 @@ def over(below, pushed):
 def recorder(base):
     """The binding's DrawCapture, told its style as each run begins."""
     cascades = hasattr(base, 'cascaded')    # meltygui-imgui 2.0.14: the fills a view writes take the margin
+    rescrolls = hasattr(base, 'rescroll')   # its containers are found where a view that scrolls draws them
     class Capture(base):
         levels = None       # the Levels of its surface
         node = 0
@@ -324,6 +330,7 @@ def recorder(base):
         radius = None       # the `radius` of the nearest that gives one
         margin = None       # the `margin` of the nearest that gives one: a rule or four sides
         edged = None        # the margin the binding was last told for its runs (`remargin`)
+        scrolling = False   # it scrolls under that margin: says how far as each run begins (`rescroll`)
         spaced = False      # a pushed margin is on in the run that is drawing (`Levels.tell_run`)
         flowing = False     # the graph was told its drawing moved what it laid out (`cascaded`)
         ground = None       # the base its own @style gives it
@@ -364,8 +371,11 @@ def recorder(base):
             if callable(margin) or margin != self.edged:
                 # A rule's code can be replaced in place: told as each run begins. A view that
                 # scrolls has room for the margins of its containers past its height.
-                self.remargin(margin, margin is not None and levels.owner.graph.is_scrollable(self.node))
+                self.scrolling = margin is not None and levels.owner.graph.is_scrollable(self.node)
+                self.remargin(margin, self.scrolling)
             if margin is not None:
+                if rescrolls and self.scrolling:
+                    self.rescroll(*levels.owner.graph.state(self.node).scroll_offset)
                 # The view around this one may have run without it, and this one may run alone: a
                 # rule is asked with that view's margin as it is now, and the pointer is read
                 # through the containers that view drew.

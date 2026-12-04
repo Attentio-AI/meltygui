@@ -480,11 +480,11 @@ is in, a right drag resizes it.
 
 **ImGui widgets.** Views that ship in `meltygui/` use none: they draw with
 the draw list and take input from `event`, and new views should do the same.
-In an app's own view `imgui.button`, `checkbox`, `slider_float` and
-`input_text` are supported, also when the view is cached (section 9). Not
-usable yet inside a cached view: `imgui.combo`, ImGui popups and tooltips
-(bug `c3582148b768`) and `begin_child` (bug `fb94b9e2eed2`, it can abort the
-app). A dropdown is section 7, a scrolling area section 8.
+In an app's own view `imgui.button`, `checkbox`, `slider_float`,
+`input_text`, `imgui.combo` and ImGui's popups and tooltips are supported,
+also when the view is cached (section 9). Not usable yet inside a cached
+view: `begin_child` (bug `fb94b9e2eed2`, it can abort the app). A dropdown
+is section 7, a scrolling area section 8.
 
 ## 7. Popups
 
@@ -796,8 +796,7 @@ did not check.
 
 | Trap | Until fixed |
 | --- | --- |
-| `imgui.combo` in a cached view: list misplaced, no row can be picked (`c3582148b768`) | A `popup=` view |
-| ImGui popups, tooltips, `begin_child` in a cached view (`fb94b9e2eed2`, `689e8767ed78`) | `popup=`, `scroll=True` |
+| `begin_child` in a cached view (`fb94b9e2eed2`) | `scroll=True` |
 | The view that opened a popup is not run again with the pick (`9ed33b19b8e3`) | Draw after the popup call, from its return |
 | A view is not run again when its caller passes back the edit it returned: an ImGui button or checkbox that drew before the edit stays stale until the pointer moves (`90293f1fa9dd`). A view that was passed nothing is run again | Draw after handling the input, or `cache.wake_next(cache.current)` in the run that returns the edit |
 | A pick in a popup opened from a popup (a submenu) runs the outer popup and its caller twice in that frame (`1bd0b2d648ed`) | Nothing: the value is right, the double render mark shows for a second |

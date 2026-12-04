@@ -47,6 +47,11 @@ class Base:
         self.told.append(('margin', margin))
         self.scrolls = scrolls
 
+    scrolled = None     # how far its layout is scrolled, when it was told
+
+    def rescroll(self, x, y):
+        self.scrolled = x, y
+
     def margins(self, margin=None):
         self.told.append(('margins', margin))
 
@@ -74,6 +79,7 @@ def surface(parents, portals=(), scrolling=()):
                               STYLE_RADIUS=True, STYLE_MARGIN=True, STYLE_CASCADE=True),
         graph=SimpleNamespace(parent=parents.__getitem__, is_portal=lambda node: node in portals,
                               is_scrollable=lambda node: node in scrolling,
+                              state=lambda node: SimpleNamespace(scroll_offset=(0.0, 0.0)),
                               origin=lambda node: (10.0 * node, 0.0)))
     owner.graph.invalidate_node = owner.woken.append
     owner.wake_next = owner.later.append
@@ -253,6 +259,34 @@ def test_rules_with_the_same_code_and_captures_are_one_rule(rules):
     assert made(0.1).background is not made(0.2).background
     holds = lambda parent, delta, table=[]: parent              # what it captured has no hash: it is itself
     assert style(background=holds).background is holds
+
+
+def test_rules_bound_to_other_things_are_other_rules(rules):
+    class Theme:
+        __hash__ = None                         # as a dataclass has none: it is told apart by which thing it is
+
+        def __init__(self, room):
+            self.room = room
+
+        def margin(self, parent, delta):
+            return parent + self.room
+
+    small, large = Theme(4.0), Theme(12.0)
+    one, other = style(margin=small.margin), style(margin=large.margin)
+    assert one.margin is style(margin=small.margin).margin      # read from the same thing run after run: one rule
+    assert other.margin is not one.margin and other.margin(0.0, 0.0) == 12.0
+
+
+def test_rules_with_other_keyword_defaults_are_other_rules(rules):
+    def made(room):
+        return style(margin=lambda parent, *, room=room: parent + room)
+    one, other = made(4.0), made(12.0)
+    assert one.margin is made(4.0).margin
+    assert other.margin is not one.margin and other.margin(0.0) == 12.0
+    # A hotswap replaces a function's code and defaults in place: it stays the rule it was.
+    rule = one.margin
+    rule.__code__, rule.__kwdefaults__ = (lambda parent, *, room=0.0: parent - room).__code__, {'room': 2.0}
+    assert style(margin=rule).margin is rule and rule(0.0) == -2.0
 
 
 def test_a_view_called_under_a_pushed_style_has_it_until_it_is_called_without(rules):
@@ -869,3 +903,24 @@ def test_a_view_that_scrolls_is_told_so_with_its_margin(rules):
     for node in (1, 2):
         owner.captures[node].begin_view(10, 10, 0, 0, b'')
     assert not owner.captures[1].scrolls and owner.captures[2].scrolls      # its containers have room past its height
+
+
+def test_a_view_that_scrolls_says_how_far_as_each_run_begins(rules):
+    """Its children are laid out where they scroll and its fills painted where they are drawn:
+    the binding finds which fill a child is on that far apart."""
+    owner, levels = surface({1: 0, 2: 1}, scrolling={2})
+    rules['app:view1'] = row(margin=FOUR)
+    at = {2: (0.0, 60.0)}
+    owner.graph.state = lambda node: SimpleNamespace(scroll_offset=at[node])
+    for node in (1, 2):
+        owner.captures[node].begin_view(10, 10, 0, 0, b'')
+    assert owner.captures[1].scrolled is None and owner.captures[2].scrolled == (0.0, 60.0)
+    at[2] = (0.0, 120.0)
+    owner.captures[2].begin_view(10, 10, 0, 0, b'')
+    assert owner.captures[2].scrolled == (0.0, 120.0)       # the margin is the one it was told: still said
+
+    del rules['app:view1']                                  # no margin: nothing of its is moved
+    owner, levels = surface({1: 0}, scrolling={1})
+    owner.graph.state = None
+    owner.captures[1].begin_view(10, 10, 0, 0, b'')
+    assert owner.captures[1].scrolled is None
