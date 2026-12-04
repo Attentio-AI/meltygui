@@ -133,6 +133,8 @@ class RetainedGui:
         if graphics:
             import meltygui_imgui as imgui
             self.imgui = imgui
+            # A child's room in its parent's layout: the binding tells it from what a body lays out itself.
+            self.child_dummy = imgui.child_dummy if hasattr(imgui, 'child_dummy') else imgui.dummy
             if not hasattr(getattr(imgui, 'DrawCapture', None), 'begin_view'):
                 raise RuntimeError(
                     'The retained GUI prototype requires meltygui-imgui 2.0.5 with DrawCapture.begin_view. '
@@ -780,7 +782,7 @@ class RetainedGui:
                     imgui.set_cursor_screen_pos((x, y))
                     if not flags & 4:
                         self._draw_image(imgui.get_window_draw_list(),node,x,y,w,h)
-                    imgui.dummy(w, h)
+                    self.child_dummy(w, h)
                 elif self.auto_layout and not parent and not portal:
                     imgui.set_cursor_screen_pos((x, y))
                     imgui.dummy(w, h)

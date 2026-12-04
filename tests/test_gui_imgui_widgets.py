@@ -497,3 +497,208 @@ def test_cached_views_read_shared_host_keys_and_key_map(cache):
     cache.graph.retire(ids['b'])
     cache._retire()
     assert ids['b'] not in cache.captures
+
+
+ROWS = ['draft', 'review', 'shipped']
+
+
+def owned():
+    """What ImGui drew in the last frame in windows of its own (a combo's list, a popup, a tooltip):
+    the rectangle on the surface that holds each one's content. The host window of these tests
+    draws nothing itself, so every list ImGui rendered is such a window."""
+    return [tuple(drawn.commands[-1].clip_rect) for drawn in imgui.get_draw_data().commands_lists if drawn.commands]
+
+
+def float_view(cache, body, runs):
+    """`body` in a cached view at (120, 90) of a cached root: where it is on the surface."""
+    @cache.gui(width=300, height=70)
+    def panel():
+        runs.append(cache.current)
+        body()
+
+    @cache.gui(width=500, height=300)
+    def root():
+        panel(left=120, top=90)
+
+    root()
+    place = cache._position(runs[0])
+    assert place == (120, 90)
+    return place
+
+
+@pytest.mark.parametrize('kind', ['combo', 'begin_combo', 'popup', 'menu'])
+def test_imgui_popup_opens_by_its_widget_and_a_row_is_picked(cache, kind):
+    model, runs, asked = {'pick': 1}, [], []
+
+    def rows():
+        for at, row in enumerate(ROWS):
+            if imgui.selectable(row, at == model['pick'])[0]:
+                model['pick'] = at
+
+    def body():
+        if kind == 'combo':
+            _, model['pick'] = imgui.combo('mode', model['pick'], ROWS)
+        elif kind == 'begin_combo':
+            if imgui.begin_combo('mode', ROWS[model['pick']]):
+                rows()
+                imgui.end_combo()
+        else:
+            if imgui.button('open'):
+                imgui.open_popup('rows')
+            if imgui.begin_popup('rows'):
+                if kind == 'popup':
+                    rows()
+                elif imgui.begin_menu('more'):
+                    rows()
+                    imgui.end_menu()
+                imgui.end_popup()
+
+    x, y = float_view(cache, body, runs)
+    cache.request_frame = lambda: asked.append(True)
+    at = (x + 10, y + 10)
+    frame(cache, at)
+    frame(cache, at, down=True)
+    asked.clear()
+    frame(cache, at)        # the release opens it: ImGui hides a new window for a frame to measure it
+    assert asked            # so the frame that shows it is asked for
+    frame(cache, at)        # and that frame runs the view with no input at all
+    (left, top, right, bottom), = owned()
+    # By its widget, where the view is on the surface: not at the view's own (0, 0).
+    assert x <= left <= x + 60 and y + 8 <= top <= y + 40
+    if kind == 'menu':
+        for _ in range(3):                      # onto the menu's row: its list opens beside it
+            frame(cache, (left + 10, top + 8))
+        _, (beside, top, right, bottom) = owned()
+        assert left < beside <= x + 150 and y + 8 <= top <= y + 40
+        left = beside
+        frame(cache, (left + 10, top + 8))      # across to the list, as a pointer goes
+    row = (left + 10, bottom - 6)
+    click(cache, row)
+    assert model['pick'] == 2
+    frame(cache, row)
+    frame(cache, row)
+    assert owned() == []                        # a pick closes it
+    assert not cache.imgui_input.active
+    count = len(runs)
+    frame(cache, row)
+    assert len(runs) == count                   # and nothing runs the view once it is closed
+
+
+def test_imgui_popup_closes_on_a_press_outside_and_opens_again(cache):
+    runs, asked = [], []
+
+    def body():
+        if imgui.button('open'):
+            imgui.open_popup('rows')
+        if imgui.begin_popup('rows'):
+            imgui.selectable('row')
+            imgui.end_popup()
+
+    x, y = float_view(cache, body, runs)
+    cache.request_frame = lambda: asked.append(True)
+    at = (x + 10, y + 10)
+    for _ in range(2):
+        click(cache, at)
+        frame(cache, at)
+        (left, top, right, bottom), = owned()
+        assert x <= left <= x + 60 and y + 8 <= top <= y + 40
+        frame(cache, (20, 250))
+        asked.clear()
+        frame(cache, (20, 250), down=True)      # a press on the surface beside it: ImGui closes the
+        assert asked                            # list as that frame ends, so the next one is asked for
+        frame(cache, (20, 250), down=True)      # and the list is gone while the button is still held
+        assert owned() == []
+        assert not cache.imgui_input.active
+        frame(cache, (20, 250))
+        count = len(runs)
+        frame(cache, (20, 250))
+        assert len(runs) == count
+
+
+def test_the_pointer_over_an_imgui_popup_is_its_view_s_not_the_view_s_beneath(cache):
+    told, runs = [], []
+
+    @cache.gui(width=300, height=70)
+    def panel():
+        runs.append(cache.current)
+        if imgui.button('open'):
+            imgui.open_popup('rows')
+        if imgui.begin_popup('rows'):
+            for at in range(6):
+                imgui.selectable(f'row {at}')
+            imgui.end_popup()
+
+    @cache.gui(width=300, height=120)
+    def beneath(event=None):
+        told.append((event.is_hovered(), event.left_mouse_down()))
+
+    @cache.gui(width=500, height=300)
+    def root():
+        panel(left=120, top=90)
+        beneath(left=120, top=165)
+
+    root()
+    router, at = cache.imgui_input, (130, 100)
+    click(cache, at)
+    frame(cache, at)
+    (left, top, right, bottom), = owned()
+    assert bottom > 165 + 30                    # the list hangs over the view beneath
+    del told[:]
+    for place in ((right - 2, bottom - 2),      # its padding, where ImGui has no item
+                  (left + 10, bottom - 6)):     # its last row
+        frame(cache, place)
+        frame(cache, place, down=True)
+        assert router.mouse_owner == runs[0]
+        assert router.pointer_claims[runs[0]][0]    # the left button is the view's, not a window drag
+        frame(cache, place)
+    assert told == []                           # neither a hover nor a press went through the list
+    frame(cache, place)
+    frame(cache, place)
+    assert owned() == []                        # the row was picked
+    frame(cache, place, down=True)
+    assert told[-1] == (True, True)             # with the list gone the view beneath has the pointer
+
+
+def test_imgui_popup_at_the_edge_of_the_surface_opens_the_other_way(cache):
+    model, runs = {'pick': 1}, []
+    wide, tall = imgui.get_io().display_size
+
+    @cache.gui(width=300, height=40)
+    def panel():
+        runs.append(cache.current)
+        _, model['pick'] = imgui.combo('mode', model['pick'], ROWS)
+
+    @cache.gui(width=wide, height=tall)
+    def root():
+        panel(left=120, top=tall - 40)
+
+    root()
+    x, y = cache._position(runs[0])
+    at = (x + 10, y + 10)
+    click(cache, at)
+    frame(cache, at)
+    (left, top, right, bottom), = owned()
+    # No room under the combo on the surface: the list is above it, whole, not cut off below.
+    assert x <= left <= x + 60 and 0 <= top and bottom <= y + 6
+    click(cache, (left + 10, top + 6))
+    assert model['pick'] == 0
+
+
+def test_imgui_tooltip_is_shown_by_the_pointer_while_it_rests(cache):
+    runs = []
+
+    def body():
+        imgui.button('hover me')
+        if imgui.is_item_hovered():
+            imgui.set_tooltip('a tooltip')
+
+    x, y = float_view(cache, body, runs)
+    at = (x + 10, y + 10)
+    for _ in range(4):                          # the pointer arrives and rests
+        frame(cache, at)
+    (left, top, right, bottom), = owned()
+    assert at[0] <= left <= at[0] + 40 and at[1] <= top <= at[1] + 40
+    frame(cache, (x + 200, y + 50))             # off the button, still in the view
+    frame(cache, (x + 200, y + 50))
+    assert owned() == []
+    assert not cache.imgui_input.active

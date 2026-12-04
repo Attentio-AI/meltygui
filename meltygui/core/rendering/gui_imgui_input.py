@@ -68,6 +68,8 @@ class ImGuiInput:
         self.sample = None
         self.serial = 0
         self.active = set()
+        # The views of `active` with a window ImGui owns (a combo's list, a popup): `hit`.
+        self.floats = set()
         self.blur = None
         self.pointer_claims = {}
         self.settle_hover = set()
@@ -320,6 +322,13 @@ class ImGuiInput:
 
     def hit(self, position):
         cache = self.cache
+        if self.floats:
+            # Over a window ImGui owns that a view began (a combo's list, a popup), the pointer is
+            # that view's, not what lies beneath. A view that stopped running has none.
+            self.floats &= self.active
+            for node in self.floats:
+                if cache.captures[node].floats_at(*position):
+                    return node
         x, y = position[0] - cache.origin[0], position[1] - cache.origin[1]
         _, hits = cache.graph.hits(x, y)
         return hits[0][0] if hits else None
@@ -415,7 +424,11 @@ class ImGuiInput:
 
     def finish(self, node, capture):
         active = capture.active_widget
-        if not active and node != self.mouse_owner and node != self.focus:
+        # A window ImGui owns that the view began (a combo's list, a popup, a tooltip) is drawn only
+        # in a frame the view runs in. Bits: 1 it has one, 2 it needs the next frame too, 4 the
+        # pointer is over it (DrawCapture.floating; a binding without it leaves such windows undrawn).
+        floats = getattr(capture, 'floating', 0)
+        if not active and not floats and node != self.mouse_owner and node != self.focus:
             # A view that owns no live widget, pointer or focus claims nothing
             # and cannot tick; skip reading the frame's input state for it.
             if self.right_active: self.right_active.discard(node)
@@ -424,7 +437,7 @@ class ImGuiInput:
             return
         import meltygui_imgui as imgui
         io = imgui.get_io()
-        hovered = node == self.mouse_owner and imgui.is_any_item_hovered()
+        hovered = node == self.mouse_owner and (imgui.is_any_item_hovered() or floats & 4 != 0)
         if active:
             self.focus = node
             if any(io.mouse_down):
@@ -454,9 +467,11 @@ class ImGuiInput:
         ticking = node == self.focus and (io.want_text_input or
                   (active and
                    (any(io.mouse_down) or any(io.keys_down))))
-        if ticking:
+        if ticking or floats:
             self.active.add(node)
-            if self.cache.request_frame:
+            if floats:
+                self.floats.add(node)
+            if (ticking or floats & 2) and self.cache.request_frame:
                 self.cache.request_frame()
         else:
             self.active.discard(node)

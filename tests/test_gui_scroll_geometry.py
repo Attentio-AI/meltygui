@@ -371,3 +371,42 @@ def test_a_child_a_cascade_draws_in_the_viewport_is_in_sight():
         assert set(calls) == {*range(5), *range(19, 25), 'viewport'}
     finally:
         cache.close()
+
+
+def test_a_box_in_a_view_that_scrolls_keeps_its_child_when_scrolled(gl_context):
+    """The body paints a box where it is drawn and its child is laid out where it scrolls: under
+    a margin the box holds the child at any scroll (meltygui-imgui: rescroll, child_dummy)."""
+    from meltygui import imgui
+    from meltygui.core.styling import relative_style
+    cache = RetainedGui()
+    ids = {}
+
+    @cache.gui(width=100, height=20)
+    def row(input_value):
+        pass
+
+    def viewport(input_value, scroll_offset=(0.0, 0.0), draw_state=None, cache=None):
+        ids['viewport'] = cache.current
+        top = scroll_offset[1]
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(0, 0, 200, 100, (0.1, 0.1, 0.1))
+        draw.add_rect_filled(10, 40 - top, 200, 80 - top, (0.3, 0.3, 0.3))
+        row(None, key='row', left=16, top=44)
+        row(None, key='end', left=0, top=300)
+        return False, draw_state
+
+    name = relative_style._renderer_name(viewport)      # the row a `@style(margin=4)` above it writes
+    relative_style.STYLES[name] = dict(relative_style.NOTHING, margin=(4.0, 4.0, 4.0, 4.0))
+    viewport = cache.gui(width=200, height=100, scroll=True)(viewport)
+    try:
+        with cache.frame(): viewport(None)
+        viewport_id = ids['viewport']
+        child = cache.graph.visible_children(viewport_id)[0][0]
+        assert cache.graph.visible_children(viewport_id)[0] == (child, 20, 48, 100, 20)
+        assert cache.scroll_at((20, 20), (0, 38))
+        cache.graph.invalidate_node(viewport_id)        # the wheel reruns a view that reads its scroll
+        cache.flush()
+        assert cache.graph.visible_children(viewport_id)[0] == (child, 20, 10, 100, 20)
+    finally:
+        del relative_style.STYLES[name]
+        cache.close()
