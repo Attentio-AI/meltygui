@@ -1882,6 +1882,26 @@ working example.
   whether it is a container or not, any other solid shape is cut at the right
   of the nearest level that held it as written, and so are clips and the
   views called there (`remap`). Text is not cut: a glyph is not narrowed.
+- **A colour rule is asked for the whole colour, a radius rule for the four corners** (2026-12-04).
+  "Do we have to provide one lambda for each rgb channel to do that or can we have a lambda return
+  a tuple?" Then: "I want to update background to be a tuple. The current scaler would effectively
+  be like passing (1.0, 1.0, 1.0)." On `radius`: "Yes move radius, that's the right idea. I like
+  the idea of making parent and delta handle the arithmetic and allow passing a bare tuple." Built
+  the same day by Claude (**not reviewed**), meltygui-imgui 2.0.17: a `background` or `radius` rule
+  is called once, with `parent` and `delta` a `StyleValue` (core.pyx; three channels, four corners)
+  whose `+ - * /` are value by value with a number, a bare tuple or another one, and it answers as
+  many values or a number for all (`_style_answer`). A rule written `parent + delta + 0.03` runs
+  as it did. A margin rule is asked per side with numbers, as before (`each` in `rule_ask`,
+  relative_style.h). Nothing in MeltyGUI changed but the text. Measured per fill in the binding
+  (`tests/benchmark_relative_style.py`, before and after): answers kept 482 to 485 and 475 to 487
+  ns, answers new 738 to 763 and 741 to 754 ns, asked again 187 to 203 and 151 to 154 ns. Choices
+  he did not make, to review:
+  - `abs(delta)`, `.clip(low, high)` and truth (false when every value is 0) were added so that
+    the rules of `~/Desktop/tile-view/style_demos.py` could be kept; `min(parent, 1.0)`, `max(parent, 0.0)` and
+    `<` on a whole colour raise a `TypeError` (`min(parent)` is its smallest channel), and a rule that decides per channel writes it per channel
+    (`[... for d in delta]`). The rules there that used them were rewritten.
+  - None for one value of an answer leaves that value as written.
+  - Not done: a `kind` or `channel` argument for colours; a margin rule's sides together.
 
 ## 19. Procedural textures
 
