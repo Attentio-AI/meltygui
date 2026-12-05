@@ -13,9 +13,15 @@
 (meltygui-imgui: relative_style.h, the hooks in imgui_draw.cpp), for Melty's views and ImGui's own
 widgets alike.
 
-- An opaque filled rectangle is a level, and so is a view's `tint`. Each channel of its colour is
-  `background(parent, delta)`: `parent` is the level it is drawn on, as styled, and `delta` its own
-  offset from that level as the code wrote it. `parent + delta` draws the app as written.
+- An opaque filled rectangle is a level, and so is a view's `tint`. Its colour is
+  `background(parent, delta)`: `parent` is the colour of the level it is drawn on, as styled, and
+  `delta` its own offset from that level as the code wrote it, each `(r, g, b)`. `parent + delta`
+  draws the app as written.
+- `parent` and `delta` do arithmetic channel by channel, with a number, a bare tuple or each other
+  (the binding's `StyleValue`): `parent + delta + 0.03`, `(parent + delta) * (1.0, 0.9, 0.8)`.
+  `abs(delta)` and `.clip(low, high)` are per channel too. A rule answers three channels (a
+  `StyleValue`, a tuple or a list; None in it leaves that channel as written), a number for all,
+  or None for the colour as written.
 - Everything else (text, outlines, lines, see-through fills) keeps its written offset from the
   level it is drawn on.
 - A view sits on the fill of its parent that holds it; a popup or a floating window where the view
@@ -24,8 +30,9 @@ widgets alike.
 - `base` is the one colour that is not relative: the view below `@style` is painted with it, in
   place of what it sits on, and everything follows by its offset. A Melty colour, `(r, g, b)`.
 - `radius(parent, delta)` is the same for corners: a rectangle's corners are four radii (top left,
-  top right, bottom right, bottom left, in pixels) and the rule is called for each, with that
-  corner of the level it is drawn on and its own offset from it as written. An outline or a thin
+  top right, bottom right, bottom left, in pixels) and the rule is asked once for the four, with
+  the corners of the level it is drawn on and their own offsets from them as written:
+  `radius=lambda parent: parent + (4.0, 4.0, 0.0, 0.0)`, or a number for all. An outline or a thin
   fill keeps its written offset from the fill under it, so it follows that fill's shape. The
   window's corners count as 0, and so do a `tint`'s: the raster paints a tint sharp.
 - `margin` is room, in pixels: a number, four sides `(left, top, right, bottom)`, or a rule asked
@@ -234,9 +241,11 @@ class style:
     """Rules for what is drawn: above a view (`@style(...)` over `@gui` or `@os_window`) for that
     view and every view inside it, or around a part of a body (`with style(...):`, or `push()`
     and `pop()`) for what is drawn there and the views called there.
-    `background(parent, delta)` returns one channel of a fill's colour: `parent` is that channel
-    of the fill it is drawn on, `delta` its own offset from it as the code wrote it.
-    `radius(parent, delta)` returns one corner's radius of a fill, the same way, in pixels.
+    `background(parent, delta)` returns a fill's colour: `parent` is the colour of the fill it is
+    drawn on, `delta` its own offset from it as the code wrote it, each `(r, g, b)` with arithmetic
+    per channel (`parent + delta + 0.03`, `(parent + delta) * (1.0, 0.9, 0.8)`). It answers three
+    channels or a number for all.
+    `radius(parent, delta)` returns a fill's four corner radii the same way, in pixels.
     A rule takes the arguments it names (`named`): both, one or none of them, in any order.
     `margin` is the room around every view and ImGui widget under the style, in pixels: a number,
     four sides `(left, top, right, bottom)`, or a rule asked for each side with `parent` the
