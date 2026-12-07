@@ -420,11 +420,14 @@ def recorder(base):
 
 class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
-    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'full', 'fresh', 'spans', '__weakref__')
+    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'full', 'fresh', 'spans', 'held', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
         self.edits = EDITS[0]
+        # `refresh` waits: 2 since a view pushed the app's first style, 1 from the next frame's input pass
+        # (RetainedGui._take_later) until that frame's tree makes the recorders (RetainedGui.frame).
+        self.held = 0
         self.kind = None        # the recorder class, made with the first capture: the binding loads late
         self.stacks = {}        # running view -> the rows of the styles pushed in its body (`over`), last on top
         self.pushed = {}        # view -> the row that was on top where it was called
@@ -468,9 +471,10 @@ class Levels:
 
     def refresh(self):
         """Run every view again when a rule was written since they ran (RetainedGui.flush). A
-        view recorded before the app had a style is given a recorder that takes one."""
+        view recorded before the app had a style is given a recorder that takes one: in the frame
+        after the push that asked (`held`), so no view runs twice in the frame that pushed."""
         owner = self.owner
-        if self.edits == EDITS[0] or owner.stack:
+        if self.edits == EDITS[0] or owner.stack or self.held:
             return
         self.edits = EDITS[0]
         if self.kind is not None:
@@ -538,6 +542,7 @@ class Levels:
                 self.spacing.add(node)
             self.blocks.add(node)
             EDITS[0] += 1
+            self.held = 2
             owner.wake_next(node)
         elif scope.rule is None and coloured:
             self.blocks.add(node)

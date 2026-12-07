@@ -589,6 +589,14 @@ rust is finally fast enough"). Current numbers:
   moves back only for the layout's own drags. A frame whose window size
   differs from the last (`_GuiWindow.draw`, `resizing`) now holds them back
   the same way (`ImGuiInput.process`). (11-16)
+- **An app's first style block runs no view twice at launch.** "Can you look
+  into the double render on launch? This is theming_lab.py": an app with no
+  `@style` whose view opens `with style(...)` had every view marked in its
+  first frame. The block asks for recorders that take a style
+  (`Levels.push`), and the same frame's flush made them by running every
+  view again. They are made as the next frame's tree runs now
+  (`Levels.held`, released in `RetainedGui.frame`), at that frame's size.
+  (12-07)
 - **A layout opened in less room than it was saved in is a window resize.**
   "This should be treated as a window resize during runtime ... we just need
   a collision solve at launch to correct for the size change." `declare` no

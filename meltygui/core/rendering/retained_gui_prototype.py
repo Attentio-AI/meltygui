@@ -330,6 +330,10 @@ class RetainedGui:
         """The frame's input pass begins: what asked for this frame (`wake_next`) waits for the tree
         (`frame`), so a view its input or its caller also runs still runs once. A host that never
         declares through `frame` has no tree to wait for: there it runs with the input."""
+        if self.levels.held:
+            # A frame after the first push (Levels.refresh): its tree makes the recorders, or with
+            # no tree to wait for, its next flush.
+            self.levels.held = 1 if self.hosted else 0
         if self.later:
             (self.due if self.hosted else self.woken).extend(self.later)
             self.later.clear()
@@ -359,6 +363,11 @@ class RetainedGui:
             self._frame_started = time.monotonic()
         self.identities.begin_frame()
         self.hosted = True
+        if self.levels.held == 1:
+            # The recorders the last frame's first push asked for: every view runs again with the tree,
+            # at this frame's size, not in the input pass ahead of it.
+            self.levels.held = 0
+            self.levels.refresh()
         # A view follows its caller within a few frames of an edit the caller did not take (retained.rs, `SETTLE`).
         if self.graph.settle() and self.request_frame:
             self.request_frame()
