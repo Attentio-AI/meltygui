@@ -629,6 +629,65 @@ def test_a_rule_that_reads_a_live_value_shows_it_when_its_body_runs(rules, monke
         cache.close()
 
 
+@pytest.mark.parametrize('late', [False, True])
+def test_the_first_push_of_an_app_runs_no_view_twice_in_a_frame(rules, monkeypatch, late):
+    """An app with no `@style`: its first block gives every view a recorder that takes a style, in
+    the next frame (`Levels.refresh`), never by a second run in the frame that pushed. The block
+    comes in the first frame, as the tree runs, or (`late`) in a view woken on its own, which runs
+    in the input pass ahead of the tree."""
+    import meltygui_imgui as imgui
+    from conftest import _ensure_gl_context
+    from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+    from meltygui.core.runtime.toggles import Toggles
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
+    _ensure_gl_context()
+    rules.clear()
+    cache, runs, shown = RetainedGui(calibration=False), [], [not late]
+    cache.melty_colors()
+
+    @cache.gui(width=20, height=20)
+    def chip():
+        runs.append('chip')
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0.2, 0.2, 0.2, 1.0))
+
+    @cache.gui(width=200, height=40)
+    def card():
+        runs.append('card')
+        chip(name='before', left=0, top=10)
+        if shown[0]:
+            with style(background=lambda parent, delta: parent + delta + 0.1):
+                chip(name='in', left=60, top=10)
+
+    @cache.gui(width=200, height=40)
+    def root():
+        runs.append('root')
+        card()
+
+    def frame():
+        del runs[:]
+        cache._take_later()
+        cache.flush()
+        with cache.frame():
+            root()
+        cache.flush()
+        return cache.executor.end_frame()
+
+    try:
+        if late:
+            assert frame() is None and frame() is None and runs == []
+            shown[0] = True
+            cache.invalidate(card)
+            assert frame() is None and sorted(runs) == ['card', 'chip']                 # the push: each once
+        else:
+            assert frame() is None and sorted(runs) == ['card', 'chip', 'chip', 'root']
+        assert frame() is None and sorted(runs) == ['card', 'chip', 'chip', 'root']     # the recorders: each once
+        assert all(scope.__class__ is cache.levels.kind for scope in cache.captures.values())
+        frame()
+        assert frame() is None and runs == []
+    finally:
+        cache.close()
+
+
 def test_a_view_is_told_when_the_push_around_its_call_comes_or_goes(rules, monkeypatch):
     """The call of the view inside is the same in every run, so it is finished natively and never
     reaches the wrapper that tells it: a body that pushes another number of styles than in its last
