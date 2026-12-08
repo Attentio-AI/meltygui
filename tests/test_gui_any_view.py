@@ -7,7 +7,12 @@ from meltygui.core.rendering import gui_any
 from meltygui.core.rendering.gui_any import draw_any, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common import dict_view
-from meltygui.view.common.dict_view import ROW, Tree
+from meltygui.view.common.dict_view import GAP, Tree
+from meltygui.view.common.value_view import LEAD
+
+# A collection's row at the font of the test's ImGui context (ImGui's own, 13 high): what
+# dict_view.pitch() measures there. `dict_view.ROW` is the same at the UI font, 18.
+ROW = 13.0 + 2.0 * LEAD + 2.0 * GAP
 
 ENTER, ESCAPE = (glfw.KEY_ENTER, 0), (glfw.KEY_ESCAPE, 0)
 

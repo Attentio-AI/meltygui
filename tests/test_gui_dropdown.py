@@ -9,7 +9,11 @@ import pytest
 import meltygui.core.windowing.window_constants as glfw
 from editor_host import Host
 from meltygui.view.common.choice_view import GAP, draw_dropdown, entries, extent, options, shown, submenu
-from meltygui.view.common.value_view import ROW
+from meltygui.view.common.value_view import LEAD
+
+# A value view's row at the font of the test's ImGui context (ImGui's own, 13 high): what
+# value_view.row() measures there. `value_view.ROW` is the same at the UI font, 18.
+ROW = 13.0 + 2.0 * LEAD
 
 FLAT = ('Small', 'Medium', 'Large')
 DEEP = {'Tiny': 0}

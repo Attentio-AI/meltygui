@@ -10,8 +10,13 @@ import pytest
 import meltygui.core.windowing.window_constants as glfw
 from editor_host import Host
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common.dict_view import ROW as LINE
+from meltygui.view.common.dict_view import GAP as ROOM
 from meltygui.view.common.function_view import GAP, draw_function
+from meltygui.view.common.value_view import LEAD
+
+# A collection's row at the font of the test's ImGui context (ImGui's own, 13 high): what
+# dict_view.pitch() measures there. `dict_view.ROW` is the same at the UI font, 18.
+LINE = 13.0 + 2.0 * LEAD + 2.0 * ROOM
 
 ENTER = (glfw.KEY_ENTER, 0)
 FIELD = 150.0           # an x inside the value column of the parameters

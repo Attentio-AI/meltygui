@@ -528,6 +528,98 @@ host that runs its root on every frame has nothing recorded and gets a frame
 request, as before. Without it a cached root keeps passing the value it read
 on its last run ([test_gui_readers.py](../tests/test_gui_readers.py)).
 
+### Relative fonts: `style(font=...)`, `style(weight=...)`
+
+A font is relative to the font around it ([the interface](GUI_VIEW_GUIDE.md#10-drawing),
+[what was decided](GUI_REQUIREMENTS.md#18-styling)). It is a property of
+[relative_style.py](../meltygui/core/styling/relative_style.py) like `margin`: a rule or a
+number above a view or around a part of a body, found by `Levels.rule`, told to the
+view's recorder as each run begins (`DrawCapture.refont`) and again where a block opens
+or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the text:
+
+- **The binding swaps the font where it comes into force**, never when it is drawn.
+  A recorded view keeps a stack of font levels (`FontRun` in the binding's
+  `relative_style.h`): the font around the view, the view's own, then each block and
+  each `imgui.push_font` of its body. `ImGui::PushFont` asks the rule with the level
+  under it as `parent` and the written difference as `delta`, and pushes the font the
+  answer names. Layout and text therefore agree: ImGui measures with the font it draws.
+- **Which font an answer names** is the host's: `FontManager.tell` gives the binding the
+  fonts of the atlas after each bake (`set_style_fonts`: font, family, authored size,
+  weight), and `FontManager.sized(family, size, weight)` is asked once per bake for a
+  size that is not in it. It is `styled_font`: the nearest half point and native face,
+  icons merged at their authored ratio.
+- **A size that is not baked** is queued like any font (`_get`) and baked before the
+  next frame; until then its text is drawn with the nearest baked size of the same
+  face. The bake runs every view again, as it did before (how: the epoch, below).
+  The sizes a first frame asked for are in the app's font hint, so the next launch has
+  them at boot.
+- **The font around a view is part of its call**, in every app, with a style or none.
+  The wrapper of every view call reads the font in force there as a number
+  (`imgui.style_font()`: the family, size and weight as written and as styled) and adds
+  it to the stamp the remembered declaration is compared by (`RetainedGui.gui`,
+  `around` and `stamp`). Under the same font the call is finished natively as before;
+  under another one nothing remembered applies, the view's recorder is told
+  (`Levels.letter`, `DrawCapture.around`) and the view runs again, inside its caller's
+  run. So a view whose rule has the outer font as its `parent`, and a view under a font
+  its caller pushes with `imgui.push_font`, follow that font, and a view whose font did
+  not change does not run. The binding keeps its last answer while the font is the same
+  (`font_here`), so the read is 34 ns a call.
+- **A view run alone** begins with the font that was around its last call (kept as
+  family, size and weight, since a bake replaces the fonts), with or without a rule of
+  its own: ImGui has the host's font there, not the caller's. The binding is told the
+  fonts of each bake at once (`FontManager._bake`, `RetainedGui._renew`), so every font
+  of the atlas has a number from the first frame on.
+- **An immediate root** (`use_cache=False`) is no view, so nothing records its text.
+  The font its `@style` gives is pushed for its body as the host's tree begins
+  (`Levels.enter`, the binding's `open_style_font`), and so is a block in that body
+  (`style.push` outside a view). A font the body pushes under it keeps its offset, and
+  the views called there begin with it. The first such push of an app with no other
+  style gives the views recorders that take a style (`Levels.loose`).
+- **The first frame of a lone block.** A view whose body pushes the app's first style
+  still has the binding's own recorder in that run; `Levels.push` tells it the block's
+  fonts all the same, so the sizes are asked for in the first frame, which a surface
+  holds until they are baked.
+- **A rule that reads a live value** is asked again where it comes into force
+  (`recheck`); when it answers anew the views drawn with it run again (`Levels.turn`).
+- **What runs every view counts an epoch** under a host with a tree: a bake (the packets
+  hold glyphs of the old atlas) and a rule written since they ran. Both used to mark
+  every view, which then ran in the frame's input pass, ahead of the tree, where a
+  caller with a new value, size or font for a view ran it a second time. Now no view is
+  marked: `RetainedGui._renew` counts `epoch`, which is part of every call's `around`
+  like the font, so each view runs where the tree declares it, with the views inside
+  it, once. A view the frame's input ran since the epoch began (`drawn`,
+  `Executor.ran_since`) has the new atlas and rules and is left alone; the views it
+  called were declared in that run and ran with it. Both are looked at where the input
+  pass begins (`_take_later`; a host with no input pass: where its tree begins). A host
+  with no tree marks every view as before (`flush`, `Levels.refresh`).
+- **A source edit that lands inside a frame is the next frame's** for what already ran.
+  An edit can land after the input pass or in the tree (an editor that saves in a body,
+  a tool). A rule written then is not looked at until the next frame's input pass
+  begins (`RetainedGui.marked`; `frame` asks for that frame), and a view whose code
+  was replaced and that already ran in this frame runs in the next
+  (`RetainedGui._edited`, `wake_next`); one that has not run yet runs now, as before.
+  So no body runs twice in the frame of an edit: once before the edit as it was, once
+  in the next frame as edited. The recorders an app's first style block asks for
+  (`Levels.held`) are swapped at the same place, where the next frame's input pass
+  begins, so a view that frame's input runs has one and the tree leaves it alone.
+- **The common views lay out from the line** of the font they are drawn with:
+  `row()` in [value_view.py](../meltygui/view/common/value_view.py), `pitch()` in
+  [dict_view.py](../meltygui/view/common/dict_view.py). `ROW` there is that row at the
+  UI font, for sizes worked out with no font in force. A view called in a body has its
+  own font, which a rule can make another than the body's (`lambda parent: parent + 2`):
+  `row(1)` is the row of a value view called here and `pitch(1)` that of a dict called
+  here (`imgui.style_font_inside`, which asks the rule ahead). A dict's row is as high
+  as the larger of its key's line and its value view's.
+- **A size or weight out of range is the nearest in range**, written or answered: 4 to
+  96 points, 100 to 900. `scalar` takes any number and the binding clamps where the
+  font comes into force (`FontRun`), so the two forms cannot differ.
+- **Limits.** A bake costs the whole atlas again (see the numbers in the requirements).
+  A dict's rows are all one height, so a value view that pushes a larger font in its
+  body, or has a `@style` of its own, is cut at the row. A popup is measured where it is
+  declared, with the font there (a context menu, a dropdown's list: its width; the
+  list's height follows the list's font). A view that ran in a frame before a source
+  edit landed in it is drawn as edited one frame later.
+
 ## Design decisions
 
 ### Stable identity without inspecting the input
@@ -856,6 +948,7 @@ resolved in full.
 | Largest user so far | the [native editor](NATIVE_EDITOR.md): [editor_view.py](../meltygui/view/common/editor_view.py) |
 | Default views | [gui_any.py](../meltygui/core/rendering/gui_any.py) (`draw_any`, `is_default_for`), [keyed.py](../meltygui/core/rendering/keyed.py) (`Keyed`, `keyed_as`), [value_view.py](../meltygui/view/common/value_view.py), [dict_view.py](../meltygui/view/common/dict_view.py); tests [routing and rows](../tests/test_gui_any.py), [views](../tests/test_gui_any_view.py) |
 | Parameters built by their type, `draw_function` | `constructor`, `Ask`, `asking` in [gui_prototype.py](../meltygui/core/rendering/gui_prototype.py), `kind` in [lib.rs](../native/gui_prototype/src/lib.rs), [function_view.py](../meltygui/view/common/function_view.py); tests [built parameters](../tests/test_gui_value.py), [the function view](../tests/test_function_view.py); [example](../examples/gui_function.py) |
+| Relative fonts | `style(font=, weight=)`, `Levels.tell_fonts` in [relative_style.py](../meltygui/core/styling/relative_style.py); `FontManager.tell` / `sized` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRun` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_font_demo.py) |
 | Session persistence | [app_session.py](../meltygui/core/runtime/app_session.py), [load_save_v2.py](../meltygui/core/conversion/load_save_v2.py) |
 | Contract tests | [a view follows its caller](../tests/test_gui_immediate.py), [the value parameter](../tests/test_gui_value.py), [identity](../tests/test_gui_identity.py), [persistence](../tests/test_gui_persistence.py), [positions](../tests/test_gui_position_api.py), [scroll/geometry](../tests/test_gui_scroll_geometry.py) |
 | Interactive and measured checks | [scroll lab](../examples/gui_scroll_lab.py), [benchmark](../tests/benchmark_gui_scrolling.py) |

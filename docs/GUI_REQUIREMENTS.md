@@ -1946,6 +1946,112 @@ working example.
     font first asked for after the first frame still shows one frame without it and bakes the
     whole atlas again (a code view opened later in an app whose first frame had none: before,
     that font was always there); a `FontSpec` that is no size of a `Font` member is not kept.
+- **A font is relative to the font around it** (2026-12-07). To the interface of the plan
+  (`style(font=16)`, `style(font=lambda parent, delta: parent + delta - 1)`,
+  `with style(font=lambda parent: parent + 2):`, `style(weight=...)` the same way; `parent` the size
+  in force around it as styled, `delta` how much larger the code wrote this font; asked where a
+  font comes into force: a view beginning, a style block opening, `imgui.push_font`; a number is
+  the size and pushed fonts keep their offset): "Lets get the interface built and everything
+  hooked up." Built the same day by Claude (**not reviewed**), meltygui-imgui 2.0.18, with the
+  plan's four recommendations: levels are views, blocks and pushes, not fills; `weight` is built;
+  the common views lay out from the line height; the cost of a new size was measured and no
+  mechanism was added for it.
+  - The binding keeps a stack of font levels per recorded view and swaps the font in
+    `ImGui::PushFont` (`FontRun`, relative_style.h), so ImGui lays out with the font it draws.
+    [relative_style.py](../meltygui/core/styling/relative_style.py) finds the rule like a margin
+    and tells it as each run begins (`refont`) and where a block opens or closes (`fonts`,
+    `font_open`, `font_close`). `FontManager.tell` gives the binding the fonts of each bake and
+    `FontManager.sized` the font of a family at a size and weight
+    ([fonts.py](../meltygui/core/styling/fonts.py)): the nearest half point and native face, baked
+    before the next frame when it is not there, and in the first frame's hint.
+  - The common views measure their rows from the font they are drawn with (`row()` in
+    value_view.py, `pitch()` in dict_view.py): value, bool, int, float, str, button, enum,
+    dropdown, context menu, dict, function and colour picker. The value views, the button, the
+    enum, the dropdown and the colour chip now wrap their height by default (`height=None`).
+  - Seen on an agent desktop (native Wayland, OpenGL, 3840x2160): the four forms nested, in
+    `melty_window=True` windows, in an `@os_window` root and from `~/Desktop/cleanslate/style_font_demo.py`;
+    text, buttons, inputs and dict rows fit from 10 to 37 points; a floating window under a font
+    moves with a left drag, resizes with a right drag and comes back where it was after a restart;
+    sessions saved before the change load (`draw_any_demo.py`, `style_margin_demo.py`); no body
+    ran twice in a frame and none ran when idle; a second launch draws its first frame with the
+    styled sizes.
+  - Fixed on the way, in the font manager: the hinting pass of a bake found its glyph rects with
+    frames of the app's own ImGui context, which ended the widget being held (a slider dragged
+    while its value sizes text stopped following the pointer). It now uses a context of its own
+    on the same atlas (`_probe_glyph_rects`).
+  - Measured. `@gui` redraw (`tests/benchmark_gui_redraw.py --trees 5:4,2:512 --hot --frames 600`,
+    two runs each, mean ms): 512 views 3.76 and 3.83 before, 3.96 and 3.85 after; 341 views 2.60
+    and 2.59 before, 2.68 and 2.70 after; unchanged frames 0.33 before and after. A `push_font`
+    with its pop in a recorded view (binding, `tests/benchmark_relative_style.py`): 36 ns with no
+    font rule, 64 to 82 ns with a rule whose answer is known, 180 to 210 ns when the rule is asked.
+    **A new size is slow**: it bakes the whole atlas again. In the demo, dragging its size slider
+    (frame times are the bake, the views themselves stay at 2 to 4 ms): 0.5 s a step with 9 to 15
+    sizes alive, 0.8 to 0.9 s with 17 to 24, 1.6 to 2.3 s with 27 to 36; 0.3 to 0.5 s when the
+    hinted atlas is already in the cache folder. At pixel scale 1 in the test context: 16 ms for
+    the first new size and about 10 ms more for each size alive. Each bake also leaves a hinted
+    copy of the atlas in `~/.cache/<app_id>/` (64 to 268 MB each, never removed: two short drags
+    left 0.97 and 1.8 GB). Bug `d0da9dc04a33` has the numbers and the ways out; none was chosen.
+  - Choices he did not make, to review:
+    - A number is the size of the view it is written above (or of a block's text, or of a view
+      called under it outside any view): the views inside keep the font around them, as a pushed
+      font keeps its offset. A rule is every view's under the style.
+    - `parent` is the rule's own answer (4 to 96 points, 100 to 900), not the half point or the
+      native face it was drawn with. A rule that answers None leaves the font as written.
+    - Until a size is baked its text is drawn with the nearest baked size of the same face.
+    - A font the font manager did not bake (one an app added to the atlas itself) is pushed as written.
+    - `dict_view.branch` no longer draws its label (the collection paints it), `dict_view.GAP`
+      is 2 and `color_picker_view.LINE` became `SPACE`: rows are the line plus their room.
+    - A context menu is measured when it is shown, with the font in force where it was declared.
+  - Second pass, the same day, on what the tester (GPT-6.2 Sol, real windows) found; a
+    regression test for each in [test_relative_style.py](../tests/test_relative_style.py):
+    - A font in a root that runs on every frame (`use_cache=False`) was ignored when the app
+      had no other style, a block's and a number above the root alike. Such a root is no view,
+      so nothing recorded its text: the font is now pushed for its body (`Levels.enter`,
+      `style.push` outside a view, the binding's `open_style_font`), and the views called
+      there begin with it.
+    - A lone block in a cached view drew its first frames with the UI font. Its first run now
+      asks for the block's sizes, so the surface holds that frame until they are baked.
+    - A bake ran views twice in a frame (a slider dragged while it sizes text; also a window
+      resize in the frame after a bake, bug `13ad3c815f11`). A bake and an edited rule no
+      longer mark every view ahead of the host's tree: they count an epoch that is part of
+      every view call, so each view runs once, where it is declared (`RetainedGui._renew`).
+    - A view drew with another font alone than under its caller, and did not run when the font
+      around it changed (an outer rule back at a baked size, `imgui.push_font` in the caller).
+      The font in force at a view call is now part of the call: a view called under another
+      one runs again, one called under the same one does not, and a run alone begins with it
+      (`Levels.letter`, the binding's `style_font` and `DrawCapture.around`). In every app,
+      with a style or none: in one with none, a dict under `imgui.push_font` of a 24 point
+      font drew one of its values at the UI font (the row ran alone), and now has all of them
+      and its rows at 24 points. The read is 34 ns a call (the binding keeps its last answer).
+    - A dict under a rule that grows each view (`parent + 24`) cut its fields. A row is now as
+      high as the larger of the key's line and the value view's, asked ahead of the call
+      (`value_view.row(1)`, `dict_view.pitch(1)`, the binding's `style_font_inside`).
+    - A size or weight out of range was a `TypeError` when written and the nearest in range
+      when a rule answered it. Both are the nearest in range now (4 to 96 points, 100 to 900);
+      only what is no number is a `TypeError`.
+    - Input and a source edit in one frame ran a body three times (the pointer moved onto a
+      cached button, its font rule hotswapped right after: the input run, the run of the
+      replaced code in the flush ahead of the tree, and the tree's for the new rules; the
+      same for a `background`, `radius` or `margin` rule). No body runs twice in such a
+      frame now. Rules are looked at where the frame's input pass begins, so an edit before
+      it runs the view once, in the input pass, as edited. An edit that lands later in the
+      frame is the next frame's for a view that already ran: the run before the edit cannot
+      be undone, so the frame has the view as it was and the next has it as edited
+      (`RetainedGui._renew`, `_edited`, `marked`). The same place now swaps the recorders an
+      app's first style block asks for: a view the next frame's input ran was run again by
+      the tree (as old as `Levels.held`). Measured after it: 512 views 3.66 and 3.81,
+      unchanged frames 0.32 and 0.33; a frame whose input runs a view 255 microseconds
+      before and after, the run in the input pass in all 3000 frames.
+    - Measured after it (the same benchmark, two runs, mean ms): 512 views 3.92 and 3.93 (3.76
+      and 3.83 as committed, 3.96 and 3.85 after the first pass), 341 views 2.64 and 2.57,
+      a redraw of the parent alone 1.72 and 1.73 (1.62 and 1.68), unchanged frames 0.33. In
+      an app with a style: 512 views 4.28 and 4.10. With the font read taken out, in the same
+      session (three runs each): 3.76, 3.66, 3.68 without it and 3.79, 3.78, 3.60 with it.
+  - Not done: a dict's rows are all one height, so a value view that pushes a larger font in its
+    body, or has a `@style` of its own, is cut at the row; a popup sized for its caller (a
+    dropdown's list, the colour picker's, the function view's dict) is measured with the
+    caller's font; sizes worked out at import (`color_picker_view.extent`) are those of the UI
+    font.
 
 ## 19. Procedural textures
 

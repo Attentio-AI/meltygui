@@ -58,6 +58,21 @@ class Base:
     def surround(self, above):
         self.told.append(('around', above.node))
 
+    def refont(self, font=None, weight=None, on=True, above=None):
+        self.told.append(('font', font, weight, on, above and above.node))
+
+    def fonts(self, font=None, weight=None, on=True):
+        self.told.append(('fonts', font, weight, on))
+
+    def font_open(self, sizes, weights):
+        self.told.append(('open', sizes, weights))
+
+    def font_close(self):
+        self.told.append(('close',))
+
+    def around(self, token):
+        self.told.append(('around', token))
+
     def paint(self, colour, wide, tall):
         self.painted = colour, wide, tall
         return self.inset
@@ -72,11 +87,13 @@ class Base:
 def surface(parents, portals=(), scrolling=()):
     """A RetainedGui as far as the styles read it: `parents` is node -> parent."""
     owner = SimpleNamespace(
-        captures={}, stack=[], states={}, invocations={}, capture_children={}, woken=[], later=[],
+        captures={}, stack=[], states={}, invocations={}, capture_children={}, woken=[], later=[], hosted=False,
+        request_frame=None,
         records={node: (None, None, SimpleNamespace(__module__='app', __qualname__=f'view{node}')) for node in parents},
         imgui_input=SimpleNamespace(root=None), executor=SimpleNamespace(forget_capture=lambda node: None),
         imgui=SimpleNamespace(DrawCapture=Base, forget_styles=lambda: None, forget_style=lambda address: None, style_arguments=lambda rule=None: ('parent', 'delta'), set_style_curve=lambda *curve: None,
-                              STYLE_RADIUS=True, STYLE_MARGIN=True, STYLE_CASCADE=True),
+                              set_style_fonts=lambda fonts, resolver: None,
+                              STYLE_RADIUS=True, STYLE_MARGIN=True, STYLE_CASCADE=True, STYLE_FONT=True),
         graph=SimpleNamespace(parent=parents.__getitem__, is_portal=lambda node: node in portals,
                               is_scrollable=lambda node: node in scrolling,
                               state=lambda node: SimpleNamespace(scroll_offset=(0.0, 0.0)),
@@ -90,9 +107,9 @@ def surface(parents, portals=(), scrolling=()):
     return owner, levels
 
 
-def row(background=None, radius=None, base=None, margin=None):
+def row(background=None, radius=None, base=None, margin=None, font=None, weight=None):
     """What a `@style` writes for its view."""
-    return {'background': background, 'radius': radius, 'base': base, 'margin': margin}
+    return {'background': background, 'radius': radius, 'margin': margin, 'font': font, 'weight': weight, 'base': base}
 
 
 @pytest.fixture(autouse=True)
@@ -634,7 +651,8 @@ def test_the_first_push_of_an_app_runs_no_view_twice_in_a_frame(rules, monkeypat
     """An app with no `@style`: its first block gives every view a recorder that takes a style, in
     the next frame (`Levels.refresh`), never by a second run in the frame that pushed. The block
     comes in the first frame, as the tree runs, or (`late`) in a view woken on its own, which runs
-    in the input pass ahead of the tree."""
+    in the input pass ahead of the tree. A view the next frame's input runs has its recorder by
+    then: the tree does not run it again."""
     import meltygui_imgui as imgui
     from conftest import _ensure_gl_context
     from meltygui.core.rendering.retained_gui_prototype import RetainedGui
@@ -680,6 +698,7 @@ def test_the_first_push_of_an_app_runs_no_view_twice_in_a_frame(rules, monkeypat
             assert frame() is None and sorted(runs) == ['card', 'chip']                 # the push: each once
         else:
             assert frame() is None and sorted(runs) == ['card', 'chip', 'chip', 'root']
+        cache.invalidate(chip)                                  # as input would: they run in the next input pass
         assert frame() is None and sorted(runs) == ['card', 'chip', 'chip', 'root']     # the recorders: each once
         assert all(scope.__class__ is cache.levels.kind for scope in cache.captures.values())
         frame()
@@ -983,3 +1002,619 @@ def test_a_view_that_scrolls_says_how_far_as_each_run_begins(rules):
     owner.graph.state = None
     owner.captures[1].begin_view(10, 10, 0, 0, b'')
     assert owner.captures[1].scrolled is None
+
+
+# --- fonts -------------------------------------------------------------------
+def fonts_told(scope, since=0):
+    """What a stand-in was told of fonts, from its entry `since` on."""
+    return [entry for entry in scope.told[since:] if entry[0] in ('font', 'fonts', 'open', 'close')]
+
+
+def test_a_font_is_a_number_or_a_rule():
+    assert style(font=16).font == 16.0 and style(weight=700).weight == 700.0
+    rule = lambda parent, delta: parent + delta - 1
+    assert style(font=rule).font is relative_style.kept(rule)
+    assert style(weight=lambda parent: parent + 100).weight(400) == 500
+    # A number out of range is taken, and held to the range where it is drawn, as a rule's answer is.
+    assert style(font=0).font == 0.0 and style(font=-4).font == -4.0 and style(weight=1e20).weight == 1e20
+    for wrong in ('16', (16,), True, float('nan')):
+        with pytest.raises(TypeError):
+            style(font=wrong)
+        with pytest.raises(TypeError):
+            style(weight=wrong)
+    with pytest.raises(TypeError, match='parent, delta'):
+        style(font=lambda size: size)
+
+
+def test_a_run_is_told_its_font_and_the_view_around(rules):
+    """A rule is every view's under the style. A number is the size of the view it is written
+    above: the views inside are told to keep the font around them, as a pushed font keeps its
+    offset. Each is told as its run begins, with the view it is called in."""
+    owner, levels = surface({1: 0, 2: 1, 3: 0, 4: 3, 5: 0})
+    rule = relative_style.kept(lambda parent, delta: parent + delta - 1)
+    rules['app:view1'], rules['app:view3'] = row(font=rule), row(font=16.0, weight=700.0)
+    for node in (1, 2, 3, 4, 5):
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert fonts_told(owner.captures[1]) == [('font', rule, None, True, None)]
+    assert fonts_told(owner.captures[2]) == [('font', rule, None, True, 1)]
+    assert fonts_told(owner.captures[3]) == [('font', 16.0, 700.0, True, None)]
+    assert fonts_told(owner.captures[4]) == [('font', None, None, True, 3)]
+    assert fonts_told(owner.captures[5]) == []                              # under no font: nothing is told
+    owner.captures[2].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert len(fonts_told(owner.captures[2])) == 2                          # a rule's code can be replaced in place
+    # Pushed outside any view, no run opens the number: it is the size of the views called there.
+    owner, levels = surface({6: 0, 7: 6})
+    with style(font=20):
+        assert levels.tell(6, 0)
+        for node in (6, 7):
+            owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    assert fonts_told(owner.captures[6]) == [('font', 20.0, None, True, None)]
+    assert fonts_told(owner.captures[7]) == [('font', None, None, True, 6)]
+
+
+def test_removing_a_font_tells_the_view_it_is_as_written_again(rules):
+    owner, levels = surface({1: 0, 2: 1})
+    rules['app:view1'] = row(font=16.0)
+    for node in (1, 2):
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    rules['app:view1'] = row()
+    relative_style.EDITS[0] += 1
+    levels.refresh()
+    assert sorted(owner.woken) == [1, 2]
+    for node in (1, 2):
+        told = len(owner.captures[node].told)
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+        assert fonts_told(owner.captures[node], told) == [('font', None, None, False, node - 1 or None)]
+        told = len(owner.captures[node].told)
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+        assert fonts_told(owner.captures[node], told) == []                 # told once
+
+
+def test_a_pushed_font_is_a_block_of_the_run_and_the_font_of_the_views_called_in_it(rules):
+    owner, levels = surface({1: 0, 2: 1})
+    scope = owner.captures[1]
+    rules['app:view1'] = row(font=16.0)
+    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    owner.stack.append(1)
+    larger = relative_style.kept(lambda parent: parent + 2)
+    told = len(scope.told)
+    with style(font=larger):
+        assert fonts_told(scope, told) == [('fonts', larger, None, True), ('open', True, False)]
+        assert levels.tell(2, 1) and levels.rule(2, 'app:view2', 'font') is larger
+        told = len(scope.told)
+        with style(weight=700):                                             # the size of the block around it holds
+            assert fonts_told(scope, told) == [('fonts', larger, 700.0, True), ('open', False, True)]
+        with style(background=lambda parent, delta: parent):                # no font: no block, and nothing told
+            pass
+        told = len(scope.told)
+    assert fonts_told(scope, told) == [('close',), ('fonts', 16.0, None, True)]    # what the run began with
+    owner.stack.pop()
+    # A view under no font takes one from the push on, and is as written again after it.
+    owner, levels = surface({9: 0})
+    scope = owner.captures[9]
+    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    owner.stack.append(9)
+    with style(font=20):
+        assert fonts_told(scope) == [('fonts', 20.0, None, True), ('open', True, False)]
+    assert fonts_told(scope)[2:] == [('close',), ('fonts', None, None, False)] and not owner.later
+
+
+def test_a_font_rule_that_answers_anew_runs_the_views_drawn_with_it(rules):
+    owner, levels = surface({1: 0, 2: 1, 3: 0})
+    rule = relative_style.kept(lambda parent: parent + 2)
+    rules['app:view1'] = row(weight=rule)
+    for node in (1, 2, 3):
+        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    del owner.woken[:], owner.later[:]
+    levels.turn(rule, 0)
+    assert sorted(owner.later) == [1, 2] and not owner.woken
+
+
+# --- fonts, the real path ----------------------------------------------------
+# `panel` holds a `leaf` as written, one in a block with a rule and one in a block with a number
+# and a weight; each `leaf` pushes the 24 point font, 6 over the UI font (18). The tests style
+# `panel` and read the size every part drew with.
+SEEN, RAN, NODES, HOSTS = {}, [], {}, []
+
+
+def saw(part):
+    import meltygui_imgui as imgui
+    SEEN[part] = imgui.get_font_size()
+
+
+def leaf_body(input_value=''):
+    import meltygui_imgui as imgui
+    from meltygui.core.melty import Melty
+    from meltygui.core.styling.fonts import Font
+    RAN.append(input_value)
+    NODES[input_value] = HOSTS[-1].cache.current
+    saw(input_value)
+    imgui.text('leaf')
+    large = Melty.font_mgr.get(Font.DEJAVU_SANS_24)
+    if large is not None:
+        imgui.push_font(large)
+        saw(input_value + ' pushed')
+        imgui.text('large')
+        imgui.pop_font()
+
+
+def panel_body(input_value=18.0):
+    import meltygui_imgui as imgui
+    RAN.append('panel')
+    NODES['panel'] = HOSTS[-1].cache.current
+    saw('panel')
+    imgui.text('panel')
+    LEAF('a', name='a')
+    with style(font=lambda parent: parent + 2):
+        saw('block')
+        imgui.text('Header')
+        LEAF('b', name='b')
+    with style(font=12, weight=700):
+        saw('number')
+        imgui.button('a button')
+        LEAF('c', name='c')
+    saw('after')
+    imgui.text('after')
+
+
+def _views():
+    from meltygui.core.rendering.gui_prototype import gui
+    return gui(width=None, height=None)(leaf_body), gui(width=None, height=None)(panel_body)
+
+
+LEAF, PANEL = _views()
+AS_WRITTEN = {'panel': 18, 'a': 18, 'a pushed': 24, 'block': 20, 'b': 22, 'b pushed': 24,
+              'number': 12, 'c': 12, 'c pushed': 18, 'after': 18}
+ONE_SMALLER = {'panel': 17, 'a': 16, 'a pushed': 21, 'block': 19, 'b': 21, 'b pushed': 23,
+               'number': 12, 'c': 12, 'c pushed': 18, 'after': 17}
+
+
+@pytest.fixture
+def typeface(monkeypatch):
+    """Melty's fonts on the GL test context, the UI font baked; `typeface(view, **arguments)` is
+    a host whose `step()` is a frame of the app: the fonts asked for are baked, then the views run."""
+    import meltygui_imgui as imgui
+    from conftest import _ensure_gl_context
+    from editor_host import Host
+    from meltygui.core.melty import Melty
+    from meltygui.core.styling import fonts
+    _, impl = _ensure_gl_context()
+    io = imgui.get_io()
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    impl.refresh_font_texture()
+    monkeypatch.setattr(Melty, 'font_mgr', manager)
+    SEEN.clear(), NODES.clear()
+    del RAN[:]
+
+    def make(view, **arguments):
+        HOSTS.append(None)
+        host = Host.__new__(Host)
+        HOSTS[-1] = host
+        host.__init__(view, **arguments)
+
+        def step(**changed):
+            """One frame; the bodies that ran in it, none of them twice."""
+            del RAN[:]
+            manager.flush_pending(impl)
+            host.frame(**changed)
+            assert len(set(RAN)) == len(RAN), RAN
+            return list(RAN)
+
+        def settle(**changed):
+            """Frames until nothing runs: how many it took."""
+            for frames in range(1, 8):
+                if not step(**changed):
+                    return frames
+            raise AssertionError('the app never comes to rest')
+        host.step, host.settle, host.fonts = step, settle, manager
+        return host
+    try:
+        yield make
+    finally:
+        for host in HOSTS:
+            host.close()
+        del HOSTS[:]
+        imgui.set_style_fonts((), None)         # the fonts of this atlas are gone with it
+        fonts._TOLD[:] = None, -1
+        io.fonts.clear()
+        io.fonts.add_font_default()
+        impl.refresh_font_texture()
+
+
+def panel_name():
+    from meltygui.core.rendering.gui_prototype import _renderer_name
+    return _renderer_name(PANEL.__gui_definition__[0])
+
+
+def test_a_font_rule_a_block_and_a_number_reach_the_text(rules, typeface):
+    """All four forms in one app: a rule above a view (each view 1 smaller than the view around
+    it, a pushed font keeping its offset), a block with a rule, a block with a number and a
+    weight, and the font the code pushes. A size that is not baked is drawn in the frame after
+    its bake, no body runs twice in a frame, and then the app is idle."""
+    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 1)
+    host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
+    assert host.settle() <= 4
+    assert SEEN == ONE_SMALLER
+    assert host.step() == []                                    # idle
+    bakes = host.fonts.bakes
+    # The hint of the next launch names the sizes the styles asked for: its first frame has them.
+    assert {'DEJAVU_SANS_18@17@400', 'DEJAVU_SANS_18@12@700'} <= set(host.fonts.asked())
+    # A view run alone begins with the font it has under its parent, and pushes from it.
+    for part in ('b', 'c'):
+        SEEN.clear()
+        host.cache.graph.invalidate_node(NODES[part])
+        assert host.step() == [part]
+        assert SEEN == {name: size for name, size in ONE_SMALLER.items() if name.split()[0] == part}
+    assert host.fonts.bakes == bakes
+
+
+def test_a_view_is_drawn_as_written_again_when_its_font_is_removed(rules, typeface):
+    host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
+    host.settle()
+    assert SEEN == AS_WRITTEN                                    # no style above it: the blocks alone
+    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 1)
+    relative_style.EDITS[0] += 1
+    host.settle()
+    assert SEEN == ONE_SMALLER
+    rules[panel_name()] = row()
+    relative_style.EDITS[0] += 1
+    SEEN.clear()
+    host.settle()
+    assert SEEN == AS_WRITTEN
+    assert host.step() == []
+
+
+def test_a_font_rule_that_reads_a_live_value_follows_it(rules, typeface):
+    """A slider that drives a font: the rule reads the value, and the view that holds it runs
+    when the value changes. Each new size is one bake, then the app is idle again."""
+    size = [14.0]
+    rules[panel_name()] = row(font=lambda parent: size[0])
+    host = typeface(lambda: PANEL(size[0], name='panel', left=10.0, top=10.0))
+    host.settle()
+    assert (SEEN['panel'], SEEN['a'], SEEN['a pushed'], SEEN['block']) == (14, 14, 14, 16)
+    for size[0] in (15.0, 31.5):
+        bakes = host.fonts.bakes
+        assert host.settle() <= 4
+        assert (SEEN['panel'], SEEN['a'], SEEN['block'], SEEN['b']) == (size[0], size[0], size[0] + 2, size[0] + 4)
+        assert host.fonts.bakes <= bakes + 2                    # the size and the block's, 2 over it
+
+
+@pytest.mark.parametrize('size', [10, 18, 32])
+def test_text_buttons_and_value_rows_are_as_large_as_their_font(rules, typeface, size):
+    """A wrapping view is as large as its text at the font it is drawn with, and the common
+    views lay their rows out from that font's line: nothing is clipped at 10 or at 32."""
+    import meltygui_imgui as imgui
+    from meltygui.core.rendering.gui_prototype import gui
+    from meltygui.view.common import dict_view, value_view
+    from meltygui.view.common.button_view import draw_button
+    from meltygui.view.common.dict_view import draw_collection
+    from meltygui.view.common.value_view import draw_float, draw_str
+    measured = {}
+
+    @gui(width=None, height=None)
+    def word(input_value=''):
+        NODES['word'] = HOSTS[-1].cache.current
+        measured['word'] = imgui.calc_text_size('A wrapping line')
+        imgui.text('A wrapping line')
+
+    def app():
+        with style(font=size):
+            word(name='word', left=10.0, top=10.0)
+            draw_float(1.5, name='float', left=10.0, top=60.0, width=120.0)
+            draw_str('text', name='str', left=10.0, top=110.0, width=120.0)
+            draw_button('Press', name='button', left=10.0, top=160.0, width=None)
+            draw_collection({'first': 1.5, 'second': 'text'}, name='dict', left=200.0, top=10.0, width=260.0, height=None)
+
+    host = typeface(app)
+    host.settle()
+
+    def tall(view, left, top):
+        body = view.__gui_definition__[0]
+        (node,) = [node for node, record in host.cache.records.items()
+                   if record[2] is body and tuple(host.cache.graph.rect(node)[:2]) == (left, top)]
+        return host.cache.graph.rect(node)[3]
+
+    assert measured['word'].y == size
+    assert tuple(host.cache.graph.rect(NODES['word'])[2:]) == pytest.approx((measured['word'].x, size), abs=1.0)
+    line = size + 2.0 * value_view.LEAD
+    assert tall(draw_float, 10.0, 60.0) == tall(draw_str, 10.0, 110.0) == tall(draw_button, 10.0, 160.0) == line
+    assert tall(draw_collection, 200.0, 10.0) >= 2.0 * (line + 2.0 * dict_view.GAP)
+
+
+def named(view):
+    from meltygui.core.rendering.gui_prototype import _renderer_name
+    return _renderer_name(view.__gui_definition__[0])
+
+
+def test_a_font_in_an_immediate_root_is_the_font_of_its_text_and_of_the_views_called_there(rules, typeface):
+    """An app whose root runs on every frame (`use_cache=False`) and that has no other style: a
+    block in the root is the font of the text drawn in it and of the views called in it, and a
+    number above the root is the font of all the root draws and calls."""
+    import meltygui_imgui as imgui
+    rules.clear()
+
+    def app():
+        saw('root')
+        imgui.text('root')
+        LEAF('b', name='b', left=10.0, top=40.0)
+        with style(font=32):
+            saw('root block')
+            imgui.text('in the block')
+            LEAF('a', name='a', left=10.0, top=120.0)
+        saw('root after')
+
+    host = typeface(app)
+    assert host.settle() <= 4
+    assert SEEN == {'root': 18, 'b': 18, 'b pushed': 24, 'root block': 32, 'a': 32, 'a pushed': 38, 'root after': 18}
+    assert host.step() == []
+    # The root is no view: its row is found by the name the surface keeps.
+    host.cache.imgui_input.root = 'the root'
+    rules['the root'] = row(font=26)
+    relative_style.EDITS[0] += 1
+    assert host.settle() <= 4
+    assert SEEN == {'root': 26, 'b': 26, 'b pushed': 32, 'root block': 32, 'a': 32, 'a pushed': 38, 'root after': 26}
+    assert host.step() == []
+
+
+def test_the_first_frame_of_a_lone_block_asks_for_its_fonts(rules, typeface):
+    """The only style of an app is a block inside a view: the view's first run has no recorder
+    that takes a style yet, and still draws the block with its font, so the sizes are asked for
+    in the first frame (a surface holds that frame until they are baked) and the next one has them."""
+    rules.clear()
+    host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
+    assert host.fonts.waiting()
+    host.step()
+    assert (SEEN['block'], SEEN['b'], SEEN['number'], SEEN['c']) == (20, 22, 12, 12)
+    host.settle()
+    assert SEEN == AS_WRITTEN
+
+
+def test_a_bake_and_a_new_value_in_one_frame_run_no_body_twice(rules, typeface):
+    """A slider dragged on: the frame that bakes the last size also brings the next value. The
+    views drawn with the old atlas run once, with what their caller gives them in that frame."""
+    size = [14.0]
+    rules[panel_name()] = row(font=lambda parent: size[0])
+    host = typeface(lambda: PANEL(size[0], name='panel', left=10.0, top=10.0))
+    host.settle()
+    size[0] = 15.0
+    host.step()
+    assert host.fonts.waiting()                                 # 15 is baked as the next frame begins
+    size[0] = 16.0
+    assert 'panel' in host.step()                               # (`step` fails on a body that ran twice)
+    host.settle()
+    assert (SEEN['panel'], SEEN['a'], SEEN['block']) == (16, 16, 18)
+
+
+def test_a_bake_runs_a_view_with_the_views_inside_it(rules, typeface):
+    """The frame after a size was asked for bakes it, and every view runs once: a view its
+    caller gives another value in that frame runs with that value and with the views inside it,
+    which are as large as their new font before it lays them out."""
+    count = [0]
+    rules[panel_name()] = row(font=20)
+    host = typeface(lambda: PANEL(count[0], name='panel', left=10.0, top=10.0))
+    assert host.fonts.waiting()                                 # 20 is baked as the next frame begins
+    count[0] = 1
+    assert host.step() == ['panel', 'a', 'b', 'c']
+    assert (SEEN['panel'], SEEN['a']) == (20, 20)
+
+
+def test_a_view_has_the_font_around_it_alone_and_runs_when_that_font_is_another(rules, typeface):
+    """A view is drawn with the font in force where it is called: when the view around it gets
+    another size and no bake runs everything, when it runs alone under a font the code pushed,
+    and when the code pushes another font around its call. A view whose font stays does not run."""
+    import meltygui_imgui as imgui
+    from meltygui.core.melty import Melty
+    from meltygui.core.rendering.gui_prototype import gui
+    from meltygui.core.styling.fonts import Font
+    size, face = [14.0], [24]
+
+    @gui(width=None, height=None)
+    def bare(input_value=''):
+        RAN.append(input_value)
+        NODES[input_value] = HOSTS[-1].cache.current
+        saw(input_value)
+        imgui.text(input_value)
+
+    @gui(width=None, height=None)
+    def inner(input_value=''):
+        RAN.append('inner')
+        saw('inner')
+        imgui.text('inner')
+
+    @gui(width=None, height=None)
+    def outer(input_value=14.0):
+        RAN.append('outer')
+        saw('outer')
+        imgui.text('outer')
+        inner(name='inner')
+
+    @gui(width=None, height=None)
+    def pusher(input_value=24):
+        RAN.append('pusher')
+        bare('before', name='before')
+        handle = Melty.font_mgr.get(Font.DEJAVU_SANS_24 if input_value == 24 else Font.DEJAVU_SANS_50)
+        if handle is not None:
+            imgui.push_font(handle)
+        bare('under', name='under')
+        if handle is not None:
+            imgui.pop_font()
+
+    def app():
+        # Both written faces are in the atlas: switching between them bakes nothing.
+        Melty.font_mgr.get(Font.DEJAVU_SANS_24), Melty.font_mgr.get(Font.DEJAVU_SANS_50)
+        outer(size[0], name='outer', left=10.0, top=10.0)
+        pusher(face[0], name='pusher', left=10.0, top=200.0)
+
+    rules[named(outer)] = row(font=lambda: size[0])
+    rules[named(inner)] = row(font=lambda parent: parent + 3)
+    host = typeface(app)
+    host.settle()
+    assert (SEEN['outer'], SEEN['inner'], SEEN['before'], SEEN['under']) == (14, 17, 18, 24)
+    size[0] = 20.0
+    host.settle()
+    assert (SEEN['outer'], SEEN['inner']) == (20, 23)
+    # Back to a size that is baked: nothing runs every view, and the view inside has a rule of
+    # its own, which the outer rule's new answer is the `parent` of.
+    bakes = host.fonts.bakes
+    size[0] = 14.0
+    assert host.step() == ['outer', 'inner']
+    assert (SEEN['outer'], SEEN['inner'], host.fonts.bakes) == (14, 17, bakes)
+    assert host.step() == []
+    # Alone, a view has the font the code pushed around its call.
+    SEEN.clear()
+    host.cache.graph.invalidate_node(NODES['under'])
+    assert host.step() == ['under']
+    assert SEEN == {'under': 24}
+    # Another font pushed around a call: the view called under it runs, the one before it does not.
+    face[0] = 50
+    assert host.step() == ['pusher', 'under']
+    assert (SEEN, host.fonts.bakes) == ({'under': 50}, bakes)
+    assert host.step() == []
+
+
+def test_a_dict_under_a_rule_that_grows_each_view_has_rows_as_high_as_its_values(rules, typeface):
+    """Each view 8 larger than the view around it: the dict draws its keys with its own font and
+    its values are views of their own, 8 larger again. A row is as high as the larger of the two."""
+    from meltygui.core.rendering.gui_prototype import gui
+    from meltygui.view.common import dict_view, value_view
+    from meltygui.view.common.dict_view import draw_collection
+    from meltygui.view.common.value_view import draw_float, draw_str
+
+    @gui(width=None, height=None)
+    def cell(input_value=None):
+        draw_collection(input_value, name='dict', width=420.0, height=None, expand=4)
+
+    rules[named(cell)] = row(font=lambda parent: parent + 8)
+    host = typeface(lambda: cell({'Nested': {'Name': 'ygjp', 'Rate': 1.25}, 'Ready': True}, name='cell', left=10.0, top=10.0))
+    host.settle()
+
+    def rect(view):
+        body = view.__gui_definition__[0]
+        (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
+        return host.cache.graph.rect(node)
+
+    # The cell is 26, the dict 34 and a value 42: its line and the room above and below it.
+    value = 42.0 + 2.0 * value_view.LEAD
+    name, rate, whole = rect(draw_str), rect(draw_float), rect(draw_collection)
+    assert name[3] == rate[3] == value
+    assert rate[1] - name[1] == value + 2.0 * dict_view.GAP          # one row under the other
+    assert whole[3] == 4 * (value + 2.0 * dict_view.GAP)            # four rows, none cut
+
+
+def test_a_size_or_weight_out_of_range_is_the_nearest_in_range_written_or_answered(rules, typeface):
+    """Written as a number or answered by a rule, a size is held to 4 to 96 points: 0 and a
+    negative size are 4, not an error for the one and 4 for the other."""
+    for font in (0, -5, lambda: -5, lambda: 0):
+        style(font=font, weight=-5)(PANEL)
+        host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
+        host.settle()
+        assert SEEN['panel'] == 4, font
+        host.close()
+        HOSTS.remove(host)
+    style(font=1e20)(PANEL)
+    host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
+    host.settle()
+    assert SEEN['panel'] == 96
+
+
+# `hover` is a view the pointer runs (it reads `event`); `hover_edited` is its body after a source
+# edit that changed nothing but the code object: a hotswap replaces `__code__` in place.
+WHERE, ASKED = [], []
+
+
+def hover_body(event=None):
+    import meltygui_imgui as imgui
+    RAN.append('hover')
+    WHERE.append('tree' if HOSTS[-1].cache.frame_roots is not None else 'input')
+    saw('hover')
+    event.is_hovered()
+    imgui.button('Move onto this button')
+    imgui.get_window_draw_list().add_rect_filled(0.0, 30.0, 60.0, 50.0, (0.2, 0.2, 0.2, 1.0), 4.0)    # a fill, for the colour and radius rules
+
+
+def hover_edited(event=None):
+    import meltygui_imgui as imgui
+    RAN.append('hover')
+    WHERE.append('tree' if HOSTS[-1].cache.frame_roots is not None else 'input')
+    saw('hover')
+    event.is_hovered()
+    imgui.button('Move onto this button')
+    imgui.get_window_draw_list().add_rect_filled(0.0, 30.0, 60.0, 50.0, (0.2, 0.2, 0.2, 1.0), 4.0)    # a fill, for the colour and radius rules
+
+
+def _hover():
+    from meltygui.core.rendering.gui_prototype import gui
+    return gui(width=None, height=None)(hover_body)
+
+
+HOVER = _hover()
+# One rule of each property, as written and as a source edit rewrites it: each says when it is asked.
+EDITED = {
+    'font': (lambda parent: ASKED.append('old') or 24.0, lambda parent: ASKED.append('new') or 28.0),
+    'background': (lambda parent, delta: ASKED.append('old') or parent + delta + 0.1,
+                   lambda parent, delta: ASKED.append('new') or parent + delta + 0.2),
+    'radius': (lambda parent: ASKED.append('old') or 3.0, lambda parent: ASKED.append('new') or 6.0),
+    'margin': (lambda parent: ASKED.append('old') or parent + 2.0, lambda parent: ASKED.append('new') or parent + 6.0),
+}
+
+
+@pytest.mark.parametrize('kind', sorted(EDITED))
+def test_input_and_an_edited_rule_in_one_frame_run_no_body_twice(rules, typeface, kind):
+    """A source edit lands after the frame's input ran a view (an editor that saves in a body, a
+    tool between the input pass and the tree): the view ran once in that frame, and it and every
+    other view run once in the next, with the rule as edited. One that lands before the frame
+    runs the view once in that frame's input pass, with the rule as edited. With no edit, a
+    view the pointer runs still runs in the input pass, ahead of the tree."""
+    import meltygui_imgui as imgui
+    written, edited = EDITED[kind]
+    name = named(HOVER)
+    rules[name] = row(**{kind: written})
+    rules[panel_name()] = row(font=28)                          # 28 is baked: the edit asks for no new size
+    del WHERE[:], ASKED[:]
+
+    def app():
+        imgui.get_window_draw_list()                            # an immediate root, as the app that found this
+        HOVER(name='hover', left=10.0, top=10.0)
+        PANEL(name='panel', left=10.0, top=80.0)
+
+    host = typeface(app)
+    host.settle()
+    cache, armed, body = host.cache, [False], hover_body.__code__
+    process = cache.process_host_input
+
+    def process_then_edit(**options):
+        outcome = process(**options)
+        if armed[0]:
+            armed[0] = False
+            rules[name] = row(**{kind: edited})
+            relative_style.EDITS[0] += 1                        # as `style.__call__` does when the decorator runs again
+            hover_body.__code__ = hover_edited.__code__
+        return outcome
+    cache.process_host_input = process_then_edit
+    try:
+        del WHERE[:]
+        assert host.step(position=(30.0, 22.0)) == ['hover'] and WHERE == ['input']      # the pointer alone
+        host.settle()
+        del WHERE[:], ASKED[:]
+        armed[0] = True
+        assert host.step(position=(-100.0, -100.0)) == ['hover'] and WHERE == ['input']  # the pointer leaves, then the edit
+        ran = host.step()                                       # the rule as edited: every view once
+        assert sorted(ran) == ['a', 'b', 'c', 'hover', 'panel'] and 'new' in ASKED
+        if kind == 'font':
+            assert SEEN['hover'] == 28
+        assert host.settle() <= 2
+        # An edit that lands before the frame begins, and input in that frame: the view runs once,
+        # in the input pass, with the rule as edited, and the tree leaves it alone.
+        del WHERE[:], ASKED[:]
+        rules[name] = row(**{kind: written})
+        relative_style.EDITS[0] += 1
+        hover_body.__code__ = body
+        ran = host.step(position=(30.0, 22.0))
+        assert sorted(ran) == ['a', 'b', 'c', 'hover', 'panel'] and WHERE == ['input'] and 'old' in ASKED
+        if kind == 'font':
+            assert SEEN['hover'] == 24
+        assert host.settle() <= 2
+    finally:
+        del cache.process_host_input
+        hover_body.__code__ = body

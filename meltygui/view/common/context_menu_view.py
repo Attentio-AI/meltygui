@@ -20,7 +20,7 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common import choice_view
 from meltygui.view.common.choice_view import MORE, options
-from meltygui.view.common.value_view import PAD, ROUND, ROW, SLATE, box, look
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, look, row
 
 TINT = SLATE                    # the tint the menu's colours are made from
 GAP = 7.0                       # height of the line between two views' options
@@ -29,15 +29,16 @@ GAP = 7.0                       # height of the line between two views' options
 def rows(sections):
     """The menu's rows from the top, as (y, view, label, option), and its height. `sections` is
     [(view, {label: option})], an option a function or a dict of options (a submenu); a GAP
-    separates two sections."""
+    separates two sections. A row is as high as the font in force makes it (`row()`)."""
     found = []
     y = 0.0
+    line = row()
     for at, (node, options) in enumerate(sections):
         if at:
             y += GAP
         for label, action in options.items():
             found.append((y, node, label, action))
-            y += ROW
+            y += line
     return found, y
 
 
@@ -50,8 +51,9 @@ def extent(sections):
 
 def row_at(found, y):
     """The index of the row at height `y`; -1 on the line between two sections or outside."""
+    line = row()
     for at, (top, _, _, _) in enumerate(found):
-        if top <= y < top + ROW:
+        if top <= y < top + line:
             return at
     return -1
 
@@ -130,7 +132,8 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
     table = look(TINT)
     draw_list = imgui.get_window_draw_list()
     box(draw_list, table, width, height)
-    text_y = (ROW - imgui.get_text_line_height()) * 0.5
+    line = row()
+    text_y = (line - imgui.get_text_line_height()) * 0.5
     last = None
     for at, (y, node, _, _) in enumerate(found):
         if last is not None and node != last:
@@ -138,7 +141,7 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
             draw_list.add_rect_filled(PAD, line, width - PAD, line + 1.0, table.dim, 0.0)
         last = node
         if at == index:
-            draw_list.add_rect_filled(0.0, y, width, y + ROW, table.select, ROUND)
+            draw_list.add_rect_filled(0.0, y, width, y + line, table.select, ROUND)
     more = width - PAD - imgui.calc_text_size(MORE).x
     draw_list.push_clip_rect(0.0, 0.0, width - PAD, height, True)
     for y, _, label, option in found:

@@ -13,7 +13,7 @@ from meltygui import gui, os_window, imgui, save
 # Levers: sizes in logical pixels.
 PAD = 8.0
 ROW = 30.0      # height of one row
-WIDE = 320.0    # width of one row
+WIDE = 320.0    # width of the window's rows: each is as wide as its button
 
 
 @save
@@ -23,19 +23,19 @@ class Counts:
     name = 0
 
 
-@gui(width=WIDE, height=ROW)
+@gui(width=None, height=ROW)
 def count(input_value: int = 0, label=''):
     if imgui.button(f'{label}: {input_value}'):
         return True, input_value + 1
 
 
-@gui(width=WIDE, height=ROW)
+@gui(width=None, height=ROW)
 def count_named(not_input_value: int = 0, label=''):
     if imgui.button(f'{label}: {not_input_value}'):
         return True, not_input_value + 1
 
 
-@gui(width=WIDE, height=ROW)
+@gui(width=None, height=ROW)
 def press(input_value: str = ''):
     return imgui.button(input_value), input_value
 

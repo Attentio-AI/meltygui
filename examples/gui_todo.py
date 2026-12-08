@@ -23,8 +23,7 @@ from meltygui.rust import draw_bool, draw_str
 
 # Levers: sizes in logical pixels, colours.
 PAD = 8.0
-ROW = 30.0                          # height of one item
-TOOLS = 30.0                        # height of the toolbar's views
+SPACE = 12.0                        # room above and below the text of an item and of the toolbar's views
 FILTERS = ('All', 'Open', 'Done')   # one object: a new tuple each run would run the list again
 BACK = (0.10, 0.12, 0.15)     # the list under the dropdown
 FACE = (0.20, 0.24, 0.30)     # a control
@@ -43,8 +42,13 @@ class Todo:
     next = 3
 
 
+def pitch():
+    """Height of an item and of the toolbar: the line of the font in force, and SPACE."""
+    return imgui.get_text_line_height() + SPACE
+
+
 # --- small controls ----------------------------------------------------------
-@gui(cursor=mouse_cursor.HAND, height=TOOLS)
+@gui(cursor=mouse_cursor.HAND)
 def button(input_value: str, width=0.0, height=0.0, event=None):
     """A label in a box. Returns (True, label) in the run of a left press."""
     pressed = event.left_mouse_down()
@@ -69,8 +73,9 @@ def options(input_value, choices=(), index=None, width=0.0, height=0.0, draw_sta
     picked = event.key_down(glfw.KEY_ENTER)
     # The pointer: the row it moves over is selected, a press picks it.
     pressed = event.left_mouse_down()
+    step = pitch()
     if pressed or event.mouse_moved():
-        index = min(max(int(event.y // ROW), 0), len(choices) - 1)
+        index = min(max(int(event.y // step), 0), len(choices) - 1)
     if pressed:
         picked = True
     draw_state.index = index
@@ -78,22 +83,22 @@ def options(input_value, choices=(), index=None, width=0.0, height=0.0, draw_sta
     draw_list.add_rect_filled(0.0, 0.0, width, height, BACK, 5.0)
     for at, choice in enumerate(choices):
         if at == index:
-            draw_list.add_rect_filled(0.0, at * ROW, width, (at + 1) * ROW, PICK, 4.0)
-        draw_list.add_text(PAD, at * ROW + (ROW - imgui.get_text_line_height()) * 0.5, TEXT, str(choice))
+            draw_list.add_rect_filled(0.0, at * step, width, (at + 1) * step, PICK, 4.0)
+        draw_list.add_text(PAD, at * step + SPACE * 0.5, TEXT, str(choice))
     if picked:
         cache.focus.close()
         return True, choices[index]
     return False, input_value
 
 
-@gui(cursor=mouse_cursor.HAND, height=TOOLS)
+@gui(cursor=mouse_cursor.HAND)
 def dropdown(input_value, choices=(), width=0.0, height=0.0, event=None):
     """The current choice; a press opens the list under it. Input first, then the list, then the
     drawing: the label is drawn from what the list returned, so a pick shows in the run it is made in."""
     pressed = event.left_mouse_down()
     face = HOT if event.is_hovered() else FACE
     picked, value = options(input_value, name='options', popup=pressed, choices=choices,
-                            left=0.0, top=height + 2.0, width=width, height=len(choices) * ROW)
+                            left=0.0, top=height + 2.0, width=width, height=len(choices) * pitch())
     draw_list = imgui.get_window_draw_list()
     draw_list.add_rect_filled(0.0, 0.0, width, height, face, 5.0)
     draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, f'{value}  ')
@@ -101,7 +106,7 @@ def dropdown(input_value, choices=(), width=0.0, height=0.0, event=None):
 
 
 # --- the list ----------------------------------------------------------------
-@gui(height=ROW)
+@gui
 def row(input_value: dict, width=0.0, height=0.0):
     """One item: its tick and its title, edited in the dict it came from."""
     ticked, input_value['done'] = draw_bool(input_value['done'], name='done', left=PAD, top=4.0, width=70.0,
@@ -115,9 +120,9 @@ def row(input_value: dict, width=0.0, height=0.0):
 def items(input_value: dict, show='All', width=0.0, height=0.0):
     """The items `show` lets through, one `row` each."""
     shown = [key for key, item in input_value.items() if show == 'All' or item['done'] == (show == 'Done')]
-    changed = False
+    changed, step = False, pitch()
     for at, key in enumerate(shown):
-        edited, _ = row(input_value[key], key=key, left=0.0, top=at * ROW, width=width, height=ROW)
+        edited, _ = row(input_value[key], key=key, left=0.0, top=at * step, width=width, height=step)
         if edited:
             changed = True
     return changed, input_value
@@ -140,7 +145,7 @@ class Clock:
 clock = Clock()
 
 
-@gui(listen=(), no_save=('started',), height=TOOLS)
+@gui(listen=(), no_save=('started',))
 def uptime(input_value: Clock, started=False, width=0.0, height=0.0, draw_state=None, cache=None):
     if not started:
         node = cache.current
@@ -154,13 +159,14 @@ def uptime(input_value: Clock, started=False, width=0.0, height=0.0, draw_state=
 
 @os_window(name='To do', app_id='meltygui-todo', width=520, height=420, min_width=320, min_height=200, use_cache=False)
 def app(width=None, height=None, cache=None):
-    top = PAD
-    added, _ = button('Add', name='add', left=PAD, top=top, width=60.0)
+    top, tall = PAD, pitch()                # the toolbar, at the font in force
+    added, _ = button('Add', name='add', left=PAD, top=top, width=60.0, height=tall)
     if added:
         Todo.items[str(Todo.next)] = {'title': f'Item {Todo.next}', 'done': False}
         Todo.next += 1
         cache.invalidate(Todo.items)        # changed in place, outside the views that show it
-    picked, Todo.filter = dropdown(Todo.filter, name='filter', choices=FILTERS, left=PAD + 68.0, top=top, width=110.0)
-    uptime(clock, name='uptime', left=width - 80.0 - PAD, top=top, width=80.0)
-    top += TOOLS + PAD
+    picked, Todo.filter = dropdown(Todo.filter, name='filter', choices=FILTERS, left=PAD + 68.0, top=top, width=110.0,
+                                   height=tall)
+    uptime(clock, name='uptime', left=width - 80.0 - PAD, top=top, width=80.0, height=tall)
+    top += tall + PAD
     items(Todo.items, name='items', show=Todo.filter, left=0.0, top=top, width=width, height=height - top)

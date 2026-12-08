@@ -48,6 +48,21 @@ widgets alike.
   None for one that takes none: what is on that sees the margin around it, where 0 is a margin of
   no room. A number, and a rule that names no `kind`, are for views and boxes:
   `margin=lambda parent, kind: parent + 4 if kind != 'line' else None`.
+- `font` is the size of text, in points as the fonts are written (DejaVu 18 is 18 at any UI
+  scale): a font is relative to the font around it. `font(parent, delta)` returns a size:
+  `parent` is the size in force around it, as styled, and `delta` how much larger the code wrote
+  this font than the one around it, which is 0 unless the code pushed one. The rule is asked
+  where a font comes into force: as a view begins, as a style block opens, and for each
+  `imgui.push_font` of a body. Not as a shape is drawn: a body measures and places its text
+  before it draws any, so a font is a property of the layout, like `margin`.
+  `font=lambda parent, delta: parent + delta - 1` makes each view 1 smaller than the view
+  around it; `with style(font=lambda parent: parent + 2):` the text of a block 2 larger than the
+  text around it. A number is the size, as `base` is the colour: `font=16` is the size of the
+  view under the style (of the block it opens), and inside it a pushed font, and a view called
+  there, keeps its written offset. The family stays as written, and its merged icons scale along.
+- `weight` is the same for the weight of text, 100 to 900: `weight=lambda parent, delta: parent +
+  delta + 100`, or a number. It is drawn with the nearest face the font has (DejaVu: 200, 400,
+  700); `parent` is the weight as the rule answered it, so steps add up across views.
 - Each property is found by itself: a `@style` further in that gives only `radius` keeps the
   `background` of the one around it.
 - A rule is given the arguments its signature names, in any order: `lambda parent, delta: ...`,
@@ -116,17 +131,31 @@ Where things are, and how to change them:
   A view that scrolls says how far as each run begins (`rescroll`): its children are laid out
   where they scroll, its fills painted where they are drawn.
 - What is a level, and the colour math: relative_style.h of the binding (`STYLE_LEAST`,
-  `STYLE_EDGE`, `Style::fill`, `Style::mark`, `Style::turned`). A further rule (a font size) is a
-  keyword of `style`, found with `Levels.rule` and handed to the binding in `begin_view`.
+  `STYLE_EDGE`, `Style::fill`, `Style::mark`, `Style::turned`). A further rule is a name in
+  `PROPERTIES` and a keyword of `style`, found with `Levels.rule` and handed to the binding in
+  `begin_view`.
+- The font: `FontRun` in relative_style.h of the binding, with the hooks in `ImGui::PushFont` and
+  `PopFont` (imgui.cpp) and `font_begin` in retained_capture.h. Here `font` and `weight` are told
+  as each run begins (`refont`), with a push (`Levels.tell_fonts`: `fonts`) and as a block opens
+  and closes (`font_open`, `font_close`). The fonts themselves are `FontManager.sized` in
+  fonts.py: a size or weight that is not baked is drawn as the font around it for a frame, baked
+  before the next one, and every view then runs again (`RetainedGui.flush`). The range of a
+  size: `FONT_SMALLEST` and `FONT_LARGEST` in relative_style.h, as `FontManager.styled_font` bakes.
 - Left as written: images, and what an immediate root (`use_cache=False`) draws itself. Such a
-  root is no view, so it can give its views a rule but not a `base`.
+  root is no view, so it can give its views a rule but not a `base`. A view under no `font` or
+  `weight` keeps ImGui's font, as before: run alone it is drawn with the default one, not with
+  one its caller pushed around it.
 """
 import sys
 import weakref
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
 
-# view name (`_renderer_name`) -> {'background': rule, 'radius': rule, 'base': colour, 'margin': rule or four sides}, each or None
+# What a style can give, each found by itself (`Levels.rule`): a rule, or the value `style` reads
+# it as (`base` a colour, `margin` four sides, `font` and `weight` a number). One more is its name
+# here, its keyword and check in `style`, and where the binding is told it (`recorder`).
+PROPERTIES = ('background', 'radius', 'margin', 'font', 'weight', 'base')
+# view name (`_renderer_name`) -> what its `@style` gave: {property: its rule or value, or None}
 STYLES = {}
 # How many rows were written (`style`). A surface that sees another count runs its views again.
 EDITS = [0]
@@ -139,7 +168,7 @@ def written(parent, delta):
 
 
 # The row of a view without a `@style`.
-NOTHING = {'background': None, 'radius': None, 'base': None, 'margin': None}
+NOTHING = dict.fromkeys(PROPERTIES)
 # What the raster is given for the tint of a view that paints it itself (`Levels.tint`).
 CLEAR = (0.0, 0.0, 0.0, 0.0)
 # What tells two rules apart (`kept`) -> the one function that is asked for all that are the same.
@@ -153,6 +182,10 @@ PINNED = {}
 SURFACES = weakref.WeakSet()
 # The styles pushed outside any view (the body of an immediate root), for the views called there.
 LOOSE = []
+# The row of the immediate root whose body is running, while its font is open (`Levels.enter`):
+# what a style pushed there is pushed over.
+FONT = 0xFFFFFFFF    # the bits of a view call's `around` that are the font there (Levels.letter)
+ROOT = []
 DEEPEST = 64            # pushes outside a view before one is taken for a push that is never popped
 # How many pushed styles are on, everywhere: 0 costs a view call nothing (RetainedGui's wrapper).
 OPEN = [0]
@@ -181,6 +214,29 @@ def sides(margin):
         raise TypeError('style(margin=...) takes pixels, four sides of them (left, top, right, bottom) '
                         'or a function of the arguments it names (parent, kind, depth)')
     return four
+
+
+def scalar(name, value):
+    """A `font` or a `weight` as the binding takes it: a rule, or a number. One out of range is
+    the nearest in range where the font is found, as a rule's answer is (meltygui-imgui:
+    FONT_SMALLEST to FONT_LARGEST, FONT_LIGHTEST to FONT_HEAVIEST)."""
+    if value is None:
+        return None
+    if callable(value):
+        named(value)
+        return kept(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value:
+        raise TypeError(f'style({name}=...) takes a number or a function of the arguments it names (parent, delta)')
+    return float(value)
+
+
+def baked(binding):
+    """The binding knows the fonts of the atlas as it is baked now: told before a font rule is
+    asked, once per bake (`FontManager.tell`)."""
+    from meltygui.core.melty import Melty
+    fonts = Melty.font_mgr
+    if fonts is not None:
+        fonts.tell(binding)
 
 
 def kept(rule):
@@ -250,11 +306,18 @@ class style:
     `margin` is the room around every view and ImGui widget under the style, in pixels: a number,
     four sides `(left, top, right, bottom)`, or a rule asked for each side with `parent` the
     margin of the view around it.
+    `font` is the size of text, in points: a font is relative to the font around it. A rule is
+    asked with `parent`, the size in force around it, and `delta`, how much larger the code wrote
+    this font (0 unless it pushed one): as a view begins, as a block opens, and for each
+    `imgui.push_font`. A number is the size, and a pushed font keeps its written offset from it.
+    `weight` is the same for the weight of text (100 to 900, drawn with the nearest face).
+    A size is held to 4 to 96 points and a weight to 100 to 900, written or answered by a rule;
+    a rule that answers None leaves the font as written.
     `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on:
     above a view only."""
-    __slots__ = ('background', 'base', 'radius', 'margin')
+    __slots__ = PROPERTIES
 
-    def __init__(self, *, background=None, base=None, radius=None, margin=None):
+    def __init__(self, *, background=None, base=None, radius=None, margin=None, font=None, weight=None):
         for name, rule in (('background', background), ('radius', radius)):
             if rule is not None and not callable(rule):
                 raise TypeError(f'style({name}=...) takes a function of the arguments it names (parent, delta)')
@@ -266,29 +329,46 @@ class style:
         self.radius = radius if radius is None else kept(radius)
         self.base = base
         self.margin = sides(margin)
+        self.font = scalar('font', font)
+        self.weight = scalar('weight', weight)
 
     def __call__(self, view):
         if not getattr(view, '__gui__', False):
             raise TypeError('@style goes above @gui or @os_window')
-        STYLES[_renderer_name(view.__gui_definition__[0])] = {
-            'background': self.background, 'radius': self.radius, 'base': self.base, 'margin': self.margin}
+        STYLES[_renderer_name(view.__gui_definition__[0])] = {name: getattr(self, name) for name in PROPERTIES}
         EDITS[0] += 1
         return view
 
     def push(self):
         """This style holds from here on, until `pop`, or until the body that is running ends."""
         levels = running()
-        for rule in (self.background, self.radius, self.margin):
+        for name in PROPERTIES:
+            rule = getattr(self, name)
             if callable(rule):
                 recheck(rule, levels, levels.owner.stack[-1] if levels is not None else 0)
         if levels is not None:
             return levels.push(self)
         if len(LOOSE) >= DEEPEST:
             raise RuntimeError('style.push outside a view, with no pop: nothing ends it there')
-        LOOSE.append(over(LOOSE[-1] if LOOSE else NOTHING, self))
+        row = over(LOOSE[-1] if LOOSE else NOTHING, self)
+        LOOSE.append(row)
         OPEN[0] += 1
+        late = False
         for surface in SURFACES:
             surface.telling.add(0)      # no body to keep the order of: the views called here are told one by one
+            late = surface.loose() or late
+        if late:
+            EDITS[0] += 1
+        if self.font is not None or self.weight is not None:
+            # No view draws the text of this body: the font is pushed for it, over the root's own.
+            binding = sys.modules.get('meltygui_imgui')
+            if hasattr(binding, 'open_style_font'):
+                ground = ROOT[-1] if ROOT else NOTHING
+                baked(binding)
+                binding.open_style_font(ground.get('font') if row['font'] is None else row['font'],
+                                        ground.get('weight') if row['weight'] is None else row['weight'],
+                                        self.font is not None, self.weight is not None)
+                row['opened'] = True
 
     def pop(self):
         """End this style: the last one pushed that is still on."""
@@ -304,6 +384,10 @@ class style:
         while True:
             ended = stack.pop()
             OPEN[0] -= 1
+            if ended.get('opened') and levels is None:
+                sys.modules['meltygui_imgui'].close_style_font()
+            elif ended.get('opened'):
+                levels.owner.captures[levels.owner.stack[-1]].font_close()
             if ended['by'] is self:
                 break
         if levels is not None:
@@ -319,11 +403,14 @@ class style:
 
 
 def over(below, pushed):
-    """The row of a pushed style: each property its own, or the one of the push under it. `called`
-    are the views called under it (`Levels.tell`), kept from run to run (`Levels.push`)."""
-    return {'background': pushed.background or below['background'], 'radius': pushed.radius or below['radius'],
-            'base': pushed.base or below['base'], 'margin': below['margin'] if pushed.margin is None else pushed.margin,
-            'by': pushed, 'called': set()}
+    """The row of a pushed style: each property its own, or the one of the push under it. `key`
+    is all of them, which tells two rows apart. `called` are the views called under it
+    (`Levels.tell`), kept from run to run (`Levels.push`); `opened`: it is a font of its own in
+    the run that pushed it (`Levels.push`), which ends with it."""
+    row = {name: below[name] if getattr(pushed, name) is None else getattr(pushed, name) for name in PROPERTIES}
+    row['key'] = tuple(row.values())
+    row['by'], row['called'], row['opened'] = pushed, set(), False
+    return row
 
 
 def recorder(base):
@@ -338,6 +425,11 @@ def recorder(base):
         rule = None         # the `background` of the nearest @style at or above the view that gives one
         radius = None       # the `radius` of the nearest that gives one
         margin = None       # the `margin` of the nearest that gives one: a rule or four sides
+        font = None         # the `font` the binding is told: the rule of the nearest that gives one, the number its
+        weight = None       # own @style gives, or None (it keeps the font around it); `weight` the same
+        fonted = False      # a `font` or a `weight` is in force for it
+        refonted = False    # the binding was told one for its runs (`refont`)
+        lettered = None     # the (font, weight) the run that is drawing was last told (`Levels.tell_fonts`)
         edged = None        # the margin the binding was last told for its runs (`remargin`)
         scrolling = False   # it scrolls under that margin: says how far as each run begins (`rescroll`)
         spaced = False      # a pushed margin is on in the run that is drawing (`Levels.tell_run`)
@@ -365,7 +457,19 @@ def recorder(base):
                 row = STYLES.get(self.name) or NOTHING
                 # Its own, or the one pushed where it is called: a base is for the view under it alone.
                 self.ground = row['base'] or (levels.pushed.get(self.node) or NOTHING)['base']
-                self.own = tuple(rule for rule in (row['background'], row['radius'], row['margin']) if callable(rule))
+                self.own = tuple(rule for rule in row.values() if callable(rule))
+                # A number is the size of the view it is written above, and of a view called under
+                # it outside any view (no run opens it there): the views inside keep the font around
+                # them, as a pushed font keeps its offset.
+                entered = row if levels.owner.graph.parent(self.node) else levels.pushed.get(self.node) or row
+                font, weight = levels.rule(self.node, self.name, 'font'), levels.rule(self.node, self.name, 'weight')
+                self.fonted = font is not None or weight is not None
+                if self.fonted and not hasattr(levels.owner.imgui, 'STYLE_FONT'):
+                    raise RuntimeError('style(font=...) needs meltygui-imgui 2.0.18: install the binding of '
+                                       '~/Desktop/meltygui-imgui into the environment that runs this app')
+                self.font = font if callable(font) or row.get('font') is not None or entered.get('font') is not None else None
+                self.weight = (weight if callable(weight) or row.get('weight') is not None or entered.get('weight') is not None
+                               else None)
                 self.rule = levels.rule(self.node, self.name, 'background')
                 if self.rule is None and (self.radius is not None or self.node in levels.blocks and self.node not in levels.spacing
                                           or levels.rule(self.node, self.name, 'base') is not None):
@@ -393,6 +497,15 @@ def recorder(base):
                     self.surround(above)
             self.edged = margin
             self.spaced = False
+            if self.fonted or self.refonted:
+                # As a margin rule, a font rule is told as each run begins. A run of this view alone
+                # begins with the font its last run inside the view around it found there.
+                above = levels.owner.captures.get(levels.owner.graph.parent(self.node))
+                if self.fonted:
+                    baked(levels.owner.imgui)
+                self.refont(self.font, self.weight, self.fonted, above if above.__class__ is levels.kind else None)
+                self.refonted = self.fonted
+            self.lettered = (self.font, self.weight) if self.fonted else None
             if self.radius is None:
                 self.restyle(self.rule, tint, self.portal, self.ground)
             else:
@@ -420,13 +533,14 @@ def recorder(base):
 
 class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
-    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'full', 'fresh', 'spans', 'held', '__weakref__')
+    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'full', 'fresh', 'spans', 'held',
+                 'lettered', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
         self.edits = EDITS[0]
-        # `refresh` waits: 2 since a view pushed the app's first style, 1 from the next frame's input pass
-        # (RetainedGui._take_later) until that frame's tree makes the recorders (RetainedGui.frame).
+        # `refresh` waits: 2 since a view pushed the app's first style, until the next frame begins
+        # (RetainedGui._take_later, or `frame` for a host with no input pass).
         self.held = 0
         self.kind = None        # the recorder class, made with the first capture: the binding loads late
         self.stacks = {}        # running view -> the rows of the styles pushed in its body (`over`), last on top
@@ -443,6 +557,10 @@ class Levels:
         # run, or pushes outside any view: 0), the views called there take the whole wrapper for a run.
         self.telling = set()
         self.full = set()       # the views of `telling` whose run began so: all they call is told anew
+        # The font in force where each view was last called, by the binding's number for it
+        # (`style_font`, read by RetainedGui's wrapper, with RetainedGui.atlas above it): a view
+        # called under another one runs again (`letter`).
+        self.lettered = {}
         SURFACES.add(self)
 
     def capture(self, node):
@@ -450,32 +568,100 @@ class Levels:
         style, so an app without one runs the code it always did."""
         owner = self.owner
         if not STYLES and not self.blocks:
-            return owner.imgui.DrawCapture(f'gui-capture-{id(owner)}-{node}')
-        if self.kind is None:
-            if not hasattr(owner.imgui, 'style_arguments'):
-                raise RuntimeError('@style needs meltygui-imgui 2.0.12 (style_arguments): install the binding '
-                                   'of ~/Desktop/meltygui-imgui into the environment that runs this app')
-            self.kind = recorder(owner.imgui.DrawCapture)
-            self.curve()
-        scope = self.kind(f'gui-capture-{id(owner)}-{node}')
-        scope.levels = self
-        scope.node = node
-        scope.name = _renderer_name(owner.records[node][2])
-        scope.portal = bool(owner.graph.is_portal(node))
+            scope = owner.imgui.DrawCapture(f'gui-capture-{id(owner)}-{node}')
+        else:
+            if self.kind is None:
+                if not hasattr(owner.imgui, 'style_arguments'):
+                    raise RuntimeError('@style needs meltygui-imgui 2.0.12 (style_arguments): install the binding '
+                                       'of ~/Desktop/meltygui-imgui into the environment that runs this app')
+                self.kind = recorder(owner.imgui.DrawCapture)
+                self.curve()
+            scope = self.kind(f'gui-capture-{id(owner)}-{node}')
+            scope.levels = self
+            scope.node = node
+            scope.name = _renderer_name(owner.records[node][2])
+            scope.portal = bool(owner.graph.is_portal(node))
+        around = self.lettered.get(node, 0) & FONT
+        if around:
+            # Its first run may be one of the view alone (a row that scrolls into sight).
+            baked(owner.imgui)
+            scope.around(around)
         return scope
+
+    def letter(self, node, around):
+        """A view is called under another `around` than at its last call (RetainedGui's wrapper):
+        another font (the low bits, `FONT`: the binding's `style_font` there), which its recorder is
+        told for the runs of the view alone, or another epoch above them (RetainedGui.atlas). True
+        when the view is to run again: it was drawn with the old font, or has not run in this epoch.
+        A first call, and the first one whose font is known, have nothing to compare."""
+        old = self.lettered.get(node)
+        self.lettered[node] = around
+        owner = self.owner
+        if old is None or (old ^ around) & FONT:
+            scope = owner.captures.get(node)
+            if scope is not None:
+                scope.around(around & FONT)
+            if old is None:
+                return False
+            if old & FONT:
+                return True
+            if old == around & ~FONT:
+                return False
+        return not owner.executor.ran_since(node, owner.drawn)
+
+    def loose(self):
+        """A style is pushed outside any view (`style.push`). In an app with no other style the
+        views have the binding's own recorder: those made from here on take a style, and True when
+        some were made before, which get one in the next frame (`refresh`, as after `push`)."""
+        if STYLES or self.blocks:
+            return False
+        self.blocks.add(0)
+        if not self.owner.captures:
+            return False
+        self.held = 2
+        if self.owner.request_frame:
+            self.owner.request_frame()
+        return True
+
+    def enter(self):
+        """The host's tree begins (RetainedGui.frame). An immediate root is no view: the font its
+        `@style` gives is pushed for the text its body draws, and the views called there begin
+        with it. True when one was: `leave` ends it."""
+        name = self.owner.imgui_input.root
+        row = STYLES.get(name) if name else None
+        if row is None or (row.get('font') is None and row.get('weight') is None):
+            return False
+        binding = self.owner.imgui
+        if not hasattr(binding, 'open_style_font'):
+            return False
+        for rule in (row['font'], row['weight']):
+            if callable(rule):
+                recheck(rule, self, 0)
+        baked(binding)
+        binding.open_style_font(row['font'], row['weight'], row['font'] is not None, row['weight'] is not None)
+        ROOT.append(row)
+        return True
+
+    def leave(self):
+        ROOT.pop()
+        self.owner.imgui.close_style_font()
 
     def curve(self):
         """Give the binding the curve Melty packs HDR colours on (hdr_color.py)."""
         from meltygui import hdr_color
         self.owner.imgui.set_style_curve(*hdr_color._curve_params())
 
-    def refresh(self):
+    def refresh(self, tree=False):
         """Run every view again when a rule was written since they ran (RetainedGui.flush). A
         view recorded before the app had a style is given a recorder that takes one: in the frame
-        after the push that asked (`held`), so no view runs twice in the frame that pushed."""
+        after the push that asked (`held`), so no view runs twice in the frame that pushed. Under
+        a host with a tree (`tree`: RetainedGui._renew asks, `flush` does not) no view is marked:
+        True says that each is to run where the tree declares it, where the font around it is known.
+        It is asked where the frame's input pass begins, so a view the input runs has the rules as
+        edited and a recorder that takes them; an edit after that is the next frame's."""
         owner = self.owner
-        if self.edits == EDITS[0] or owner.stack or self.held:
-            return
+        if self.edits == EDITS[0] or owner.stack or self.held or owner.hosted is not tree:
+            return False
         self.edits = EDITS[0]
         if self.kind is not None:
             owner.imgui.forget_styles()
@@ -485,7 +671,9 @@ class Levels:
             if scope is not None and scope.__class__ is not self.kind:
                 owner.executor.forget_capture(node)
                 owner.captures.pop(node).close()
-            owner.graph.invalidate_node(node)
+            if not tree:
+                owner.graph.invalidate_node(node)
+        return True
 
     def rule(self, node, name, kind):
         """The `kind` ('background', 'radius') of the nearest style at or above a view that gives
@@ -495,9 +683,10 @@ class Levels:
         owner = self.owner
         pushed = self.pushed
         while True:
-            rule = (STYLES.get(name) or NOTHING)[kind]
+            # (`get`: a row written before this file was edited in a running app has fewer properties.)
+            rule = (STYLES.get(name) or NOTHING).get(kind)
             if rule is None and pushed:
-                rule = (pushed.get(node) or NOTHING)[kind]
+                rule = (pushed.get(node) or NOTHING).get(kind)
             if rule is not None:
                 return rule
             if not node:
@@ -525,8 +714,7 @@ class Levels:
         if node not in self.full and len(rows) < len(last):
             old = last[len(rows)]
             row['called'] = called = old['called']
-            if (old['background'] is not row['background'] or old['radius'] is not row['radius']
-                    or old['margin'] != row['margin'] or old['base'] != row['base']):
+            if old.get('key') != row['key']:
                 for child in tuple(called):
                     if child in owner.records and child in self.pushed:
                         self.pushed[child] = row
@@ -549,8 +737,18 @@ class Levels:
             self.spacing.discard(node)
             scope.edits = -1
             owner.wake_next(node)
+            self.tell_fonts(scope, row)
         else:
             self.tell_run()
+        if (pushed.font is not None or pushed.weight is not None) and hasattr(scope, 'font_open'):
+            if scope.__class__ is not self.kind:
+                # The first push of an app: this run still has the binding's own recorder, which
+                # takes the fonts of a block all the same. So the first frame asks for them.
+                baked(owner.imgui)
+                scope.fonts(row['font'], row['weight'], True)
+            # A font comes into force here: what the block's rule makes of the one around it.
+            scope.font_open(pushed.font is not None, pushed.weight is not None)
+            row['opened'] = True
 
     def turn(self, rule, node):
         """A rule answers anew (`recheck`, as it comes into force in `node`; 0: on another surface,
@@ -559,9 +757,10 @@ class Levels:
         owner = self.owner
         # The views whose body pushed it in their last run, then the views that run with it.
         users = {user for user, rows in self.spans.items()
-                 if any(row['by'].background is rule or row['by'].radius is rule or row['by'].margin is rule for row in rows)}
+                 if any(getattr(row['by'], name) is rule for row in rows for name in PROPERTIES)}
         for user, scope in owner.captures.items():
-            if scope.__class__ is self.kind and (scope.rule is rule or scope.radius is rule or scope.margin is rule):
+            if scope.__class__ is self.kind and (scope.rule is rule or scope.radius is rule or scope.margin is rule
+                                                 or scope.font is rule or scope.weight is rule):
                 users.add(user)
         inside, pending = set(), list(owner.capture_children.get(node, ())) if node else []
         while pending:
@@ -587,6 +786,29 @@ class Levels:
             if row['margin'] is not None or scope.spaced:
                 scope.margins(scope.margin if row['margin'] is None else row['margin'])
                 scope.spaced = row['margin'] is not None
+            self.tell_fonts(scope, row)
+        elif hasattr(scope, 'fonts'):
+            # The binding's own recorder, in the run of the app's first push (`push`): the fonts
+            # of the push on top, or as written again.
+            stack = self.stacks.get(node)
+            row = stack[-1] if stack else NOTHING
+            scope.fonts(row['font'], row['weight'], row['font'] is not None or row['weight'] is not None)
+
+    def tell_fonts(self, scope, row):
+        """Tell the binding the rules of the fonts that come into force in the rest of the run
+        that is drawing, when they are others than it was last told: those of the push on top
+        (`row`), and under them what the run began with. A view under no font takes them from
+        its first push on, and is as written again when the last is popped."""
+        font, weight = row.get('font'), row.get('weight')
+        on = scope.fonted or font is not None or weight is not None
+        font = scope.font if font is None else font
+        weight = scope.weight if weight is None else weight
+        told = (font, weight) if on else None
+        if told != scope.lettered:
+            if told is not None:
+                baked(self.owner.imgui)
+            scope.fonts(font, weight, told is not None)
+            scope.lettered = told
 
     def close(self, node, ended):
         """A view's run begins or has ended: the styles its body left pushed are over. Ended, its
@@ -624,8 +846,7 @@ class Levels:
         else:
             row['called'].add(node)
             self.pushed[node] = row
-            if (old is not None and old['background'] is row['background'] and old['radius'] is row['radius']
-                    and old['margin'] == row['margin'] and old['base'] == row['base']):
+            if old is not None and old.get('key') == row['key']:
                 return False
         self.again(node)
         return True

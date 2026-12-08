@@ -16,7 +16,11 @@ from meltygui.core.input.context_menu import context_menu
 from meltygui.core.rendering.gui_prototype import AFTER, _renderer_name, gui
 from meltygui.view.common import choice_view
 from meltygui.view.common.context_menu_view import GAP, draw_context_menu
-from meltygui.view.common.value_view import ROW
+from meltygui.view.common.value_view import LEAD
+
+# A value view's row at the font of the test's ImGui context (ImGui's own, 13 high): what
+# value_view.row() measures there. `value_view.ROW` is the same at the UI font, 18.
+ROW = 13.0 + 2.0 * LEAD
 
 PICKS = []          # what the options did
 RUNS = []           # the bodies that ran

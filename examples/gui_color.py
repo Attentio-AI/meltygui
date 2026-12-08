@@ -16,10 +16,10 @@ from meltygui import SRGB_PLUS, gui, os_window, imgui, save
 from meltygui.hdr_color import p3
 from meltygui.rust import draw_color, draw_color_picker
 from meltygui.view.common.color_picker_view import extent
+from meltygui.view.common.value_view import row
 
 # Levers: sizes in logical pixels, colours.
 PAD = 12.0
-ROW = 22.0                              # height of a chip and its label
 LABEL = 60.0                            # room for a label left of its chip
 CHIP = 70.0                             # width of a chip
 TEXT = (0.92, 0.94, 0.96)
@@ -33,16 +33,17 @@ class Paint:
     glow = p3(1.0, 0.25, 0.1, 4.0)
 
 
-@gui(listen=(), width=LABEL, height=ROW)
+@gui(listen=(), width=LABEL)
 def label(input_value: str, height=0.0):
     imgui.get_window_draw_list().add_text(0.0, (height - imgui.get_text_line_height()) * 0.5, TEXT, input_value)
 
 
 @os_window(name='Colours', app_id='meltygui-color', width=560, height=440, min_width=320, min_height=200, use_cache=False)
 def app(width=None, height=None):
-    label('Fill', name='fill label', left=PAD, top=PAD)
+    tall = row()                        # a chip and its label: the height of a value at the font in force
+    label('Fill', name='fill label', left=PAD, top=PAD, height=tall)
     changed, Paint.fill = draw_color(Paint.fill, name='fill', left=PAD + LABEL, top=PAD, width=CHIP)
-    label('Glow', name='glow label', left=PAD, top=PAD + ROW + PAD)
-    changed, Paint.glow = draw_color(Paint.glow, name='glow', left=PAD + LABEL, top=PAD + ROW + PAD, width=CHIP)
+    label('Glow', name='glow label', left=PAD, top=PAD + tall + PAD, height=tall)
+    changed, Paint.glow = draw_color(Paint.glow, name='glow', left=PAD + LABEL, top=PAD + tall + PAD, width=CHIP)
     changed, Paint.fill = draw_color_picker(Paint.fill, name='fill picker', selector=SRGB_PLUS,
                                             left=width - ACROSS - PAD, top=PAD, width=ACROSS, height=DOWN)

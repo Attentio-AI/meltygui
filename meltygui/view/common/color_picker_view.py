@@ -58,7 +58,7 @@ from meltygui.model.color_model import _srgb_plus_marker
 from meltygui.model.color_model import _srgb_plus_pick
 from meltygui.model import display_model
 from meltygui.model.display_model import Display
-from meltygui.view.common.value_view import PAD, ROUND, ROW, SLATE, box, draw_float, look
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, draw_float, high, look, row
 
 # Levers: sizes in logical pixels.
 PEAK = 32.0                     # the brightest colour a picker can show, in multiples of white: 5 stops
@@ -82,7 +82,7 @@ TINY = 1e-6                     # stops of a band that is not there, for the mat
 FAINT = 1e-4                    # a saturation or value under this has no hue of its own: the bar stays
 BAR = 18.0                      # width of the hue bar
 GAP = 8.0                       # between the field, the bar and the channels; under a chip
-LINE = ROW + 2.0                # one channel row
+SPACE = 2.0                     # between two channel rows, each as high as the font makes a value (`row()`)
 LETTER = 16.0                   # room for a channel's letter left of its number
 CHECK = 6.0                     # side of a chip's checker squares, seen through a clear colour
 LOWEST = -1.0                   # the least a colour channel can be dragged or typed to
@@ -147,11 +147,12 @@ def scale(headroom, selector=HDR, full=0.0, white=0.0, tone=None, panel=None, li
 
 def extent(channels, headroom=PEAK, selector=HDR):
     """(width, height) of the picker of a colour with `channels` channels (3, or 4 with alpha)
-    that reaches `headroom` times white with `selector`, at the field's own size: what a picker
-    that wraps is, where its field is colour from edge to edge. A popup is given this."""
+    that reaches `headroom` times white with `selector`, at the field's own size and the font
+    in force: what a picker that wraps is, where its field is colour from edge to edge. A popup
+    is given this."""
     room = scale(headroom, selector)
     width = PAD + ACROSS + GAP + BAR + PAD
-    height = PAD + room.band + room.square + GAP + channels * LINE + ROW + PAD
+    height = PAD + room.band + room.square + GAP + channels * (row() + SPACE) + row() + PAD
     return width, height
 
 
@@ -846,7 +847,10 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     # shape of its colours (the selector's aspect, and the part of its width that has any), as
     # large as the rest of the size lets it be; an axis that wraps takes the field's size.
     count = len(color)
-    under = GAP + count * LINE + ROW
+    # A channel's number (a view of its own, at its own font), the swatch and its caption: as high as the larger font.
+    tall = max(row(), row(1))
+    line = tall + SPACE
+    under = GAP + count * line + tall
     wraps_width = canvas.width is None
     wraps_height = canvas.height is None
     room_width = max(width - 2.0 * PAD - GAP - BAR, 1.0)
@@ -869,8 +873,8 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     box(draw_list, table, across, down)                 # first: the parts are drawn over it
     rows = PAD + field_height + GAP
     for at in range(count):
-        typed, number = draw_float(color[at], key=CHANNELS[at], left=PAD + LETTER, top=rows + at * LINE,
-                                   width=across - 2.0 * PAD - LETTER)
+        typed, number = draw_float(color[at], key=CHANNELS[at], left=PAD + LETTER, top=rows + at * line,
+                                   width=across - 2.0 * PAD - LETTER, height=tall)
         if typed and at == 3:
             color[at] = min(max(number, 0.0), 1.0)
         elif typed:
@@ -902,13 +906,13 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     draw_state.hue = hue
     draw_state.spot = spot
     draw_state.shown = (selector, rgb, room)
-    middle = (ROW - imgui.get_text_line_height()) * 0.5
+    middle = (tall - imgui.get_text_line_height()) * 0.5
     for at in range(count):
-        draw_list.add_text(PAD, rows + at * LINE + middle, table.dim, CHANNELS[at])
-    last = rows + count * LINE
+        draw_list.add_text(PAD, rows + at * line + middle, table.dim, CHANNELS[at])
+    last = rows + count * line
     draw_list.push_clip_rect(0.0, 0.0, across - PAD, down, True)
-    chip(draw_list, PAD, last, PAD + 2.0 * ROW, last + ROW, color, table.outline)
-    draw_list.add_text(PAD + 2.0 * ROW + GAP, last + middle, table.text, caption(color, full_white))
+    chip(draw_list, PAD, last, PAD + 2.0 * tall, last + tall, color, table.outline)
+    draw_list.add_text(PAD + 2.0 * tall + GAP, last + middle, table.text, caption(color, full_white))
     draw_list.pop_clip_rect()
     changed = color != list(input_value)
     if not changed:
@@ -920,11 +924,12 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
 
 
 @is_default_for(Shaped(tuple, (3,), float))
-@gui(cursor=mouse_cursor.HAND, height=ROW)
+@gui(cursor=mouse_cursor.HAND, height=None)
 def draw_color(input_value: tuple, selector=HDR, headroom=PEAK, hardware_max=None, sdr_white_max=None, width=0.0,
-               height=0.0, event=None):
+               height=0.0, canvas=None, event=None):
     """A chip of the colour; a press opens the picker under it. Returns (True, colour) in every
     run the picker changed it. The chip is drawn from what the picker returned."""
+    height = high(height, canvas)
     pressed = event.left_mouse_down()
     color = whole(input_value)
     across, down = extent(len(color), headroom, selector)
