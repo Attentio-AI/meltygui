@@ -2052,13 +2052,149 @@ working example.
     dropdown's list, the colour picker's, the function view's dict) is measured with the
     caller's font; sizes worked out at import (`color_picker_view.extent`) are those of the UI
     font.
-- **The typeface is relative too, and text lives on one continuum** (2026-12-07, wanted, not
-  built). "I'd like to make typeface relative as well. I'd like to have the type face change
-  dynamically with depth. The idea is to make header, sub heading body, etc live on a continuum.
-  I'd want to be able to set the values once and [have] full control over the look of the text
-  using the styles." Today `style` sets size and weight only and the family stays as written.
-  An interface was proposed in chat the same day (per depth stops for `face`, `font` and
-  `weight`, and a relative place on them); he has not chosen one.
+- **The typeface is relative too, and text sits on stops** (2026-12-08). "I'd like to make
+  typeface relative as well. I'd like to have the type face change dynamically with depth. The
+  idea is to make header, sub heading body, etc live on a continuum. I'd want to be able to set
+  the values once and [have] full control over the look of the text using the styles." To the
+  interface below: "Yeah i'm good with that. let's try it with the level system".
+  - **Decided.** You write the stops once, and text sits at a place on them that moves with
+    depth ([the guide](GUI_VIEW_GUIDE.md#10-drawing), `style(face=, level=)`):
+    `@style(face=['Playfair', 'DejaVu Sans', 'JetBrains Mono'], font=[32, 22, 16, 13],
+    weight=[700, 600, 400])` above the app, heading end first, and no font code in the views.
+    - A list is the stops. `face`, `font` and `weight` each take a list as well as what they
+      took; the lists can differ in length, a shorter one holds its last value. A property
+      given as a number or a rule stays independent of the level.
+    - `level` is the place on the stops, relative like `font`: a number is the place, a rule
+      moves from the place around it (`lambda parent: parent - 1` is one stop toward the
+      heading). Without it each view steps one stop. Depth is the view nesting: a view
+      beginning steps; a block or a `push_font` without `level=` keeps the place. Place 0 is
+      where the stops are written: the decorated view's own text, or a block's own text.
+    - Between stops size and weight blend linearly (the weight then draws with the nearest
+      native face); the typeface switches at the midpoint. The place is held within the stops.
+    - `face` alone works without stops: a name, or a rule that sees the family around it.
+    - A name is looked up in the shipped fonts first, then as a file path, then in the
+      system's fonts, and baked on first use, with nothing to register at startup.
+  - **Built** in `meltygui-imgui` 2.0.19 (`FontRules`, `FontRun::entered`, `font_stop` in
+    `relative_style.h`), [relative_style.py](../meltygui/core/styling/relative_style.py)
+    (`place`, `found`, `facing`) and [fonts.py](../meltygui/core/styling/fonts.py) (`Named`,
+    `family`, `seek`, `lookup`, `readable`); how it works is in [GUI_PROTOTYPE.md](GUI_PROTOTYPE.md#levels-stylelevel-and-styleface).
+    The demo is `~/Desktop/cleanslate/style_level_demo.py`.
+  - **Choices he did not make, to review:**
+    - A font the code pushes in another typeface (the code font, icons) keeps its typeface
+      under a face that is a name or stops, as a pushed size keeps its offset under a number.
+      A pushed font of the typeface around takes the styled family and keeps its size offset.
+    - A name that resolves to nothing draws with the family around it and says so once
+      (`FontManager: no font named ...`), without ending the app. A file that is no font is
+      such a name, as is a face whose file goes or is replaced while the app runs.
+    - A number `level` or a name `face` is the text of the view or block it is written for;
+      the views inside step on from it, or keep the family around them (as a number `font`).
+      Stops and rules are inherited by the views inside.
+    - A `level` rule written beside the stops moves the views inside, not the view that writes
+      them: that view's own text is at 0.
+    - One place for all three lists, held within the longest.
+    - A `level` rule is asked as a view begins and as the block that gives it opens, never for
+      a `push_font`. A view called in a block with a rule is asked again from the block's
+      place, so `with style(level=lambda parent: parent):` keeps the views called in it on the
+      stop of the text around them.
+    - Every view steps, the common ones too, counted from the body that calls them. Where
+      that body's own text is at place 1: a button's label is at 2, a dict's keys are at 2
+      (the dict is one view) and its values at 3 (each value is a view the dict calls). So a
+      dict's values are one stop past the dict's keys and two past the text of the dict's
+      caller. A dict inside a dict steps the same way from the dict around it.
+    - A face rule is given and answers names: `parent` is the family around, `delta` the
+      family as written; None is as written.
+    - The shipped names are 'DejaVu Sans' and 'JetBrains Mono' (case and spacing ignored). A
+      file path is one face, taken for regular. Of a system family the upright faces of normal
+      width are used, the first font of a collection, a variable font at its default. Icons
+      merge into each at the UI ratio.
+    - A name is looked up on a thread of its own (`fc-list`, 8 to 18 ms beside the boot
+      bake), from the boot bake on, so the hint has its say first. The answer is kept for the
+      process and, with its files, in the first frame's font hint: a launch whose hint names
+      the family and whose files are still fonts starts no lookup at all and no process.
+      **The answer is refreshed** when the hint does not answer: no hint (first launch,
+      `MELTY_COLD=1`, a cleared cache), a family the last first frame did not draw, a hinted
+      file that is gone or no font any more, and while the app runs when a bake finds a
+      face's file gone or replaced. **It is not refreshed** while the hinted files stay: a
+      weight installed later, or a family moved to other files beside the old ones, is seen
+      by the next launch without the hint. A first frame that drew with a name still looked
+      up is not shown.
+    - A list of one value is valid stops. An empty list is a `TypeError`.
+    - A rule that reads a live value follows it when the view holding the rule runs (as for
+      `font`): pass the value to that view.
+  - **Numbers** (agent desktop, native Wayland, OpenGL, 3840x2160; mean ms).
+    - Redraw (`tests/benchmark_gui_redraw.py --trees 5:4,2:512 --hot --frames 600`, one
+      session, two runs each): 512 views 4.15 and 4.15 before, 4.08 and 4.15 after; 341 views
+      2.92 and 2.73 before, 2.72 and 2.65 after; the parent alone 1.87 and 1.80 before, 1.83
+      and 1.80 after; unchanged frames 0.34 before and after.
+    - `push_font` with its pop (binding, `tests/benchmark_relative_style.py`, two runs): no
+      rule 37.0 and 36.2 ns before, 35.6 and 36.4 after; a rule whose answer is known 63.9 and
+      65.2 before, 68.0 and 68.8 after; a rule that is asked 200 before, 190 to 200 after; on
+      stops 63.4 and 63.8.
+    - Launch of an app with the four stops above and a serif of the system as the first face
+      (ten fonts with their icons): cold, the first frame is shown 567 ms after the launcher
+      starts, 295 ms after its window exists (one bake of 44 ms inside 172 ms between the
+      frame that was held and the one shown); warm 393 and 367 ms, 36 and 37 ms after the
+      window exists, with one bake of 46 and 48 ms at boot and none after. The same app with
+      no style: 250 ms cold and warm, 9 ms of bake.
+    - A fractional `level` driven by a slider: each new place is one bake of the whole atlas,
+      and the atlas only grows. Dragging the demo's `step` across its range for 20 s made 19
+      bakes; the time between two frames went from 192 ms (12 fonts in the atlas) over 448 ms
+      (30) and 819 ms (48) to 1.95 s (81). Not mitigated; bug `d0da9dc04a33` has the table.
+  - **Fixed after the tester's pass in real windows** (2026-12-08; each with a test that
+    failed first).
+    - *A gallery whose column widths follow the root never settled* (overlapping controls,
+      double render marks, drawing past 4,000 frames with no input). Not the fonts: the
+      solver tied every top-level view that has a solver frame to both edges of the OS
+      window, as "the root that fills the surface". Under an immediate root
+      (`use_cache=False`) every view its body calls is top level, and a `draw_tiles` inside
+      one gives it a frame, so four columns were each told to fill the window and the solver
+      rewrote the widths their caller gave them, every frame. It began once the caller moved
+      them (a width that follows the root). The code before relative fonts loops the same
+      way with no style at all. Now a view an immediate root places is tied to the window
+      only along an axis it fills as placed, and is let go when its caller places it anew
+      (`NativeCollision.hosted`, `loose`). A root that is a view fills the surface as before,
+      and one tiles view over the whole window of an immediate root still moves the window's
+      edge with a divider and follows a window resize.
+    - *A view with a live widget ran twice in a frame that resized the window.* The input
+      pass ran it at the old size, the tree ran its caller for the new size and the view
+      again. A frame with a new window size and no button pressed or released now runs what
+      the input woke with the tree (`process_host_input` answers whether its flush was left
+      out).
+    - *A view the input pass ran was run again in the tree when the block around its call
+      changed in that frame* (22 pt, then 16 pt). It and the views inside it now run in the
+      next frame (`Levels.again`), as for a rule that answers anew: the stated trade of one
+      frame holds for blocks too.
+    - *A file that is no font ended the app* in the atlas build. A face's file is now read
+      for what the rasterizer needs (`fonts.readable`: the table directory, once per change
+      of the file) where the name is looked up, where the hint is read and before each bake.
+      One that fails is a name with no font; a face lost while the app runs leaves the atlas
+      at the next bake and its name is looked up again.
+    - *A warm launch still started `fc-list`.* See the lookup above.
+    - Red marks on a tile's views right after picking a look: every pick in a tile's
+      dropdown runs the picked view twice in that frame, for looks with and without stops
+      and on the code before this work. It is bug `64c314dbf1f5`, not a font case.
+    - Numbers after these (same desktop, one session, two runs each, mean ms). Redraw: 512
+      views 3.97 and 4.14 on the committed code, 3.67 and 3.91 now (p95 4.55 and 5.18); 341
+      views 2.71 and 2.70, now 2.69 and 2.60; the parent alone 1.79 and 1.84, now 1.60 and
+      1.73; unchanged frames 0.32 to 0.34 both. `push_font` with its pop (the binding is as
+      it was): no rule 36 and 31 ns, a known answer 68, a rule that is asked 180 to 210, on
+      stops 63. Launch of the four stops app, three each: warm 367, 348 and 372 ms with no
+      lookup and no process (377, 369, 357 with the lookup), cold 572, 569 and 562 ms (562,
+      552, 576), shown at its second draw as before; the lookup, now beside the boot bake,
+      takes 17 to 18 ms there.
+  - **Stands as it is.**
+    - With the lookup made slow on purpose a cold launch shows its fourth draw with the
+      fallback family while the answer is still on its way: `HOLD_FRAMES` holds three frames
+      at most, by design.
+    - A rule that raises or answers the wrong type still ends the app, as every style rule
+      does.
+    - A press or release in a frame that also resizes the window still runs in the input
+      pass.
+  - **Not done.** macOS and iOS have no fontconfig: there a name is a shipped font or a file
+    path, and a system name draws with the family around it. Italic faces cannot be chosen, a
+    collection gives its first font, a variable font its default instance, a file path one
+    weight. A view the frame's input ran draws with its old font for one more frame when its
+    caller changes the font in that frame. The limits of the fonts above stand.
 
 ## 19. Procedural textures
 

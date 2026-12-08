@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -230,3 +231,213 @@ def test_a_styled_size_that_is_not_baked_is_the_nearest_one_until_the_bake(io):
     assert larger is not None and larger is not manager._handles[Font.DEJAVU_SANS_18] and not manager.waiting()
     assert manager.sized(family, 20.0, 400.0) is larger and manager.waiting()
     assert manager.sized(fonts._FAMILY_OF[Font.JETBRAINS_MONO_19], 12.0, 400.0) is None     # none of its family is there
+
+
+# --- families by name (`style(face=...)`) --------------------------------------
+THIN = str(Path(fonts.__file__).parents[2] / 'resources' / 'dejavu' / 'DejaVuSans-ExtraLight.ttf')
+
+
+def named(name):
+    """The family `name`, its lookup answered and taken, as a frame finds it."""
+    import time
+    number = fonts.family(name)
+    fonts.seek()
+    family = fonts._NAMED[number - len(fonts._FAMILIES)]
+    deadline = time.monotonic() + 5.0
+    while family.faces is None and all(answered is not family for answered, _ in tuple(fonts._ANSWERS)):
+        assert time.monotonic() < deadline, name
+        time.sleep(0.0005)
+    return number, family
+
+
+def test_a_name_is_a_shipped_font_then_a_file_then_a_font_of_the_system():
+    assert fonts.family('DejaVu Sans') == fonts._FAMILY_OF[Font.DEJAVU_SANS_18]
+    assert fonts.family('JetBrains Mono') == fonts._FAMILY_OF[Font.JETBRAINS_MONO_16]
+    assert fonts.lookup(THIN) == {400: THIN}
+    assert fonts.lookup('No Such Font Of The Loading Tests') == {}
+    assert fonts.family(THIN) == fonts.family(THIN) >= len(fonts._FAMILIES)     # a number of its own, given once
+    # What fontconfig lists: one upright face of normal width per weight, a variable font at its default.
+    listed = (b'/fonts/Serif-Italic.ttf\t80\t100\t100\t0\n/fonts/Serif.ttf\t80\t0\t100\t0\n'
+              b'/fonts/SerifCondensed.ttf\t80\t0\t87\t0\n/fonts/Serif-Bold.otf\t200\t0\t100\t0\n'
+              b'/fonts/Serif-Black.ttc\t210\t0\t100\t1\n/fonts/Serif.woff\t50\t0\t100\t0\n'
+              b'/fonts/Serif[wght].ttf\t[40 205]\t0\t100\t65536\nnot a line\n')
+    assert fonts.faces_of(listed) == {400: '/fonts/Serif.ttf', 700: '/fonts/Serif-Bold.otf'}
+    assert fonts.faces_of(b'/fonts/Var[wght].ttf\t[0 205]\t0\t100\t0\n') == {400: '/fonts/Var[wght].ttf'}
+    assert fonts.faces_of(b'/fonts/Only-Italic.ttf\t200\t100\t100\t0\n') == {700: '/fonts/Only-Italic.ttf'}
+    assert [fonts._weight(fc) for fc in (0, 40, 50, 80, 100, 180, 200, 205, 210)] == [100, 200, 300, 400, 500, 600, 700, 800, 900]
+
+
+@pytest.mark.skipif(not fonts.lookup('DejaVu Serif'), reason='the system has no DejaVu Serif')
+def test_a_weight_of_a_system_family_is_its_nearest_installed_face(io):
+    number, serif = named('DejaVu Serif')
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    manager.flush_pending()
+    assert set(serif.faces) == {400, 700}
+    manager.sized(number, 22.0, 600.0), manager.sized(number, 22.0, 450.0)
+    assert manager.flush_pending()
+    drawn = {Path(font.path).name for font in baked(manager) if isinstance(font, fonts.FontSpec) and not font.merge}
+    assert drawn == {'DejaVuSerif-Bold.ttf', 'DejaVuSerif.ttf'}
+
+
+def test_a_family_by_name_is_baked_with_its_icons_and_kept_in_the_hint(io):
+    number, thin = named(THIN)
+    first = fonts.FontManager(io)
+    first.prewarm()
+    first.flush_pending()                                       # the lookup's answer is taken between frames
+    assert first.sized(number, 32.0, 700.0) is None and first.waiting()
+    assert first.flush_pending() and not first.waiting()
+    handle = first.sized(number, 32.0, 700.0)
+    assert handle is not None
+    (variant,) = [font for font in baked(first) if isinstance(font, fonts.FontSpec) and not font.merge]
+    assert (variant.path, variant.size) == (THIN, 32.0) and len(first._variant_groups[variant]) == 2     # its icons beside it
+    # Told to the binding as its family, so a font pushed from it is found again.
+    told = []
+    first.tell(SimpleNamespace(set_style_fonts=lambda fonts, resolver, kin: told.extend(fonts)))
+    assert (number, 32.0, 400) in [entry[1:] for entry in told]
+    hint = first.asked()
+    (token,) = [name for name in hint if name.startswith('face:')]
+    assert ' ' not in token and token.endswith('@32@400@400=' + fonts._pack(THIN))
+    # The next launch bakes it at boot from the hint alone: no lookup, no second bake, no frame held.
+    thin.faces = thin.base = None
+    boot = fonts.FontManager(io)
+    boot.expect(hint)
+    boot.prewarm()
+    bakes = boot.bakes
+    assert boot.sized(number, 32.0, 700.0) is not None and not boot.waiting() and boot.bakes == bakes
+    assert thin.faces == {400: THIN}
+    # A hint from before families by name, one that names a file that is gone, and one that is cut short.
+    thin.faces = thin.base = None
+    old = fonts.FontManager(io)
+    old.expect(['DEJAVU_SANS_18@16@400', 'JETBRAINS_MONO_19', 'face:' + fonts._pack(THIN) + '@32@400@400=/no/such/file.ttf',
+                'face:' + fonts._pack(THIN) + '@32', 'face:', 'face:x@1@2@3', 'face:DejaVu%20Sans@20@400@400=' + fonts._pack(THIN)])
+    old.prewarm()
+    assert thin.faces is None and {Font.JETBRAINS_MONO_19, Font.DEJAVU_SANS_18} <= baked(old)
+    thin.take({400: THIN})
+
+
+def test_a_name_with_no_font_is_asked_for_nothing(io, capsys):
+    number, nothing = named('No Such Font Of The Loading Tests')
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    manager.flush_pending()
+    assert fonts.missing(number) and not fonts.missing(0)
+    assert manager.sized(number, 20.0, 400.0) is None and not manager.waiting()
+    assert not manager.flush_pending()
+
+
+def lookups():
+    """Every lookup that was started has ended."""
+    import threading
+    for thread in threading.enumerate():
+        if thread.name == 'melty-font-lookup':
+            thread.join(5.0)
+
+
+def launch(monkeypatch, folder):
+    """A new launch as far as names go: no lookup is let go yet. Answers the files of `folder` looked up from now on."""
+    looked, listed = [], fonts.listed
+    monkeypatch.setattr(fonts, 'listed', lambda name: looked.extend([name] * name.startswith(str(folder))) or listed(name))
+    monkeypatch.setattr(fonts, '_SEEKING', [False])
+    return looked
+
+
+def hinted(path, size=32):
+    """The hint of a first frame that drew the file `path`, named by its path, at `size`."""
+    return f'face:{fonts._pack(path)}@{size}@400@400={fonts._pack(path)}'
+
+
+def test_a_file_that_is_no_font_is_a_name_with_no_font(io, tmp_path, capsys):
+    plain = tmp_path / 'plain-text.ttf'
+    plain.write_text('not a font\n' * 40)
+    assert fonts.lookup(str(plain)) == {} and fonts.lookup(THIN) == {400: THIN}
+    number, family = named(str(plain))
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    manager.flush_pending()
+    assert fonts.missing(number)
+    assert manager.sized(number, 20.0, 400.0) is None and not manager.waiting()
+    assert not manager.flush_pending()
+    assert capsys.readouterr().out.count(str(plain)) == 1       # said once
+
+
+def test_a_font_file_cut_short_is_no_font(tmp_path):
+    cut = tmp_path / 'cut-short.ttf'
+    cut.write_bytes(Path(THIN).read_bytes()[:4096])             # the directory is whole, the tables are not
+    assert fonts.readable(THIN) and not fonts.readable(str(cut))
+    assert fonts.lookup(str(cut)) == {}
+
+
+def test_a_hinted_file_that_is_no_font_any_more_is_looked_up_again(io, tmp_path, capsys, monkeypatch):
+    path = str(tmp_path / 'Swapped.ttf')
+    shutil.copy(THIN, path)
+    hint = [hinted(path)]
+    Path(path).write_text('no font any more\n' * 40)
+    looked = launch(monkeypatch, tmp_path)
+    number = fonts.family(path)
+    boot = fonts.FontManager(io)
+    boot.expect(hint)
+    boot.prewarm()                                              # the boot bake is whole
+    lookups()
+    boot.flush_pending()
+    assert looked == [path] and fonts.missing(number)
+    assert boot.sized(number, 32.0, 400.0) is None and not boot.waiting()
+    assert capsys.readouterr().out.count(path) == 1
+
+
+def test_a_face_file_that_goes_while_the_app_runs_leaves_the_next_bake_whole(io, tmp_path, capsys):
+    gone, swapped = str(tmp_path / 'Gone.ttf'), str(tmp_path / 'Swapped.ttf')
+    shutil.copy(THIN, gone), shutil.copy(THIN, swapped)
+    (first, _), (second, _) = named(gone), named(swapped)
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    manager.flush_pending()
+    manager.sized(first, 32.0, 400.0), manager.sized(second, 32.0, 400.0)
+    assert manager.flush_pending()
+    assert manager.sized(first, 32.0, 400.0) is not None and manager.sized(second, 32.0, 400.0) is not None
+    os.remove(gone)
+    Path(swapped).write_text('no font any more\n' * 40)
+    assert manager.get(Font.DEJAVU_SANS_24) is None             # another font is asked for: the next bake
+    assert manager.flush_pending()
+    assert manager.get(Font.DEJAVU_SANS_24) is not None
+    # Both names are looked up again, and are names with no font from then on.
+    assert manager.sized(first, 32.0, 400.0) is None and manager.sized(second, 32.0, 400.0) is None
+    lookups()
+    manager.flush_pending()
+    assert fonts.missing(first) and fonts.missing(second) and not manager.waiting()
+    said = capsys.readouterr().out
+    assert said.count(f'no font named {gone!r}') == 1 and said.count(f'no font named {swapped!r}') == 1
+    assert not manager.flush_pending()
+
+
+def test_a_warm_launch_looks_up_no_name_whose_hinted_files_are_there(io, tmp_path, monkeypatch):
+    kept, gone, new = (str(tmp_path / name) for name in ('Kept.ttf', 'Gone.ttf', 'New.ttf'))
+    for path in (kept, gone, new):
+        shutil.copy(THIN, path)
+    hint = [hinted(kept), hinted(gone)]
+    os.remove(gone)
+    looked = launch(monkeypatch, tmp_path)
+    numbers = [fonts.family(path) for path in (kept, gone, new)]    # the styles, made as the app is imported
+    boot = fonts.FontManager(io)
+    boot.expect(hint)
+    boot.prewarm()
+    lookups()
+    # Looked up: the name whose hinted file is gone, and the one the hint does not name.
+    assert sorted(looked) == sorted([gone, new])
+    assert boot.sized(numbers[0], 32.0, 400.0) is not None and not boot.waiting()
+    # With no hint at all every name is looked up, from the boot bake on.
+    cold = [str(tmp_path / 'Cold.ttf')]
+    shutil.copy(THIN, cold[0])
+    looked = launch(monkeypatch, tmp_path)
+    fonts.family(cold[0])
+    lookups()
+    assert looked == []
+    fonts.FontManager(io).prewarm()
+    lookups()
+    assert looked == cold
+    # A style made once the app runs is looked up at once.
+    late = str(tmp_path / 'Late.ttf')
+    shutil.copy(THIN, late)
+    fonts.family(late)
+    lookups()
+    assert looked == cold + [late]

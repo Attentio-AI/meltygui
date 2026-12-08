@@ -602,6 +602,13 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   in the next frame as edited. The recorders an app's first style block asks for
   (`Levels.held`) are swapped at the same place, where the next frame's input pass
   begins, so a view that frame's input runs has one and the tree leaves it alone.
+- **A frame that resizes the window runs its views with the tree.** The input pass's flush
+  ran a view that is woken every frame (one holding a live widget, `ImGuiInput.active`) at
+  the old size, and the tree then ran its caller for the new size and the view again. With
+  a new window size and no button pressed or released since the last sample,
+  `process_host_input` leaves the flush out and answers True, and the host leaves its own
+  out too (`_GuiWindow.draw`): what the input woke runs where the tree declares it, once. A
+  press or release in such a frame still runs in the input pass.
 - **The common views lay out from the line** of the font they are drawn with:
   `row()` in [value_view.py](../meltygui/view/common/value_view.py), `pitch()` in
   [dict_view.py](../meltygui/view/common/dict_view.py). `ROW` there is that row at the
@@ -619,6 +626,71 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   declared, with the font there (a context menu, a dropdown's list: its width; the
   list's height follows the list's font). A view that ran in a frame before a source
   edit landed in it is drawn as edited one frame later.
+
+### Levels: `style(level=...)` and `style(face=...)`
+
+The typeface is relative like the size, and a list for `face`, `font` or `weight` is stops
+that text sits on at a place ([the interface](GUI_VIEW_GUIDE.md#10-drawing),
+[what was decided](GUI_REQUIREMENTS.md#18-styling)). It rides on the relative fonts above:
+the same recorder calls, the same stack of font levels, the same stamp of a view call.
+
+- **A font level carries the place and the family.** `FontLevel` in the binding's
+  `relative_style.h` holds the family, size and weight as written and as styled, and the
+  place. A view's rules are `FontRules`: one `FontRule` each for sizes, weights, faces and
+  places, each a rule, a given value or stops (a list interned by `stops_keep`).
+- **A view beginning moves the place**, `FontRun::entered`: to the number its style gives,
+  else to what its `level` rule makes of the place around it, else one stop on. The place is
+  held to the longest list. Then each property with stops reads them at the place
+  (`font_stop`: linear between two stops, the nearer one for a family), and each with a rule
+  or a number does what it did. A block opens the same way without the step (`font_open`), and
+  a `push_font` keeps the place (`FontRun::push`).
+- **A family is a number.** The `Font` members that are no icon merge are numbered first
+  (`_FAMILIES` in [fonts.py](../meltygui/core/styling/fonts.py)), the names an app wrote after
+  them (`_NAMED`). `relative_style.faced` turns a name into its number where the style is
+  written and `found` drops one with no font where the binding is told; `facing` wraps a face
+  rule so it is given and answers names. `FontManager.sized(family, size, weight)` gives the
+  font as before; for a named family `styled_font` picks the nearest face of the family's file
+  table.
+- **A pushed font of another typeface keeps it.** `FontManager.tell` passes the typeface of
+  each member family (`_KIN`, by file); `FontRun::push` gives a pushed font the family around
+  it only when it is of the typeface the code wrote around it, so the code font and the icons
+  stay what they are under stops.
+- **Where a name comes from.** `fonts.family(name)`: a shipped family (`_SHIPPED`), else a
+  `Named`. Its lookup is a thread (`melty-font-lookup`, `Named.seek`) that takes the name as
+  a file path and else runs `fc-list` for the family (`listed`, a `posix_spawn` with the full
+  path), and makes the table of weight to file from the faces that are fonts (`lookup`,
+  `faces_of`, `readable`). Lookups are let go with the boot bake (`seek` from
+  `FontManager.prewarm`, after `expect` read the hint; a host that bakes without it: the
+  first frame that asks), and a name written after that is looked up at once. The answer
+  waits in `_ANSWERS` and is taken on the render thread between frames
+  (`FontManager._answered`, from `flush_pending` and `expect`); a new answer counts as a rule
+  edit, so the views run once with it. No lookup runs on the render thread. A frame that drew
+  with a name still looked up adds it to `_WANTED`, which `waiting()` reports, so a first
+  frame is held like one whose fonts are not baked.
+- **The hint carries the table.** A named face is one token in the font hint:
+  `face:<name>@<size>@<weight>@<weight>=<file>,...` (`_pack` escapes it). `expect` gives a
+  `Named` that table when each of its files is a font (`readable`), and a name that has its
+  table is not looked up: a warm launch starts no thread and no process. Any other token
+  leaves the name to its lookup. A hint from before has no such token and loads as it did; an
+  older meltygui skips the token.
+- **A file that is no font never reaches the atlas**, whose build ends the app on one.
+  `readable(path)` reads the table directory for what stb_truetype needs (a known beginning,
+  `cmap`, `head`, `hhea`, `hmtx`, and `glyf` with `loca` or `CFF `), once per change of the
+  file (its mtime and size). It is asked where a name is looked up, where the hint is read,
+  and before each bake for the faces of every named family (`FontManager._lost`): a family
+  with a file that is gone or something else leaves the atlas and is looked up again, and
+  its text keeps the family around it until that answers, and after if nothing is found.
+- **What runs.** The place is part of the font a view call is stamped with
+  (`imgui.style_font()` hashes it), so a view runs again when the place or family around it
+  is another and not otherwise. A rule that answers anew runs the views drawn with it
+  (`Levels.turn`); one of them that the frame's input already ran is left for the next frame
+  (`wake_next`), and so is a view whose font around changed after the input ran it
+  (`Levels.letter`) or that is called under a block that changed after the input ran it
+  (`Levels.again`, with the views inside it), so no body runs twice in a frame.
+- **Limits.** No fontconfig on macOS and iOS: a system name has no font there and draws with
+  the family around it; a file path works everywhere. A collection gives its first font, a
+  variable font its default instance, italics cannot be chosen. A new place between stops is
+  a new size, which bakes the whole atlas (the numbers are in the requirements).
 
 ## Design decisions
 
@@ -949,6 +1021,7 @@ resolved in full.
 | Default views | [gui_any.py](../meltygui/core/rendering/gui_any.py) (`draw_any`, `is_default_for`), [keyed.py](../meltygui/core/rendering/keyed.py) (`Keyed`, `keyed_as`), [value_view.py](../meltygui/view/common/value_view.py), [dict_view.py](../meltygui/view/common/dict_view.py); tests [routing and rows](../tests/test_gui_any.py), [views](../tests/test_gui_any_view.py) |
 | Parameters built by their type, `draw_function` | `constructor`, `Ask`, `asking` in [gui_prototype.py](../meltygui/core/rendering/gui_prototype.py), `kind` in [lib.rs](../native/gui_prototype/src/lib.rs), [function_view.py](../meltygui/view/common/function_view.py); tests [built parameters](../tests/test_gui_value.py), [the function view](../tests/test_function_view.py); [example](../examples/gui_function.py) |
 | Relative fonts | `style(font=, weight=)`, `Levels.tell_fonts` in [relative_style.py](../meltygui/core/styling/relative_style.py); `FontManager.tell` / `sized` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRun` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_font_demo.py) |
+| Levels and typefaces | `style(face=, level=)`, `place`, `found`, `facing` in [relative_style.py](../meltygui/core/styling/relative_style.py); `Named`, `family`, `seek`, `lookup`, `listed`, `faces_of`, `readable`, `FontManager._answered`, `FontManager._lost` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRules`, `FontRun::entered`, `font_stop` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py), [test_font_loading.py](../tests/test_font_loading.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_level_demo.py) |
 | Session persistence | [app_session.py](../meltygui/core/runtime/app_session.py), [load_save_v2.py](../meltygui/core/conversion/load_save_v2.py) |
 | Contract tests | [a view follows its caller](../tests/test_gui_immediate.py), [the value parameter](../tests/test_gui_value.py), [identity](../tests/test_gui_identity.py), [persistence](../tests/test_gui_persistence.py), [positions](../tests/test_gui_position_api.py), [scroll/geometry](../tests/test_gui_scroll_geometry.py) |
 | Interactive and measured checks | [scroll lab](../examples/gui_scroll_lab.py), [benchmark](../tests/benchmark_gui_scrolling.py) |

@@ -684,8 +684,43 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   points as written in code; the family stays and its icons scale along.
   A size is held to 4 to 96 points and a weight to 100 to 900, written as a number or
   answered by a rule: one out of range (0, a negative one) is the nearest in range. A
-  rule that answers None leaves the font as written. What is no number (a string, a
-  tuple) is a `TypeError`.
+  rule that answers None leaves the font as written. What is no number, list of
+  numbers or rule (a string) is a `TypeError`.
+- **The typeface is relative too, and text sits on stops** that are written once:
+
+  ```python
+  # set once, at the root: the stops, heading end first
+  @style(face=['Playfair', 'DejaVu Sans', 'JetBrains Mono'],
+         font=[32, 22, 16, 13],
+         weight=[700, 600, 400])
+  @os_window(name='App')
+  def app(): ...
+
+  # nothing to write in the views: each view inside is one stop further along, the last stop holds
+
+  with style(level=lambda parent: parent - 1):     # one stop toward the header from the text around it
+      imgui.text('Header')
+  with style(level=0):                             # the header stop, wherever this is
+      imgui.text('Title')
+  style(level=lambda parent: parent + 0.5)         # half a stop per view instead of one
+  style(face='JetBrains Mono')                     # a family alone, without stops
+  ```
+
+  A list for `face`, `font` or `weight` is its stops. The lists can differ in length,
+  and a shorter one holds its last value. One given as a number or a rule stays
+  independent of the level. `level` is the place on the stops, relative as `font` is:
+  a number is the place, a rule moves from the place around it. Without it each view
+  is one stop on from the body that calls it, the common views too: where that body's
+  own text is at place 1, a button's label and a dict's keys are at 2, and the dict's
+  values, each a view the dict calls, at 3. A block or a pushed font keeps the place.
+  Place 0 is where the stops are written: the decorated view's own text, or a block's
+  own text. Between two stops
+  size and weight blend (`level=1.5` is halfway) and the typeface switches at the
+  midpoint; the place is held within the stops. A face is a name: looked up in the
+  shipped fonts (`'DejaVu Sans'`, `'JetBrains Mono'`), then as a file path, then in the
+  system's fonts, and baked on first use, with nothing to register. A face rule sees
+  the family around it. The worked example is
+  [style_level_demo.py](../../cleanslate/style_level_demo.py).
 - Icons are Font Awesome glyphs written as literals in f-strings.
 - Colours and sizes are constants at the top of the file, each with a comment
   saying what it changes. A family of views that should follow a tint builds

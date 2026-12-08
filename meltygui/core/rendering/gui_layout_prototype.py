@@ -399,6 +399,7 @@ class GuiGeometry:
                 if node in self.anchored:
                     # The caller placed the view anew: let go, `anchor` ties it again at the new gaps.
                     for graph in self.axes:graph.replace_cells(serial,[])
+                if self.native is not None:self.native.loose(node)
                 for axis, (graph, pair) in enumerate(zip(self.axes, pairs)):
                     near, far = pair
                     shift = rect[axis]-old[axis]
@@ -413,6 +414,7 @@ class GuiGeometry:
                     graph.set_positions({e:graph.position(e)+shift for e in ids})
                     graph.solve(far, rect[axis]+rect[axis+2], [near])
                 self.frames[node] = (serial,pairs,rect)
+                if self.native is not None:self.native.connect(node)
                 self.apply()
                 moved = True
         return moved
