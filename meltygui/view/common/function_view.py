@@ -25,8 +25,8 @@ import meltygui_imgui as imgui
 from meltygui.core.rendering.gui_any import draw_any
 from meltygui.core.rendering.gui_prototype import constructor, gui, needs_arguments
 from meltygui.view.common.button_view import draw_button
-from meltygui.view.common.dict_view import ROW as LINE
-from meltygui.view.common.value_view import PAD, ROW
+from meltygui.view.common.dict_view import pitch
+from meltygui.view.common.value_view import PAD, row
 
 GAP = 6.0                               # space between the parameters, the button and the error
 BUTTON = 160.0                          # the button's width, at most
@@ -93,12 +93,12 @@ def draw_function(input_value: Callable, arguments: dict, label='', seen=None, r
         draw_state.seen = version
     top = 0.0
     if arguments:
-        high = min(len(arguments), SHOWN) * LINE
+        high = min(len(arguments), SHOWN) * pitch(1)        # the rows of its dict, at the font the dict is drawn with
         draw_any(arguments, name='arguments', left=0.0, top=top, width=width, height=high)
         top += high + GAP
     name = getattr(input_value, '__name__', type(input_value).__name__)
     pressed, _ = draw_button(label or f'{name}()', name='call', left=0.0, top=top, width=min(width, BUTTON))
-    top += ROW
+    top += row(1)                                       # the button, a view of its own
     ran = False
     if pressed:
         try:

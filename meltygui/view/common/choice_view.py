@@ -27,7 +27,7 @@ import meltygui_imgui as imgui
 import meltygui.core.windowing.window_constants as glfw
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common.value_view import PAD, ROUND, ROW, SLATE, box, look
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, high, look, row
 
 TINT = SLATE                    # the tint the box's and the list's colours are made from
 GAP = 2.0                       # between the box and the list
@@ -51,15 +51,15 @@ def submenu(choices, choice):
 
 
 def extent(choices, label=str):
-    """(width, height) of the list of `choices`: as wide as its longest label, and a chevron's
-    room more when a row opens a submenu."""
+    """(width, height) of the list of `choices` at the font in force: as wide as its longest
+    label, and a chevron's room more when a row opens a submenu."""
     found = entries(choices, label)
     width = 2.0 * PAD
     if found:
         width += max(imgui.calc_text_size(text).x for text, _ in found)
     if any(submenu(choices, choice) for _, choice in found):
         width += PAD + imgui.calc_text_size(MORE).x
-    return min(max(width, NARROWEST), WIDEST), len(found) * ROW
+    return min(max(width, NARROWEST), WIDEST), len(found) * row()
 
 
 def shown(choices, value, label=str):
@@ -90,6 +90,7 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
     """The list under a dropdown, and each submenu of it. Returns (True, choice) in the run one is
     picked, here or in a submenu."""
     found = entries(choices, label)
+    line = row()                    # a row of the list, at the font in force
     if index is None:               # just opened: `index` is not saved. -1: no row is selected
         index = -1
         for at, (_, choice) in enumerate(found):
@@ -113,7 +114,7 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
     # The pointer: the row it moves over is selected, a press picks it.
     pressed = event.left_mouse_down()
     if pressed or event.mouse_moved():
-        over = min(max(int(event.y // ROW), 0), len(found) - 1)
+        over = min(max(int(event.y // line), 0), len(found) - 1)
         if over != index:
             opened = True
         index = over
@@ -128,34 +129,35 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
             # The selected row's own list, beside it. Another row selected: this call is not made, and it closes.
             across, down = extent(choice, label)
             picked, value = options(input_value, key=text, popup=chosen or opened, choices=choice, label=label,
-                                    left=width, top=index * ROW, width=across, height=down)
+                                    left=width, top=index * line, width=across, height=down)
         elif chosen:
             picked = True
             value = choice
     table = look(TINT)
     draw_list = imgui.get_window_draw_list()
     box(draw_list, table, width, height)
-    y = (ROW - imgui.get_text_line_height()) * 0.5
+    y = (line - imgui.get_text_line_height()) * 0.5
     more = width - PAD - imgui.calc_text_size(MORE).x
     for at, (text, choice) in enumerate(found):
         if at == index:
-            draw_list.add_rect_filled(0.0, at * ROW, width, (at + 1) * ROW, table.select, ROUND)
-        draw_list.add_text(PAD, at * ROW + y, table.text, text)
+            draw_list.add_rect_filled(0.0, at * line, width, (at + 1) * line, table.select, ROUND)
+        draw_list.add_text(PAD, at * line + y, table.text, text)
         if submenu(choices, choice):
-            draw_list.add_text(more, at * ROW + y, table.dim, MORE)
+            draw_list.add_text(more, at * line + y, table.dim, MORE)
     if picked or back:
         cache.focus.close()         # the keyboard returns to whoever had it
     return picked, value
 
 
-@gui(cursor=mouse_cursor.HAND, height=ROW)
-def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, event=None):
+@gui(cursor=mouse_cursor.HAND, height=None)
+def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, canvas=None, event=None):
     """Returns (True, choice) in the run another one is picked. The box shows what the list
     returned, so a pick is seen in the run it is made in."""
+    height = high(height, canvas)
     pressed = event.left_mouse_down()
     hot = event.is_hovered()
     picked, value = options(input_value, name='options', popup=pressed, choices=choices, label=label,
-                            left=0.0, top=height + GAP, width=width, height=len(choices) * ROW)
+                            left=0.0, top=height + GAP, width=width, height=len(choices) * row(1))
     table = look(TINT)
     fill = table.field
     if hot:

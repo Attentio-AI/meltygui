@@ -194,6 +194,16 @@ class RetainedGui:
         # Those, from the input pass until the host's tree has run (`frame`): the ones no caller ran are woken
         # then. `since` is Executor.runs at that input pass; `hosted`: a host declares through `frame`.
         self.due, self.since, self.hosted = [], 0, False
+        # Under a host with a tree, what runs every view (a bake of the font atlas, a rule that was
+        # written) counts an epoch instead of marking them all (`_renew`): `atlas` is the epoch as
+        # each view call compares it (with the font around the call: the wrapper's `around`), so a
+        # view runs again where it is declared, with the views inside it. `drawn` is Executor.runs
+        # when the epoch began: a view that ran since has it.
+        self.epoch = self.atlas = self.drawn = 0
+        # The frame's input pass has begun (`_take_later`) and its tree has not (`frame`): the
+        # rules and the atlas were looked at there, and what a source edit changes from here on
+        # is the next frame's (`_renew`, `_edited`).
+        self.marked = False
         # For threads without the interpreter (`waker`): what hands out their handles, and what
         # turns the tokens they queued into `wake` calls. None until a view asks for a waker.
         self.wakers = self.drain = None
@@ -330,14 +340,16 @@ class RetainedGui:
         """The frame's input pass begins: what asked for this frame (`wake_next`) waits for the tree
         (`frame`), so a view its input or its caller also runs still runs once. A host that never
         declares through `frame` has no tree to wait for: there it runs with the input."""
-        if self.levels.held:
-            # A frame after the first push (Levels.refresh): its tree makes the recorders, or with
-            # no tree to wait for, its next flush.
-            self.levels.held = 1 if self.hosted else 0
+        # A frame after the app's first push (Levels.refresh): the recorders are swapped here, ahead
+        # of the input pass, so a view the input runs has one and the tree leaves it alone.
+        self.levels.held = 0
+        self.since = self.executor.runs
+        if self.hosted:
+            self.marked = True
+            self._renew()
         if self.later:
             (self.due if self.hosted else self.woken).extend(self.later)
             self.later.clear()
-            self.since = self.executor.runs
 
     def on_retire(self, node, callback):
         """Run `callback` once, on this thread, when `node`'s view is retired
@@ -363,16 +375,18 @@ class RetainedGui:
             self._frame_started = time.monotonic()
         self.identities.begin_frame()
         self.hosted = True
-        if self.levels.held == 1:
-            # The recorders the last frame's first push asked for: every view runs again with the tree,
-            # at this frame's size, not in the input pass ahead of it.
+        marked, self.marked = self.marked, False
+        if not marked:
+            # A host with no input pass: the tree is where its frame begins.
             self.levels.held = 0
-            self.levels.refresh()
+            self._renew()
         # A view follows its caller within a few frames of an edit the caller did not take (retained.rs, `SETTLE`).
         if self.graph.settle() and self.request_frame:
             self.request_frame()
         previous = self.root_ids.copy()
         self.frame_roots = set()
+        # The font an immediate root's `@style` gives, for the text its body draws.
+        lettered = bool(relative_style.STYLES) and self.levels.enter()
         try:
             yield self
         except BaseException:
@@ -385,13 +399,39 @@ class RetainedGui:
                 self.graph.retire(node)
             self.root_ids = self.frame_roots
         finally:
+            if lettered:
+                self.levels.leave()
             self.frame_roots = None
+            if relative_style.EDITS[0] != self.levels.edits and self.request_frame:
+                # A rule was written since this frame's input pass began: the next frame is its.
+                self.request_frame()
             if self.due:
                 # What asked for this frame (`wake_next`) and did not run with the tree or its input.
                 ran, since = self.executor.ran_since, self.since
                 self.woken.extend(node for node in self.due if not ran(node, since))
                 self.due.clear()
             self._retire()
+
+    def _renew(self):
+        """Every view runs again after the atlas was repacked (a font was added: every packet holds
+        glyphs of the old one) and after a rule was written (a source edit). Under a host with a
+        tree each runs once in the frame, where it is declared and with the views inside it
+        (`epoch`): its caller may have a new size, value or font for it (a slider that drives a
+        font, a resize), which a run of them all ahead of the tree would not have had. Both are
+        looked at where the frame's input pass begins (`_take_later`), so a view the input runs has
+        the new atlas and rules, declares the views inside it anew and is left alone by the tree.
+        A rule written later in a frame (an editor that saves in a body) is the next frame's: a
+        view that ran before it would run a second time in this one."""
+        again = self.levels.refresh(True)
+        from meltygui.core.melty import Melty
+        fonts = Melty.font_mgr
+        if fonts is not None and fonts.bakes != self.bakes:
+            self.bakes, again = fonts.bakes, True
+        if again:
+            self.epoch += 1
+            self.atlas, self.drawn = (self.epoch & 0xFFFF) << 32, self.executor.runs
+        # The binding knows the fonts of this bake: the font around a view call has a number (`around`).
+        relative_style.baked(self.imgui)
 
     def gui(self, func=None, *, left=None, top=None, width=FILL, height=FILL, min_height=0, max_height=8192,
             inject=None, events=(), state_id=None, no_save=(), scroll=False, place=None, listen=None,
@@ -416,7 +456,8 @@ class RetainedGui:
             return decorated
         left, top = position_default('left', left), position_default('top', top)
         # Bumped when a source edit changes the position defaults, so memoized
-        # declarations resolved from the old defaults are not reused.
+        # declarations resolved from the old defaults are not reused. Counted in the
+        # bits above a view call's `around` (the wrapper's `stamp`).
         generation = [0]
         def refresh_positions():
             nonlocal parameters, left, top, names, first
@@ -427,7 +468,7 @@ class RetainedGui:
             top = position_default('top', decorated_top)
             if previous == (left, top):
                 return
-            generation[0] += 1
+            generation[0] = (generation[0] + (1 << 48)) & 0xFFFFFFFFFFFFFFFF
             defaults = {name: value for name, value in (('left', left), ('top', top)) if value is not None}
             for node, (_, _, renderer_func) in self.records.items():
                 if renderer_func is not func:
@@ -450,7 +491,10 @@ class RetainedGui:
         decoration_keyed, decoration_key = 'key' in decoration, decoration.get('key')
         decoration_name = decoration.get('name')
         # The views whose body pushes a style (`with style(...)`): the views they call are told it below.
-        telling = self.levels.telling
+        levels = self.levels
+        telling = levels.telling
+        # The binding's number for the font in force where a view is called (0 with a binding that has none).
+        font_here = getattr(self.imgui, 'style_font', None) or int
 
         @wraps(func)
         def wrapper(input_value=ABSENT, /, *more, **kwargs):
@@ -476,6 +520,11 @@ class RetainedGui:
                 keyed, key = decoration_keyed, decoration_key
             parent = stack[-1] if stack else 0
             geometry, graph = self.geometry, self.graph
+            # The font in force at this call, and the epoch of what runs every view, are part of
+            # what was remembered for it: under another one nothing remembered applies, and the
+            # view runs again (below).
+            around = self.atlas + font_here()
+            stamp = around + generation[0]
             # One native crossing resolves the identity and, for a call whose
             # keyword arguments, flow position and state geometry match the
             # remembered resolution, declares the view again. A child under an
@@ -486,7 +535,7 @@ class RetainedGui:
             # that is bound: every other declaration may finish natively.
             scope = geometry.cell_scope
             outcome = declared.declare(parent, renderer_id, keyed, key, kwargs.get('name', decoration_name),
-                                       generation[0],
+                                       stamp,
                                        (scope is None or scope[0].owner != parent) and not (telling and parent in telling),
                                        place is None,
                                        not geometry.frozen, self.auto_layout, input_value, kwargs,
@@ -529,7 +578,7 @@ class RetainedGui:
                 if 'canvas' in arguments:
                     asked = arguments['canvas']
                     arguments['canvas'] = _canvas(kwargs.get('width', asked.width), kwargs.get('height', asked.height))
-                declared.remember(identity_handle, kwargs, generation[0], None, None, None, None,
+                declared.remember(identity_handle, kwargs, stamp, None, None, None, None,
                                   (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), False, state, scrollable)
@@ -696,7 +745,7 @@ class RetainedGui:
                     declared.forget(identity_handle)
                 else:
                     # Also records the state geometry this call resolved to.
-                    declared.remember(identity_handle, raw, generation[0], flow_x, flow_y, automatic_width, automatic_height,
+                    declared.remember(identity_handle, raw, stamp, flow_x, flow_y, automatic_width, automatic_height,
                                       (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
@@ -704,6 +753,11 @@ class RetainedGui:
             if relative_style.OPEN[0] or self.levels.pushed:
                 # A style pushed around this call (`with style(...)`) is this view's from here on.
                 if self.levels.tell(node, parent): dirty = True
+            if levels.lettered.get(node) != around and levels.letter(node, around):
+                # Another font is in force around this call than the view was drawn under, or
+                # every view runs again (`epoch`).
+                graph.invalidate_node(node)
+                dirty = True
             invocations = self.invocations
             previous = invocations.get(node)
             if previous is None:
@@ -1114,12 +1168,30 @@ class RetainedGui:
         # over-budget sets whose only remaining captures are protected.
         self._eviction_inputs = (inputs[0], self._scroll_tile_revision, *inputs[2:])
 
+    def _edited(self, func):
+        """A source edit replaced `func`'s code (`flush` found it): its views run again, now. Under
+        a host with a tree, one that already ran in this frame (the input ran it, or the tree, and
+        the edit landed after) runs in the next instead (`wake_next`): no body runs twice in a frame."""
+        if not self.hosted:
+            return self.invalidate(func)
+        ran, since = self.executor.ran_since, self.since
+        self.geometry.frozen.clear()
+        for node, record in self.records.items():
+            if record[2] is func:
+                if ran(node, since):
+                    self.wake_next(node)
+                else:
+                    self.graph.invalidate_node(node)
+        if self.request_frame:
+            self.request_frame()
+
     def flush(self):
         """Run only dirty functions, then replay retained packets bottom-up."""
         from meltygui.core.melty import Melty
         fonts = Melty.font_mgr
-        if fonts is not None and fonts.bakes != self.bakes:
+        if fonts is not None and fonts.bakes != self.bakes and not self.hosted:
             # The atlas was repacked (a font was added): every packet holds glyphs of the old one.
+            # (Under a host with a tree the views run with it: `_renew`.)
             self.bakes = fonts.bakes
             for node in self.records:
                 self.graph.invalidate_node(node)
@@ -1135,7 +1207,7 @@ class RetainedGui:
             func, old_code, refresh_positions = definition
             if func.__code__ is not old_code:
                 refresh_positions()
-                self.invalidate(func)
+                self._edited(func)
                 definition[1] = func.__code__
         if self.graphics:
             # Representation-only replay does not submit widgets and must not
@@ -1187,6 +1259,7 @@ class RetainedGui:
                 mapping.pop(node, None)
             self.fresh.discard(node)
             self.root_ids.discard(node)
+            self.levels.lettered.pop(node, None)
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""

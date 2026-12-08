@@ -21,7 +21,7 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_any import is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common.choice_view import draw_dropdown
-from meltygui.view.common.value_view import PAD, RING, ROUND, ROW, look
+from meltygui.view.common.value_view import PAD, RING, ROUND, look, row
 
 TINT = (0.45, 0.33, 0.85)       # the tint an enum's colours are made from
 MEMBERS = {}                    # enum class -> its members: one tuple per class, so the dropdown's `choices` never change
@@ -47,7 +47,7 @@ def pick(value, member):
 
 
 @is_default_for(Enum, IntEnum, StrEnum, IntFlag)
-@gui(cursor=mouse_cursor.HAND, height=ROW)
+@gui(cursor=mouse_cursor.HAND, height=None)
 def draw_enum(input_value: Enum, editable=True, width=0.0, height=0.0, canvas=None, event=None):
     """Returns (True, member) in the run another member is picked. A wrapping width (`width=None`)
     is the row's."""
@@ -63,6 +63,8 @@ def draw_enum(input_value: Enum, editable=True, width=0.0, height=0.0, canvas=No
     fits = wide <= width
     if canvas.width is None:
         width = min(width, wide)
+    if canvas.height is None:
+        height = min(height, row())     # as high as its text, unless its caller gives a height
     # The row is the view's, the rest of the box the window's; the dropdown takes its own presses.
     event.reach(0.0, 0.0, wide if editable and fits else 0.0, height)
     pressed = editable and fits and event.left_mouse_down()

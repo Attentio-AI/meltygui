@@ -15,8 +15,8 @@ from meltygui.rust import draw_function
 
 # Levers: sizes in logical pixels, colours.
 PAD = 8.0
-ROW = 26.0                              # height of a line of text
-FORM = 86.0                             # room for the two parameters of `add` and its button
+SPACE = 8.0                             # room above and below a line of text
+LEAST = 180.0                           # the counter's width, unless its text needs more
 FACE = (0.20, 0.24, 0.30)     # the counter
 HOT = (0.28, 0.36, 0.48)      # the counter under the pointer
 TEXT = (0.92, 0.94, 0.96)
@@ -41,20 +41,23 @@ class Camera:
 def notes(input_value: list, width=0.0, height=0.0):
     draw_list = imgui.get_window_draw_list()
     draw_list.push_clip_rect(0.0, 0.0, width, height, True)
-    draw_list.add_text(0.0, 4.0, DIM, f'{len(input_value)} notes: {", ".join(input_value[-4:])}')
+    draw_list.add_text(0.0, SPACE * 0.5, DIM, f'{len(input_value)} notes: {", ".join(input_value[-4:])}')
     draw_list.pop_clip_rect()
 
 
-@gui(cursor=mouse_cursor.HAND, height=ROW)
-def counter(count: int, width=0.0, height=0.0, event=None):
+@gui(cursor=mouse_cursor.HAND, width=None)
+def counter(count: int, height=0.0, event=None):
     """Nobody passes `count`: `int()` built it, and a press writes the next one to the view's state."""
     pressed = event.left_mouse_down()
     face = HOT if event.is_hovered() else FACE
     if pressed:
         count += 1
+    text = f'Pressed {count} times'
+    width = max(LEAST, imgui.calc_text_size(text).x + 2.0 * PAD)
+    imgui.dummy(width, height)          # the box is a draw list shape: this is what a wrapping width measures
     draw_list = imgui.get_window_draw_list()
     draw_list.add_rect_filled(0.0, 0.0, width, height, face, 5.0)
-    draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, f'Pressed {count} times')
+    draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, text)
     return pressed, count
 
 
@@ -68,13 +71,14 @@ def shot(camera: Camera, width=0.0, height=0.0):
            use_cache=False)
 def app(width=None, height=None, cache=None):
     wide = width - 2.0 * PAD
+    tall = imgui.get_text_line_height() + SPACE     # a line of text, at the font in force
     top = PAD
-    ran, _ = draw_function(add, name='add', left=PAD, top=top, width=wide)
+    ran, _, form = draw_function(add, name='add', left=PAD, top=top, width=wide, return_extras=True)
     if ran:
         cache.invalidate(NOTES)         # changed in place, outside the view that shows it
-    top += FORM
-    notes(NOTES, name='notes', left=PAD, top=top, width=wide, height=ROW)
-    top += ROW + PAD
-    counter(name='counter', left=PAD, top=top, width=180.0)
-    top += ROW + PAD
+    top += form.height + PAD            # the form wraps its parameters and button: its height is known after the call
+    notes(NOTES, name='notes', left=PAD, top=top, width=wide, height=tall)
+    top += tall + PAD
+    counter(name='counter', left=PAD, top=top, height=tall)
+    top += tall + PAD
     shot(name='shot', left=PAD, top=top, width=wide, height=height - top)

@@ -19,8 +19,8 @@ from meltygui import context_menu, gui, os_window, imgui, save
 
 # Levers: sizes in logical pixels, colours as r, g, b.
 PAD = 8.0
-ROW = 26.0                              # height of one note
-HEAD = 30.0                             # the hint above the list
+SPACE = 8.0                             # room above and below the text of a note
+HEAD = 12.0                             # room around the line of the hint above the list
 FACE = (0.17, 0.20, 0.25)     # a note
 HOT = (0.24, 0.29, 0.37)      # the note under the pointer
 TEXT = (0.92, 0.94, 0.96)
@@ -61,7 +61,7 @@ def clear(input_value):
 
 
 @context_menu({'Delete': delete, 'Upper case': upper, 'Move': {'To the top': first, 'To the bottom': last}})
-@gui(height=ROW)
+@gui
 def note(input_value: str, items: dict = None, width=0.0, height=0.0, event=None):
     """One note: `input_value` is its key in `items`."""
     face = FACE
@@ -76,8 +76,9 @@ def note(input_value: str, items: dict = None, width=0.0, height=0.0, event=None
 @gui(scroll=True)
 def notes(input_value: dict, width=0.0, height=0.0):
     """The notes, one view each, so that each has its own menu."""
+    step = imgui.get_text_line_height() + SPACE     # a note, at the font in force
     for at, key in enumerate(input_value):
-        note(key, key=key, items=input_value, left=0.0, top=at * ROW, width=width, height=ROW)
+        note(key, key=key, items=input_value, left=0.0, top=at * step, width=width, height=step)
 
 
 @context_menu({'Print the notes': lambda: print(Notes.items)})
@@ -86,5 +87,6 @@ def notes(input_value: dict, width=0.0, height=0.0):
 def app(width=None, height=None):
     imgui.set_cursor_pos((PAD, imgui.get_cursor_pos_y() + PAD))
     imgui.text('Right click a note, the list, or up here')
-    notes(Notes.items, name='notes', left=PAD, top=HEAD, width=width - 2.0 * PAD, height=height - HEAD - PAD)
+    top = imgui.get_text_line_height() + HEAD
+    notes(Notes.items, name='notes', left=PAD, top=top, width=width - 2.0 * PAD, height=height - top - PAD)
 

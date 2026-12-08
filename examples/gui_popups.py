@@ -12,8 +12,8 @@ from meltygui.core.conversion.dict_conversion import DictConversion
 from meltygui.view.common.editor_view import draw_editor
 import meltygui.core.windowing.window_constants as glfw
 
-# Levers: a list row's height, the popups' colours.
-ROW = 24.
+# Levers: the room around a list row's text, the popups' colours.
+SPACE = 6.
 BACK, PICK, TEXT = (.10, .12, .15), (.20, .36, .52), (.92, .94, .96)
 MODES = ('Draw', 'Erase', 'Fill', 'Select')     # one object: a new tuple each run would run the list again
 
@@ -24,6 +24,11 @@ class Settings(DictConversion):
         self.color = [.20, .55, .80]
         self.mode = 'Draw'
         self.note = 'type here, then open the picker'
+
+
+def pitch():
+    """Height of a row of the list: the line of the font in force, and SPACE."""
+    return imgui.get_text_line_height() + SPACE
 
 
 @gui(width=230, height=84)
@@ -66,8 +71,9 @@ def options(input_value, choices=(), index=None, width=0.0, height=0.0, draw_sta
             picked = True
     # The pointer selects the row it moves over; a press picks it.
     pressed = event.left_mouse_down()
+    step = pitch()
     if pressed or event.mouse_moved():
-        index = min(max(int(event.y // ROW), 0), len(choices) - 1)
+        index = min(max(int(event.y // step), 0), len(choices) - 1)
     if pressed:
         picked = True
     draw_state.index = index
@@ -75,23 +81,24 @@ def options(input_value, choices=(), index=None, width=0.0, height=0.0, draw_sta
     dl.add_rect_filled(0.0, 0.0, width, height, BACK, 4.0)
     for at, choice in enumerate(choices):
         if at == index:
-            dl.add_rect_filled(0.0, at * ROW, width, (at + 1) * ROW, PICK, 3.0)
-        dl.add_text(8.0, at * ROW + 4.0, TEXT, str(choice))
+            dl.add_rect_filled(0.0, at * step, width, (at + 1) * step, PICK, 3.0)
+        dl.add_text(8.0, at * step + SPACE * 0.5, TEXT, str(choice))
     if picked:
         cache.focus.close()     # the keyboard returns to whoever had it
         return True, choices[index]
     return False, input_value
 
 
-@gui(width=160, height=24)
-def dropdown(input_value, choices=(), width=0., height=0.):
-    """The current choice: a click opens the list under it."""
-    pressed = imgui.button(str(input_value), width, height)
+@gui(width=160, height=None)
+def dropdown(input_value, choices=(), width=0.):
+    """The current choice, a list row high: a click opens the list under it."""
+    tall = pitch()
+    pressed = imgui.button(str(input_value), width, tall)
     return options(input_value, name='options', popup=pressed, choices=choices,
-                   left=0., top=height + 2, width=width, height=len(choices) * ROW)
+                   left=0., top=tall + 2, width=width, height=len(choices) * tall)
 
 
-@gui(listen=(), width=70, height=22)
+@gui(listen=(), width=None, height=None)
 def caption(input_value: str):
     imgui.text(input_value)
 

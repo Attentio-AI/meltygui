@@ -12,7 +12,11 @@ from editor_host import Host
 from meltygui.core.rendering.gui_any import default_for
 from meltygui.view.common.choice_view import options
 from meltygui.view.common.enum_view import draw_enum, label, lit, pick
-from meltygui.view.common.value_view import PAD, ROW
+from meltygui.view.common.value_view import LEAD, PAD
+
+# A value view's row at the font of the test's ImGui context (ImGui's own, 13 high): what
+# value_view.row() measures there. `value_view.ROW` is the same at the UI font, 18.
+ROW = 13.0 + 2.0 * LEAD
 
 LEFT, TOP = 10.0, 10.0
 

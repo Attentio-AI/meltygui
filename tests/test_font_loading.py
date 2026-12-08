@@ -172,3 +172,61 @@ def test_the_first_frame_on_screen_has_its_fonts(tmp_path, pytestconfig):
     assert launch() == ['drawn without', 'drawn without', 'drawn with']
     assert hint.read_text() == 'DEJAVU_SANS_24 JETBRAINS_MONO_14'
     assert launch() == ['drawn with']
+
+
+def test_hinting_a_bake_leaves_the_widget_that_is_held(io):
+    """A font baked while a slider is dragged (a style that sizes text from it): the hinting pass
+    finds the glyph rects without a frame of the app's own ImGui context, so the drag goes on."""
+    pytest.importorskip('freetype')
+    io.ini_file_name = None             # the test's window is not kept in the checkout's imgui.ini
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    value, active, row = [0.2], [], [30.0]
+
+    def frame(x, down):
+        io.mouse_pos = (x, row[0])
+        io.mouse_down[0] = down
+        imgui.new_frame()
+        imgui.set_next_window_position(0.0, 0.0)
+        imgui.set_next_window_size(280.0, 100.0)
+        imgui.begin('host')
+        imgui.set_next_item_width(200.0)
+        _, value[0] = imgui.slider_float('value', value[0], 0.0, 1.0)
+        active.append(imgui.is_item_active())
+        row[0] = (imgui.get_item_rect_min().y + imgui.get_item_rect_max().y) * 0.5
+        imgui.end()
+        imgui.render()
+
+    io.fonts.get_tex_data_as_rgba32()
+    frame(40.0, False)
+    frame(40.0, False)                  # on the slider, now that the first frame laid it out
+    frame(40.0, True)
+    frame(60.0, True)
+    assert active[-1]
+    manager.get(Font.DEJAVU_SANS_24)
+    assert manager.flush_pending()
+    width, height, pixels = io.fonts.get_tex_data_as_rgba32()
+    clock = imgui.get_time()
+    assert manager.hint_atlas(width, height, bytes(pixels)) is not None
+    assert sum(hinted for hinted, _ in manager.hint_stats.values()) > 100       # the rects were found
+    assert imgui.get_time() == clock and imgui.get_io().display_size == io.display_size
+    before = value[0]
+    frame(120.0, True)
+    assert active[-1] and value[0] > before
+    io.mouse_down[0] = False
+
+
+def test_a_styled_size_that_is_not_baked_is_the_nearest_one_until_the_bake(io):
+    """`style(font=...)` asks for sizes as a slider moves: until a size is baked its text keeps
+    the nearest size there is, not the font around it."""
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    family = fonts._FAMILY_OF[Font.DEJAVU_SANS_18]
+    written = manager._handles[Font.DEJAVU_SANS_18]
+    assert manager.sized(family, 18.0, 400.0) is written and not manager.waiting()
+    assert manager.sized(family, 21.0, 400.0) is written and manager.waiting()
+    manager.flush_pending()
+    larger = manager.sized(family, 21.0, 400.0)
+    assert larger is not None and larger is not manager._handles[Font.DEJAVU_SANS_18] and not manager.waiting()
+    assert manager.sized(family, 20.0, 400.0) is larger and manager.waiting()
+    assert manager.sized(fonts._FAMILY_OF[Font.JETBRAINS_MONO_19], 12.0, 400.0) is None     # none of its family is there

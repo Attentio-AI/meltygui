@@ -5,7 +5,7 @@ Read this before writing one. Every rule here was either run on 2026-11-13
 (native Wayland, OpenGL) or is taken from the doc it links; "not run here"
 marks the second kind.
 
-- The worked example is [examples/gui_todo.py](../examples/gui_todo.py): 167
+- The worked example is [examples/gui_todo.py](../examples/gui_todo.py): 172
   lines, every pattern below in one file. Read it next to this guide.
 - Why the runtime behaves as it does: [GUI_REQUIREMENTS.md](GUI_REQUIREMENTS.md).
   Reference for each feature: [GUI_PROTOTYPE.md](GUI_PROTOTYPE.md).
@@ -49,15 +49,16 @@ The root of the example, whole:
 ```python
 @os_window(name='To do', app_id='meltygui-todo', width=520, height=420, min_width=320, min_height=200, use_cache=False)
 def app(width=None, height=None, cache=None):
-    top = PAD
-    added, _ = button('Add', name='add', left=PAD, top=top, width=60.0)
+    top, tall = PAD, pitch()                # the toolbar, at the font in force
+    added, _ = button('Add', name='add', left=PAD, top=top, width=60.0, height=tall)
     if added:
         Todo.items[str(Todo.next)] = {'title': f'Item {Todo.next}', 'done': False}
         Todo.next += 1
         cache.invalidate(Todo.items)        # changed in place, outside the views that show it
-    picked, Todo.filter = dropdown(Todo.filter, name='filter', choices=FILTERS, left=PAD + 68.0, top=top, width=110.0)
-    uptime(clock, name='uptime', left=width - 80.0 - PAD, top=top, width=80.0)
-    top += TOOLS + PAD
+    picked, Todo.filter = dropdown(Todo.filter, name='filter', choices=FILTERS, left=PAD + 68.0, top=top, width=110.0,
+                                   height=tall)
+    uptime(clock, name='uptime', left=width - 80.0 - PAD, top=top, width=80.0, height=tall)
+    top += tall + PAD
     items(Todo.items, name='items', show=Todo.filter, left=0.0, top=top, width=width, height=height - top)
 ```
 
@@ -396,7 +397,7 @@ close.)
 A view that takes input has an `event` parameter and asks it what happened:
 
 ```python
-@gui(cursor=mouse_cursor.HAND, height=TOOLS)
+@gui(cursor=mouse_cursor.HAND)
 def button(input_value: str, width=0.0, height=0.0, event=None):
     pressed = event.left_mouse_down()
     face = HOT if event.is_hovered() else FACE
@@ -492,12 +493,12 @@ A list under a button, a picker, a menu: an ordinary view called with
 `popup=<open event>`. Nobody keeps an open flag.
 
 ```python
-@gui(cursor=mouse_cursor.HAND, height=TOOLS)
+@gui(cursor=mouse_cursor.HAND)
 def dropdown(input_value, choices=(), width=0.0, height=0.0, event=None):
     pressed = event.left_mouse_down()
     face = HOT if event.is_hovered() else FACE
     picked, value = options(input_value, name='options', popup=pressed, choices=choices,
-                            left=0.0, top=height + 2.0, width=width, height=len(choices) * ROW)
+                            left=0.0, top=height + 2.0, width=width, height=len(choices) * pitch())
     ...                                             # draw the box in `face`, and `value`
     return picked, value
 ```
@@ -515,7 +516,7 @@ def dropdown(input_value, choices=(), width=0.0, height=0.0, event=None):
   opening (`index` in the example's `options`).
 - **A submenu is a popup the list calls for its selected row**, keyed by the
   row: `options(value, key=text, popup=opened, choices=choice, left=width,
-  top=index * ROW, ...)`. A pick in it comes back as the call's return; when
+  top=index * line, ...)`. A pick in it comes back as the call's return; when
   another row is selected the call is no longer made and the submenu closes.
   `options` in [choice_view.py](../meltygui/view/common/choice_view.py) is the
   worked example.
@@ -528,21 +529,22 @@ Rules and nesting: [Temporary popups](GUI_PROTOTYPE.md#temporary-popups).
 else is written: no event, no popup call, no open flag.
 
 ```python
-from meltygui import context_menu, gui
+from meltygui import context_menu, gui, imgui
 
 def delete(input_value, items):         # the note's key, and the dict its list passed it
     del items[input_value]
 
 @context_menu({'Delete': delete, 'Say hello': lambda: print('hello')})
-@gui(height=ROW)
+@gui
 def note(input_value: str, items: dict = None, width=0.0, height=0.0):
     ...
 
 @context_menu({'Add a note': add})
 @gui(scroll=True)
 def notes(input_value: dict, width=0.0, height=0.0):
+    step = imgui.get_text_line_height() + SPACE     # a note, at the font in force
     for at, key in enumerate(input_value):
-        note(key, key=key, items=input_value, left=0.0, top=at * ROW, width=width, height=ROW)
+        note(key, key=key, items=input_value, left=0.0, top=at * step, width=width, height=step)
 ```
 
 - A right click shows the options of the view under the pointer, then those of
@@ -579,16 +581,16 @@ How it works: [Context menus](GUI_PROTOTYPE.md#context-menus).
 @gui(scroll=True)
 def items(input_value: dict, show='All', width=0.0, height=0.0):
     shown = [key for key, item in input_value.items() if ...]
-    changed = False
+    changed, step = False, pitch()
     for at, key in enumerate(shown):
-        edited, _ = row(input_value[key], key=key, left=0.0, top=at * ROW, width=width, height=ROW)
+        edited, _ = row(input_value[key], key=key, left=0.0, top=at * step, width=width, height=step)
         if edited:
             changed = True
     return changed, input_value
 ```
 
 - `scroll=True` makes the view a viewport. Its children are placed in content
-  coordinates (`top=at * ROW`); the wheel scrolls it and the offset is saved.
+  coordinates (`top=at * step`); the wheel scrolls it and the offset is saved.
 - One child view per thing that changes alone. Measured on the example: a
   scroll runs no body except rows shown for the first time, an added item runs
   the list and the new row, a keystroke runs its row and the list.
@@ -663,6 +665,27 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   `push_clip_rect(x0, y0, x1, y1, True)` / `pop_clip_rect()` around text that
   may overflow, `imgui.calc_text_size(text).x` to measure.
 - A view's background is `tint=(r, g, b, a)` on the decorator or the call.
+- **A font is relative to the font around it** (`style` from `meltygui`): above a view
+  (`@style(...)` over `@gui`) for that view and every view inside it, or around a part
+  of a body.
+
+  ```python
+  style(font=16)                                        # text under it is 16; a font the code pushes keeps its offset
+  style(font=lambda parent, delta: parent + delta - 1)  # each view 1 smaller than the view around it
+  with style(font=lambda parent: parent + 2):           # 2 larger than the text around it
+      imgui.text('Header')
+  imgui.text('Sub heading')
+  style(weight=lambda parent, delta: parent + delta + 100)   # the same for the weight, drawn with the nearest face
+  ```
+
+  `parent` is the size in force around it, as styled; `delta` is how much larger the
+  code wrote this font, 0 unless it pushed one. The rule is asked where a font comes
+  into force: a view beginning, a style block opening, `imgui.push_font`. Sizes are
+  points as written in code; the family stays and its icons scale along.
+  A size is held to 4 to 96 points and a weight to 100 to 900, written as a number or
+  answered by a rule: one out of range (0, a negative one) is the nearest in range. A
+  rule that answers None leaves the font as written. What is no number (a string, a
+  tuple) is a `TypeError`.
 - Icons are Font Awesome glyphs written as literals in f-strings.
 - Colours and sizes are constants at the top of the file, each with a comment
   saying what it changes. A family of views that should follow a tint builds

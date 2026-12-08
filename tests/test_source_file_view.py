@@ -11,7 +11,12 @@ from editor_host import Host
 from meltygui.core.rendering.gui_any import draw_any
 from meltygui.model.source_file_model import flush, framing
 from meltygui.model.source_model import Source
-from meltygui.view.common.dict_view import ROW, Tree
+from meltygui.view.common.dict_view import GAP, Tree
+from meltygui.view.common.value_view import LEAD
+
+# A collection's row at the font of the test's ImGui context (ImGui's own, 13 high): what
+# dict_view.pitch() measures there. `dict_view.ROW` is the same at the UI font, 18.
+ROW = 13.0 + 2.0 * LEAD + 2.0 * GAP
 
 TEXT = '''GAIN = 0.5
 ON = True

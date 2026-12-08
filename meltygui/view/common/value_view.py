@@ -22,6 +22,11 @@ To add a view for another type, write it and put `@is_default_for(type)` above `
 colours are `look(tint)`: the `Tint` palette of the legacy value views, made from the view's own
 tint (the constants below). The sizes are the levers below. Typing is a single line session of the
 editor (`Field`), made when a field is first clicked.
+
+A value view is as high as its text (`row()`: the line of the font in force and `LEAD` around it)
+unless its caller gives a height, so it follows a font rule (`style(font=...)`). A view that lays
+value views out in rows measures them with `row()` in its body; `ROW` is that height at the UI
+font, for code with no frame to measure in.
 """
 import reprlib
 import threading
@@ -36,7 +41,8 @@ from meltygui.core.rendering.gui_any import is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.runtime.toggles import Tint
 
-ROW = 22.                        # height of a value view, unless its caller gives another
+LEAD = 2.                        # space above and below the text of a value view that is as high as its text
+ROW = 22.                        # what `row()` is at the UI font (18): a body asks `row()`, which follows the font
 PAD = 6.                         # space left and right of the text in a field
 ROUND = 4.                       # corner radius of a field
 RING = 1.5                       # width of a field's outline
@@ -56,6 +62,31 @@ LOOKS = {}                       # (tint, the code of `look`) -> its table
 WARM = []                        # the thread that loads the editor's session code, once started
 REPR = reprlib.Repr()
 REPR.maxstring = REPR.maxother = 80
+
+
+def row(inside=0):
+    """Height of a value view at the font in force: its line, on whole pixels, and LEAD above
+    and below. What a body lays its rows out with. `inside=1` is the height of a value view
+    called here, which is drawn with its own font: a style can make that another than the one
+    in force here (`style(font=lambda parent: parent + 2)`, each view larger than the view
+    around it); 2 is a view called in that one. Where there is no font to measure (a module's
+    top level, before the first frame) it is ROW."""
+    if imgui.get_current_context() is None:
+        return ROW
+    line = imgui.style_font_inside(inside) if inside else imgui.get_text_line_height()
+    if line <= 0.:
+        return ROW
+    return -(-line // 1.) + 2. * LEAD
+
+
+def high(height, canvas):
+    """The height a value view draws in: the one its caller gave, or `row()` when it wraps (the
+    default), which is then what the view measures."""
+    if canvas.height is not None:
+        return height
+    height = min(height, row())
+    imgui.dummy(0., height)             # the box is a draw list shape: this is what a wrapping height measures
+    return height
 
 
 def look(tint):
@@ -198,15 +229,17 @@ class Field:
 
 # --- views -------------------------------------------------------------------
 @is_default_for(type(None))
-@gui(listen=(), height=ROW)
-def draw_none(input_value: type(None) = None, height=0.):
+@gui(listen=(), height=None)
+def draw_none(input_value: type(None) = None, height=0., canvas=None):
+    height = high(height, canvas)
     imgui.get_window_draw_list().add_text(PAD, (height - imgui.get_text_line_height()) * .5, NONE, 'None')
 
 
 @is_default_for(object)
-@gui(listen=(), height=ROW)
-def draw_value(input_value: object = None, width=0., height=0.):
+@gui(listen=(), height=None)
+def draw_value(input_value: object = None, width=0., height=0., canvas=None):
     """A value without a view of its own: a bounded `repr`, read only."""
+    height = high(height, canvas)
     draw_list = imgui.get_window_draw_list()
     draw_list.push_clip_rect(0., 0., width, height, True)
     draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * .5, look(SLATE).dim, REPR.repr(input_value))
@@ -214,9 +247,10 @@ def draw_value(input_value: object = None, width=0., height=0.):
 
 
 @is_default_for(bool)
-@gui(cursor=mouse_cursor.HAND, height=ROW)
-def draw_bool(input_value: bool, editable=True, width=0.0, height=0.0, event=None):
+@gui(cursor=mouse_cursor.HAND, height=None)
+def draw_bool(input_value: bool, editable=True, width=0.0, height=0.0, canvas=None, event=None):
     """A chip as wide as its label; a press on it flips the value."""
+    height = high(height, canvas)
     table = look(BOOL)
     draw_list = imgui.get_window_draw_list()
     on = f" True"
@@ -295,33 +329,36 @@ def number(value, tint, shown, step, editable, width, height, cache, draw_state,
 
 
 @is_default_for(int)
-@gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field', 'start'), height=ROW)
-def draw_int(input_value: int, editable=True, field=None, start=None, width=0.0, height=0.0, draw_state=None,
-             cache=None, event=None):
+@gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field', 'start'), height=None)
+def draw_int(input_value: int, editable=True, field=None, start=None, width=0.0, height=0.0, canvas=None,
+             draw_state=None, cache=None, event=None):
     """A whole number: drag sideways to change it, click to type it."""
     warm()
+    height = high(height, canvas)
     value = number(input_value, INT, str, lambda start: 1, editable, width, height, cache, draw_state, field, start,
                    event)
     return value != input_value, value
 
 
 @is_default_for(float)
-@gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field', 'start'), height=ROW)
-def draw_float(input_value: float, editable=True, field=None, start=None, width=0.0, height=0.0, draw_state=None,
-               cache=None, event=None):
+@gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field', 'start'), height=None)
+def draw_float(input_value: float, editable=True, field=None, start=None, width=0.0, height=0.0, canvas=None,
+               draw_state=None, cache=None, event=None):
     """A number: drag sideways to change it by hundredths of what it was, click to type it."""
     warm()
+    height = high(height, canvas)
     value = number(input_value, FLOAT, lambda value: format(value, DIGITS), lambda start: max(abs(start), 1.0) * FINE,
                    editable, width, height, cache, draw_state, field, start, event)
     return value != input_value, value
 
 
 @is_default_for(str)
-@gui(cursor=mouse_cursor.TEXT, no_save=('field',), height=ROW)
-def draw_str(input_value: str, editable=True, field=None, width=0.0, height=0.0, draw_state=None, cache=None,
-             event=None):
+@gui(cursor=mouse_cursor.TEXT, no_save=('field',), height=None)
+def draw_str(input_value: str, editable=True, field=None, width=0.0, height=0.0, canvas=None, draw_state=None,
+             cache=None, event=None):
     """A line of text: click to type. A text of several lines, or a very long one, is shown read only."""
     warm()
+    height = high(height, canvas)
     value = input_value
     was = field
     lines = value.count('\n') + 1 if len(value) <= LONG else 0
