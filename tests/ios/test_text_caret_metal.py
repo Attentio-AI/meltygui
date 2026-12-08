@@ -52,7 +52,10 @@ def body(input_value):
         return_extras=True)
     # Read the real glyph geometry sent to Metal, independently of the
     # editor's measurement or ImGui's rounded CalcTextSize result.
-    imgui.push_font(Melty.font_mgr.get(Font.FONTAWESOME_MONO_19))
+    font = Melty.font_mgr.get(Font.FONTAWESOME_MONO_19)
+    if font is None:
+        return False, input_value       # baked between frames, the first time a frame asks for it
+    imgui.push_font(font)
     dl = imgui.get_window_draw_list()
     start = dl.vtx_buffer_size
     dl.add_text(20, 120, 0xFFFFFFFF, '00')

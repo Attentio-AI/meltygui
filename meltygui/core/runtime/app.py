@@ -882,7 +882,8 @@ def run():
                 if surface.closed:
                     _note_closed(surface)
                     surface.destroy()
-            if first and Surface.all:
+            # A window whose first frame waits for its fonts has nothing on screen yet (Surface.held).
+            if first and Surface.all and not any(surface.held for surface in Surface.all):
                 first = False
                 _first_frame_presented(Surface.all)
                 if bench:
