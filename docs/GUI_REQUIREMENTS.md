@@ -2052,6 +2052,13 @@ working example.
     dropdown's list, the colour picker's, the function view's dict) is measured with the
     caller's font; sizes worked out at import (`color_picker_view.extent`) are those of the UI
     font.
+- **The typeface is relative too, and text lives on one continuum** (2026-12-07, wanted, not
+  built). "I'd like to make typeface relative as well. I'd like to have the type face change
+  dynamically with depth. The idea is to make header, sub heading body, etc live on a continuum.
+  I'd want to be able to set the values once and [have] full control over the look of the text
+  using the styles." Today `style` sets size and weight only and the family stays as written.
+  An interface was proposed in chat the same day (per depth stops for `face`, `font` and
+  `weight`, and a relative place on them); he has not chosen one.
 
 ## 19. Procedural textures
 
