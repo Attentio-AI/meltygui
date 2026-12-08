@@ -5124,7 +5124,10 @@ class Melty:
         cls.items_to_delete.append((key, collection))
 
     @classmethod
-    def post_frame(cls, imgui_impl, window):
+    def post_frame(cls, imgui_impl, window, present=True):
+        """Render the frame and hand it to the window. `present=False` draws it and keeps it
+        back (a first frame that waits for its fonts, Surface._frame); a native host
+        presents its own drawable."""
         if cls.graphics_backend is not None:
             cls._post_native_frame()
             return
@@ -5330,7 +5333,8 @@ class Melty:
         mouse_cursor.apply(window)
 
         _ps_t6 = _pp()
-        glfw.swap_buffers(window)
+        if present:
+            glfw.swap_buffers(window)
         _gt.stamp("post")
         _ps_t7 = _pp()
         # Fetch GPU split (a few frames old) - log if it was expensive,

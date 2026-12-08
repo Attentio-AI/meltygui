@@ -70,11 +70,13 @@ class FontSpec:
     # (see FontManager.hint_atlas). Off for decorative sizes where hinting
     # buys nothing; sizes above HINT_MAX_SIZE px are skipped regardless.
     hint: bool = True
-    # Baked at boot by prewarm(). Everything else lazy-loads: the first
-    # get() queues the font and Melty.apply_ui_scale bakes it between
-    # frames. Keep this limited to what the FIRST FRAME needs - every eager
-    # font is baked inside boot's critical path (stb rasterize + FreeType
-    # hint; the full 17-entry atlas cost 230ms).
+    # Baked at boot by prewarm(), for every app. Everything else lazy-loads:
+    # the first get() queues the font and Melty.apply_ui_scale bakes it
+    # between frames, and what an app's first frame drew with is baked at its
+    # next boot (FontManager.asked / expect). Keep this to what imgui cannot
+    # start without - every eager font is baked inside boot's critical path
+    # of every app (stb rasterize + FreeType hint; the full 17-entry atlas
+    # cost 230ms, the code face alone 7 ms).
     eager: bool = False
     weight: int = 400
 
@@ -101,8 +103,9 @@ def _fa_merge(size: float, eager: bool = False) -> FontSpec:
 class Font(RelaxedEnum):
     # Order matters: a `merge=True` font is folded into the most recently
     # added non-merged font, so primary fonts must come before their merges.
-    # eager=True marks the first-frame fonts (imgui's main font - the first
-    # entry - and the editor face); everything else bakes on first get().
+    # eager=True marks imgui's main font, the first entry; everything else
+    # bakes on first get(), or at boot when the app's last first frame drew
+    # with it (FontManager.expect).
     DEJAVU_SANS_18 = FontSpec(_DEJAVU_SANS, 18.0, eager=True)
     FONTAWESOME_14 = _fa_merge(14.0, eager=True)
     DEJAVU_SANS_50 = FontSpec(_DEJAVU_SANS, 50.0)
@@ -120,9 +123,9 @@ class Font(RelaxedEnum):
     JETBRAINS_MONO_16 = FontSpec(_JETBRAINS_MONO, 16.0, glyph_ranges=_MONO_TUI_RANGE)
     FONTAWESOME_MONO_16 = _fa_merge(12.5)
     JETBRAINS_MONO_18 = FontSpec(_JETBRAINS_MONO, 18.0)
-    JETBRAINS_MONO_19 = FontSpec(_JETBRAINS_MONO, 18.5, glyph_ranges=_MONO_TUI_RANGE,
-                                 eager=True)
-    FONTAWESOME_MONO_19 = _fa_merge(16.0, eager=True)
+    # The editor face.
+    JETBRAINS_MONO_19 = FontSpec(_JETBRAINS_MONO, 18.5, glyph_ranges=_MONO_TUI_RANGE)
+    FONTAWESOME_MONO_19 = _fa_merge(16.0)
 
     JETBRAINS_MONO_20 = FontSpec(_JETBRAINS_MONO, 20.0)
     JETBRAINS_MONO_22 = FontSpec(_JETBRAINS_MONO, 22.0)
@@ -253,6 +256,8 @@ class FontManager:
 
     # Existing managers pick up the backing density between frames on hotswap.
     pixel_scale = 1.0
+    # And keep no record of a first frame that is long over (`asked`).
+    _used = None
 
     # Largest texture side every backend accepts (Metal and desktop GL).
     # _bake walks _FIT, (atlas width, oversample cap) with 0 = imgui's own
@@ -285,6 +290,9 @@ class FontManager:
         # (base font, half-pixel size, native weight) -> variant FontSpec, so
         # the per-frame get() of a steady style allocates nothing.
         self._variant_memo = {}
+        # Every font get() was asked for since boot, until the first frame is
+        # on screen (`asked` ends it): what the next launch bakes at boot.
+        self._used = set()
 
     def rebuild(self, scale: float, impl=None, *, pixel_scale=None) -> bool:
         """Re-bake every LOADED font at `scale` and hand the new atlas to the
@@ -332,12 +340,27 @@ class FontManager:
         cost is linear in it (3x, not 9x)."""
         return min(spec.oversample, self._oversample_cap)
 
-    def expect(self, names):
-        """Before `prewarm`: bake the `Font` members named too. They are what
-        this app's last first frame asked for besides the eager ones
-        (warm_start.font_hint; a code editor's mono face), which would
-        otherwise cost a second bake and a repaint of everything in frame 2."""
-        self._loaded |= {font for font in Font if font.name in names}
+    def expect(self, hint):
+        """Before `prewarm`: bake these too. They are what this app's last
+        first frame drew with (`asked`, kept by warm_start.font_hint): a
+        `Font` member by name (a code editor's mono face), or a size or
+        weight of one as NAME@size@weight (a style's). Each would otherwise
+        cost a second bake and a repaint of everything in frame 2. One this
+        version cannot read is skipped."""
+        for token in hint:
+            name, _, sized = token.partition('@')
+            font = Font.__members__.get(name)
+            if font is None:
+                continue
+            if sized:
+                try:
+                    size, weight = map(float, sized.split('@'))
+                except ValueError:
+                    continue
+                font = self.styled_font(font, (size, weight, True, True))
+                if isinstance(font, FontSpec):
+                    self._variant_last_used[font] = self._flush_count
+            self._loaded.add(font)
 
     def prewarm(self):
         """Bake the eager (first-frame) fonts only (and the ones `expect`
@@ -354,8 +377,27 @@ class FontManager:
         self._bake(self._loaded)
 
     def asked(self):
-        """Names of the enum fonts baked or queued so far: after the first frame, what it needed."""
-        return sorted(font.name for font in self._loaded | self._pending if isinstance(font, Font))
+        """What the first frame drew with, as `expect` reads it at the next
+        boot: every font get() was asked for since this boot, a size or weight
+        of one as NAME@size@weight. A font that was baked for the last hint
+        and not asked for is not in it, so the hint follows the app. Ends the
+        record: called once, when the first frame is on screen."""
+        used, self._used = self._used or (), None
+        sized = {variant: key for key, variant in self._variant_memo.items()}
+        names = set()
+        for font in used:
+            if isinstance(font, Font):
+                names.add(font.name)
+            elif isinstance(sized.get(font, (None,))[0], Font):
+                base, size, weight = sized[font]
+                names.add(f'{base.name}@{size:g}@{weight}')
+        return sorted(names)
+
+    def waiting(self):
+        """A font was asked for that is not baked: the frame that asked drew
+        without it, and the next flush_pending bakes it. A window's first
+        frame is not handed over while this holds (Surface._frame)."""
+        return bool(self._pending)
 
     def _bake(self, include):
         """Clear the atlas and re-add every font in `include`, in enum order
@@ -481,13 +523,18 @@ class FontManager:
         return self._get(font)
 
     def _get(self, font):
+        if self._used is not None:
+            self._used.add(font)
         if isinstance(font, FontSpec) and not font.merge:
             self._variant_last_used[font] = self._flush_count
         if font in self._handles:
             return self._handles[font]
         group = self._variant_groups.get(font, _GROUP_OF.get(font))
-        if group is not None:
+        if group is not None and group[0] not in self._pending:
             self._pending.update(group)
+            # The frame that bakes it: an app that goes idle would draw without the font until its next input.
+            from meltygui.core.windowing import glfw_utils
+            glfw_utils.request_render()
         return None
 
     @staticmethod

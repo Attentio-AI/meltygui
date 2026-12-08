@@ -303,7 +303,7 @@ def text(input_value: str, wrap, wrap_text=False, text_color=(1, 1, 1), draw_sta
         else:
             imgui.text(str(input_value))
 
-    if font is not None:
+    if _font_pushed:
         imgui.pop_font()
 
     return False, input_value

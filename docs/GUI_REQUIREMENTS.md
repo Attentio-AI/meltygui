@@ -1910,6 +1910,42 @@ working example.
     (`[... for d in delta]`). The rules there that used them were rewritten.
   - None for one value of an answer leaves that value as written.
   - Not done: a `kind` or `channel` argument for colours; a margin rule's sides together.
+- **Fonts load themselves** (2026-12-07). Ahead of relative fonts (planned the same day, not built):
+  "I would like to not have to worry about loading fonts at app startup, and I'd like for the
+  loading to not slow down the app launch. It should ideally load only the fonts it needs." To the
+  plan and its two choices (the code font out of the boot set; a first frame that waits for its
+  fonts): "Ok sounds good lets implement it." Built the same day by Claude (**not reviewed**), in
+  [fonts.py](../meltygui/core/styling/fonts.py), `warm_start.py`, `Surface._frame` and `app.run`:
+  - Boot bakes the UI font alone (DejaVu Sans 18 and its icons). JetBrains Mono 19 is no longer
+    baked for every app: any other font is baked the first time a frame asks for it.
+  - What an app's first frame drew with is kept in its cache folder (`first-frame-fonts`) and baked
+    at its next boot: the fonts it asked for, and each other size or weight of one as
+    `NAME@size@weight` (`FontManager.asked`, `expect`). A font the first frame no longer asks for
+    leaves the hint; before, every font once loaded stayed in it.
+  - A window's first frame that asked for a font not baked yet is drawn and not handed over
+    (`Surface.held`, `Melty.post_frame(present=False)`): the next frame bakes it and is the first on
+    screen. When that frame asks for another font in turn (a view that draws its next part only
+    once a font is there) it is held too, three frames at most (`HOLD_FRAMES` in `surface.py`).
+  - A font asked for and not baked asks for one more frame (`FontManager._get`), so an app that
+    goes idle after a single wake does not keep drawing without it until its next input.
+  - A hint file that cannot be read as text counts as no hint.
+  - Legacy code that assumed a baked font, fixed where the change reached it: the text control
+    popped a font it had not pushed, and the chat transcript, sidebar and label memos kept sizes
+    measured before the bake (they now carry `FontManager.bakes` in their keys).
+  - Measured on Hyprland, before and after in turn (`MELTY_BENCH=1`, FPS readout on as by default,
+    12 launches each, median). A plain `@gui` app (`examples/gui_todo.py`): fonts 18 and 11 ms,
+    first frame on screen at 298 and 279 ms. The editor (`examples/gui_editor.py`): fonts 18 and
+    18 ms, first frame at 394 and 402 ms; its font and first frame phases are equal, the 8 ms sit
+    in opening the display and importing the code stack, which the change does not touch.
+    **A first launch, with no hint, is slower than before** (6 each): the todo 301 and 332 ms,
+    the editor 404 and 472 ms, the held frame and the second bake. That holds for every app's
+    first launch, since the FPS readout draws with JetBrains Mono 14, which no boot bakes.
+    The `@gui` redraw benchmark is unchanged (512 views 4.24 and 4.33 ms before, 4.03 and 4.01 ms
+    after), as is a font lookup (456 to 474 and 453 to 487 ns).
+  - Not done: a native host (iOS) presents its own drawable, so its first frame is not held; a
+    font first asked for after the first frame still shows one frame without it and bakes the
+    whole atlas again (a code view opened later in an app whose first frame had none: before,
+    that font was always there); a `FontSpec` that is no size of a `Font` member is not kept.
 
 ## 19. Procedural textures
 

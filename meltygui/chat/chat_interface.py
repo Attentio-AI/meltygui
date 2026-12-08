@@ -224,7 +224,8 @@ _LABEL_WIDTHS = {}
 def _label_width(text):
     """Width of `text` in the editor font, memoised: the same tool labels,
     captions and titles are measured every frame."""
-    key = (text, Melty.ui_scale, Melty.font_mgr is not None)
+    # A font is baked the first time something asks for it: what was measured before that bake is stale.
+    key = (text, Melty.ui_scale, Melty.font_mgr.bakes if Melty.font_mgr else None)
     width = _LABEL_WIDTHS.get(key)
     if width is not None:
         return width
@@ -313,8 +314,8 @@ _ELLIPSIS_MEMO = {}
 
 def _ellipsize(text, max_width):
     """`text` cut to `max_width` px with a trailing ellipsis, measured in the
-    font pushed by the caller; memoized per (text, width, scale, font)."""
-    key = (text, max_width, Melty.ui_scale)
+    font pushed by the caller; memoized per (text, width, scale, font atlas bake)."""
+    key = (text, max_width, Melty.ui_scale, Melty.font_mgr.bakes if Melty.font_mgr else None)
     hit = _ELLIPSIS_MEMO.get(key)
     if hit is not None:
         return hit

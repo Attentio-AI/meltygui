@@ -197,7 +197,9 @@ def draw_messages(messages, draw_state, state, key, width, height,
     # previous frame's rows serve (the draw pass below is per visible row).
     pictures = image_cache()
     pictures.watch(draw_state)
-    signature = (row_width, chat_indent, terminal_max_width, revision, len(messages), id(messages), pictures.generation,
+    # A font is baked the first time something asks for it: rows measured before that bake are laid out again.
+    baked = Melty.font_mgr.bakes if Melty.font_mgr else None
+    signature = (baked, row_width, chat_indent, terminal_max_width, revision, len(messages), id(messages), pictures.generation,
                  getattr(state, "concise", False), frozenset(getattr(state, "action_groups", {}).items()),
                  hash(frozenset(k for k, v in state.message_expanded.items() if v)),
                  hash(frozenset(k for k, v in state.output_expanded.items() if v)))
@@ -231,12 +233,12 @@ def draw_messages(messages, draw_state, state, key, width, height,
             # frame: keep its row between frames (most of an old transcript).
             row_signature = None
             if collapsible and not expanded and message.get("status") in ("completed", "failed"):
-                row_signature = (id(message), leading_space, message.get("status"), row_width, chat_indent, header_height,
+                row_signature = (baked, id(message), leading_space, message.get("status"), row_width, chat_indent, header_height,
                                  terminal_max_width, len(message["content"]), id(message.get("summary")))
             elif (not has_header and message.get("status") != "running" and not width_moving
                   and not any(isinstance(value, ImageReference) for value in message["content"].values())):
                 # Finished assistant: its text is the same object until set_text replaces it.
-                row_signature = (id(message), leading_space, id(getattr(message, "source_text", None)), message.get("status"),
+                row_signature = (baked, id(message), leading_space, id(getattr(message, "source_text", None)), message.get("status"),
                                  row_width, chat_indent, header_height, terminal_max_width, len(message["content"]))
             if row_signature is not None:
                 memo = row_memos.get(row_key)

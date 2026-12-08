@@ -93,6 +93,9 @@ _DEFAULTS = None      # Default module globals, captured before the first surfac
 # Frames a new surface always draws: the blit cache switches on after the
 # second and its first cached frame follows.
 WARMUP_FRAMES = 3
+# Frames a new surface may draw without showing, each one having asked for a font not baked
+# yet (_frame). A frame costs a bake of the atlas, so a window that asks for more shows up anyway.
+HOLD_FRAMES = 3
 _DEBUG = bool(__import__('os').environ.get('MELTY_DEBUG'))
 
 
@@ -177,6 +180,7 @@ class Surface:
         self.stale = False          # closing because its call stopped, not an OS close
         self.children: list = []
         self.frames = 0
+        self.held = False           # every frame so far drew without a font it asked for and was not handed over (_frame)
         self.drawn_tick = -1        # the app tick of the last frame() (app._close_stale_children)
         self.drawn_generation = -1  # glfw_utils' every-surface generation last consumed
         self.drawn_visible = None   # a window shown again has no buffer: it draws
@@ -470,8 +474,16 @@ class Surface:
         from meltygui.core.windowing.surface_frame import draw_surface_frame
         draw_surface_frame(self, transparent=transparent, chrome=self.chrome,
                            request=self.request, fps_counter=self.fps_counter)
+        # A first frame that asked for a font not baked yet drew without it: it is not handed
+        # over. The next one bakes the font (Melty.apply_ui_scale) and is the first on screen,
+        # unless it asked for another in turn (HOLD_FRAMES).
+        fonts = Melty.font_mgr
+        self.held = ((self.frames == 0 or self.held) and self.frames < HOLD_FRAMES
+                     and fonts is not None and fonts.waiting())
+        if self.held:
+            glfw_utils.request_surface_render(self)
         try:
-            Melty.post_frame(self.impl, self.window)   # imgui render, shadow, corner cut, PQ, swap
+            Melty.post_frame(self.impl, self.window, present=not self.held)   # imgui render, shadow, corner cut, PQ, swap
         except Exception:
             if _DEBUG:
                 import ctypes

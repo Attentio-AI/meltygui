@@ -119,6 +119,7 @@ def draw_chat_sidebar(sources, draw_state, state, width, height, cutoff=None, ne
     signature = (project_filter, tuple((account_id, getattr(chats, "revision", None), len(chats) if chats is not None else 0)
                        for account_id, chats, _, _ in sources),
                  folder_default(state, pane), tuple(state.folder_expanded.items()), state.revision, int(cutoff // 60) if cutoff else None, Melty.ui_scale,
+                 Melty.font_mgr.bakes if Melty.font_mgr else None,     # heights measured before a font was baked are stale
                  tuple(state.sidebar_chat_limits.items()), new_conversation is not None, tuple(sorted(state.selected.items())), state.account, folder_settings()['show_all_folders'], tuple(folder_settings()['added_folders']), int(time.time() // 5))
     memo = memos.get(pane)
     if memo is not None and len(memo) == 6 and memo[0] == signature:

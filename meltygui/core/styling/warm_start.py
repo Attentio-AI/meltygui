@@ -7,7 +7,7 @@ NVIDIA GPU, originally in hdr-viewer's warm_start.py. MELTY_COLD=1 skips them.
     cache_hinted_atlas(fm)     wrap a meltygui FontManager before the renderer builds
     code_stack_hint(cache)     did the last first frame need the code-editing stack?
     remember_code_stack(...)   record that after the first frame
-    font_hint(cache)           the fonts the last first frame asked for
+    font_hint(cache)           the fonts, with their sizes, the last first frame drew with
     remember_fonts(...)        record them after the first frame
 """
 import hashlib
@@ -144,13 +144,16 @@ def cache_hinted_atlas(font_mgr, cache):
 
 
 def _write_atomic(path, data):
+    tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
         tmp.write_bytes(data)
         os.replace(tmp, path)
     except OSError:
-        pass
+        try:
+            tmp.unlink()        # nothing is left behind when the file cannot be put in place
+        except OSError:
+            pass
 
 
 # --- code-editing stack ---------------------------------------------------------
@@ -184,22 +187,25 @@ def remember_code_stack(cache, needed):
 
 
 # --- first-frame fonts -----------------------------------------------------------
-# A font outside the eager set is baked between frames once something asks for
-# it: the atlas is built a second time in frame 2 and everything repaints (a
-# code editor's mono face: 45 to 60 ms). The fonts the last first frame asked
-# for are baked with the eager ones instead (FontManager.expect).
+# Only the UI font is baked at every boot. Any other is baked between frames
+# once something asks for it: the atlas is built a second time and everything
+# repaints (a code editor's mono face: 45 to 60 ms), and a window's first frame
+# waits for that (Surface._frame). What the last first frame drew with, a
+# style's sizes and weights included, is baked at boot instead
+# (FontManager.asked writes it, FontManager.expect reads it).
 
 def _fonts_file(cache):
     return cache / 'first-frame-fonts'
 
 
 def font_hint(cache):
-    """Names of the `Font` members this app's last first frame asked for."""
+    """What this app's last first frame drew with (FontManager.asked): `Font` names, and
+    NAME@size@weight for another size or weight of one."""
     if os.environ.get('MELTY_COLD'):
         return ()
     try:
         return tuple(_fonts_file(cache).read_text().split())
-    except OSError:
+    except (OSError, ValueError):       # missing, or not text: the app starts without a hint
         return ()
 
 
