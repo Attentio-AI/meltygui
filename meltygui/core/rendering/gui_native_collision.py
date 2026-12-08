@@ -3,6 +3,9 @@
 The existing platform adapter owns asynchronous acknowledgements and capability
 changes. Only this bridge writes the prototype's native constraint solution.
 """
+from meltygui.core.rendering.gui_layout_prototype import FILLS
+
+
 class NativeCollision:
     def __init__(self, geometry):
         self.geometry=geometry
@@ -19,6 +22,10 @@ class NativeCollision:
         self.committed=None
         # The rectangle each root was last allocated by `commit`.
         self.rooted={}
+        # Whether the surface's root is a view (a cached root): it fills the surface (`connect`).
+        # False under an immediate root, whose body places the top-level views itself: one of
+        # those is tied to the surface only along an axis it fills as placed.
+        self.hosted=True
 
     def begin(self, adapter):
         self.os_frame=adapter
@@ -92,15 +99,32 @@ class NativeCollision:
         info=geometry.cache.graph.info(node)
         serial,pairs,_=geometry.frames[node]
         if not info['parent'] and not info['portal']:
-            # The hosted root fills the surface below its native title strip.
+            # The hosted root fills the surface below its native title strip. A view an immediate
+            # root placed is tied along an axis only while it fills it as placed (a divider pushed
+            # against its edge then moves the window's). Tied to both edges regardless, several
+            # views side by side could not all hold, and each was resized against the call that
+            # places it, on every frame.
             for axis,(graph,(n,f),(a,b)) in enumerate(zip(geometry.axes,self.pairs,pairs)):
                 gap=0. if axis==0 else geometry.inset+geometry.cache.graph.rect(node)[1]
-                graph.replace_cells(serial+2*10**9,[(n,a,gap,gap),(b,f,0.,0.)])
+                fills=self.hosted or (abs(graph.position(a)-graph.position(n)-gap)<FILLS
+                                      and abs(graph.position(f)-graph.position(b))<FILLS)
+                graph.replace_cells(serial+2*10**9,[(n,a,gap,gap),(b,f,0.,0.)] if fills else [])
         elif info['portal']:
             outer=geometry.windows.get(node)
             if outer:
                 for graph,(n,f),(a,b) in zip(geometry.axes,self.pairs,outer):
                     graph.replace_cells(serial+2*10**9,[(n,a,0.,None),(b,f,0.,None)])
+
+    def loose(self,node):
+        """The immediate root placed `node` anew (GuiGeometry.begin): let go of the surface, so
+        its frame follows that call instead of resizing the window; `connect` ties it again
+        where it fills. Not during a drag, whose solve holds the tie."""
+        geometry=self.geometry
+        if (self.hosted or not self.pairs or geometry.gesture is not None
+                or any(index is not None for index in self.drag_index)):return
+        info=geometry.cache.graph.info(node)
+        if not info['parent'] and not info['portal']:
+            for graph in geometry.axes:graph.replace_cells(geometry.frames[node][0]+2*10**9,[])
 
     def walls(self,axis):
         return list(self.screen[axis] if self.mode!='walls' else self.pairs[axis])

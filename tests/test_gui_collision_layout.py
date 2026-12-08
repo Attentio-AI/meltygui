@@ -86,9 +86,10 @@ def test_gpu_placement_replays_without_parent_execution():
     finally:cache.close()
 
 
-def attach_native(cache,width=400,height=200,mode='feed'):
+def attach_native(cache,width=400,height=200,mode='feed',hosted=True):
     from meltygui.core.rendering.gui_native_collision import NativeCollision
     native=NativeCollision(cache.geometry)
+    native.hosted=hosted            # False: the surface's root is immediate (gui_window_prototype.solve_native)
     cache.geometry.native=native
     native.observe((((100.,100.+width),(100.,100.+height)),((0.,1200.),(0.,900.)),mode,1,((),())))
     return native
@@ -1086,4 +1087,79 @@ def test_a_window_resizes_only_along_the_axes_its_call_does_not_size():
         assert drag('wide')==(0,30,40,0)
         assert drag('wrap')==(0,0,40,30)
         assert cache.window_rect(ids['high'])[3]==100 and cache.window_rect(ids['wide'])[2]==150
+    finally:cache.close()
+
+
+def test_views_an_immediate_root_places_keep_the_places_it_gives_them():
+    """Under an immediate root every view its body calls is top level. Only a root that is a
+    view fills the surface: a top-level view with a view of rows or columns in it stays where
+    its caller puts it when the caller moves it, and the next frame runs nothing."""
+    cache=RetainedGui(graphics=False);cache.auto_layout=True;runs=[];ids={}
+
+    @cache.gui()
+    def tiles(input_value):
+        cache.geometry.anchor(cache.current)
+        with cache.geometry.declare(('a',),axis=0,key='main',mins=60):pass
+        return False,input_value
+
+    @cache.gui(height=None)
+    def column(input_value,width=0.):
+        runs.append((input_value,width))
+        ids[input_value]=cache.current
+        tiles(None,name='tiles',left=0.,top=0.,width=width-15.,height=110.)
+        return False,input_value
+
+    def frame(spacing):
+        runs.clear()
+        with cache.frame():
+            for index in range(4):
+                column(index,name=f'column-{index}',left=8.+index*spacing,top=10.,width=spacing-8.)
+        cache.flush()
+        return list(runs)
+    try:
+        frame(315.)
+        attach_native(cache,1300,500,hosted=False)
+        frame(315.)
+        assert frame(315.)==[]
+        assert sorted(frame(238.5))==[(index,230.5) for index in range(4)]  # each once, at the width it was given
+        assert frame(238.5)==[]
+        assert [cache.graph.info(ids[index])['rect'][::2] for index in range(4)]==[
+            (8.+index*238.5,230.5) for index in range(4)]
+    finally:cache.close()
+
+
+def test_a_view_an_immediate_root_places_is_tied_to_the_surface_while_it_fills_it():
+    """One view over the whole surface under an immediate root: the window resized takes it
+    along (as a divider pushed against its edge moves the window's). Placed anew by its caller
+    it is the caller's and the window stays as it is."""
+    cache=RetainedGui(graphics=False);cache.auto_layout=True;ids={}
+
+    @cache.gui()
+    def tiles(input_value,width=0.,height=0.):
+        ids['tiles']=cache.current
+        with cache.geometry.declare(('a','b'),axis=0,key='main',mins=60):pass
+        return False,input_value
+
+    def frame(width):
+        with cache.frame():
+            tiles(None,name='tiles',left=0.,top=0.,width=width,height=200.)
+        cache.flush()
+        return cache.graph.info(ids['tiles'])['rect'][2]
+
+    def surface(width=None):
+        if width is not None:
+            native.observe((((100.,100.+width),(100.,300.)),((0.,1200.),(0.,900.)),'feed',1,((),())))
+            cache.flush()
+        graph,(near,far)=cache.geometry.axes[0],native.pairs[0]
+        return graph.position(far)-graph.position(near),cache.graph.info(ids['tiles'])['rect'][2]
+    try:
+        frame(400.)
+        native=attach_native(cache,400,200,hosted=False)
+        assert frame(400.)==400.
+        assert surface(500.)==(500.,500.)                   # the window resized takes the view along
+        assert frame(500.)==500.
+        assert frame(250.)==250. and surface()==(500.,250.) # half the window: the caller's, the window stays
+        assert surface(500.)==(500.,250.) and frame(250.)==250.
+        assert frame(500.)==500.                            # over the whole of it again: tied again
+        assert surface(640.)==(640.,640.)
     finally:cache.close()

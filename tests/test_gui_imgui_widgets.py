@@ -702,3 +702,40 @@ def test_imgui_tooltip_is_shown_by_the_pointer_while_it_rests(cache):
     frame(cache, (x + 200, y + 50))
     assert owned() == []
     assert not cache.imgui_input.active
+
+
+def test_a_view_with_a_live_widget_runs_once_in_a_frame_that_resizes_the_window():
+    """A slider held while the window gets a new size (a compositor, an edge another drag pushes):
+    the view of a live widget is woken on every frame. In a frame with a new size it runs with
+    the tree, at that size, not once ahead of the tree and again in it."""
+    from editor_host import Host
+    from meltygui.core.rendering.gui_prototype import gui
+    runs = []
+
+    @gui(height=None)
+    def knob(input_value=0.5):
+        runs.append('knob')
+        imgui.set_next_item_width(200.0)
+        imgui.slider_float('step', input_value, 0.0, 1.0)
+        return False, input_value
+
+    @gui()
+    def around(input_value=None, width=0.0, height=0.0):
+        runs.append('around')
+        knob(0.5, name='knob', left=10.0, top=10.0, width=260.0)
+
+    host = Host(lambda height=300.0: around(None, name='around', left=0.0, top=0.0, width=400.0, height=height))
+    try:
+        host.frame((60.0, 22.0), False)
+        host.frame((60.0, 22.0), True)                      # pressed on the slider: its widget is live
+        del runs[:]
+        host.frame((62.0, 22.0), True)
+        assert runs == ['knob']                             # it ticks on every frame while held
+        del runs[:]
+        host.frame((64.0, 22.0), True, resizing=True, height=320.0)
+        assert sorted(runs) == ['around', 'knob']           # the room it wraps in is new: once, with the tree
+        del runs[:]
+        host.frame((66.0, 22.0), True)
+        assert runs == ['knob']                             # still held: the drag did not end
+    finally:
+        host.close()

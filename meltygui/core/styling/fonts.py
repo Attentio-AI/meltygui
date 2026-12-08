@@ -1,7 +1,12 @@
 import ctypes
 import math
+import os
+import re
+import shutil
 import sys
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
@@ -156,8 +161,223 @@ _GROUP_OF = _build_groups()
 # it, by a number the binding is told (FontManager.tell). A size or weight of one stays in it.
 _FAMILIES = tuple(font for font in Font if not font.value.merge)
 _FAMILY_OF = {font: number for number, font in enumerate(_FAMILIES)}
+# The typeface of each family (meltygui-imgui: set_style_fonts): the families of one file are one.
+_KIN = tuple(next(number for number, other in enumerate(_FAMILIES) if other.value.path == font.value.path)
+             for font in _FAMILIES)
 # The manager and the bake the binding was last told the fonts of (FontManager.tell).
 _TOLD = [None, -1]
+
+# --- Families by name (`style(face=...)`) ---------------------------------------------------------
+# Lever: the names of the shipped fonts, each the family of one `Font` member (its icons and
+# glyph ranges). Any other name is a file path or a font of the system (`lookup`).
+_SHIPPED = {'dejavu sans': Font.DEJAVU_SANS_18, 'jetbrains mono': Font.JETBRAINS_MONO_16}
+_NAME_OF = {_DEJAVU_SANS: 'DejaVu Sans', _JETBRAINS_MONO: 'JetBrains Mono'}
+_NAMES = {}             # a name as written -> its family number
+_NAMED = []             # the families past _FAMILIES: _NAMED[number - len(_FAMILIES)]
+_FACE_GROUPS = {}       # the base FontSpec of a found name -> (it, its icons): what _GROUP_OF is for a member
+_FACE_OF = {}           # that base -> its family number
+_ANSWERS = deque()      # (Named, faces) of the lookups that ended, until a manager takes them (`_answered`)
+_WANTED = set()         # the names a frame drew with before their lookup ended: that frame is not shown
+_SEEKING = [False]      # lookups are let go: from the boot bake on, once the hint had its say (`seek`)
+
+
+class Named:
+    """A family that is no shipped font. Its faces are the ones the first frame's hint names
+    while those files are fonts (FontManager.expect: a warm launch looks nothing up), else
+    looked up on a thread of its own (`seek`). The answer is kept here for the process and in
+    the hint for the next launch (FontManager.asked); it is looked up again when one of its
+    files is gone or no font any more (FontManager._lost)."""
+    __slots__ = ('name', 'number', 'faces', 'base', 'sought')
+
+    def __init__(self, name, number):
+        self.name, self.number = name, number
+        self.faces = None       # {weight: path}; {} is no such font; None until the lookup or a hint answers
+        self.base = None        # the FontSpec its sizes and weights are made of (`styled_font`)
+        self.sought = False     # its lookup is on its way
+        if _SEEKING[0]:
+            self.seek()
+
+    def seek(self):
+        """Look the name up, when nothing has answered it and no lookup is on its way."""
+        if self.faces is None and not self.sought:
+            self.sought = True
+            threading.Thread(target=self.find, name='melty-font-lookup', daemon=True).start()
+
+    def find(self):
+        # A spawn and the reads of a few files, none of it on a frame.
+        try:
+            found = lookup(self.name)
+        except Exception:
+            found = {}
+        _ANSWERS.append((self, found))
+        # Wake an app that is idle. (No import on this thread: the app may be importing.)
+        windows = sys.modules.get('meltygui.core.windowing.glfw_utils')
+        if windows is not None:
+            windows.request_render()
+
+    def take(self, faces):
+        """An answer: True when it is another one than it had."""
+        self.sought = False
+        if faces == self.faces:
+            return False
+        self.faces, self.base = faces, None
+        if faces:
+            regular = min(faces, key=lambda weight: abs(weight - 400))
+            self.base = base = FontSpec(faces[regular], 18.0, weight=regular)
+            _FACES_BY_PATH[base.path] = dict(faces)
+            _FACE_GROUPS[base] = (base, _fa_merge(14.0))
+            _FACE_OF.setdefault(base, self.number)
+        else:
+            print(f'FontManager: no font named {self.name!r}: its text keeps the family around it')
+        return True
+
+
+def seek():
+    """Let the lookups go: every name nothing has answered, and each name a style brings from
+    now on. Called with the boot bake (FontManager.prewarm, after the hint was read) and by the
+    first frame that asks for a name, where a host bakes without it."""
+    _SEEKING[0] = True
+    for named in _NAMED:
+        named.seek()
+
+
+def family(name):
+    """The number of the family `name` (what the binding is told as a face): a shipped font by
+    its name, else a file path, else a font of the system. Nothing is read here: a name that is
+    not shipped draws from the hint or once its lookup has answered (`Named`)."""
+    number = _NAMES.get(name)
+    if number is None:
+        shipped = _SHIPPED.get(' '.join(name.lower().split()))
+        if shipped is None:
+            number = len(_FAMILIES) + len(_NAMED)
+            _NAMED.append(Named(name, number))
+        else:
+            number = _FAMILY_OF[shipped]
+        _NAMES[name] = number
+    return number
+
+
+def missing(number):
+    """The family `number` is a name that no font was found for."""
+    return number >= len(_FAMILIES) and _NAMED[number - len(_FAMILIES)].faces == {}
+
+
+def family_name(number):
+    """The name of a family, as a face rule is given it."""
+    if number >= len(_FAMILIES):
+        return _NAMED[number - len(_FAMILIES)].name
+    path = _FAMILIES[number].value.path
+    return _NAME_OF.get(path) or Path(path).stem
+
+
+# fontconfig's weights beside the 100 to 900 of a style.
+_FC_WEIGHTS = ((0, 100), (40, 200), (50, 300), (55, 350), (75, 380), (80, 400), (100, 500), (180, 600),
+               (200, 700), (205, 800), (210, 900), (215, 1000))
+# Lever: what the atlas can rasterize (stb_truetype). A collection is read for its first font.
+_FONT_FILES = ('.ttf', '.otf', '.ttc')
+# What stb_truetype takes for a font (stbtt_GetFontOffsetForIndex, stbtt_InitFont): one of these
+# beginnings, these tables, and outlines as glyf with loca or as CFF.
+_SFNT = (b'\x00\x01\x00\x00', b'OTTO', b'true', b'typ1', b'1\x00\x00\x00')
+_TABLES = {b'cmap', b'head', b'hhea', b'hmtx'}
+_READABLE = {}          # path -> ((mtime, size), whether it is a font): read again when the file changes
+
+
+def readable(path):
+    """Whether the file at `path` is a font the atlas can bake. The atlas build ends the app on
+    one that is not, so a face by name is asked this before it is baked: where it is found
+    (`lookup`), read from the hint (FontManager.expect) and before each bake (FontManager._lost).
+    Reads the table directory and checks each table lies inside the file, once per change of the file."""
+    try:
+        stat = os.stat(path)
+        stamp = stat.st_mtime_ns, stat.st_size
+        known = _READABLE.get(path)
+        if known is None or known[0] != stamp:
+            with open(path, 'rb') as file:
+                start = file.read(12)
+                if start[:4] == b'ttcf':
+                    file.seek(int.from_bytes(file.read(4), 'big'))
+                    start = file.read(12)
+                tables = file.read(16 * int.from_bytes(start[4:6], 'big'))
+            tags = {tables[at:at + 4] for at in range(0, len(tables), 16)}
+            # A table that ends past the file is a file cut short: offset and length are its last 8 bytes.
+            whole = all(int.from_bytes(tables[at + 8:at + 12], 'big') + int.from_bytes(tables[at + 12:at + 16], 'big')
+                        <= stat.st_size for at in range(0, len(tables), 16))
+            known = _READABLE[path] = stamp, (start[:4] in _SFNT and whole and _TABLES <= tags
+                                             and (b'CFF ' in tags or {b'glyf', b'loca'} <= tags))
+        return known[1]
+    except OSError:
+        return False
+
+
+def _weight(fc):
+    for (low, light), (high, heavy) in zip(_FC_WEIGHTS, _FC_WEIGHTS[1:]):
+        if fc <= high:
+            return round(light + (heavy - light) * max(0.0, fc - low) / (high - low))
+    return 1000
+
+
+def listed(name):
+    """What is found for the family `name`, on the lookup thread and never on a frame: the path
+    of the file it names, else what fontconfig lists for it (`fc-list`, a full path started by
+    posix_spawn). No fontconfig, as on macOS and iOS, is no font."""
+    path = os.path.expanduser(name)
+    if os.path.isfile(path):
+        return os.path.abspath(path)
+    program = shutil.which('fc-list')
+    if program is None or not hasattr(os, 'posix_spawn'):
+        return b''
+    pattern = ':family=' + re.sub(r'([\\:,-])', r'\\\1', name)
+    argv = [program, '-f', '%{file}\t%{weight}\t%{slant}\t%{width}\t%{index}\n', pattern]
+    read, write = os.pipe()
+    try:
+        pid = os.posix_spawn(program, argv, os.environ, file_actions=[
+            (os.POSIX_SPAWN_DUP2, write, 1), (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0)])
+    finally:
+        os.close(write)
+    with open(read, 'rb') as out:
+        found = out.read()
+    os.waitpid(pid, 0)
+    return found
+
+
+def lookup(name):
+    """The faces of the family `name` that the atlas can bake, {weight: path}, or {} for none:
+    a file that is no font is no face. On the lookup thread, since it spawns and reads."""
+    return {weight: path for weight, path in faces_of(listed(name)).items() if readable(path)}
+
+
+def faces_of(found):
+    """The faces in what `listed` found, {weight: path}: a file is one face, taken for regular;
+    of a family the system lists, the upright faces of normal width, one per weight."""
+    if isinstance(found, str):
+        return {400: found}
+    faces = {}
+    for line in found.decode(errors='replace').splitlines():
+        try:
+            path, weight, slant, width, index = line.split('\t')
+            # A variable font lists a range: it is drawn at its default, taken for regular within it.
+            low, high = (float(part) for part in (weight.strip('[]').split() * 2)[:2])
+            slant, width, index = float(slant.strip('[]').split()[0]), float(width.strip('[]').split()[0]), int(index)
+        except (ValueError, IndexError):
+            continue
+        if index or not path.lower().endswith(_FONT_FILES):
+            continue
+        weight = _weight(min(max(80.0, low), high))
+        # Per weight the upright face of normal width, else the nearest to it.
+        rank = (slant != 0.0, abs(width - 100.0), path)
+        if weight not in faces or rank < faces[weight][0]:
+            faces[weight] = (rank, path)
+    upright = {weight: path for weight, (rank, path) in faces.items() if not rank[0]}
+    return upright or {weight: path for weight, (rank, path) in faces.items()}
+
+
+def _pack(text):
+    """A name or a path as one word of the hint file."""
+    return re.sub(r'[%@,=\s]', lambda found: f'%{ord(found.group()):02X}', text)
+
+
+def _unpack(word):
+    return re.sub(r'%([0-9A-F]{2})', lambda found: chr(int(found.group(1), 16)), word)
 
 
 def detect_auto_scale(window=None) -> float:
@@ -332,6 +552,8 @@ class FontManager:
         dangling-handle consequence as rebuild; Melty.apply_ui_scale is the
         call site and does the handle re-gets + tile invalidation."""
         self._flush_count += 1
+        if _ANSWERS:
+            self._answered()
         if not self._pending:
             return False
         self._loaded |= self._pending
@@ -356,9 +578,27 @@ class FontManager:
         weight of one as NAME@size@weight (a style's). Each would otherwise
         cost a second bake and a repaint of everything in frame 2. One this
         version cannot read is skipped."""
+        self._answered()
         for token in hint:
             name, _, sized = token.partition('@')
             font = Font.__members__.get(name)
+            if font is None and name.startswith('face:'):
+                # A family by name, with its faces: face:NAME@size@weight@weight=path,...
+                # Baked from the hint with no lookup, while each of its files is a font; a
+                # file that is gone or something else leaves the name to its lookup (`seek`).
+                sized, _, listed = sized.rpartition('@')
+                try:
+                    number = family(_unpack(name[5:])) - len(_FAMILIES)
+                    faces = {int(weight): _unpack(path) for weight, path in
+                             (face.split('=') for face in listed.split(','))}
+                except ValueError:
+                    continue
+                if number < 0 or not all(readable(path) for path in faces.values()):
+                    continue
+                named = _NAMED[number]
+                if named.faces is None:
+                    named.take(faces)
+                font = named.base
             if font is None:
                 continue
             if sized:
@@ -366,7 +606,7 @@ class FontManager:
                     size, weight = map(float, sized.split('@'))
                 except ValueError:
                     continue
-                font = self.styled_font(font, (size, weight, True, True))
+                font = self._grouped(self.styled_font(font, (size, weight, True, True)))
                 if isinstance(font, FontSpec):
                     self._variant_last_used[font] = self._flush_count
             self._loaded.add(font)
@@ -380,6 +620,7 @@ class FontManager:
         queue between frames. Baking all 17 enum entries up front cost
         ~230ms of boot (stb rasterize + FreeType hint of a 4096² atlas);
         the eager set is a fraction of that."""
+        seek()      # beside the bake: the names the hint did not answer
         self._loaded |= {font for font in Font if font.value.eager}
         for font in list(self._loaded):
             self._loaded.update(self._variant_groups.get(font, _GROUP_OF.get(font, (font,))))
@@ -397,16 +638,57 @@ class FontManager:
         for font in used:
             if isinstance(font, Font):
                 names.add(font.name)
-            elif isinstance(sized.get(font, (None,))[0], Font):
-                base, size, weight = sized[font]
+                continue
+            base, size, weight = sized.get(font) or (font, font.size, font.weight)
+            if isinstance(base, Font):
                 names.add(f'{base.name}@{size:g}@{weight}')
+            elif base in _FACE_OF:
+                named = _NAMED[_FACE_OF[base] - len(_FAMILIES)]
+                listed = ','.join(f'{native}={_pack(path)}' for native, path in sorted(named.faces.items()))
+                names.add(f'face:{_pack(named.name)}@{size:g}@{weight}@{listed}')
         return sorted(names)
 
     def waiting(self):
         """A font was asked for that is not baked: the frame that asked drew
         without it, and the next flush_pending bakes it. A window's first
         frame is not handed over while this holds (Surface._frame)."""
-        return bool(self._pending)
+        return bool(self._pending) or bool(_WANTED)
+
+    def _answered(self):
+        """Take the lookups that ended since the last frame (`Named.find`). Where a name has
+        another answer than before (its first, or other files than the hint named), every view
+        finds its rules anew and asks for its fonts again: a name with no font is the family
+        around it from then on (relative_style: `faced`)."""
+        changed = False
+        while _ANSWERS:
+            named, found = _ANSWERS.popleft()
+            _WANTED.discard(named)
+            changed = named.take(found) or changed
+        if changed:
+            _TOLD[1] = -1
+            styles = sys.modules.get('meltygui.core.styling.relative_style')
+            if styles is not None:
+                styles.EDITS[0] += 1
+
+    def _lost(self, include):
+        """Before a bake: a family by name with a file that is gone or no font any more leaves
+        `include` (the atlas build would end the app on it) and is looked up again. Its text
+        keeps the family around it until that answers, and from then on if no font is found."""
+        for named in _NAMED:
+            if named.faces and not all(readable(path) for path in named.faces.values()):
+                paths = set(named.faces.values())
+                include.difference_update([font for font in include
+                                           if isinstance(font, FontSpec) and font.path in paths])
+                named.faces = named.base = None
+                named.seek()
+
+    def _grouped(self, font):
+        """`font` as `styled_font` answered it, with the icons of a family by name beside it
+        when it is that family's base as found: what `_get` bakes with it."""
+        group = _FACE_GROUPS.get(font)
+        if group is not None:
+            self._variant_groups.setdefault(font, group)
+        return font
 
     def _bake(self, include):
         """Clear the atlas and re-add every font in `include`, in enum order
@@ -423,6 +705,7 @@ class FontManager:
         # on that window's next frame: one bake per frame, the atlas thrash of
         # 09-13 (eight windows, ~30 variants, a 24-entry keep list).
         from meltygui.core.runtime.toggles import Toggles
+        self._lost(include)
         # A retained view asks for its font when it runs, not every frame: what the views were
         # given since the last bake is in use now.
         for font in self._styled:
@@ -569,7 +852,7 @@ class FontManager:
         weights 100 through 800. Choose the nearest available native weight.
         Half-pixel size steps bound atlas churn while preserving 3x LCD texels.
         """
-        group = _GROUP_OF.get(font, (font,))
+        group = _GROUP_OF.get(font) or _FACE_GROUPS.get(font) or (font,)
         base = group[0]
         spec = base if isinstance(base, FontSpec) else base.value
         from meltygui.core.styling.style import evaluate_font_style
@@ -591,8 +874,8 @@ class FontManager:
         self._variant_memo[memo_key] = variant
         if variant not in self._variant_groups:
             # Scale merged icons at their authored ratio and in the same group.
-            merges = tuple(replace(member.value, size=member.value.size * size / spec.size,
-                                   eager=False) for member in group[1:])
+            merges = tuple(replace(icons, size=icons.size * size / spec.size, eager=False)
+                           for icons in (member if isinstance(member, FontSpec) else member.value for member in group[1:]))
             self._variant_groups[variant] = (variant,) + merges
         return variant
 
@@ -608,10 +891,11 @@ class FontManager:
         fonts = []
         for font, handle in self._handles.items():
             spec = font if isinstance(font, FontSpec) else font.value
-            family = _FAMILY_OF.get(origin.get(font) if isinstance(font, FontSpec) else font)
+            base = origin.get(font, font)
+            family = (_FAMILY_OF if isinstance(base, Font) else _FACE_OF).get(base)
             if handle is not None and family is not None and not spec.merge:
                 fonts.append((handle, family, spec.size, spec.weight))
-        binding.set_style_fonts(fonts, self.sized)
+        binding.set_style_fonts(fonts, self.sized, _KIN)
 
     def sized(self, family, size, weight):
         """The font of `family` (`tell`) at `size` points and `weight`, as the binding asks for
@@ -619,7 +903,20 @@ class FontManager:
         While it is not baked it is queued like any font asked for (`_get`): baked before the
         next frame, in the first frame's hint, and what asked is drawn again. Until then the
         answer is the nearest size of that face in the atlas, or None when there is none."""
-        font = self.styled_font(_FAMILIES[family], (size, weight, True, True))
+        if family < len(_FAMILIES):
+            base = _FAMILIES[family]
+        else:
+            # A family by name: nothing to draw with until its lookup has answered, or ever.
+            named = _NAMED[family - len(_FAMILIES)]
+            base = named.base
+            if base is None:
+                if named.faces is None and named not in _WANTED:
+                    _WANTED.add(named)
+                    seek()
+                    from meltygui.core.windowing import glfw_utils
+                    glfw_utils.request_render()
+                return None
+        font = self._grouped(self.styled_font(base, (size, weight, True, True)))
         if isinstance(font, FontSpec):
             self._styled.add(font)
         handle = self._get(font)

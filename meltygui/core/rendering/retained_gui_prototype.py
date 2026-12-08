@@ -379,6 +379,7 @@ class RetainedGui:
         if not marked:
             # A host with no input pass: the tree is where its frame begins.
             self.levels.held = 0
+            self.since = self.executor.runs
             self._renew()
         # A view follows its caller within a few frames of an edit the caller did not take (retained.rs, `SETTLE`).
         if self.graph.settle() and self.request_frame:
@@ -1357,15 +1358,23 @@ class RetainedGui:
         router so a retained control cannot also drag the outer OS window.
         `resizing`: the host's window has a new size this frame, so the pointer's moves
         run no view here (ImGuiInput.process): the tree runs them at that size.
+        Returns True when nothing this woke may run ahead of the tree: the host then skips its
+        own flush before it (_GuiWindow.draw).
         """
         import meltygui_imgui as imgui
         self._frame_started = time.monotonic()
         self._take_later()
-        self.imgui_input.process(imgui.get_io(), resizing)
+        router = self.imgui_input
+        old = router.sample
+        router.process(imgui.get_io(), resizing)
+        # A frame with a new size and no button pressed or released: what the input still woke (a
+        # view with a live widget ticks on every frame, a key reaches the focused one) runs with
+        # the tree, at the new size. A run here would be at the old one, and the tree's a second.
+        held = resizing and old is not None and old[1] == router.sample[1]
         # Resolve actual widget ownership before allowing background gestures. While the layout
         # drags an edge, its last move below may still resize what this sample woke: they run
         # once, after it, in the host's flush.
-        if self.geometry.gesture is None:
+        if self.geometry.gesture is None and not held:
             self.flush()
         if self.geometry.gesture is None:
             self.pointer(imgui.get_mouse_pos())
@@ -1382,6 +1391,7 @@ class RetainedGui:
                          down=imgui.is_mouse_down(0), released=imgui.is_mouse_released(0))
         if self.geometry.native and not imgui.is_mouse_down(1) and self.geometry.gesture is None:
             self.geometry.native.release()
+        return held
 
     def register_host_pointer(self, handler, position):
         """Keep from the host's OS window gestures what is not theirs here. Over a Melty window

@@ -63,6 +63,20 @@ widgets alike.
 - `weight` is the same for the weight of text, 100 to 900: `weight=lambda parent, delta: parent +
   delta + 100`, or a number. It is drawn with the nearest face the font has (DejaVu: 200, 400,
   700); `parent` is the weight as the rule answered it, so steps add up across views.
+- `face` is the family of text: a name (`face='JetBrains Mono'`), looked up in the shipped fonts,
+  then as a file path, then in the system's fonts, and baked on first use. A name with no font
+  draws with the family around it. `face(parent, delta)` returns a name: `parent` is the family
+  around it, `delta` the family the code wrote. Under a name, a font the code pushes in another
+  typeface (a code font) keeps its own.
+- A list is the stops: `face=['DejaVu Serif', 'DejaVu Sans']`, `font=[32, 22, 16, 13]`,
+  `weight=[700, 600, 400]`, heading end first. Text sits at a place on them: 0 where the stops
+  are written (the view under the style, the block it opens), and each view inside is one stop
+  further, held at the last stop of the longest list (a shorter one holds its last value).
+  Between two stops a size and a weight blend, and the family is the nearer one.
+- `level` is that place, relative as `font` is: `level=lambda parent: parent - 1` is one stop
+  toward the heading from the text around it, `level=0` the first stop. A rule is asked as a
+  view begins and as the block that gives it opens, in place of the step of one; a pushed font
+  and a block without `level` keep the place.
 - Each property is found by itself: a `@style` further in that gives only `radius` keeps the
   `background` of the one around it.
 - A rule is given the arguments its signature names, in any order: `lambda parent, delta: ...`,
@@ -141,6 +155,10 @@ Where things are, and how to change them:
   fonts.py: a size or weight that is not baked is drawn as the font around it for a frame, baked
   before the next one, and every view then runs again (`RetainedGui.flush`). The range of a
   size: `FONT_SMALLEST` and `FONT_LARGEST` in relative_style.h, as `FontManager.styled_font` bakes.
+- The family and the place: `FontRun::entered` and `push` in relative_style.h (the step per
+  view, the blend, which pushed font keeps its family). Here a name is a family number
+  (`faced`, fonts.py: `family`, `lookup`, `_SHIPPED`), a face rule is asked through `facing`,
+  and the place a style gives its own text is `place`.
 - Left as written: images, and what an immediate root (`use_cache=False`) draws itself. Such a
   root is no view, so it can give its views a rule but not a `base`. A view under no `font` or
   `weight` keeps ImGui's font, as before: run alone it is drawn with the default one, not with
@@ -152,9 +170,12 @@ import weakref
 from meltygui.core.rendering.gui_prototype import _renderer_name
 
 # What a style can give, each found by itself (`Levels.rule`): a rule, or the value `style` reads
-# it as (`base` a colour, `margin` four sides, `font` and `weight` a number). One more is its name
-# here, its keyword and check in `style`, and where the binding is told it (`recorder`).
-PROPERTIES = ('background', 'radius', 'margin', 'font', 'weight', 'base')
+# it as (`base` a colour, `margin` four sides, `font` and `weight` a number or stops, `face` a
+# family number or stops of them, `level` a number). One more is its name here, its keyword and
+# check in `style`, and where the binding is told it (`recorder`).
+PROPERTIES = ('background', 'radius', 'margin', 'font', 'weight', 'face', 'level', 'base')
+# The three that take stops.
+STOPPED = ('font', 'weight', 'face')
 # view name (`_renderer_name`) -> what its `@style` gave: {property: its rule or value, or None}
 STYLES = {}
 # How many rows were written (`style`). A surface that sees another count runs its views again.
@@ -216,18 +237,86 @@ def sides(margin):
     return four
 
 
-def scalar(name, value):
-    """A `font` or a `weight` as the binding takes it: a rule, or a number. One out of range is
-    the nearest in range where the font is found, as a rule's answer is (meltygui-imgui:
-    FONT_SMALLEST to FONT_LARGEST, FONT_LIGHTEST to FONT_HEAVIEST)."""
+def number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+
+
+def scalar(name, value, stops=True):
+    """A `font`, a `weight` or a `level` as the binding takes it: a rule, a number, or (not a
+    `level`) the stops, a tuple of numbers. One out of range is the nearest in range where the
+    font is found, as a rule's answer is (meltygui-imgui: FONT_SMALLEST to FONT_LARGEST,
+    FONT_LIGHTEST to FONT_HEAVIEST; a place: the stops)."""
     if value is None:
         return None
     if callable(value):
         named(value)
         return kept(value)
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or value != value:
-        raise TypeError(f'style({name}=...) takes a number or a function of the arguments it names (parent, delta)')
+    if stops and isinstance(value, (list, tuple)) and value and all(number(stop) for stop in value):
+        return tuple(float(stop) for stop in value)
+    if not number(value):
+        raise TypeError(f'style({name}=...) takes a number{", a list of numbers (the stops)" if stops else ""} '
+                        'or a function of the arguments it names (parent, delta)')
     return float(value)
+
+
+def faced(value):
+    """A `face` as the binding takes it: the number of the family a name stands for (fonts.py:
+    `family`), a tuple of them for stops, or a rule (`facing`)."""
+    if value is None:
+        return None
+    if callable(value):
+        return facing(value)
+    from meltygui.core.styling.fonts import family
+    if isinstance(value, str) and value:
+        return float(family(value))
+    if isinstance(value, (list, tuple)) and value and all(isinstance(name, str) and name for name in value):
+        return tuple(float(family(name)) for name in value)
+    raise TypeError('style(face=...) takes the name of a font, a list of names (the stops) '
+                    'or a function of the arguments it names (parent, delta)')
+
+
+def facing(rule):
+    """A `face` rule as the binding asks it. Families go by number there; the rule is given their
+    names, `parent` the family around the font and `delta` the family the code wrote, and
+    answers a name (None: as written). A name with no font is the family around it."""
+    names = named(rule)
+    if names is None:
+        names = ('parent', 'delta')
+    if not set(names) <= {'parent', 'delta'}:
+        raise TypeError('style(face=...) takes a function of parent and delta')
+    rule = kept(rule)
+
+    def asked(parent, delta):
+        from meltygui.core.styling.fonts import family, family_name, missing
+        given = {'parent': family_name(int(parent)), 'delta': family_name(int(delta))}
+        answer = rule(*[given[name] for name in names])
+        if answer is None:
+            return None
+        if not isinstance(answer, str):
+            raise TypeError('a face rule answers the name of a font')
+        answer = family(answer)
+        return -1.0 if missing(answer) else float(answer)
+    return kept(asked)
+
+
+def found(face):
+    """A `face` as the binding is told it now: a name with no font (fonts.py: `missing`) is the
+    family around it. Asked where the rules are told, since a lookup answers later."""
+    if face is None or callable(face):
+        return face
+    from meltygui.core.styling.fonts import missing
+    if type(face) is tuple:
+        return tuple(-1.0 if missing(int(family)) else family for family in face)
+    return None if missing(int(face)) else face
+
+
+def place(font, weight, face, level):
+    """The place on the stops a style gives the text it comes into force for (the view under
+    it, the block it opens): its `level` when that is a number, 0 where it writes stops, else
+    None: the rule in force, or the step of one."""
+    if level is not None and not callable(level):
+        return level
+    return 0.0 if type(font) is tuple or type(weight) is tuple or type(face) is tuple else None
 
 
 def baked(binding):
@@ -313,11 +402,18 @@ class style:
     `weight` is the same for the weight of text (100 to 900, drawn with the nearest face).
     A size is held to 4 to 96 points and a weight to 100 to 900, written or answered by a rule;
     a rule that answers None leaves the font as written.
+    `face` is the family of text: the name of a font (shipped, a file path, or one of the
+    system's), or a rule that answers one, with `parent` the family around it and `delta` the
+    family the code wrote.
+    A list for `font`, `weight` or `face` is its stops, heading end first. Text sits at a place
+    on them: 0 where the stops are written, one stop further in each view inside, held at the
+    last. `level` is that place: a number, or a rule of the place around it (`parent`).
     `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on:
     above a view only."""
     __slots__ = PROPERTIES
 
-    def __init__(self, *, background=None, base=None, radius=None, margin=None, font=None, weight=None):
+    def __init__(self, *, background=None, base=None, radius=None, margin=None, font=None, weight=None,
+                 face=None, level=None):
         for name, rule in (('background', background), ('radius', radius)):
             if rule is not None and not callable(rule):
                 raise TypeError(f'style({name}=...) takes a function of the arguments it names (parent, delta)')
@@ -331,6 +427,8 @@ class style:
         self.margin = sides(margin)
         self.font = scalar('font', font)
         self.weight = scalar('weight', weight)
+        self.face = faced(face)
+        self.level = scalar('level', level, False)
 
     def __call__(self, view):
         if not getattr(view, '__gui__', False):
@@ -359,15 +457,14 @@ class style:
             late = surface.loose() or late
         if late:
             EDITS[0] += 1
-        if self.font is not None or self.weight is not None:
+        if lettered(self):
             # No view draws the text of this body: the font is pushed for it, over the root's own.
             binding = sys.modules.get('meltygui_imgui')
             if hasattr(binding, 'open_style_font'):
                 ground = ROOT[-1] if ROOT else NOTHING
                 baked(binding)
-                binding.open_style_font(ground.get('font') if row['font'] is None else row['font'],
-                                        ground.get('weight') if row['weight'] is None else row['weight'],
-                                        self.font is not None, self.weight is not None)
+                unroll(binding.open_style_font, self, {name: ground.get(name) if row[name] is None else row[name]
+                                                       for name in LETTERS})
                 row['opened'] = True
 
     def pop(self):
@@ -402,6 +499,28 @@ class style:
         self.leave(False)
 
 
+# What a font is made of.
+LETTERS = ('font', 'weight', 'face', 'level')
+
+
+def lettered(given):
+    """A style gives a font: some of LETTERS."""
+    return given.font is not None or given.weight is not None or given.face is not None or given.level is not None
+
+
+def unroll(open, pushed, row):
+    """A style with a font comes into force (`open`: the binding's open_style_font): the rules
+    of `row` hold from here on, and the font here is asked of what `pushed` itself gives."""
+    face, level = found(row.get('face')), row.get('level')
+    at = place(pushed.font, pushed.weight, pushed.face, pushed.level)
+    if face is None and level is None and at is None and pushed.face is None:
+        # (All a binding before 2.0.19 takes.)
+        open(row['font'], row['weight'], pushed.font is not None, pushed.weight is not None)
+    else:
+        open(row['font'], row['weight'], pushed.font is not None, pushed.weight is not None, face,
+             level if callable(level) else None, pushed.face is not None, at is None and pushed.level is not None, at)
+
+
 def over(below, pushed):
     """The row of a pushed style: each property its own, or the one of the push under it. `key`
     is all of them, which tells two rows apart. `called` are the views called under it
@@ -411,6 +530,24 @@ def over(below, pushed):
     row['key'] = tuple(row.values())
     row['by'], row['called'], row['opened'] = pushed, set(), False
     return row
+
+
+class Given:
+    """A row read as the style that wrote it (`unroll`)."""
+    __slots__ = LETTERS
+
+    def __init__(self, row):
+        for name in LETTERS:
+            setattr(self, name, row.get(name))
+
+
+def tell(scope, font, weight, on, face, level):
+    """Tell a capture the rules of the fonts of the rest of its run (meltygui-imgui: `fonts`).
+    A binding before 2.0.19 takes a size and a weight."""
+    if face is None and not callable(level):
+        scope.fonts(font, weight, on)
+    else:
+        scope.fonts(font, weight, on, face, level if callable(level) else None)
 
 
 def recorder(base):
@@ -427,9 +564,12 @@ def recorder(base):
         margin = None       # the `margin` of the nearest that gives one: a rule or four sides
         font = None         # the `font` the binding is told: the rule of the nearest that gives one, the number its
         weight = None       # own @style gives, or None (it keeps the font around it); `weight` the same
-        fonted = False      # a `font` or a `weight` is in force for it
+        face = None         # the same for its family (`found`), by number
+        level = None        # the rule of the place on the stops of the views under it, or None: one stop on
+        place = None        # the place of its own text when its @style gives it (`place`)
+        fonted = False      # a `font`, `weight`, `face` or `level` is in force for it
         refonted = False    # the binding was told one for its runs (`refont`)
-        lettered = None     # the (font, weight) the run that is drawing was last told (`Levels.tell_fonts`)
+        lettered = None     # the rules the run that is drawing was last told (`Levels.tell_fonts`)
         edged = None        # the margin the binding was last told for its runs (`remargin`)
         scrolling = False   # it scrolls under that margin: says how far as each run begins (`rescroll`)
         spaced = False      # a pushed margin is on in the run that is drawing (`Levels.tell_run`)
@@ -462,14 +602,26 @@ def recorder(base):
                 # it outside any view (no run opens it there): the views inside keep the font around
                 # them, as a pushed font keeps its offset.
                 entered = row if levels.owner.graph.parent(self.node) else levels.pushed.get(self.node) or row
-                font, weight = levels.rule(self.node, self.name, 'font'), levels.rule(self.node, self.name, 'weight')
-                self.fonted = font is not None or weight is not None
+                # Stops are in force for every view under them, as a rule is.
+                font, weight, face, level = (levels.rule(self.node, self.name, name) for name in LETTERS)
+                self.fonted = font is not None or weight is not None or face is not None or level is not None
                 if self.fonted and not hasattr(levels.owner.imgui, 'STYLE_FONT'):
                     raise RuntimeError('style(font=...) needs meltygui-imgui 2.0.18: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
-                self.font = font if callable(font) or row.get('font') is not None or entered.get('font') is not None else None
-                self.weight = (weight if callable(weight) or row.get('weight') is not None or entered.get('weight') is not None
-                               else None)
+                if ((face is not None or level is not None or type(font) is tuple or type(weight) is tuple)
+                        and not hasattr(levels.owner.imgui, 'STYLE_FACE')):
+                    raise RuntimeError('style(face=...), style(level=...) and stops need meltygui-imgui 2.0.19: install '
+                                       'the binding of ~/Desktop/meltygui-imgui into the environment that runs this app')
+                self.font = (font if callable(font) or type(font) is tuple or row.get('font') is not None
+                             or entered.get('font') is not None else None)
+                self.weight = (weight if callable(weight) or type(weight) is tuple or row.get('weight') is not None
+                               or entered.get('weight') is not None else None)
+                self.face = found(face if callable(face) or type(face) is tuple or row.get('face') is not None
+                                  or entered.get('face') is not None else None)
+                self.level = level if callable(level) else None
+                # Its own text: where its @style puts it. A style pushed where it is called put
+                # the text of that block there, and the view is one stop on.
+                self.place = place(row.get('font'), row.get('weight'), row.get('face'), row.get('level'))
                 self.rule = levels.rule(self.node, self.name, 'background')
                 if self.rule is None and (self.radius is not None or self.node in levels.blocks and self.node not in levels.spacing
                                           or levels.rule(self.node, self.name, 'base') is not None):
@@ -503,9 +655,13 @@ def recorder(base):
                 above = levels.owner.captures.get(levels.owner.graph.parent(self.node))
                 if self.fonted:
                     baked(levels.owner.imgui)
-                self.refont(self.font, self.weight, self.fonted, above if above.__class__ is levels.kind else None)
+                above = above if above.__class__ is levels.kind else None
+                if self.face is None and self.level is None and self.place is None:
+                    self.refont(self.font, self.weight, self.fonted, above)
+                else:
+                    self.refont(self.font, self.weight, self.fonted, above, self.face, self.level, self.place)
                 self.refonted = self.fonted
-            self.lettered = (self.font, self.weight) if self.fonted else None
+            self.lettered = (self.font, self.weight, self.face, self.level) if self.fonted else None
             if self.radius is None:
                 self.restyle(self.rule, tint, self.portal, self.ground)
             else:
@@ -593,7 +749,9 @@ class Levels:
         another font (the low bits, `FONT`: the binding's `style_font` there), which its recorder is
         told for the runs of the view alone, or another epoch above them (RetainedGui.atlas). True
         when the view is to run again: it was drawn with the old font, or has not run in this epoch.
-        A first call, and the first one whose font is known, have nothing to compare."""
+        A first call, and the first one whose font is known, have nothing to compare. A view the
+        frame's input ran before its caller gave it another font (a slider that moves the size of
+        the view it is in) has run in this frame: it runs with the new font in the next."""
         old = self.lettered.get(node)
         self.lettered[node] = around
         owner = self.owner
@@ -604,6 +762,9 @@ class Levels:
             if old is None:
                 return False
             if old & FONT:
+                if owner.executor.ran_since(node, owner.since):
+                    owner.wake_next(node)
+                    return False
                 return True
             if old == around & ~FONT:
                 return False
@@ -629,16 +790,16 @@ class Levels:
         with it. True when one was: `leave` ends it."""
         name = self.owner.imgui_input.root
         row = STYLES.get(name) if name else None
-        if row is None or (row.get('font') is None and row.get('weight') is None):
+        if row is None or all(row.get(name) is None for name in LETTERS):
             return False
         binding = self.owner.imgui
         if not hasattr(binding, 'open_style_font'):
             return False
-        for rule in (row['font'], row['weight']):
-            if callable(rule):
-                recheck(rule, self, 0)
+        for name in LETTERS:
+            if callable(row.get(name)):
+                recheck(row[name], self, 0)
         baked(binding)
-        binding.open_style_font(row['font'], row['weight'], row['font'] is not None, row['weight'] is not None)
+        unroll(binding.open_style_font, Given(row), row)
         ROOT.append(row)
         return True
 
@@ -740,27 +901,35 @@ class Levels:
             self.tell_fonts(scope, row)
         else:
             self.tell_run()
-        if (pushed.font is not None or pushed.weight is not None) and hasattr(scope, 'font_open'):
+        if lettered(pushed) and hasattr(scope, 'font_open'):
             if scope.__class__ is not self.kind:
                 # The first push of an app: this run still has the binding's own recorder, which
                 # takes the fonts of a block all the same. So the first frame asks for them.
                 baked(owner.imgui)
-                scope.fonts(row['font'], row['weight'], True)
-            # A font comes into force here: what the block's rule makes of the one around it.
-            scope.font_open(pushed.font is not None, pushed.weight is not None)
+                tell(scope, row['font'], row['weight'], True, found(row['face']), row['level'])
+            # A font comes into force here: what the block's rule makes of the one around it,
+            # at the place the block gives its text.
+            at = place(pushed.font, pushed.weight, pushed.face, pushed.level)
+            if pushed.face is None and pushed.level is None and at is None:
+                scope.font_open(pushed.font is not None, pushed.weight is not None)
+            else:
+                scope.font_open(pushed.font is not None, pushed.weight is not None, pushed.face is not None,
+                                at is None and pushed.level is not None, at)
             row['opened'] = True
 
     def turn(self, rule, node):
         """A rule answers anew (`recheck`, as it comes into force in `node`; 0: on another surface,
         or outside a view): the views drawn with its old answers run again. Those inside `node` in
-        this frame, as its body calls them; the others in the next, since they may have run in this one."""
+        this frame, as its body calls them; the others in the next, since they may have run in this
+        one, as has a view inside that the frame's input ran (a slider that moves what the rule reads)."""
         owner = self.owner
         # The views whose body pushed it in their last run, then the views that run with it.
         users = {user for user, rows in self.spans.items()
                  if any(getattr(row['by'], name) is rule for row in rows for name in PROPERTIES)}
         for user, scope in owner.captures.items():
             if scope.__class__ is self.kind and (scope.rule is rule or scope.radius is rule or scope.margin is rule
-                                                 or scope.font is rule or scope.weight is rule):
+                                                 or scope.font is rule or scope.weight is rule
+                                                 or scope.face is rule or scope.level is rule):
                 users.add(user)
         inside, pending = set(), list(owner.capture_children.get(node, ())) if node else []
         while pending:
@@ -768,7 +937,7 @@ class Levels:
             inside.add(child)
             pending.extend(owner.capture_children.get(child, ()))
         for user in users:
-            if user in inside:
+            if user in inside and not owner.executor.ran_since(user, owner.since):
                 owner.graph.invalidate_node(user)
             elif user != node and user not in owner.stack and user in owner.records:
                 owner.wake_next(user)
@@ -792,22 +961,26 @@ class Levels:
             # of the push on top, or as written again.
             stack = self.stacks.get(node)
             row = stack[-1] if stack else NOTHING
-            scope.fonts(row['font'], row['weight'], row['font'] is not None or row['weight'] is not None)
+            tell(scope, row['font'], row['weight'], any(row.get(name) is not None for name in LETTERS),
+                 found(row.get('face')), row.get('level'))
 
     def tell_fonts(self, scope, row):
         """Tell the binding the rules of the fonts that come into force in the rest of the run
         that is drawing, when they are others than it was last told: those of the push on top
         (`row`), and under them what the run began with. A view under no font takes them from
         its first push on, and is as written again when the last is popped."""
-        font, weight = row.get('font'), row.get('weight')
-        on = scope.fonted or font is not None or weight is not None
+        font, weight, face, level = row.get('font'), row.get('weight'), found(row.get('face')), row.get('level')
+        on = scope.fonted or font is not None or weight is not None or face is not None or level is not None
         font = scope.font if font is None else font
         weight = scope.weight if weight is None else weight
-        told = (font, weight) if on else None
+        face = scope.face if face is None else face
+        # A place that is a number is the block's own: the views called there are one stop on.
+        level = scope.level if level is None else level if callable(level) else None
+        told = (font, weight, face, level) if on else None
         if told != scope.lettered:
             if told is not None:
                 baked(self.owner.imgui)
-            scope.fonts(font, weight, told is not None)
+            tell(scope, font, weight, told is not None, face, level)
             scope.lettered = told
 
     def close(self, node, ended):
@@ -848,21 +1021,27 @@ class Levels:
             self.pushed[node] = row
             if old is not None and old.get('key') == row['key']:
                 return False
-        self.again(node)
-        return True
+        return self.again(node)
 
     def again(self, node):
         """A view is under another style than it ran with: it and all inside it find their rules
-        anew and run again."""
+        anew and run again. True when that is now, where the tree declares them. A view the
+        frame's input ran before the style around it changed (a click in it that picks another
+        look) has run in this frame: it and all inside it run in the next (False)."""
         owner = self.owner
+        late = owner.executor.ran_since(node, owner.since)
         pending = [node]
         while pending:
             node = pending.pop()
             scope = owner.captures.get(node)
             if scope.__class__ is self.kind:
                 scope.edits = -1
-            owner.graph.invalidate_node(node)
+            if late:
+                owner.wake_next(node)
+            else:
+                owner.graph.invalidate_node(node)
             pending.extend(owner.capture_children.get(node, ()))
+        return not late
 
     def backdrop(self, node):
         """A view's own opaque background as its code wrote it (its `tint`), or None: its first level."""

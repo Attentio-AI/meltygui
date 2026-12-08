@@ -31,8 +31,9 @@ class Host:
         self.adopt = True          # False: a caller that keeps passing the value it started with
         self.frame()
 
-    def frame(self, position=None, down=None, keys=(), text='', wheel=0., **arguments):
-        """One frame: optional pointer state, key presses [(key, mods)], typed text."""
+    def frame(self, position=None, down=None, keys=(), text='', wheel=0., resizing=False, **arguments):
+        """One frame: optional pointer state, key presses [(key, mods)], typed text. `resizing`: the
+        window has a new size in this frame (_GuiWindow.draw)."""
         io, cache = self.io, self.cache
         self.arguments.update(arguments)
         io.delta_time = 1 / 60
@@ -49,8 +50,8 @@ class Host:
         self.window.native.begin_frame(scope=('test', 'editor'), width=io.display_size[0], cache=cache)
         try:
             with cache.capture_frame():
-                cache.process_host_input()
-                cache.flush()
+                if not cache.process_host_input(resizing=resizing):
+                    cache.flush()
                 with cache.frame():
                     self.result = self.view(**self.arguments)
                 cache.flush()

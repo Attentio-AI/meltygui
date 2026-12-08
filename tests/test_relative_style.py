@@ -8,6 +8,8 @@ import math
 from types import SimpleNamespace
 
 import numpy
+from pathlib import Path
+
 import pytest
 
 from meltygui.core.styling import relative_style
@@ -58,14 +60,14 @@ class Base:
     def surround(self, above):
         self.told.append(('around', above.node))
 
-    def refont(self, font=None, weight=None, on=True, above=None):
-        self.told.append(('font', font, weight, on, above and above.node))
+    def refont(self, font=None, weight=None, on=True, above=None, *faced):
+        self.told.append(('font', font, weight, on, above and above.node, *faced))
 
-    def fonts(self, font=None, weight=None, on=True):
-        self.told.append(('fonts', font, weight, on))
+    def fonts(self, font=None, weight=None, on=True, *faced):
+        self.told.append(('fonts', font, weight, on, *faced))
 
-    def font_open(self, sizes, weights):
-        self.told.append(('open', sizes, weights))
+    def font_open(self, sizes, weights, *faced):
+        self.told.append(('open', sizes, weights, *faced))
 
     def font_close(self):
         self.told.append(('close',))
@@ -90,10 +92,11 @@ def surface(parents, portals=(), scrolling=()):
         captures={}, stack=[], states={}, invocations={}, capture_children={}, woken=[], later=[], hosted=False,
         request_frame=None,
         records={node: (None, None, SimpleNamespace(__module__='app', __qualname__=f'view{node}')) for node in parents},
-        imgui_input=SimpleNamespace(root=None), executor=SimpleNamespace(forget_capture=lambda node: None),
+        imgui_input=SimpleNamespace(root=None), since=0,
+        executor=SimpleNamespace(forget_capture=lambda node: None, ran_since=lambda node, since: False),
         imgui=SimpleNamespace(DrawCapture=Base, forget_styles=lambda: None, forget_style=lambda address: None, style_arguments=lambda rule=None: ('parent', 'delta'), set_style_curve=lambda *curve: None,
                               set_style_fonts=lambda fonts, resolver: None,
-                              STYLE_RADIUS=True, STYLE_MARGIN=True, STYLE_CASCADE=True, STYLE_FONT=True),
+                              STYLE_RADIUS=True, STYLE_MARGIN=True, STYLE_CASCADE=True, STYLE_FONT=True, STYLE_FACE=True),
         graph=SimpleNamespace(parent=parents.__getitem__, is_portal=lambda node: node in portals,
                               is_scrollable=lambda node: node in scrolling,
                               state=lambda node: SimpleNamespace(scroll_offset=(0.0, 0.0)),
@@ -107,9 +110,10 @@ def surface(parents, portals=(), scrolling=()):
     return owner, levels
 
 
-def row(background=None, radius=None, base=None, margin=None, font=None, weight=None):
+def row(background=None, radius=None, base=None, margin=None, font=None, weight=None, face=None, level=None):
     """What a `@style` writes for its view."""
-    return {'background': background, 'radius': radius, 'margin': margin, 'font': font, 'weight': weight, 'base': base}
+    return {'background': background, 'radius': radius, 'margin': margin, 'font': font, 'weight': weight,
+            'face': face, 'level': level, 'base': base}
 
 
 @pytest.fixture(autouse=True)
@@ -1017,7 +1021,7 @@ def test_a_font_is_a_number_or_a_rule():
     assert style(weight=lambda parent: parent + 100).weight(400) == 500
     # A number out of range is taken, and held to the range where it is drawn, as a rule's answer is.
     assert style(font=0).font == 0.0 and style(font=-4).font == -4.0 and style(weight=1e20).weight == 1e20
-    for wrong in ('16', (16,), True, float('nan')):
+    for wrong in ('16', ('16',), (), True, float('nan')):
         with pytest.raises(TypeError):
             style(font=wrong)
         with pytest.raises(TypeError):
@@ -1552,6 +1556,11 @@ HOVER = _hover()
 # One rule of each property, as written and as a source edit rewrites it: each says when it is asked.
 EDITED = {
     'font': (lambda parent: ASKED.append('old') or 24.0, lambda parent: ASKED.append('new') or 28.0),
+    'weight': (lambda parent: ASKED.append('old') or 400.0, lambda parent: ASKED.append('new') or 700.0),
+    # A family rule goes through `faced`; a place needs stops around the view, written above the root.
+    'face': (relative_style.faced(lambda parent, delta: ASKED.append('old') or 'JetBrains Mono'),
+             relative_style.faced(lambda parent, delta: ASKED.append('new') or 'DejaVu Sans')),
+    'level': (lambda parent: ASKED.append('old') or 0.0, lambda parent: ASKED.append('new') or 1.0),
     'background': (lambda parent, delta: ASKED.append('old') or parent + delta + 0.1,
                    lambda parent, delta: ASKED.append('new') or parent + delta + 0.2),
     'radius': (lambda parent: ASKED.append('old') or 3.0, lambda parent: ASKED.append('new') or 6.0),
@@ -1571,6 +1580,8 @@ def test_input_and_an_edited_rule_in_one_frame_run_no_body_twice(rules, typeface
     name = named(HOVER)
     rules[name] = row(**{kind: written})
     rules[panel_name()] = row(font=28)                          # 28 is baked: the edit asks for no new size
+    if kind == 'level':
+        rules['the root'] = row(font=(24.0, 28.0))
     del WHERE[:], ASKED[:]
 
     def app():
@@ -1579,6 +1590,9 @@ def test_input_and_an_edited_rule_in_one_frame_run_no_body_twice(rules, typeface
         PANEL(name='panel', left=10.0, top=80.0)
 
     host = typeface(app)
+    if kind == 'level':
+        host.cache.imgui_input.root = 'the root'
+        relative_style.EDITS[0] += 1
     host.settle()
     cache, armed, body = host.cache, [False], hover_body.__code__
     process = cache.process_host_input
@@ -1601,7 +1615,7 @@ def test_input_and_an_edited_rule_in_one_frame_run_no_body_twice(rules, typeface
         assert host.step(position=(-100.0, -100.0)) == ['hover'] and WHERE == ['input']  # the pointer leaves, then the edit
         ran = host.step()                                       # the rule as edited: every view once
         assert sorted(ran) == ['a', 'b', 'c', 'hover', 'panel'] and 'new' in ASKED
-        if kind == 'font':
+        if kind in ('font', 'level'):
             assert SEEN['hover'] == 28
         assert host.settle() <= 2
         # An edit that lands before the frame begins, and input in that frame: the view runs once,
@@ -1612,9 +1626,439 @@ def test_input_and_an_edited_rule_in_one_frame_run_no_body_twice(rules, typeface
         hover_body.__code__ = body
         ran = host.step(position=(30.0, 22.0))
         assert sorted(ran) == ['a', 'b', 'c', 'hover', 'panel'] and WHERE == ['input'] and 'old' in ASKED
-        if kind == 'font':
+        if kind in ('font', 'level'):
             assert SEEN['hover'] == 24
         assert host.settle() <= 2
     finally:
         del cache.process_host_input
         hover_body.__code__ = body
+
+
+# --- families and levels ------------------------------------------------------
+# A display face by its file path, so the tests run where no other font is installed: a shipped
+# file that no weight of the stops below picks for DejaVu Sans.
+THIN = str(Path(relative_style.__file__).parents[2] / 'resources' / 'dejavu' / 'DejaVuSans-ExtraLight.ttf')
+FACES, SIZES, WEIGHTS = (THIN, 'DejaVu Sans', 'JetBrains Mono'), (32, 22, 16, 13), (700, 600, 400)
+PROBE, DRAWN, RULER = 'Mill 10', {}, {}
+
+
+def look(part):
+    """What `part` is drawn with: the size in force, and how wide it draws PROBE (`drawn`)."""
+    import meltygui_imgui as imgui
+    SEEN[part] = imgui.get_font_size()
+    DRAWN[part] = (imgui.get_font_size(), imgui.calc_text_size(PROBE).x)
+
+
+def rule_fonts():
+    """In a root under no style: PROBE in every font of the atlas."""
+    import meltygui_imgui as imgui
+    from meltygui.core.melty import Melty
+    from meltygui.core.styling.fonts import FontSpec
+    RULER.clear()
+    for font, handle in Melty.font_mgr._handles.items():
+        spec = font if isinstance(font, FontSpec) else font.value
+        if handle is not None and not spec.merge:
+            imgui.push_font(handle)
+            RULER[Path(spec.path).stem, spec.size] = (imgui.get_font_size(), imgui.calc_text_size(PROBE).x)
+            imgui.pop_font()
+
+
+def drawn(part):
+    """The fonts `part` may be drawn with, {(file, size)}: the weights of a mono face are equally wide."""
+    return {font for font, measure in RULER.items() if measure == DRAWN[part]}
+
+
+def known(*names):
+    """The lookups of `names` have answered (each on a thread of its own): the next frame takes them."""
+    import time
+    from meltygui.core.styling import fonts
+    for name in names:
+        number = fonts.family(name) - len(fonts._FAMILIES)
+        deadline = time.monotonic() + 5.0
+        while number >= 0 and fonts._NAMED[number].faces is None and all(named is not fonts._NAMED[number] for named, _ in tuple(fonts._ANSWERS)):
+            assert time.monotonic() < deadline, name
+            time.sleep(0.0005)
+
+
+def deep_body(input_value=1):
+    """One of the views called one in the other, with no font code but what a body has anyway: a
+    larger font of the UI typeface, the code font, a header one stop back and a title on the first."""
+    import meltygui_imgui as imgui
+    from meltygui.core.melty import Melty
+    from meltygui.core.styling.fonts import Font
+    part = f'deep{input_value}'
+    RAN.append(part)
+    NODES[part] = HOSTS[-1].cache.current
+    look(part)
+    imgui.text(part)
+    for name, font in (('large', Font.DEJAVU_SANS_24), ('code', Font.JETBRAINS_MONO_13)):
+        handle = Melty.font_mgr.get(font)
+        if handle is not None:
+            imgui.push_font(handle)
+            look(f'{part} {name}')
+            imgui.text(name)
+            imgui.pop_font()
+    with style(level=lambda parent: parent - 1):
+        look(f'{part} header')
+        imgui.text('Header')
+    with style(level=0):
+        look(f'{part} title')
+        imgui.text('Title')
+    if input_value < 4:
+        DEEP(input_value + 1, name=f'deep{input_value + 1}')
+
+
+def top_body(input_value=None):
+    import meltygui_imgui as imgui
+    from meltygui.core.melty import Melty
+    from meltygui.core.styling.fonts import Font
+    RAN.append('top')
+    NODES['top'] = HOSTS[-1].cache.current
+    look('top')
+    imgui.text('top')
+    for name, font in (('large', Font.DEJAVU_SANS_24), ('code', Font.JETBRAINS_MONO_13)):
+        handle = Melty.font_mgr.get(font)
+        if handle is not None:
+            imgui.push_font(handle)
+            look(f'top {name}')
+            imgui.pop_font()
+    DEEP(1, name='deep1')
+
+
+def _deep():
+    from meltygui.core.rendering.gui_prototype import gui
+    return gui(width=None, height=None)(deep_body), gui(width=None, height=None)(top_body)
+
+
+DEEP, TOP = _deep()
+THINS, BOLD, SEMI, MONO = 'DejaVuSans-ExtraLight', 'DejaVuSans-Bold', 'JetBrainsMono-SemiBold', 'JetBrainsMono-Regular'
+# Each text of the chain under the stops above: its file and size.
+ON_THE_STOPS = {
+    'top': (THINS, 32), 'top large': (THINS, 38), 'top code': ('JetBrainsMono-Bold', 27),
+    'deep1': (BOLD, 22), 'deep1 large': (BOLD, 28), 'deep1 code': (SEMI, 17), 'deep1 header': (THINS, 32), 'deep1 title': (THINS, 32),
+    'deep2': (MONO, 16), 'deep2 large': (MONO, 22), 'deep2 code': (MONO, 11), 'deep2 header': (BOLD, 22), 'deep2 title': (THINS, 32),
+    'deep3': (MONO, 13), 'deep3 large': (MONO, 19), 'deep3 code': (MONO, 8), 'deep3 header': (MONO, 16), 'deep3 title': (THINS, 32),
+    'deep4': (MONO, 13), 'deep4 large': (MONO, 19), 'deep4 code': (MONO, 8), 'deep4 header': (MONO, 16), 'deep4 title': (THINS, 32),
+}
+
+
+def stops(**more):
+    """The row of a `@style` that writes the stops."""
+    return row(face=relative_style.faced(list(FACES)), font=tuple(map(float, SIZES)), weight=tuple(map(float, WEIGHTS)), **more)
+
+
+def chain():
+    rule_fonts()
+    TOP(name='top', left=10.0, top=10.0)
+
+
+def on_the_stops():
+    """The texts that were drawn with another font than the stops give them."""
+    return {part: font for part, font in ON_THE_STOPS.items() if part in DRAWN and font not in drawn(part)}
+
+
+def test_a_face_a_level_and_stops_are_read_where_the_style_is_written():
+    from meltygui.core.styling import fonts
+    assert style(face='JetBrains Mono').face == fonts.family('JetBrains Mono') == fonts.family('jetbrains  mono')
+    assert style(face='DejaVu Sans').face == 0.0                # a shipped name is the family of the font the app ships
+    given = style(face=list(FACES), font=list(SIZES), weight=list(WEIGHTS))
+    assert given.font == (32.0, 22.0, 16.0, 13.0) and given.weight == (700.0, 600.0, 400.0)
+    assert given.face == (fonts.family(THIN), 0.0, fonts.family('JetBrains Mono')) and given.level is None
+    assert style(level=0).level == 0.0 and style(level=1.5).level == 1.5
+    rule = lambda parent: parent - 1
+    assert style(level=rule).level is relative_style.kept(rule)
+    # A face rule is given names and answers one: the binding asks it with family numbers.
+    asked = []
+    face = style(face=lambda parent, delta: asked.append((parent, delta)) or 'JetBrains Mono').face
+    assert face(0.0, fonts.family('JetBrains Mono')) == fonts.family('JetBrains Mono')
+    assert asked == [('DejaVu Sans', 'JetBrains Mono')]
+    assert style(face=lambda: None).face(0.0, 0.0) is None
+    for wrong in (3, '', [], ['DejaVu Sans', 3], True):
+        with pytest.raises(TypeError):
+            style(face=wrong)
+    for wrong in ([0, 1], '1', True, float('nan')):
+        with pytest.raises(TypeError):
+            style(level=wrong)
+    with pytest.raises(TypeError):
+        style(face=lambda kind: 'DejaVu Sans')
+    with pytest.raises(TypeError, match='name of a font'):
+        style(face=lambda: 3).face(0.0, 0.0)
+
+
+def test_stops_written_once_put_each_view_inside_on_the_next_stop(rules, typeface):
+    """The stops above one view, and views called four deep in it with no font code: each is one
+    stop on, the last stop holds, a pushed font of the UI typeface takes the family and keeps
+    its offset, the code font keeps its family, a block climbs back by a rule or to the first
+    stop. No body runs twice in a frame, a view alone is drawn as under its parent, and the
+    hint of the next launch has the face that is no shipped font."""
+    known(*FACES)
+    rules[named(TOP)] = stops()
+    host = typeface(chain)
+    assert host.settle() <= 5
+    assert set(DRAWN) >= set(ON_THE_STOPS) and on_the_stops() == {}
+    assert host.step() == []                                    # idle
+    bakes = host.fonts.bakes
+    hint = host.fonts.asked()
+    assert any(token.startswith('face:') and '@32@400@' in token for token in hint), hint
+    for part in ('deep3', 'deep1'):
+        DRAWN.clear()
+        host.cache.graph.invalidate_node(NODES[part])
+        assert host.step() == [part]
+        assert {name for name in DRAWN if name.split()[0] != part} == set() and on_the_stops() == {}
+    assert host.fonts.bakes == bakes
+
+
+def test_a_level_rule_is_the_step_of_the_views_inside_and_follows_a_live_value(rules, typeface):
+    """`level=lambda parent: parent + step` beside the stops: half a stop per view blends the
+    sizes and weights and switches the family at the midpoint. A slider that drives the step
+    runs the views once per frame, bakes what the new places ask for, and leaves the app idle."""
+    step = [0.5]
+    known(*FACES)
+
+    def app():
+        rule_fonts()
+        TOP(step[0], name='top', left=10.0, top=10.0)           # the view under the rule holds the value it reads
+
+    rules[named(TOP)] = stops(level=lambda parent: parent + step[0])
+    host = typeface(app)
+    assert host.settle() <= 5
+    # Places 0, 0.5, 1, 1.5 and 2: the view the stops are written above is the first stop.
+    assert [SEEN[part] for part in ('top', 'deep1', 'deep2', 'deep3', 'deep4')] == [32, 27, 22, 19, 16]
+    # (Weights 700, 650, 600, 500 and 400, each the nearest face its family has.)
+    assert [drawn(part) >= {font} for part, font in (('top', (THINS, 32)), ('deep1', (BOLD, 27)), ('deep2', (BOLD, 22)),
+                                                      ('deep3', ('JetBrainsMono-Medium', 19)), ('deep4', (MONO, 16)))] == [True] * 5
+    for step[0] in (0.25, 1.0):
+        assert host.settle() <= 5
+        assert SEEN['deep1'] == (29.5 if step[0] == 0.25 else 22) and SEEN['top'] == 32
+    assert on_the_stops() == {}
+    assert host.step() == []
+
+
+def test_a_view_runs_again_when_the_place_or_the_family_around_it_is_another_and_not_otherwise(rules, typeface):
+    import meltygui_imgui as imgui
+    from meltygui.core.rendering.gui_prototype import gui
+    at, face = [1.0], ['DejaVu Sans']
+
+    @gui(width=None, height=None)
+    def word(input_value=''):
+        RAN.append(input_value)
+        look(input_value)
+        imgui.text(input_value)
+
+    @gui(width=None, height=None)
+    def holder(input_value=None):
+        RAN.append('holder')
+        NODES['holder'] = HOSTS[-1].cache.current
+        word('beside', name='beside')
+        with style(level=at[0], face=face[0]):
+            word('inside', name='inside')
+
+    def app():
+        rule_fonts()
+        holder(f'{at[0]} {face[0]}', name='holder', left=10.0, top=10.0)       # a value that is the same until one of them moves
+
+    rules[named(holder)] = row(font=(32.0, 22.0, 16.0, 13.0))
+    host = typeface(app)
+    host.settle()
+    assert (SEEN['beside'], SEEN['inside']) == (22, 16)         # one stop on from the view, and from the block at 1
+    host.cache.graph.invalidate_node(NODES['holder'])
+    assert host.step() == ['holder']                            # the same place and family around both
+    at[0] = 2.0
+    assert host.step() == ['holder', 'inside']                  # the place around it is another
+    host.settle()
+    assert (SEEN['beside'], SEEN['inside']) == (22, 13)
+    face[0] = 'JetBrains Mono'
+    assert host.step() == ['holder', 'inside']                  # the family around it is another, the place is not
+    host.settle()
+    assert (MONO, 13) in drawn('inside') and ('DejaVuSans', 22) in drawn('beside')
+    assert host.step() == []
+
+
+def test_a_name_with_no_font_draws_with_the_family_around_it_and_says_so_once(rules, typeface, capsys):
+    from meltygui.core.styling import fonts
+    nothing = 'No Such Font Of The Level Tests'
+    was = fonts.family(nothing) - len(fonts._FAMILIES) < len(fonts._NAMED) and fonts._NAMED[fonts.family(nothing) - len(fonts._FAMILIES)].faces
+    known(nothing)
+    rules[named(TOP)] = row(face=relative_style.faced([nothing, 'JetBrains Mono', nothing]), font=(20.0, 16.0, 14.0))
+    host = typeface(chain)
+    assert host.settle() <= 5
+    said = capsys.readouterr().out
+    assert was == {} or said.count(nothing) == 1                # where the name was first found to be none
+    # The first stop keeps the UI font around the view, the third the mono face of the second.
+    assert ('DejaVuSans', 20) in drawn('top') and (MONO, 16) in drawn('deep1') and (MONO, 14) in drawn('deep2')
+    assert host.step() == [] and not host.fonts.waiting()
+    assert capsys.readouterr().out.count(nothing) == 0
+
+
+def test_a_first_frame_that_draws_a_name_still_looked_up_is_not_shown(rules, typeface, monkeypatch):
+    """The lookup of a name runs on a thread of its own from the style that names it. A frame
+    that draws with it before the answer is held as one that waits for a bake (Surface), drawn
+    with the family around it; the frame after the answer asks for the font, the next has it."""
+    import threading
+    from meltygui.core.styling import fonts
+    gate, name = threading.Event(), f'A Font Looked Up Late {len(fonts._NAMED)}'
+    monkeypatch.setattr(fonts, 'listed', lambda asked: gate.wait(5.0) and THIN)
+    try:
+        rules[named(TOP)] = row(face=relative_style.faced(name), font=30.0)
+        host = typeface(chain)
+        host.step()
+        assert host.fonts.waiting() and ('DejaVuSans', 18) in drawn('top')
+    finally:
+        gate.set()
+    known(name)
+    assert host.settle() <= 4
+    assert (THINS, 30) in drawn('top') and not host.fonts.waiting()
+    assert host.step() == []
+
+
+def test_stops_above_an_immediate_root_are_its_text_and_the_views_called_there_step_on(rules, typeface):
+    import meltygui_imgui as imgui
+    from meltygui.core.rendering.gui_prototype import gui
+    known(*FACES)
+    mono = {}
+
+    @gui(width=None, height=None)
+    def under(input_value=''):
+        RAN.append('under')
+        look('under')
+        mono['under'] = imgui.calc_text_size('iiii').x == imgui.calc_text_size('MMMM').x
+
+    def app():
+        look('root')
+        imgui.text('root')
+        DEEP(4, name='deep4', left=10.0, top=60.0)
+        with style(level=lambda parent: parent + 1):
+            look('root block')
+            under(name='under', left=10.0, top=260.0)
+
+    rules['the root'] = stops()
+    host = typeface(app)
+    host.cache.imgui_input.root = 'the root'
+    relative_style.EDITS[0] += 1
+    assert host.settle() <= 5
+    # (No ruler here: a font pushed in this root is styled too. A text of the same family and size is as wide.)
+    assert (SEEN['root'], SEEN['deep4'], SEEN['root block']) == (32, 22, 22)
+    assert DRAWN['root'] == DRAWN['deep4 header'] != DRAWN['deep4'] == DRAWN['root block']
+    assert SEEN['under'] == 16 and mono['under']                # the rule again from the block: the third stop
+    assert host.step() == []
+
+
+@pytest.mark.parametrize('at', [1, 2, 3, 4])
+def test_rows_and_controls_follow_the_line_of_the_face_at_each_stop(rules, typeface, at):
+    """The stops of the example with a display face and the mono face: a wrapping view is as
+    large as its text and the common views as tall as their line, at 32, 22, 16 and 13."""
+    import meltygui_imgui as imgui
+    from meltygui.core.rendering.gui_prototype import gui
+    from meltygui.core.styling import fonts
+    from meltygui.view.common import dict_view, value_view
+    from meltygui.view.common.button_view import draw_button
+    from meltygui.view.common.dict_view import draw_collection
+    from meltygui.view.common.value_view import draw_float, draw_str
+    serif = 'DejaVu Serif' if fonts.lookup('DejaVu Serif') else THIN        # the system's, where it has one
+    faces, sizes = [serif, serif, 'DejaVu Sans', 'JetBrains Mono'], [32, 32, 22, 16, 13]
+    known(*faces)
+    size, measured = sizes[at], {}
+
+    @gui(width=None, height=None)
+    def word(input_value=''):
+        RAN.append('word')
+        NODES['word'] = HOSTS[-1].cache.current
+        measured['word'] = imgui.calc_text_size('A wrapping line')
+        measured['size'] = imgui.get_font_size()
+        imgui.text('A wrapping line')
+
+    def app():
+        with style(face=faces, font=sizes, weight=[700, 700, 600, 400], level=at - 1):
+            word(name='word', left=10.0, top=10.0)
+            draw_float(1.5, name='float', left=10.0, top=60.0, width=160.0)
+            draw_str('text', name='str', left=10.0, top=110.0, width=160.0)
+            draw_button('Press', name='button', left=10.0, top=160.0, width=None)
+            draw_collection({'first': 1.5, 'second': 'text'}, name='dict', left=300.0, top=10.0, width=360.0, height=None)
+
+    rules.clear()
+    host = typeface(app)
+    host.settle()
+
+    def tall(view, left, top):
+        body = view.__gui_definition__[0]
+        (node,) = [node for node, record in host.cache.records.items()
+                   if record[2] is body and tuple(host.cache.graph.rect(node)[:2]) == (left, top)]
+        return host.cache.graph.rect(node)[3]
+
+    assert measured['size'] == size and measured['word'].y == size
+    assert tuple(host.cache.graph.rect(NODES['word'])[2:]) == pytest.approx((measured['word'].x, size), abs=1.0)
+    line = size + 2.0 * value_view.LEAD
+    assert tall(draw_float, 10.0, 60.0) == tall(draw_str, 10.0, 110.0) == tall(draw_button, 10.0, 160.0) == line
+    # A dict's rows are the views one stop on: as tall as the line of that stop.
+    inside = sizes[min(at + 1, 4)] + 2.0 * value_view.LEAD
+    assert tall(draw_collection, 300.0, 10.0) >= 2.0 * (inside + 2.0 * dict_view.GAP)
+    assert host.step() == []
+
+
+def test_a_view_the_input_ran_is_not_run_again_by_a_rule_that_answers_anew_in_that_frame(rules, typeface):
+    """A slider inside the view whose rule reads its value (the stops' step, a font size): the
+    pointer runs the slider in the frame's input pass, the value moves, the view around it runs
+    with the new value and its rule answers anew. The slider was drawn with the old answer and
+    has run in this frame: it runs again in the next one, not a second time in this."""
+    import meltygui_imgui as imgui
+    from meltygui.core.rendering.gui_prototype import gui
+    size = [20.0]
+
+    @gui(width=None, height=None)
+    def knob(event=None):
+        RAN.append('knob')
+        saw('knob')
+        if event.is_hovered():
+            size[0] = 24.0                                      # as a drag moves the value
+        imgui.button('Move onto this button')
+
+    @gui(width=None, height=None)
+    def around(input_value=20.0):
+        RAN.append('around')
+        knob(name='knob')
+
+    rules[named(around)] = row(font=lambda: size[0])
+    host = typeface(lambda: around(size[0], name='around', left=10.0, top=10.0))
+    for size[0] in (24.0, 20.0):                                # both sizes are baked: the frames below bake nothing
+        host.settle()
+    assert SEEN['knob'] == 20
+    assert host.step(position=(30.0, 22.0)) == ['knob', 'around']
+    assert 'knob' in host.step() and SEEN['knob'] == 24         # (and the view around it, for its new size)
+    assert host.settle() <= 2
+
+
+def test_a_view_the_input_ran_is_not_run_again_by_a_style_pushed_anew_around_its_call_in_that_frame(rules, typeface):
+    """The same for a style a body pushes around a call: the pointer runs the view in the frame's
+    input pass, and what it did there changes the block its caller pushes around it (another
+    place on the stops). The view has run in this frame: it and the views inside it run under
+    the new block in the next one, not a second time in this."""
+    import meltygui_imgui as imgui
+    from meltygui.core.rendering.gui_prototype import gui
+    place = [0]
+
+    @gui(width=None, height=None)
+    def inside():
+        RAN.append('inside')
+        saw('inside')
+        imgui.text('inside')
+
+    @gui(width=None, height=None)
+    def target(event=None):
+        RAN.append('target')
+        saw('target')
+        if event.is_hovered():
+            place[0] = 1                                        # as a click picks another look
+        imgui.button('Move onto this button')
+        inside(name='inside')
+
+    def root():
+        with style(font=[28, 24, 20, 16], level=place[0]):      # the views called here are one stop on
+            target(name='target', left=10.0, top=10.0)
+
+    host = typeface(root)
+    for place[0] in (1, 0):                                     # every size is baked: the frames below bake nothing
+        host.settle()
+    assert (SEEN['target'], SEEN['inside']) == (24, 20)
+    assert host.step(position=(30.0, 22.0)) == ['target'] and SEEN['target'] == 24
+    assert sorted(host.step()) == ['inside', 'target'] and (SEEN['target'], SEEN['inside']) == (20, 16)
+    assert host.settle() <= 2

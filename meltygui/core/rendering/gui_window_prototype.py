@@ -14,11 +14,14 @@ class _GuiWindow:
         self.input_backend = None
         # The size the host gave the last frame: a different one is a window resize (`draw`).
         self.size = None
+        # Whether the root `draw` was last given is a view of the graph (not `use_cache=False`).
+        self.hosted = True
 
     def solve_native(self, adapter):
         from meltygui.core.rendering.gui_native_collision import NativeCollision
         geometry=self.cache.geometry
         if geometry.native is None:geometry.native=NativeCollision(geometry)
+        geometry.native.hosted=self.hosted
         geometry.native.begin(adapter)
 
     def call(self, view, input_value, kwargs, more=()):
@@ -67,6 +70,7 @@ class _GuiWindow:
         token = _window.set(self)
         from meltygui.core.runtime.app import _state
         func, options = view.__gui_definition__
+        self.hosted = options.get('use_cache', True)
         scope = (_state['app_id'], _renderer_name(func, options.get('state_id')))
         router = self.cache.imgui_input
         if router.root is None:
@@ -79,10 +83,10 @@ class _GuiWindow:
                 # The frame's ordered key presses and repeats, for the views with an Event and open popups (Escape).
                 self.cache.imgui_input.keys.extend(Melty.frame_key_events)
             resizing, self.size = self.size not in (None, (width, height)), (width, height)
-            self.cache.process_host_input(
-                drag_position=(self.input_backend.drag_mouse_pos
-                               if self.input_backend is not None else None), resizing=resizing)
-            self.cache.flush()
+            if not self.cache.process_host_input(
+                    drag_position=(self.input_backend.drag_mouse_pos
+                                   if self.input_backend is not None else None), resizing=resizing):
+                self.cache.flush()
             if self.cache.geometry.native is not None:
                 pairs=self.cache.geometry.native.pairs
                 axes=self.cache.geometry.axes
