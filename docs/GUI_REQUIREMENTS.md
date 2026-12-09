@@ -2337,6 +2337,9 @@ working example.
       replacing `'view'`, `'box'`, `'rect'` and `'line'`.
     - Q21: text a view draws at coordinates in its own level is not moved by the view's margin,
       which reaches its items through the cursor.
+  - `draw_any` knows nothing of the styling system (2026-12-09): "draw any should have no
+    knowledge of the styling system." Asked while weighing Q12 (the dict view's pushes); Q12 is
+    still open.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
