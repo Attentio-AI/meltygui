@@ -72,5 +72,5 @@ module = "examples/rust_example.py"
 # disk too, as one editable build shared by every environment (docs/DEVELOPMENT.md, "The imgui
 # binding"). uv reads this for a path install only; a published wheel resolves from PyPI.
 [tool.uv.sources]
-meltygui-imgui = { path = "../meltygui-imgui", editable = true }
+meltygui-imgui = { path = "../meltygui-imgui-fonts", editable = true }   # branch fonts-stand-in: the binding of that branch
 melty-meta = { path = "../melty-meta", editable = true }

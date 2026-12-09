@@ -5,7 +5,6 @@ import re
 import shutil
 import sys
 import threading
-import time
 from collections import deque
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -72,7 +71,7 @@ class FontSpec:
     # puts the R/B samples off the subpixel centres.
     oversample: int = 3
     # Replace stb's raw bitmaps with FreeType auto-hinted LCD renders
-    # (see FontManager.hint_atlas). Off for decorative sizes where hinting
+    # (meltygui-imgui: FontAtlas.bake). Off for decorative sizes where hinting
     # buys nothing; sizes above HINT_MAX_SIZE px are skipped regardless.
     hint: bool = True
     # Baked at boot by prewarm(), for every app. Everything else lazy-loads:
@@ -449,18 +448,81 @@ def _native_faces(path: str, weight: int) -> dict:
 # hinting is a small-size legibility aid and the FreeType hint costs ~1 ms
 # per glyph row-set, so the 40/50 px display faces are not worth it.
 HINT_MAX_SIZE = 32.0
+# A font file's bytes, read once (`FontManager._entry`): every bake and stand-in hands them over.
+_DATA = {}
+_FREETYPE = [False]
+_FT_CALLS = ('FT_Init_FreeType', 'FT_Done_FreeType', 'FT_New_Memory_Face', 'FT_Done_Face',
+             'FT_Set_Char_Size', 'FT_Get_Char_Index', 'FT_Load_Char', 'FT_Render_Glyph')
 
 
-def _expand_ranges(ranges: Tuple[int, ...]):
-    """imgui glyph-range list (lo, hi, lo, hi, ..., 0) -> codepoints."""
-    out = []
-    it = iter(ranges)
-    for lo in it:
-        if lo == 0:
-            break
-        hi = next(it, 0)
-        out.extend(range(lo, hi + 1))
-    return out
+def _spec(font):
+    return font if isinstance(font, FontSpec) else font.value
+
+
+def _data(path):
+    data = _DATA.get(path)
+    if data is None:
+        data = _DATA[path] = Path(path).read_bytes()
+    return data
+
+
+def _freetype():
+    """The binding hints a bake with FreeType (meltygui-imgui: set_freetype): the library
+    freetype-py ships, loaded without importing freetype-py (0.4 ms, the import is 7), else the
+    system's. Told once, at the first bake. Without either, text keeps stb's bitmaps."""
+    if _FREETYPE[0]:
+        return
+    _FREETYPE[0] = True
+    import importlib.util
+    spec = importlib.util.find_spec('freetype')
+    folders = spec.submodule_search_locations if spec is not None else None
+    found = next(Path(next(iter(folders))).glob('libfreetype*'), None) if folders else None
+    if found is None:
+        from ctypes import util
+        found = util.find_library('freetype')
+    if found is None:
+        print("FontManager: no FreeType library; text stays unhinted (pip install freetype-py)")
+        return
+    library = ctypes.CDLL(str(found))
+    imgui.set_freetype({name: ctypes.cast(getattr(library, name), ctypes.c_void_p).value for name in _FT_CALLS})
+
+
+class Bake:
+    """An atlas of `include` baked into a FontAtlas of its own, hinted, on a thread (`inline`:
+    here). The frames go on meanwhile; the first after it ends takes it (`FontManager._adopt`).
+    `texture` and `row` are the renderer's, while it uploads it over frames."""
+
+    def __init__(self, manager, include, inline=False):
+        manager._retain(include)
+        self.include = include
+        self.fonts, self.entries = manager._entries(include)
+        self.rungs, self.max_texture = manager._FIT, manager.max_texture
+        self.atlas = imgui.FontAtlas()
+        self.done = threading.Event()
+        self.result = self.error = self.texture = None
+        self.row = 0
+        _freetype()
+        if inline:
+            self._run()
+        else:
+            threading.Thread(target=self._beside, name='font bake', daemon=True).start()
+
+    def _run(self):
+        try:
+            self.result = self.atlas.bake(self.entries, self.rungs, self.max_texture)
+        except BaseException as error:
+            self.error = error
+        finally:
+            self.done.set()
+
+    def _beside(self):
+        self._run()
+        from meltygui.core.windowing import glfw_utils
+        glfw_utils.request_render()             # the frame that takes it, in an app gone idle
+
+    def drop(self):
+        """Not taken (the scale changed under it): its atlas is freed when it ends."""
+        threading.Thread(target=lambda: (self.done.wait(), self.atlas.release()), daemon=True).start()
 
 
 class FontManager:
@@ -490,7 +552,10 @@ class FontManager:
     # width, until the atlas height fits: reorder or add rungs here.
     max_texture = 16384
     _FIT = ((0, 3), (8192, 3), (8192, 2), (8192, 1), (16384, 1))
-    _oversample_cap = 3
+    # Until the app's first frame is on screen a bake is between frames, so that frame has its
+    # fonts (Surface.held); from then on beside the frames, with stand-ins (`dispatch`).
+    booting = True
+    _job = None
 
     def __init__(self, io, scale: float = 1.0, pixel_scale: float = 1.0):
         self.io = io
@@ -507,10 +572,13 @@ class FontManager:
         self._loaded: set = set()
         self._pending: set = set()
         self._variant_groups = {}
-        # variant FontSpec -> the flush count it was last get()ed at, the
-        # retention clock for _bake (see Toggles.Fonts.variant_idle_flushes).
+        # variant FontSpec -> the bake it was last asked for in, the retention
+        # clock of `_retain` (see Toggles.Fonts.variant_idle_bakes).
         self._variant_last_used = {}
-        self._flush_count = 0
+        # A font not baked yet -> the font drawing it until its bake (`_stand_in`).
+        self._stand_ins = {}
+        # Fonts whose bake raised: never asked for again (`_adopt`).
+        self._broken = set()
         # Atlas bakes so far: retained glyphs (the @gui host's packets) are stale after one.
         self.bakes = 0
         # (base font, half-pixel size, native weight) -> variant FontSpec, so
@@ -519,9 +587,6 @@ class FontManager:
         # Every font get() was asked for since boot, until the first frame is
         # on screen (`asked` ends it): what the next launch bakes at boot.
         self._used = set()
-        # The sizes and weights a relative font was given since the last bake (`sized`): retained
-        # views are drawn with them, so the next bake keeps them.
-        self._styled = set()
 
     def rebuild(self, scale: float, impl=None, *, pixel_scale=None) -> bool:
         """Re-bake every LOADED font at `scale` and hand the new atlas to the
@@ -538,6 +603,10 @@ class FontManager:
             return False
         self.scale = scale
         self.pixel_scale = pixel_scale
+        if self._job is not None:
+            self._loaded |= self._job.include
+            self._job.drop()
+            self._job = None
         self._loaded |= self._pending
         self._pending.clear()
         self._bake(self._loaded)
@@ -546,15 +615,19 @@ class FontManager:
         return True
 
     def flush_pending(self, impl=None) -> bool:
-        """Bake every font get() queued since the last flush — one atlas
-        re-bake covers everything the previous frame touched. No-op (False)
-        when nothing is pending. Same between-frames contract and same
-        dangling-handle consequence as rebuild; Melty.apply_ui_scale is the
-        call site and does the handle re-gets + tile invalidation."""
-        self._flush_count += 1
+        """Before a frame: take the bake that ended (`dispatch`), and True when the atlas is new.
+        While booting it bakes what was asked for here instead. Same between-frames contract and
+        same dangling-handle consequence as rebuild; Melty.apply_ui_scale is the call site and
+        does the handle re-gets + tile invalidation."""
         if _ANSWERS:
             self._answered()
+        job = self._job
+        if job is not None:
+            return job.done.is_set() and self._adopt(job, impl)
         if not self._pending:
+            return False
+        if not self.booting:
+            self.dispatch()
             return False
         self._loaded |= self._pending
         self._pending.clear()
@@ -563,13 +636,52 @@ class FontManager:
             impl.refresh_font_texture()
         return True
 
-    def _oversample(self, spec: FontSpec) -> int:
-        """Horizontal oversampling for a spec — the authored value at EVERY
-        scale. It used to walk down as the UI scale grew (atlas area), but
-        the LCD text shader needs exactly 3 atlas texels per screen pixel
-        regardless of scale, and with oversample_v pinned to 1 the atlas
-        cost is linear in it (3x, not 9x)."""
-        return min(spec.oversample, self._oversample_cap)
+    def dispatch(self):
+        """After a frame: bake what it asked for beside the frames that follow (`Bake`), which
+        draw it with stand-ins meanwhile (`_stand_in`). One bake at a time: what is asked for
+        while it runs bakes after it."""
+        if self._job is None and self._pending and not self.booting:
+            include, self._pending = self._loaded | self._pending, set()
+            self._job = Bake(self, include)
+
+    def _adopt(self, job, impl):
+        """The atlas of `job` is the app's from this frame on. A renderer that uploads over
+        frames (`stage_font_texture`) has it all up first: until then the frames keep the
+        atlas and stand-ins they have, and this is False."""
+        if job.error is not None:
+            self._job = None if self._job is job else self._job
+            self._broken |= job.include - self._loaded
+            print(f"FontManager: a bake failed, its new fonts are left out: {job.error!r}")
+            job.atlas.release()
+            return False
+        stage = getattr(impl, 'stage_font_texture', None)
+        if stage is not None and not stage(job):
+            from meltygui.core.windowing import glfw_utils
+            glfw_utils.request_render()         # the next part, in an app gone idle
+            return False
+        self._job = None if self._job is job else self._job
+        rung, handles, stats, _ = job.result
+        self.io.fonts.adopt(job.atlas)      # frees the stand-ins
+        self._stand_ins.clear()
+        self._handles = dict(zip(job.fonts, handles))
+        self._handles.update((font, None) for font in job.include if font not in self._handles)
+        self._loaded = job.include
+        self.io.font_global_scale = 1.0 / self.pixel_scale
+        self.hint_stats = {self._font_name(font): counts for font, counts in zip(job.fonts, stats) if any(counts)}
+        self.bakes += 1
+        if rung < 0:
+            print(f"FontManager: atlas {self.io.fonts.texture_width}x{self.io.fonts.texture_height} "
+                  f"exceeds {self.max_texture}")
+        if _TOLD[0] is self:
+            # The binding holds the fonts of the atlas that was freed: told the new ones at once,
+            # before a view that keeps the font around it by size is run (`tell`).
+            self.tell(imgui)
+        if stage is not None:
+            impl.take_font_texture(job)
+        elif impl is not None:
+            impl.refresh_font_texture()
+        threading.Thread(target=job.atlas.release, daemon=True).start()     # the atlas it replaced
+        return True
 
     def expect(self, hint):
         """Before `prewarm`: bake these too. They are what this app's last
@@ -608,7 +720,7 @@ class FontManager:
                     continue
                 font = self._grouped(self.styled_font(font, (size, weight, True, True)))
                 if isinstance(font, FontSpec):
-                    self._variant_last_used[font] = self._flush_count
+                    self._variant_last_used[font] = self.bakes
             self._loaded.add(font)
 
     def prewarm(self):
@@ -649,10 +761,10 @@ class FontManager:
         return sorted(names)
 
     def waiting(self):
-        """A font was asked for that is not baked: the frame that asked drew
-        without it, and the next flush_pending bakes it. A window's first
-        frame is not handed over while this holds (Surface._frame)."""
-        return bool(self._pending) or bool(_WANTED)
+        """A font was asked for that the frame drew without: one not baked while booting, or a
+        family by name not looked up yet. A window's first frame is not handed over while this
+        holds (Surface._frame)."""
+        return (self.booting and bool(self._pending)) or bool(_WANTED)
 
     def _answered(self):
         """Take the lookups that ended since the last frame (`Named.find`). Where a name has
@@ -691,124 +803,71 @@ class FontManager:
         return font
 
     def _bake(self, include):
-        """Clear the atlas and re-add every font in `include`, in enum order
-        (a merge follower must directly follow its base — enum order plus the
-        _GROUP_OF closure at every queue site guarantee both are present and
-        adjacent). Between frames only; every previously returned handle is
-        dangling afterwards."""
-        self.bakes += 1
-        # Variant retention. A bake is the only moment a variant can leave the
-        # atlas, and it leaves only when it has not been drawn for
-        # Toggles.Fonts.variant_idle_flushes surface frames, or when more
-        # than Toggles.Fonts.max_font_variants are alive (least recently
-        # drawn first). Evicting anything a window drew recently re-queues it
-        # on that window's next frame: one bake per frame, the atlas thrash of
-        # 09-13 (eight windows, ~30 variants, a 24-entry keep list).
+        """Bake `include` here and make it the atlas: between frames only; every previously
+        returned handle is dangling afterwards."""
+        self._adopt(Bake(self, include, inline=True), None)
+
+    def _retain(self, include):
+        """Before a bake: what of `include` it keeps. A variant leaves when no view asked for it
+        in the last Toggles.Fonts.variant_idle_bakes bakes (each runs every view again), or past
+        the Toggles.Fonts.max_font_variants most recent. A family by name with a file that is gone
+        leaves too (`_lost`)."""
         from meltygui.core.runtime.toggles import Toggles
         self._lost(include)
-        # A retained view asks for its font when it runs, not every frame: what the views were
-        # given since the last bake is in use now.
-        for font in self._styled:
-            if font in self._variant_last_used:
-                self._variant_last_used[font] = self._flush_count
-        self._styled = set()
+        stale_before = self.bakes - Toggles.Fonts.variant_idle_bakes
         alive = sorted((base for base in self._variant_last_used if base in include),
                        key=self._variant_last_used.get, reverse=True)
-        stale_before = self._flush_count - Toggles.Fonts.variant_idle_flushes
         keep = [base for base in alive if self._variant_last_used[base] >= stale_before]
-        # A variant queued this flush carries the current stamp, so it is
-        # always inside the idle window and sorts first under the cap.
         keep = keep[:max(0, int(Toggles.Fonts.max_font_variants))]
         retained = {f for f in include if not isinstance(f, FontSpec)}
         for base in keep:
             retained.update(self._variant_groups.get(base, (base,)))
         include.intersection_update(retained)
-        self._variant_groups = {f: group for f, group in self._variant_groups.items() if f in include}
         self._variant_last_used = {f: t for f, t in self._variant_last_used.items() if f in include}
-        atlas, texels = self.io.fonts, 0
-        for width, over in self._FIT:
-            # Skip rungs the first build's texel count already rules out.
-            if texels * over > width * self.max_texture * 3:
-                continue
-            self._fill(include, width, over)
-            atlas.get_tex_data_as_alpha8()  # builds; the size is unknown before
-            if atlas.texture_height <= self.max_texture:
-                break
-            texels = texels or atlas.texture_width * atlas.texture_height
-        else:
-            print(f"FontManager: atlas {atlas.texture_width}x{atlas.texture_height} "
-                  f"exceeds {self.max_texture}")
-        if _TOLD[0] is self:
-            # The binding holds the fonts of the atlas that was freed: told the new ones at once,
-            # before a view that keeps the font around it by size is run (`tell`).
-            self.tell(imgui)
 
-    def _fill(self, include, width, oversample):
-        """Queue every font in `include` on a cleared atlas `width` texels
-        wide, horizontal oversampling capped at `oversample`."""
-        self._oversample_cap = oversample
-        self._handles.clear()
-        self.io.fonts.clear()
-        self.io.fonts.texture_desired_width = width
-        # Rasterize at physical resolution, then express glyph geometry in
-        # window points. This cancels the framebuffer scale, never upscales
-        # a low-resolution atlas. Every Surface applies the same reciprocal.
-        self.io.font_global_scale = 1.0 / self.pixel_scale
-        self._glyph_ranges.clear()
+    def _entries(self, include):
+        """The fonts of `include` in the order an atlas adds them (a merge right after its base:
+        enum order, then the variants with their icons), and each as FontAtlas.bake takes it. A
+        base whose file cannot be read is left out with its icons (`_adopt` stamps them None)."""
         variants = sorted((f for f in include if isinstance(f, FontSpec)),
                           key=lambda f: (f.path, f.size, f.weight))
-        entries = list(Font) + [f for base in variants if not base.merge
-                                for f in self._variant_groups.get(base, (base,))]
-        for font in entries:
+        order = list(Font) + [f for base in variants if not base.merge
+                              for f in self._variant_groups.get(base, (base,))]
+        fonts, entries, skip = [], [], False
+        for font in order:
             if font not in include:
                 continue
-            spec = font if isinstance(font, FontSpec) else font.value
-            size = max(self.MIN_SIZE, spec.size * self.scale) * self.pixel_scale
-            if spec.merge:
-                merge_cfg = dict(
-                    merge_mode=True,
-                    glyph_extra_spacing_x=spec.extra_spacing * self.scale * self.pixel_scale,
-                    glyph_extra_spacing_y=spec.extra_spacing * self.scale * self.pixel_scale,
-                )
-                # Merged icon fonts cover wide ranges, so they dominate the
-                # atlas - spread them out as the scale grows. Untouched at
-                # scale <= 1 because the authored atlas is unchanged: imgui's
-                # own defaults are (h=3, v=1), and spelling them out is
-                # what keeps v from silently becoming 3 here.
-                if self.scale * self.pixel_scale > 1.0:
-                    merge_cfg["oversample_h"] = self._oversample(spec)
-                    merge_cfg["oversample_v"] = 1
-                cfg = imgui.FontConfig(**merge_cfg)
-            else:
-                over = self._oversample(spec)
-                # oversample_v stays 1 (imgui's own default): glyph Y is
-                # never sub-pixel positioned (RenderText floors pos.y), so
-                # vertical oversampling only smears the baseline, x-height and
-                # crossbars by ~1/N px - the "slightly soft text" look. It
-                # also keeps the atlas rows 1:1 with screen rows, which the
-                # LCD shader's horizontal-only taps rely on.
-                cfg = imgui.FontConfig(
-                    oversample_h=over,
-                    oversample_v=1,
-                    pixel_snap_h=True,
-                )
+            spec = _spec(font)
+            if spec.merge and skip:
+                continue
             try:
-                # Merged (icon) fonts use their explicit range; base fonts
-                # without one get _UI_RANGE instead of imgui's Latin-only
-                # default (see the comment on _UI_RANGE).
-                glyph_ranges = spec.glyph_ranges
-                if glyph_ranges is None and not spec.merge:
-                    glyph_ranges = _UI_RANGE
-                if glyph_ranges is not None:
-                    ranges = imgui.GlyphRanges(list(glyph_ranges))
-                    self._glyph_ranges.append(ranges)
-                    handle = self.io.fonts.add_font_from_file_ttf(spec.path, size, cfg, ranges)
-                else:
-                    handle = self.io.fonts.add_font_from_file_ttf(spec.path, size, cfg)
-                self._handles[font] = handle
-            except Exception as e:
-                print(f"FontManager: failed to load {self._font_name(font)} from {spec.path}: {e}")
-                self._handles[font] = None
+                entry = self._entry(spec)
+            except OSError as error:
+                print(f"FontManager: failed to load {self._font_name(font)} from {spec.path}: {error}")
+                skip = not spec.merge
+                continue
+            skip = False
+            fonts.append(font)
+            entries.append(entry)
+        return fonts, entries
+
+    def _entry(self, spec):
+        """A font as FontAtlas.bake takes it: (data, size in texels, glyph ranges, merge,
+        oversample_h, pixel_snap_h, spacing_x, spacing_y, hint). The atlas is rasterized at
+        physical resolution and drawn in window points (io.font_global_scale)."""
+        from meltygui.core.runtime.toggles import Toggles
+        size = max(self.MIN_SIZE, spec.size * self.scale) * self.pixel_scale
+        if spec.merge:
+            # Merged icon fonts cover wide ranges, so they dominate the atlas. imgui's own
+            # oversampling (h=3, v=1) at scale <= 1, the authored one above.
+            spacing = spec.extra_spacing * self.scale * self.pixel_scale
+            over = spec.oversample if self.scale * self.pixel_scale > 1.0 else 3
+            return (_data(spec.path), size, spec.glyph_ranges, True, over, False, spacing, spacing, False)
+        # oversample_v is 1 (glyph Y is never sub-pixel positioned, and the LCD shader's taps are
+        # horizontal); base fonts without ranges get _UI_RANGE, not imgui's Latin-only default.
+        hint = Toggles.Fonts.freetype_hinting and spec.hint and size <= HINT_MAX_SIZE
+        return (_data(spec.path), size, spec.glyph_ranges or _UI_RANGE, False, spec.oversample, True,
+                0.0, 0.0, hint)
 
     def get(self, font: Font):
         """Handle for `font`, or None — for a failed load AND for a font not
@@ -829,16 +888,50 @@ class FontManager:
         if self._used is not None:
             self._used.add(font)
         if isinstance(font, FontSpec) and not font.merge:
-            self._variant_last_used[font] = self._flush_count
+            self._variant_last_used[font] = self.bakes
         if font in self._handles:
             return self._handles[font]
         group = self._variant_groups.get(font, _GROUP_OF.get(font))
-        if group is not None and group[0] not in self._pending:
+        if group is None or group[0] in self._broken:
+            return None
+        job = self._job
+        if group[0] not in self._pending and (job is None or group[0] not in job.include):
             self._pending.update(group)
             # The frame that bakes it: an app that goes idle would draw without the font until its next input.
             from meltygui.core.windowing import glfw_utils
             glfw_utils.request_render()
-        return None
+        return None if self.booting else self._stand_in(group[0])
+
+    def _stand_in(self, font):
+        """The font that draws `font` until its bake: the letters of the nearest baked size of
+        its face (of any face when none is), scaled to its size, with its own advances and line
+        height, so nothing moves when the bake arrives (meltygui-imgui: font_stand_in). The
+        shaders draw scaled letters grey. Freed at the next adopt."""
+        if font in self._stand_ins:
+            return self._stand_ins[font]
+        spec = _spec(font)
+        family = self._family(font, {variant: key[0] for key, variant in self._variant_memo.items()})
+        sources = [(other, baked) for other, baked in self._handles.items()
+                   if baked is not None and not _spec(other).merge]
+        if family is None or not sources:
+            return None
+        source = min(sources, key=lambda item: (_spec(item[0]).path != spec.path,
+                                                abs(math.log(_spec(item[0]).size / spec.size))))[1]
+        try:
+            targets = [entry[:3] + entry[5:7] for entry in
+                       map(self._entry, map(_spec, self._variant_groups.get(font, _GROUP_OF.get(font, (font,)))))]
+            handle = imgui.font_stand_in(source, targets, family, spec.size, spec.weight)
+        except Exception as error:
+            print(f"FontManager: no stand-in for {self._font_name(font)}: {error!r}")
+            handle = None                   # until the bake: drawn with the font around it
+        self._stand_ins[font] = handle
+        return handle
+
+    @staticmethod
+    def _family(font, origin):
+        """The family number `font` is told as (`tell`), or None: a variant is its base's."""
+        base = origin.get(font, font)
+        return (_FAMILY_OF if isinstance(base, Font) else _FACE_OF).get(base)
 
     @staticmethod
     def _font_name(font):
@@ -889,10 +982,9 @@ class FontManager:
         _TOLD[:] = self, self.bakes
         origin = {variant: key[0] for key, variant in self._variant_memo.items()}
         fonts = []
-        for font, handle in self._handles.items():
-            spec = font if isinstance(font, FontSpec) else font.value
-            base = origin.get(font, font)
-            family = (_FAMILY_OF if isinstance(base, Font) else _FACE_OF).get(base)
+        for font, handle in (*self._handles.items(), *self._stand_ins.items()):
+            spec = _spec(font)
+            family = self._family(font, origin)
             if handle is not None and family is not None and not spec.merge:
                 fonts.append((handle, family, spec.size, spec.weight))
         binding.set_style_fonts(fonts, self.sized, _KIN)
@@ -900,9 +992,8 @@ class FontManager:
     def sized(self, family, size, weight):
         """The font of `family` (`tell`) at `size` points and `weight`, as the binding asks for
         one a style rule answered: the nearest half point and native face (`styled_font`).
-        While it is not baked it is queued like any font asked for (`_get`): baked before the
-        next frame, in the first frame's hint, and what asked is drawn again. Until then the
-        answer is the nearest size of that face in the atlas, or None when there is none."""
+        While it is not baked it is queued like any font asked for (`_get`), and a stand-in at
+        its size draws it until the bake; while booting, None (the frame is held)."""
         if family < len(_FAMILIES):
             base = _FAMILIES[family]
         else:
@@ -916,20 +1007,7 @@ class FontManager:
                     from meltygui.core.windowing import glfw_utils
                     glfw_utils.request_render()
                 return None
-        font = self._grouped(self.styled_font(base, (size, weight, True, True)))
-        if isinstance(font, FontSpec):
-            self._styled.add(font)
-        handle = self._get(font)
-        if handle is None:
-            # Until the bake: the nearest size of the same face that is there, so text keeps a
-            # size close to its own instead of taking the font around it for a frame.
-            wanted, nearest = font if isinstance(font, FontSpec) else font.value, None
-            for other, baked in self._handles.items():
-                spec = other if isinstance(other, FontSpec) else other.value
-                if (baked is not None and spec.path == wanted.path and not spec.merge
-                        and (nearest is None or abs(spec.size - wanted.size) < nearest)):
-                    nearest, handle = abs(spec.size - wanted.size), baked
-        return handle
+        return self._get(self._grouped(self.styled_font(base, (size, weight, True, True))))
 
     def peek(self, font: Font):
         """Handle for `font` if it is baked, else None — WITHOUT queueing a
@@ -938,169 +1016,3 @@ class FontManager:
         into the atlas: at boot the eager get(DEJAVU_SANS_50) queued a font
         nothing drew, costing a whole extra re-bake + tile invalidation."""
         return self._handles.get(font)
-
-    # ------------------------------------------------------------------
-    # FreeType hinting pass
-    # ------------------------------------------------------------------
-    # stb_truetype (imgui's rasterizer) has no hinter: a 1.3 px stem or an
-    # x-height at 8.25 px lands wherever the outline puts it and smears over
-    # two pixel rows. FreeType's light autohinter grid-fits the outline
-    # VERTICALLY (baseline, x-height, crossbars snap to pixel rows) before
-    # rasterizing, and its LCD render mode emits 3 subpixel coverages per
-    # pixel - exactly the layout the LCD text shader already reads from the
-    # 3x-oversampled stb atlas (split_overlay_renderer.py). So the pass
-    # keeps imgui's glyph geometry (quads, advances, UVs) unchanged and just
-    # swaps the TEXELS: for every glyph whose hinted bitmap fits its stb
-    # rect it writes the FreeType coverage there; the few that grow a row
-    # under hinting (arrows, accent marks, `i`/`j`/`t` at ~10 px em) keep
-    # stb's bitmap. Harmony-mode FreeType pads each LCD bitmap by a zero
-    # pixel per side; clipping that to the rect is lossless.
-    #
-    # Glyph rects are not exposed by pyimgui, so they are PROBED: one
-    # throwaway imgui frame per font, in a context of its own on the same
-    # atlas, draws every codepoint with add_text and the quad + UV come back
-    # out of the draw data (4 vertices per glyph).
-    # Must run between frames (renderer init, FontManager.rebuild).
-
-    _FT_LOAD = None  # resolved lazily: freetype may be absent
-
-    def _ft_face(self, path: str):
-        import freetype
-        faces = self.__dict__.setdefault("_ft_faces", {})
-        face = faces.get(path)
-        if face is None:
-            face = freetype.Face(path)
-            faces[path] = face
-        return face
-
-    def _probe_glyph_rects(self, handle, cps, tex_w: int, tex_h: int):
-        """{cp: (qx0, qy0, qx1, qy1, tx0, ty0, tx1, ty1)} — quad in px
-        relative to the add_text pen, texel rect in the atlas. Codepoints
-        that emit no quad (spaces) are absent; imgui's fallback glyph shows
-        up as repeated rects, deduped by the caller."""
-        # Probed in a context of its own on the atlas of the active one (a Surface can share the
-        # owner's): a frame of the app's context here would end the widget it holds, a slider
-        # dragged while its value sizes text. Hinting needs physical glyph metrics even when the
-        # UI uses points.
-        live = imgui.get_current_context()
-        scratch = imgui.create_context(imgui.get_io().fonts)
-        imgui.set_current_context(scratch)
-        io = imgui.get_io()
-        io.ini_file_name = None
-        io.display_size = (4096.0, 4096.0)
-        io.delta_time = 1.0 / 60.0
-        io.font_global_scale = 1.0
-        out = {}
-        try:
-            imgui.new_frame()
-            dl = imgui.get_background_draw_list()
-            imgui.push_font(handle)
-            order = []
-            cell = 64
-            for i, cp in enumerate(cps):
-                x = float((i % 60) * cell)
-                y = float((i // 60) * cell)
-                n0 = dl.vtx_buffer_size
-                dl.add_text(x, y, 0xFFFFFFFF, chr(cp))
-                if dl.vtx_buffer_size == n0 + 4:
-                    order.append((cp, n0, x, y))
-            imgui.pop_font()
-            imgui.render()
-            dd = imgui.get_draw_data()
-            lists = dd.commands_lists
-            if not lists:
-                return out
-            cl = lists[0]
-            buf = ctypes.string_at(cl.vtx_buffer_data, cl.vtx_buffer_size * imgui.VERTEX_SIZE)
-            vs = imgui.VERTEX_SIZE
-            import struct
-            for cp, n0, x, y in order:
-                v0 = struct.unpack_from("ffff", buf, n0 * vs)
-                v2 = struct.unpack_from("ffff", buf, (n0 + 2) * vs)
-                out[cp] = (v0[0] - x, v0[1] - y, v2[0] - x, v2[1] - y,
-                           int(round(v0[2] * tex_w)), int(round(v0[3] * tex_h)),
-                           int(round(v2[2] * tex_w)), int(round(v2[3] * tex_h)))
-        finally:
-            imgui.set_current_context(live)
-            imgui.destroy_context(scratch)
-            imgui.set_current_context(live)     # the binding's internal module is told the context again
-        return out
-
-    def hint_atlas(self, width: int, height: int, pixels: bytes):
-        """Return RGBA32 atlas bytes with FreeType light-hinted LCD glyphs
-        written into imgui's rects, or None when freetype is unavailable.
-        Stats land on `self.hint_stats` as {font name: (hinted, fallback)}."""
-        import numpy as np      # only the hinting pass needs it (warm_start caches its result)
-        start_time = time.time()
-        try:
-            import freetype
-        except ImportError:
-            if not getattr(self, "_ft_warned", False):
-                self._ft_warned = True
-                print("FontManager: freetype-py not installed; text stays unhinted "
-                      "(pip install freetype-py)")
-            return None
-        load_flags = (freetype.FT_LOAD_TARGET_LIGHT | freetype.FT_LOAD_FORCE_AUTOHINT
-                      | freetype.FT_LOAD_NO_BITMAP)
-        atlas = np.frombuffer(pixels, np.uint8).reshape(height, width, 4).copy()
-        alpha = atlas[..., 3]
-        stats = {}
-        for font in self._handles:
-            spec = font if isinstance(font, FontSpec) else font.value
-            handle = self._handles.get(font)
-            if spec.merge or not spec.hint or handle is None:
-                continue
-            size = max(self.MIN_SIZE, spec.size * self.scale) * self.pixel_scale
-            if size > HINT_MAX_SIZE:
-                continue
-            cps = _expand_ranges(spec.glyph_ranges or _UI_RANGE)
-            rects = self._probe_glyph_rects(handle, cps, width, height)
-            face = self._ft_face(spec.path)
-            box = face.ascender - face.descender           # hhea, font units
-            scale = size / box                              # == stbtt_ScaleForPixelHeight
-            baseline = math.floor(face.ascender * scale + 1)  # imgui: IM_FLOOR(ascent + 1)
-            face.set_char_size(0, int(round(size * face.units_per_EM / box * 64)), 72, 72)
-            seen = set()
-            hinted = fallback = 0
-            for cp, (qx0, qy0, qx1, qy1, tx0, ty0, tx1, ty1) in rects.items():
-                if (tx0, ty0) in seen:
-                    continue                                # fallback-glyph repeats
-                seen.add((tx0, ty0))
-                if face.get_char_index(cp) == 0:
-                    continue
-                face.load_char(chr(cp), load_flags)
-                g = face.glyph
-                g.render(freetype.FT_RENDER_MODE_LCD)
-                bm = g.bitmap
-                rows, bw, pitch = bm.rows, bm.width, abs(bm.pitch)
-                if rows == 0 or bw == 0:
-                    continue
-                rect_w, rect_h = tx1 - tx0, ty1 - ty0
-                r0 = baseline - g.bitmap_top - int(round(qy0))
-                if r0 < 0 or r0 + rows > rect_h:
-                    fallback += 1                           # hinting grew it a row
-                    continue
-                # Subpixel column of bitmap col #0. imgui's quad x0 is in
-                # THIRDS of a pixel (stb's 3x bitmap box), so place at
-                # subpixel precision - rounding c0 to a whole pixel puts
-                # glyphs +-1/3 px from their neighbours (uneven spacing).
-                c0 = int(round(3 * (g.bitmap_left - qx0)))
-                j0, j1 = max(0, -c0), min(bw, rect_w - c0)
-                if j1 <= j0:
-                    fallback += 1
-                    continue
-                raw = ctypes.string_at(bm._FT_Bitmap.buffer, rows * pitch)
-                src = np.frombuffer(raw, np.uint8).reshape(rows, pitch)[:, :bw]
-                alpha[ty0:ty1, tx0:tx1] = 0
-                alpha[ty0 + r0:ty0 + r0 + rows, tx0 + c0 + j0:tx0 + c0 + j1] = src[:, j0:j1]
-                hinted += 1
-            stats[self._font_name(font)] = (hinted, fallback)
-        self.hint_stats = stats
-        total_h = sum(h for h, _ in stats.values())
-        total_f = sum(f for _, f in stats.values())
-        print(f"FontManager: FreeType-hinted {total_h} glyphs across {len(stats)} fonts "
-              f"({total_f} kept stb bitmaps)")
-        end_time = time.time()
-        print(f"FontManager: hinting pass took {end_time - start_time:.3f} s")
-        print(f"wall time {end_time}")
-        return atlas.tobytes()

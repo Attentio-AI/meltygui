@@ -198,18 +198,15 @@ def test_hinting_a_bake_leaves_the_widget_that_is_held(io):
         imgui.end()
         imgui.render()
 
-    io.fonts.get_tex_data_as_rgba32()
     frame(40.0, False)
     frame(40.0, False)                  # on the slider, now that the first frame laid it out
     frame(40.0, True)
     frame(60.0, True)
     assert active[-1]
     manager.get(Font.DEJAVU_SANS_24)
-    assert manager.flush_pending()
-    width, height, pixels = io.fonts.get_tex_data_as_rgba32()
     clock = imgui.get_time()
-    assert manager.hint_atlas(width, height, bytes(pixels)) is not None
-    assert sum(hinted for hinted, _ in manager.hint_stats.values()) > 100       # the rects were found
+    assert manager.flush_pending()
+    assert sum(hinted for hinted, _ in manager.hint_stats.values()) > 100       # the bake hinted
     assert imgui.get_time() == clock and imgui.get_io().display_size == io.display_size
     before = value[0]
     frame(120.0, True)
@@ -217,20 +214,63 @@ def test_hinting_a_bake_leaves_the_widget_that_is_held(io):
     io.mouse_down[0] = False
 
 
-def test_a_styled_size_that_is_not_baked_is_the_nearest_one_until_the_bake(io):
-    """`style(font=...)` asks for sizes as a slider moves: until a size is baked its text keeps
-    the nearest size there is, not the font around it."""
+def test_a_styled_size_that_is_not_baked_stands_in_at_its_own_size_until_the_bake(io):
+    """`style(font=...)` asks for sizes as a slider moves: until a size is baked a font of its own
+    size stands in for it (the nearest baked font of the face, scaled), and the bake runs beside
+    the frames. A face with nothing baked stands in with the UI font's letters at its own size."""
     manager = fonts.FontManager(io)
     manager.prewarm()
+    manager.booting = False                 # the first frame is on screen: bakes run beside the frames
     family = fonts._FAMILY_OF[Font.DEJAVU_SANS_18]
     written = manager._handles[Font.DEJAVU_SANS_18]
     assert manager.sized(family, 18.0, 400.0) is written and not manager.waiting()
-    assert manager.sized(family, 21.0, 400.0) is written and manager.waiting()
-    manager.flush_pending()
+    standing = manager.sized(family, 21.0, 400.0)
+    assert standing is not None and standing is not written and standing.size == 21.0
+    assert manager.sized(family, 21.0, 400.0) is standing and not manager.waiting()
+    assert not manager.flush_pending()      # the bake starts: nothing waits for it
+    assert manager._job.done.wait(10) and manager.flush_pending()
     larger = manager.sized(family, 21.0, 400.0)
-    assert larger is not None and larger is not manager._handles[Font.DEJAVU_SANS_18] and not manager.waiting()
-    assert manager.sized(family, 20.0, 400.0) is larger and manager.waiting()
-    assert manager.sized(fonts._FAMILY_OF[Font.JETBRAINS_MONO_19], 12.0, 400.0) is None     # none of its family is there
+    assert larger is not standing and larger.size == 21.0 and larger is manager.sized(family, 21.0, 400.0)
+    mono = manager.sized(fonts._FAMILY_OF[Font.JETBRAINS_MONO_19], 12.0, 400.0)
+    assert mono is not None and mono.size == 12.0
+
+
+def test_an_atlas_uploaded_over_frames_asks_for_each_of_them(io, monkeypatch):
+    """A renderer that uploads a bake over frames (`stage_font_texture`, 8 MB a frame): each frame
+    that has not all of it up asks for the next, so an app gone idle takes the bake without
+    waiting for input."""
+    import threading
+    from meltygui.core.windowing import glfw_utils
+    asked = []
+    monkeypatch.setattr(glfw_utils, 'request_render', lambda *args: asked.append(args)
+                        if threading.current_thread() is threading.main_thread() else None)
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    manager.booting = False
+    manager.get(Font.DEJAVU_SANS_24)
+    manager.dispatch()
+    assert manager._job.done.wait(10)
+    stages = iter((False, False, True))
+    impl = SimpleNamespace(stage_font_texture=lambda job: next(stages), take_font_texture=lambda job: None)
+    del asked[:]
+    assert not manager.flush_pending(impl) and len(asked) == 1
+    assert not manager.flush_pending(impl) and len(asked) == 2
+    assert manager.flush_pending(impl) and manager.peek(Font.DEJAVU_SANS_24) is not None
+
+
+def test_no_atlas_reaches_the_disk(io, tmp_path):
+    """A bake writes nothing to the app's cache folder: no hinted copy of the atlas (they were
+    64 to 268 MB each and never removed)."""
+    manager = fonts.FontManager(io)
+    if hasattr(warm_start, 'cache_hinted_atlas'):
+        warm_start.cache_hinted_atlas(manager, tmp_path)        # as app.run wired it
+    manager.prewarm()
+    manager.get(Font.DEJAVU_SANS_24)
+    manager.flush_pending()
+    hint = getattr(manager, 'hint_atlas', None)
+    if hint is not None:                                        # as the renderer handed it each bake
+        hint(*io.fonts.get_tex_data_as_rgba32())
+    assert not list(tmp_path.glob('atlas-*'))
 
 
 # --- families by name (`style(face=...)`) --------------------------------------

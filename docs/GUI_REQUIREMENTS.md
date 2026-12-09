@@ -2195,6 +2195,14 @@ working example.
     collection gives its first font, a variable font its default instance, a file path one
     weight. A view the frame's input ran draws with its old font for one more frame when its
     caller changes the font in that frame. The limits of the fonts above stand.
+- **A new font size draws at once, in grey, while its atlas bakes** (2026-12-09). After a review of
+  how a live edit of a font rule feels (each new size froze the app for the whole bake; bug
+  `d0da9dc04a33`), Lukas asked for "realtime temporary rendering using the original fonts, with
+  your changes like greyscale bitmaps to avoid hinting issues": the nearest baked bitmap scaled to
+  the new size as a placeholder, with the real metrics, drawn grey, while the atlas bakes off the
+  render thread, hinted in C++, with no atlas copy on disk. Prototyped by Claude in the worktrees
+  `~/Desktop/meltygui-fonts` and `~/Desktop/meltygui-imgui-fonts` (**not reviewed**); how it works
+  is in [GUI_PROTOTYPE.md](GUI_PROTOTYPE.md) ("A new size draws at once").
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
