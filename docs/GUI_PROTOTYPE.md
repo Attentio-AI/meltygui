@@ -548,9 +548,9 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   weight), and `FontManager.sized(family, size, weight)` is asked once per bake for a
   size that is not in it. It is `styled_font`: the nearest half point and native face,
   icons merged at their authored ratio.
-- **A size that is not baked** is queued like any font (`_get`) and baked before the
-  next frame; until then its text is drawn with the nearest baked size of the same
-  face. The bake runs every view again, as it did before (how: the epoch, below).
+- **A size that is not baked** is queued like any font (`_get`) and baked beside the
+  frames; until then a stand-in draws its text from the nearest baked size of the same
+  face (below). The bake runs every view again, as it did before (how: the epoch, below).
   The sizes a first frame asked for are in the app's font hint, so the next launch has
   one size of each of their faces and weights at boot and bakes the rest beside it.
 - **The font around a view is part of its call**, in every app, with a style or none.
@@ -689,9 +689,10 @@ the same recorder calls, the same stack of font levels, the same stamp of a view
   `set_window_font_scale`) grey, the mean of
   its three stripes (`overlay_renderer.py`, `texture.rs`). A size no view asked for in the
   last `Toggles.Fonts.variant_idle_bakes` bakes leaves at the next one. Before the first frame
-  no text changes style: a face or weight (a font file) with no baked size holds the frame
-  (`waiting`) for a bake of one size of it between frames (`FontManager._seed`), and `prewarm`
-  bakes one size of each face and weight in the hint before it; every other size stands in,
+  no text changes style: a face with no baked size holds the frame (`waiting`) for a bake of
+  one size of it between frames (`FontManager._seed`), and `prewarm` bakes one size of each face
+  in the hint before it. A face (`FontManager._face`) is a font file, a weight its own, with the
+  glyph ranges and icons it bakes with: the editor's mono has box drawing and icons, mono 14 not; every other size stands in,
   pixelated, and bakes beside the launch. Nothing is written to disk.
 - **A file that is no font never reaches the atlas**, whose build ends the app on one.
   `readable(path)` reads the table directory for what stb_truetype needs (a known beginning,

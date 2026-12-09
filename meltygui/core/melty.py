@@ -2366,7 +2366,8 @@ class Melty:
             if not cls.font_mgr.rebuild(cls.ui_scale, impl, pixel_scale=pixel_scale):
                 return
         # A bake that ended becomes the atlas (FontManager.flush_pending; while
-        # booting, what the last frame asked for is baked here). As after a
+        # booting, a face the last frame asked for that it has no size of is
+        # baked here). As after a
         # scale rebuild, old handles dangle and every tile is stale.
         elif not cls.font_mgr.flush_pending(impl):
             return
