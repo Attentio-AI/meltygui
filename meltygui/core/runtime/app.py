@@ -264,19 +264,16 @@ def _init_melty():
     import meltygui_imgui as imgui
     from meltygui.core.melty import Melty
     from meltygui.core.windowing.surface import Surface
-    import meltygui.core.styling.warm_start as warm_start
     owner = _state['owner']
     glfw.make_context_current(owner)
     Surface.owner_window = owner
     Surface.owner_context = imgui.create_context()
     imgui.get_io().ini_file_name = None
-    imgui.get_io().display_size = (1.0, 1.0)     # the atlas hinting pass frames on it
     Melty.glfw_window = owner
     window_size, framebuffer_size = glfw.get_window_size(owner), glfw.get_framebuffer_size(owner)
     pixel_scale = max(1.0, *(pixels / max(1, points)
                               for pixels, points in zip(framebuffer_size, window_size)))
     _initialize_fonts(imgui.get_io(), pixel_scale=pixel_scale)
-    warm_start.cache_hinted_atlas(Melty.font_mgr, _state['cache'])
     mark('fonts loaded')
     Surface.session = _initialize_session()
     Surface.app_id = _state['app_id']
@@ -362,8 +359,10 @@ def _first_frame_presented(surfaces):
     import meltygui.core.styling.warm_start as warm_start
     warm_start.remember_code_stack(_state['cache'], 'meltygui.code.libcst_conversion' in sys.modules)
     from meltygui.core.melty import Melty
-    if Melty.font_mgr is not None and _state['cache'] is not None:
-        warm_start.remember_fonts(_state['cache'], Melty.font_mgr.asked())
+    if Melty.font_mgr is not None:
+        Melty.font_mgr.booting = False      # from now on a new size bakes beside the frames
+        if _state['cache'] is not None:
+            warm_start.remember_fonts(_state['cache'], Melty.font_mgr.asked())
     callbacks, _AFTER_FIRST_FRAME[:] = list(_AFTER_FIRST_FRAME), []
     for fn in callbacks:
         try:

@@ -57,11 +57,7 @@ def test_backing_density_rebuilds_only_when_it_changes(font_context):
     assert size == original_size
     assert texels[1] > original_texels[1] * 1.5
     assert not manager.rebuild(1, pixel_scale=2)
-    # A hint probe works in physical glyph units, then restores point layout.
-    width, height, _ = font_context.fonts.get_tex_data_as_rgba32()
-    rect = manager._probe_glyph_rects(manager.get(fonts.Font.DEJAVU_SANS_18), [ord('H')], width, height)[ord('H')]
-    assert rect[3] - rect[1] == pytest.approx(rect[7] - rect[5])
-    assert font_context.font_global_scale == .5
+    assert font_context.font_global_scale == .5        # point layout over the physical atlas
 
 
 def test_macos_uses_cocoa_points_for_automatic_ui_size(monkeypatch):

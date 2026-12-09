@@ -4,13 +4,11 @@ NVIDIA GPU, originally in hdr-viewer's warm_start.py. MELTY_COLD=1 skips them.
 
     prepare(cache)             call BEFORE ``import glfw``
     remember_glfw_library()    call after it
-    cache_hinted_atlas(fm)     wrap a meltygui FontManager before the renderer builds
     code_stack_hint(cache)     did the last first frame need the code-editing stack?
     remember_code_stack(...)   record that after the first frame
     font_hint(cache)           the fonts, with their sizes, the last first frame drew with
     remember_fonts(...)        record them after the first frame
 """
-import hashlib
 import os
 import pathlib
 
@@ -112,35 +110,6 @@ def prepare(cache):
         return
     _hint_glfw_library(cache)
     _shadow_cursor_theme(cache)
-
-
-def cache_hinted_atlas(font_mgr, cache):
-    """FontManager.hint_atlas (FreeType re-rasterising every UI glyph, ~30 ms)
-    is a pure function of the stb atlas it is handed, so cache its output on
-    disk keyed by those pixels (and meltygui's fonts.py, which holds the algorithm)."""
-    if os.environ.get('MELTY_COLD'):
-        return
-    real = font_mgr.hint_atlas
-    try:
-        algo = str(os.stat(pathlib.Path(__file__).with_name('fonts.py')).st_mtime_ns).encode()
-    except OSError:
-        algo = b''
-
-    def hint_atlas(width, height, pixels):
-        key = hashlib.sha1(algo + b'|' + pixels).hexdigest()[:16]
-        f = cache / f'atlas-{width}x{height}-{key}.rgba'
-        try:
-            data = f.read_bytes()
-            if len(data) == width * height * 4:
-                return data
-        except OSError:
-            pass
-        data = real(width, height, pixels)
-        if data is not None:
-            _write_atomic(f, data)
-        return data
-
-    font_mgr.hint_atlas = hint_atlas
 
 
 def _write_atomic(path, data):
