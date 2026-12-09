@@ -58,7 +58,7 @@ from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, look, row 
 
 GAP = 2.                         # space above and below a row's value
 ROW = FIELD + 2. * GAP           # what `pitch()` is at the UI font (18): a body asks `pitch()`, which follows the font
-INDENT = 16.                     # pixels a level is indented by
+INDENT = 0.                     # pixels a level is indented by
 ARROW = 14.                      # width kept for a branch's chevron
 SPLIT = .42                      # the label column's share of the width
 NARROW = 90.                     # the label column's least width
