@@ -2031,6 +2031,7 @@ working example.
     - A dict under a rule that grows each view (`parent + 24`) cut its fields. A row is now as
       high as the larger of the key's line and the value view's, asked ahead of the call
       (`value_view.row(1)`, `dict_view.pitch(1)`, the binding's `style_font_inside`).
+      Superseded 2026-12-09: views do not anticipate the styling system (below).
     - A size or weight out of range was a `TypeError` when written and the nearest in range
       when a rule answered it. Both are the nearest in range now (4 to 96 points, 100 to 900);
       only what is no number is a `TypeError`.
@@ -2340,6 +2341,12 @@ working example.
   - `draw_any` knows nothing of the styling system (2026-12-09): "draw any should have no
     knowledge of the styling system." Asked while weighing Q12 (the dict view's pushes); Q12 is
     still open.
+  - Views do not anticipate the styling system (2026-12-09): "it's not the job of the views to
+    anticipate what the styling system might do. Views are simple and they draw how they want
+    to draw using imgui. Its the styling systems job to change the look and feel while breaking
+    as little as possible." This supersedes rows "asked ahead of the call" (`value_view.row(1)`,
+    `dict_view.pitch(1)`, `style_font_inside`) in the 2026-12-07 font entry; the designer is
+    working out row heights without them.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
