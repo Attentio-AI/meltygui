@@ -2212,6 +2212,14 @@ working example.
   bake beside the launch and stand in, grey, until they arrive. A face or weight the first frame
   asks for that the atlas has not got holds that frame for a bake of one size of it, as every new
   font held it before.
+- **A font steps with the fills it is in, as corner radius does** (2026-12-09). Asked where the
+  font that changes with each nested dict stood, Lukas: "it should work exactly like corner radius
+  works. we don't need a new way to do this, it should use the push clip push id like the rest of
+  the attributes." No new call for it: a font finds its level as radius does, the last fill drawn
+  that holds it (meltygui-imgui: `Style::under`). Not built; open: whether a view with no fill of
+  its own still steps, and how text a body measures before it draws its box (a dict's keys) steps.
+  Until it is built, "A dict inside a dict steps the same way from the dict around it" above does
+  not hold for the dicts of one `draw_collection`.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
