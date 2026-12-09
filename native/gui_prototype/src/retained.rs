@@ -224,8 +224,10 @@ impl RetainedGraph {
         let r=self.geometry.spread(py,id);
         if x<origin.0 || y<origin.1 || x>=origin.0+r.2 || y>=origin.1+r.3 {return;}
         let (mut x,mut y,mut moved)=(x,y,moved);
-        if let Some(capture)=self.cascades.get(&id).map(|capture|capture.clone_ref(py)) {
-            if let Ok(found)=capture.bind(py).call_method1(intern!(py,"unmap"),(x-origin.0,y-origin.1)) {
+        let drawn=(x-origin.0,y-origin.1);
+        let capture=self.cascades.get(&id).map(|capture|capture.clone_ref(py));
+        if let Some(capture)=&capture {
+            if let Ok(found)=capture.bind(py).call_method1(intern!(py,"unmap"),drawn) {
                 match found.extract::<Option<(f64,f64)>>() {
                     Ok(Some(inside)) => {
                         let at=(origin.0+inside.0,origin.1+inside.1);
@@ -242,6 +244,18 @@ impl RetainedGraph {
         for child in self.geometry.children(py,id,(local.0,local.1,0.000001,0.000001)).into_iter().rev() {
             if self.nodes[&child].portal {continue;}
             let c=self.geometry.rect(py,child);let o=self.geometry.offset(py,child);
+            // Drawn larger than written, it spreads over what its caller wrote below or beside it,
+            // which the reflow moved off it: it is under the pointer only where its image is drawn.
+            if let Some(capture)=&capture {
+                let s=self.geometry.spread(py,child);
+                if (s.2,s.3)!=(c.2,c.3) {
+                    let on=capture.bind(py).call_method1(intern!(py,"remap"),(c.0-scroll.0,c.1-scroll.1,s.2,s.3))
+                        .and_then(|on|on.extract::<(f64,f64,f64,f64)>());
+                    if let Ok(on)=on {
+                        if drawn.0<on.0 || drawn.1<on.1 || drawn.0>=on.0+on.2 || drawn.1>=on.1+s.3 {continue;}
+                    }
+                }
+            }
             self.hit_branch(py,child,x,y,(origin.0-scroll.0+c.0+o.0,origin.1-scroll.1+c.1+o.1),moved,out);
         }
         out.push((id,origin.0+moved.0,origin.1+moved.1));
@@ -517,11 +531,24 @@ impl RetainedGraph {
                 cache.children(*node, children.into_iter()
                     .map(|(child,x,y,w,h)| (child, x as f32, y as f32, w as f32, h as f32)).collect());
             } else {
+                // A view that cascades drew its children where its reflow and margins moved them,
+                // and as large as their images: `_draw_image` in its run, `remap` here.
+                let capture = self.cascades.get(node).map(|capture| capture.clone_ref(py));
                 for (child,x,y,w,h) in placements {
-                    if backgrounds.contains(child)? {
+                    if !backgrounds.contains(child)? {continue;}
+                    let Some(capture) = &capture else {
                         cache.place_child(*node, child, (x as f32, y as f32, w as f32, h as f32),
                                           (x as f32, y as f32, (x+w) as f32, (y+h) as f32))?;
-                    }
+                        continue;
+                    };
+                    let (_, tw, th) = cache.image(child).unwrap_or((0, 0, 0));
+                    let (left, top) = ((x+0.5).floor(), (y+0.5).floor());
+                    let wide = ((x+w+0.5).floor() - left).max(tw as f64);
+                    let tall = ((y+h+0.5).floor() - top).max(th as f64);
+                    let drawn = capture.bind(py).call_method1(intern!(py,"remap"), (left, top, wide, tall))
+                        .and_then(|drawn| drawn.extract::<(f64,f64,f64,f64)>()).unwrap_or((left, top, wide, tall));
+                    cache.place_child(*node, child, (drawn.0 as f32, drawn.1 as f32, w as f32, h as f32),
+                                      (drawn.0 as f32, drawn.1 as f32, (drawn.0+drawn.2) as f32, (drawn.1+tall) as f32))?;
                 }
             }
         }
