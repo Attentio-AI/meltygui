@@ -47,6 +47,8 @@ _LAZY_EXPORTS = {
     'os_window': ('meltygui.core.rendering.gui_prototype', 'os_window'),
     'context_menu': ('meltygui.core.input.context_menu', 'context_menu'),
     'style': ('meltygui.core.styling.relative_style', 'style'),
+    'StyleFlags': ('meltygui.core.styling.relative_style', 'StyleFlags'),
+    'ALL': ('meltygui.core.styling.relative_style', 'ALL'),
     'gui_module': ('meltygui.core.rendering.gui_module', 'gui_module'),
     'DrawState': ('meltygui.state.new_core_model', 'DrawState'),
     'render_func': ('meltygui.core.core_render', 'render_func'),

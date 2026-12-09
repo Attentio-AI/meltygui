@@ -24,9 +24,8 @@ tint (the constants below). The sizes are the levers below. Typing is a single l
 editor (`Field`), made when a field is first clicked.
 
 A value view is as high as its text (`row()`: the line of the font in force and `LEAD` around it)
-unless its caller gives a height, so it follows a font rule (`style(font=...)`). A view that lays
-value views out in rows measures them with `row()` in its body; `ROW` is that height at the UI
-font, for code with no frame to measure in.
+unless its caller gives a height. A view that lays value views out in rows measures them with
+`row()` in its body; `ROW` is that height at the UI font, for code with no frame to measure in.
 """
 import reprlib
 import threading
@@ -42,7 +41,7 @@ from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.runtime.toggles import Tint
 
 LEAD = 2.                        # space above and below the text of a value view that is as high as its text
-ROW = 22.                        # what `row()` is at the UI font (18): a body asks `row()`, which follows the font
+ROW = 22.                        # what `row()` is at the UI font (18)
 PAD = 6.                         # space left and right of the text in a field
 ROUND = 4.                       # corner radius of a field
 RING = 1.5                       # width of a field's outline
@@ -51,12 +50,12 @@ FINE = .01                       # a float's step, as a share of the value the d
 DIGITS = '.6g'                   # how a float is shown while it is not being typed
 SHOWN = 240                      # characters of a text that are drawn while it is not being typed
 LONG = 4096                      # a text longer than this is read only
-NONE = (.164, .389, .197, .8)                  # the word None
+NONE = (1., 1., 1.)                  # the word None
 # The tint each view's colours are made from: those of the legacy views, and a slate for text and the rest.
 BOOL = (0., .527, .817)
-INT = (0., .45, .85)
-FLOAT = (0., .62, .72)
-SLATE = (.22, .34, .45)
+INT = (1., 1., 1.)
+FLOAT = (1., 1., 1.)
+SLATE = (1., 1., 1.)
 Look = namedtuple('Look', 'field on outline text dim select caret')
 LOOKS = {}                       # (tint, the code of `look`) -> its table
 WARM = []                        # the thread that loads the editor's session code, once started
@@ -64,16 +63,13 @@ REPR = reprlib.Repr()
 REPR.maxstring = REPR.maxother = 80
 
 
-def row(inside=0):
+def row():
     """Height of a value view at the font in force: its line, on whole pixels, and LEAD above
-    and below. What a body lays its rows out with. `inside=1` is the height of a value view
-    called here, which is drawn with its own font: a style can make that another than the one
-    in force here (`style(font=lambda parent: parent + 2)`, each view larger than the view
-    around it); 2 is a view called in that one. Where there is no font to measure (a module's
+    and below. What a body lays its rows out with. Where there is no font to measure (a module's
     top level, before the first frame) it is ROW."""
     if imgui.get_current_context() is None:
         return ROW
-    line = imgui.style_font_inside(inside) if inside else imgui.get_text_line_height()
+    line = imgui.get_text_line_height()
     if line <= 0.:
         return ROW
     return -(-line // 1.) + 2. * LEAD

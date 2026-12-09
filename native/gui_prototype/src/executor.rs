@@ -195,6 +195,7 @@ impl Executor {
         let state = result.get_item(2)?.downcast_into::<NativeState>()?;
         let tinted = result.get_item(3)?.is_truthy()?;
         let mut content_height = None;
+        let mut drawn = None;
         let mut buffers: Vec<DrawBuffers> = Vec::new();
         let mut idle_claim = record.idle_claim;
         if let Some(scope) = &progress.began {
@@ -203,6 +204,9 @@ impl Executor {
             let idle = mouse_owner != Some(node) && focus != Some(node);
             let ended = scope.call_method1(intern!(py, "end_view"), (idle,))?.downcast_into::<PyTuple>()?;
             let (measured_w, measured_h): (f64, f64) = (ended.get_item(0)?.extract()?, ended.get_item(1)?.extract()?);
+            // What the reflow drew (items 4, 5): the measured size unless a font rule resized something.
+            let drawn_size: (f64, f64) = (ended.get_item(4)?.extract()?, ended.get_item(5)?.extract()?);
+            if drawn_size != (measured_w, measured_h) { drawn = Some(drawn_size); }
             {
                 let mut ds = state.borrow_mut();
                 ds.put_slot(SLOT_CONTENT_HEIGHT, Value::Float(measured_h));
@@ -228,14 +232,19 @@ impl Executor {
             buffers = listed.extract()?;
             content_height = Some(measured_h);
             if let Some(room) = wrap_width {
-                w = measured_w.clamp(1., room.max(1.));
-                // A window's smallest and largest width hold for one that wraps too.
-                for (name, least) in [(intern!(py, "min_width"), true), (intern!(py, "max_width"), false)] {
-                    if let Some(bound) = arguments.get_item(name)? {
-                        let bound: f64 = bound.extract()?;
-                        w = if least { w.max(bound) } else { w.min(bound.max(1.)) };
+                let fit = |measured: f64| -> PyResult<f64> {
+                    let mut w = measured.clamp(1., room.max(1.));
+                    // A window's smallest and largest width hold for one that wraps too.
+                    for (name, least) in [(intern!(py, "min_width"), true), (intern!(py, "max_width"), false)] {
+                        if let Some(bound) = arguments.get_item(name)? {
+                            let bound: f64 = bound.extract()?;
+                            w = if least { w.max(bound) } else { w.min(bound.max(1.)) };
+                        }
                     }
-                }
+                    Ok(w)
+                };
+                w = fit(measured_w)?;
+                if drawn.is_some() { drawn = Some((fit(drawn_size.0)?, drawn_size.1)); }
             }
         } else if wrap_width.is_some() {
             w = old_rect.2;
@@ -263,6 +272,16 @@ impl Executor {
         if !(0.0..=8192.0).contains(&measured_h) {
             return Err(PyValueError::new_err("measured cache height must be 0..8192 pixels"));
         }
+        // The size it is drawn at, where a font rule's reflow resized what it drew: an axis that
+        // wraps, and the given height of a view its caller places. A given height that scrolls and
+        // a root's keep their size (what resized in them scrolls or clips). The state and the
+        // caller's layout keep the written size.
+        let mut texture = (w, measured_h);
+        if let Some((drawn_w, drawn_h)) = drawn {
+            if wrap_width.is_some() { texture.0 = drawn_w; }
+            if auto_height { texture.1 = drawn_h.clamp(minimum, maximum.min(8192.)); }
+            else if (parent != 0 || portal) && !graph.borrow().is_scrollable(node) { texture.1 = drawn_h.min(8192.); }
+        }
         // Graph measurement writes resolved size without authoring an override.
         let background = if tinted || arguments.contains(intern!(py, "tint"))? {
             Some(owner.call_method1(intern!(py, "_background"), (&state, &arguments))?)
@@ -273,13 +292,13 @@ impl Executor {
             // outlive this ImGui frame, and a texture-ID object may itself own
             // its resource, so the bridge keeps those until packet replacement.
             let gpu = slf.borrow().gpu.as_ref().unwrap().clone_ref(py);
-            let (bytes, textures) = gpu.borrow_mut(py).capture(py, node, w.ceil() as i32, (measured_h.ceil() as i32).max(1),
+            let (bytes, textures) = gpu.borrow_mut(py).capture(py, node, texture.0.ceil() as i32, (texture.1.ceil() as i32).max(1),
                                                                  auto_cache, parent == 0 || portal, buffers)?;
             size = bytes;
             shared.texture_refs.bind(py).set_item(key, textures)?;
         }
         let (resized, retired, parent, residency) =
-            graph.borrow_mut().finish_execution(py, node, &result, independent, w, measured_h)?;
+            graph.borrow_mut().finish_execution(py, node, &result, independent, w, measured_h, texture)?;
         if retired { owner.call_method0(intern!(py, "_retire"))?; }
         let clear = background.is_none();
         if !(record.captured && record.clear_background && clear) {
@@ -338,6 +357,7 @@ impl Executor {
     pub(crate) fn captured(&self, node: u64) -> bool {
         self.records.get(&node).is_some_and(|record| record.captured)
     }
+
     pub(crate) fn run_node(slf: &Bound<'_, Self>, py: Python<'_>, node: u64, independent: bool) -> PyResult<()> {
         let (shared, mut record, origin, auto_cache) = {
             let this = slf.borrow();

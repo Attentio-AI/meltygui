@@ -221,7 +221,7 @@ impl RetainedGraph {
     /// is the point of the view's own layout. A view that cascades is asked what is drawn there.
     #[allow(clippy::too_many_arguments)]
     fn hit_branch(&mut self, py: Python<'_>, id:u64, x:f64,y:f64, origin:(f64,f64), moved:(f64,f64), out:&mut Vec<(u64,f64,f64)>) {
-        let r=self.geometry.rect(py,id);
+        let r=self.geometry.spread(py,id);
         if x<origin.0 || y<origin.1 || x>=origin.0+r.2 || y>=origin.1+r.3 {return;}
         let (mut x,mut y,mut moved)=(x,y,moved);
         if let Some(capture)=self.cascades.get(&id).map(|capture|capture.clone_ref(py)) {
@@ -462,9 +462,9 @@ impl RetainedGraph {
     /// changed, whether nodes await retirement, the parent, and the capture's
     /// residency owner (the ancestor directly below a scroll viewport, or 0).
     pub(crate) fn finish_execution(&mut self, py: Python<'_>, id: u64, result: &Bound<'_, PyTuple>, independent: bool,
-                        width: f64, height: f64) -> PyResult<(bool, bool, u64, u64)> {
+                        width: f64, height: f64, drawn: (f64, f64)) -> PyResult<(bool, bool, u64, u64)> {
         self.commit(py, id, result, independent)?;
-        let resized = self.measured(py, id, width, height)?;
+        let resized = self.measured(py, id, width, height, Some(drawn))?;
         let (parent, owner) = self.capture_owner(id);
         Ok((resized, !self.retired.is_empty(), parent, owner))
     }
@@ -638,11 +638,15 @@ impl RetainedGraph {
     fn dirty(&self, id: u64) -> bool {
         self.nodes.get(&id).is_some_and(|n| n.dirty)
     }
-    fn measured(&mut self, py:Python<'_>, id:u64, width:f64,height:f64)->PyResult<bool> {
+    #[pyo3(signature=(id, width, height, drawn=None))]
+    fn measured(&mut self, py:Python<'_>, id:u64, width:f64,height:f64, drawn:Option<(f64,f64)>)->PyResult<bool> {
         if !width.is_finite() || !height.is_finite() || width<=0. || height<0. {return Err(PyRuntimeError::new_err("invalid measured extent"));}
         let n=self.nodes.get_mut(&id).ok_or_else(||PyRuntimeError::new_err("retired view"))?;
-        let changed=n.rendered_size!=(width,height);
+        // `drawn`: the size a font rule's reflow drew it at, where the pointer finds it (Geometry::drawn).
+        let drawn=match drawn {Some(d) if d!=(width,height) => d, _ => (0.,0.)};
+        let changed=n.rendered_size!=(width,height) || self.geometry.drawn(id)!=drawn;
         n.rendered_size=(width,height);
+        self.geometry.set_drawn(id,drawn);
         let parent=n.parent;let portal=n.portal;
         let state=self.geometry.state(py,id);let mut state=state.borrow_mut(py);
         state.put("width",Value::Float(width));state.put("height",Value::Float(height));drop(state);
@@ -811,12 +815,12 @@ impl RetainedGraph {
         self.sync(py);let scroll=self.geometry.scroll(py,id);
         let Some(capture)=self.cascades.get(&id).map(|capture|capture.clone_ref(py)) else {
             return self.geometry.visible_children(py,id).into_iter().filter(|c|!self.nodes[c].portal).map(|c|{
-                let r=self.geometry.rect(py,c);(c,r.0-scroll.0,r.1-scroll.1,r.2,r.3)
+                let r=self.geometry.spread(py,c);(c,r.0-scroll.0,r.1-scroll.1,r.2,r.3)
             }).collect();
         };
         let sight=self.sight(py,id);
         self.geometry.children(py,id,sight).into_iter().filter(|c|!self.nodes[c].portal).map(|c|{
-            let r=self.geometry.rect(py,c);
+            let r=self.geometry.spread(py,c);
             let laid=(r.0-scroll.0,r.1-scroll.1,r.2,r.3);
             let drawn=capture.bind(py).call_method1(intern!(py,"remap"),laid).and_then(|drawn|drawn.extract::<(f64,f64,f64,f64)>()).unwrap_or(laid);
             (c,drawn.0,drawn.1,drawn.2,drawn.3)
@@ -943,7 +947,7 @@ impl RetainedGraph {
     fn rect(&mut self,py:Python<'_>,id:u64)->(f64,f64,f64,f64) {self.sync(py);self.geometry.rect(py,id)}
     fn parent(&self,id:u64)->u64 {self.nodes[&id].parent}
     fn is_portal(&self,id:u64)->bool {self.nodes[&id].portal}
-    fn is_scrollable(&self,id:u64)->bool {self.nodes[&id].scrollable}
+    pub(crate) fn is_scrollable(&self,id:u64)->bool {self.nodes[&id].scrollable}
     fn has_children(&self,id:u64)->bool {!self.nodes[&id].children.is_empty()}
     fn portal_owner(&self,mut id:u64)->Option<u64> {
         while let Some(n)=self.nodes.get(&id) {if n.portal {return Some(id);} id=n.parent;}

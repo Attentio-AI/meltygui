@@ -677,7 +677,7 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
 
   ```python
   style(font=16)                                        # text under it is 16; a font the code pushes keeps its offset
-  style(font=lambda parent, delta: parent + delta - 1)  # each view 1 smaller than the view around it
+  style(font=lambda parent, delta: parent + delta - 1)  # 1 smaller at each level StyleFlags.font names
   with style(font=lambda parent: parent + 2):           # 2 larger than the text around it
       imgui.text('Header')
   imgui.text('Sub heading')
@@ -692,6 +692,25 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   answered by a rule: one out of range (0, a negative one) is the nearest in range. A
   rule that answers None leaves the font as written. What is no number, list of
   numbers or rule (a string) is a `TypeError`.
+- **Where a style steps is `StyleFlags`** (from `meltygui`, a `@save(to_code=True)` class).
+  A view and each push of a body with something drawn after it (an ID, a group, a clip, a
+  style block, a window, a filled box) is a level of those kinds (`ALL`); a property steps
+  only at the kinds its tuple names, and passes on the value around it elsewhere:
+
+  ```python
+  class StyleFlags:
+      background = ALL
+      radius = ALL
+      outline = ('background', 'clip')
+      margin = ALL
+      font = ('style',)        # ('style', 'view'): one step per view as well
+      weight = ('style',)
+      face = ('style',)
+      level = ('style',)
+  ```
+
+  The text is drawn with its styled font and the view lays out as written: what is drawn
+  larger makes its room as the view's run ends, with nothing for the view to do.
 - **The typeface is relative too, and text sits on stops** that are written once:
 
   ```python
@@ -715,10 +734,11 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   A list for `face`, `font` or `weight` is its stops. The lists can differ in length,
   and a shorter one holds its last value. One given as a number or a rule stays
   independent of the level. `level` is the place on the stops, relative as `font` is:
-  a number is the place, a rule moves from the place around it. Without it each view
-  is one stop on from the body that calls it, the common views too: where that body's
-  own text is at place 1, a button's label and a dict's keys are at 2, and the dict's
-  values, each a view the dict calls, at 3. A block or a pushed font keeps the place.
+  a number is the place, a rule moves from the place around it. Without it a level of
+  a kind `StyleFlags.level` names is one stop on from the level around it. With `'view'`
+  among them each view is, the common views too: where that body's own text is at place
+  1, a button's label and a dict's keys are at 2, and the dict's values, each a view the
+  dict calls, at 3. A block that gives no `level`, and a pushed font, keep the place.
   Place 0 is where the stops are written: the decorated view's own text, or a block's
   own text. Between two stops
   size and weight blend (`level=1.5` is halfway) and the typeface switches at the

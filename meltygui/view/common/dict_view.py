@@ -34,12 +34,8 @@ Cost: what is in view, never the size of the dict.
   that is gone, another dict under an open branch. A dict whose keys were reordered in place with
   the same length shows the old order until it is passed anew.
 
-The rows are as high as the fonts make them (`pitch()`), so the view follows a font rule
-(`style(font=...)`). It is one view: its keys, and the boxes of the dicts among its rows, are all
-drawn with its one font. The value views are views of their own, each drawn with its own font,
-which a rule can make larger or smaller than the dict's (`lambda parent: parent + 2`): a row is as
-high as the larger of a key's line and a value view's, and every row is that high. A value view
-that pushes a larger font in its body, or has a `@style` of its own, is cut at that row.
+Every row is as high as a key's line and a field (`pitch()`). Each open dict among the rows is a
+scope of its own around its rows: its ID, its clip and its box.
 
 Levers: the sizes below, `expand=` (levels open by default; opening one costs a pass over its values).
 Not here yet: rows of different heights, sets, add / delete / reorder, search, undo of an edit.
@@ -57,7 +53,7 @@ from meltygui.core.rendering.keyed import Keyed, keyed
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, look, row as field
 
 GAP = 2.                         # space above and below a row's value
-ROW = FIELD + 2. * GAP           # what `pitch()` is at the UI font (18): a body asks `pitch()`, which follows the font
+ROW = FIELD + 2. * GAP           # what `pitch()` is at the UI font (18)
 INDENT = 0.                     # pixels a level is indented by
 ARROW = 14.                      # width kept for a branch's chevron
 SPLIT = .42                      # the label column's share of the width
@@ -71,11 +67,10 @@ LOCKED = {'editable': False}      # what the values of a dict that cannot be wri
 MISSING = object()
 
 
-def pitch(inside=0):
-    """Height of a row of a dict drawn at the font in force: the larger of its key's line and
-    its value view's (`row()` of value_view.py, the value a view called in the dict), and GAP
-    above and below. `inside=1` is a row of a dict called here, as a body that sizes one asks."""
-    return max(field(inside), field(inside + 1)) + 2. * GAP
+def pitch():
+    """Height of a row of a dict at the font in force: the larger of its key's line and a value
+    view's (`row()` of value_view.py), and GAP above and below."""
+    return max(imgui.get_text_line_height(), field()) + 2. * GAP
 
 
 def named(name, key):
@@ -301,7 +296,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     box(draw_list, 0., 0., width, height)
     split = max(width * SPLIT, NARROW)
     wide = max(width - split - BAR - PAD, 1.)
-    # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
+    # A row, the value in it (a view of its own) and a branch's chevron.
     line = pitch()
     tall = line - 2. * GAP
     arrow = ARROW * line / ROW
@@ -315,15 +310,42 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         rows.top = rows.grow(rows.value, (), '')
         shown = rows.window(first, count)
         items = [node.item(node.keys[index]) for _, node, index in shown]
-    # The dicts that began above the first row in view; one whose row is in view is boxed at that row.
+    # Each open dict is a scope around its rows (`enter`): its ID, its clip and its box. The ones
+    # that began above the first row in view are entered first, outermost first; one whose row is in
+    # view at that row, and its row is labelled as its scope ends, on the dict around it.
+    scopes = []
+
+    def enter(child, row, label=None):
+        y = row * line - top
+        imgui.push_id(child.name)
+        left, bottom = (child.depth - 1) * INDENT, y + (1 + child.rows) * line
+        draw_list.push_clip_rect(left, y, width, bottom, True)
+        box(draw_list, left, y, width, bottom)
+        scopes.append((child.depth, label))
+
+    def leave():
+        _, label = scopes.pop()
+        draw_list.pop_clip_rect()
+        imgui.pop_id()
+        if label is not None:
+            labelled(*label)
+
+    def labelled(x, y, wide_key, label, held):
+        draw_list.push_clip_rect(0., y, x + wide_key, y + line, True)
+        draw_list.add_text(x + arrow, y + text_y, table.text, label)
+        draw_list.pop_clip_rect()
+        draw_list.add_text(split + PAD, y + text_y, table.dim, f'{held} item{"s" * (held != 1)}')
+
     for row, node in rows.above(first):
-        box(draw_list, (node.depth - 1) * INDENT, row * line - top, width, (row + 1 + node.rows) * line - top)
+        enter(node, row)
     at = 0
     while at < len(shown):
         (row, node, index), value = shown[at], items[at]
         at += 1
         if value is MISSING:
             continue
+        while scopes and scopes[-1][0] > node.depth:
+            leave()
         key = node.keys[index]
         view = default_for(value, key)
         inner = keyed(value.__class__) if view is draw_collection else None
@@ -340,15 +362,14 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
                 tree.flipped = sorted(rows.flipped, key=repr)
                 shown = rows.window(first, count)
                 items = [node.item(node.keys[index]) for _, node, index in shown]
-            # Its box, around its own row and its open rows, which are painted after it. To inset
-            # the boxes, change the left and right here and in the loop above.
-            below = node.open[index].rows if index in node.open else 0
-            box(draw_list, node.depth * INDENT, y, width, y + (1 + below) * line)
-            draw_list.push_clip_rect(0., y, x + wide_key, y + line, True)
-            draw_list.add_text(x + arrow, y + text_y, table.text, label)
-            draw_list.pop_clip_rect()
-            held = inner.count(value)
-            draw_list.add_text(split + PAD, y + text_y, table.dim, f'{held} item{"s" * (held != 1)}')
+            # Open: its scope, around its own row and its open rows, which are painted in it. To
+            # inset the boxes, change the left and right in `enter`.
+            labels = x, y, wide_key, label, inner.count(value)
+            if index in node.open:
+                enter(node.open[index], row, labels)
+            else:
+                box(draw_list, node.depth * INDENT, y, width, y + line)
+                labelled(*labels)
             continue
         # A leaf's key, painted here in view coordinates: the body runs for every scroll.
         draw_list.push_clip_rect(0., y, split - PAD, y + line, True)
@@ -360,6 +381,8 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         if edited:
             put(node.value, key, value)
             changed = True
+    while scopes:
+        leave()
     end(None, name='end', left=0., top=max(rows.count - 1, 0) * line, width=1., height=line)
     reach = rows.count * line - height
     if reach > 0:
