@@ -420,7 +420,11 @@ class style:
             if rule is not None:
                 named(rule)
         if base is not None and len(base) != 3:
-            raise TypeError('style(base=...) takes a colour, (r, g, b)')
+            # 4 channels is fine, just igore alpha -- todo: update docs
+            if len(base) == 4:
+                base = base[:3]
+            else:
+                raise TypeError('style(base=...) takes a colour, (r, g, b)')
         self.background = background if background is None else kept(background)
         self.radius = radius if radius is None else kept(radius)
         self.base = base
