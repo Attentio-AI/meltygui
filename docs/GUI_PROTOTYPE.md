@@ -552,7 +552,7 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   next frame; until then its text is drawn with the nearest baked size of the same
   face. The bake runs every view again, as it did before (how: the epoch, below).
   The sizes a first frame asked for are in the app's font hint, so the next launch has
-  them at boot.
+  one size of each of their faces and weights at boot and bakes the rest beside it.
 - **The font around a view is part of its call**, in every app, with a style or none.
   The wrapper of every view call reads the font in force there as a number
   (`imgui.style_font()`: the family, size and weight as written and as styled) and adds
@@ -578,7 +578,7 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
 - **The first frame of a lone block.** A view whose body pushes the app's first style
   still has the binding's own recorder in that run; `Levels.push` tells it the block's
   fonts all the same, so the sizes are asked for in the first frame, which a surface
-  holds until they are baked.
+  holds while one is of a face or weight with no baked size.
 - **A rule that reads a live value** is asked again where it comes into force
   (`recheck`); when it answers anew the views drawn with it run again (`Levels.turn`).
 - **What runs every view counts an epoch** under a host with a tree: a bake (the packets
@@ -673,10 +673,10 @@ the same recorder calls, the same stack of font levels, the same stamp of a view
   table is not looked up: a warm launch starts no thread and no process. Any other token
   leaves the name to its lookup. A hint from before has no such token and loads as it did; an
   older meltygui skips the token.
-- **A new size draws at once.** After the first frame is on screen (`FontManager.booting`,
-  ended by `app._first_frame_presented`) a font asked for that is not baked is queued and
+- **A new size draws at once.** A font asked for that is not baked is queued and
   answered with a stand-in (`FontManager._stand_in`, the binding's `font_stand_in`): the
-  letters of the nearest baked size of its face (any face when none is), scaled to its size,
+  letters of the nearest baked size of its face (any face when none is, once the first frame
+  is on screen: `FontManager.booting`, ended by `app._first_frame_presented`), scaled to its size,
   with the advances, ascent and line height of the real font, so layout does not move when it
   arrives. After the frame, `Melty.post_frame` calls `FontManager.dispatch` (GL and native
   hosts alike): one `Bake` of the
@@ -689,7 +689,10 @@ the same recorder calls, the same stack of font levels, the same stamp of a view
   `set_window_font_scale`) grey, the mean of
   its three stripes (`overlay_renderer.py`, `texture.rs`). A size no view asked for in the
   last `Toggles.Fonts.variant_idle_bakes` bakes leaves at the next one. Before the first frame
-  a bake is between frames, as before, so that frame has its fonts. Nothing is written to disk.
+  no text changes style: a face or weight (a font file) with no baked size holds the frame
+  (`waiting`) for a bake of one size of it between frames (`FontManager._seed`), and `prewarm`
+  bakes one size of each face and weight in the hint before it; every other size stands in,
+  pixelated, and bakes beside the launch. Nothing is written to disk.
 - **A file that is no font never reaches the atlas**, whose build ends the app on one.
   `readable(path)` reads the table directory for what stb_truetype needs (a known beginning,
   `cmap`, `head`, `hhea`, `hmtx`, and `glyf` with `loca` or `CFF `), once per change of the

@@ -2203,6 +2203,14 @@ working example.
   render thread, hinted in C++, with no atlas copy on disk. Prototyped by Claude in the worktrees
   `~/Desktop/meltygui-fonts` and `~/Desktop/meltygui-imgui-fonts` (**not reviewed**); how it works
   is in [GUI_PROTOTYPE.md](GUI_PROTOTYPE.md) ("A new size draws at once").
+- **Every face and weight is there for the first frame; its other sizes stand in** (2026-12-09).
+  Asked whether the stand-ins could shorten a launch, Lukas: "I would want both faces and weights.
+  idea would be that fonts may look pixelated on the first few frames during font atlas load but
+  they won't change style." Before the first frame the atlas holds one size of each face and
+  weight (each a font file of its own) that the app's last first frame drew with; its other sizes
+  bake beside the launch and stand in, grey, until they arrive. A face or weight the first frame
+  asks for that the atlas has not got holds that frame for a bake of one size of it, as every new
+  font held it before.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
