@@ -10,7 +10,9 @@ core_syntax — the libcst-free cst_dict with a text residual.
 """
 
 import ast
+import multiprocessing
 import unittest
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from meltygui.code.core_syntax import parse_to_dict
@@ -39,6 +41,112 @@ import libcst as cst
 
 import meltygui
 SRC = Path(meltygui.__file__).resolve().parent
+
+
+_POOL = None
+
+
+def pmap(fn, items):
+    """Run fn over items in worker processes (the per-file checks are independent
+    and CPU bound); results come back in order. fn must be module level. One pool
+    is shared by every test, so the workers import meltygui once (spawn, not fork:
+    fork hangs on the parent's live threads)."""
+    global _POOL
+    if _POOL is None:
+        _POOL = ProcessPoolExecutor(mp_context=multiprocessing.get_context("spawn"))
+    return list(_POOL.map(fn, items, chunksize=2))
+
+
+def src_files():
+    return [p for p in sorted(SRC.rglob("*.py"))
+            if not {"site-packages", "venv", ".venv"} & set(p.relative_to(SRC).parts)]
+
+
+def _identity_one(path):
+    """None when skipped (syntax error), else the list of failure messages."""
+    text = path.read_text(encoding="utf-8")
+    try:
+        ast.parse(text)
+    except SyntaxError:
+        return None
+    gp = parse_to_dict(text, file_path=path)
+    errors = []
+    if diff(gp) != []:
+        errors.append(f"{path} produced edits with no changes")
+    if general_parse_to_str(gp) != text:
+        errors.append(f"{path} did not round-trip")
+    return errors
+
+
+def _scan_parity_one(path):
+    """None when skipped, else the failure message ('' when the scanner matches ast)."""
+    text = path.read_text(encoding="utf-8")
+    try:
+        ast.parse(text)
+    except SyntaxError:
+        return None
+    return scanner_mismatch(text, path, ("scan",))
+
+
+def scanner_mismatch(text, path, frontends):
+    """'' when every frontend matches the ast front end, else why not."""
+    ref = snapshot(parse_to_dict(text, file_path=path, frontend="ast"))
+    for fe in frontends:
+        got = snapshot(parse_to_dict(text, file_path=path, frontend=fe))
+        if got != ref:
+            for i, (a, b) in enumerate(zip(ref, got)):
+                if a != b:
+                    if isinstance(a, list):
+                        sa, sb = set(map(repr, a)), set(map(repr, b))
+                        return f"{path} [{fe}] section {i} differs:\n  only ast: {sorted(sa - sb)[:5]}\n  only {fe}: {sorted(sb - sa)[:5]}"
+                    return f"{path} [{fe}] section {i} differs"
+            return f"{path} [{fe}] differs"
+    return ""
+
+
+def _worker_parity_one(name):
+    path = SRC / name
+    return scanner_mismatch(path.read_text(encoding="utf-8"), path, ("worker",))
+
+
+def _incremental_one(task):
+    """Failure messages of TestIncremental's check of one edit of one src file."""
+    name, edit = task
+    return incremental_errors((SRC / name).read_text(encoding="utf-8"), name, only=edit)
+
+
+def incremental_errors(text, label, only=None):
+    from meltygui.code.core_syntax import reparse_incremental
+    errors = []
+    for edit, new_text in TestIncremental._edits(text):
+        if new_text == text or only not in (None, edit):
+            continue
+        gp = parse_to_dict(text)          # the base parse consumed by each incremental step
+        where = f"{label} / {edit}: "
+        # No ast check needed any more (09-01): what `ast` rejects
+        # may still scan (the scanner / block structure took it) -
+        # then the incremental result must agree with a full parse
+        # exactly as for valid text; when the scanner rejects it,
+        # the incremental path must too.
+        try:
+            full = parse_to_dict(new_text)
+        except SyntaxError:
+            try:
+                reparse_incremental(gp, new_text)
+                errors.append(where + "incremental parse accepted text the full parse rejects")
+            except SyntaxError:
+                pass
+            continue
+        inc = reparse_incremental(gp, new_text)
+        if snapshot(inc) != snapshot(full):
+            errors.append(where + "incremental snapshot differs from full parse")
+        # The reverse path keeps its integrity check (it guards a WRITE);
+        # here only the byte-exact reconstruction is under test.
+        if general_parse_to_str(inc, check=False) != new_text:
+            errors.append(where + "reconstruction is not byte-exact")
+        if inc is gp:
+            errors.append(where + "incremental returned the previous tree")
+    return errors
 
 
 def roundtrip(text):
@@ -98,20 +206,14 @@ class TestIdentity(unittest.TestCase):
         self.assertEqual(diff(gp), [])
 
     def test_whole_src_tree_identity(self):
-        files = sorted(SRC.rglob("*.py"))
+        files = src_files()
         self.assertGreater(len(files), 50)
         checked = 0
-        for path in files:
-            if {"site-packages", "venv", ".venv"} & set(path.relative_to(SRC).parts):
+        for path, errors in zip(files, pmap(_identity_one, files)):
+            if errors is None:
                 continue
-            text = path.read_text(encoding="utf-8")
-            try:
-                ast.parse(text)
-            except SyntaxError:
-                continue
-            gp = parse_to_dict(text, file_path=path)
-            self.assertEqual(diff(gp), [], f"{path} produced edits with no changes")
-            self.assertEqual(general_parse_to_str(gp), text, f"{path} did not round-trip")
+            for message in errors:
+                self.fail(message)
             checked += 1
         self.assertGreater(checked, 50)
 
@@ -855,40 +957,28 @@ class TestScannerParity(unittest.TestCase):
     the ast front end produces — dict, spans, items, seqs — on every src file."""
 
     def _check(self, text, path, frontends=("scan", "worker")):
-        ref = snapshot(parse_to_dict(text, file_path=path, frontend="ast"))
-        for fe in frontends:
-            got = snapshot(parse_to_dict(text, file_path=path, frontend=fe))
-            if got != ref:
-                for i, (a, b) in enumerate(zip(ref, got)):
-                    if a != b:
-                        if isinstance(a, list):
-                            sa, sb = set(map(repr, a)), set(map(repr, b))
-                            self.fail(f"{path} [{fe}] section {i} differs:\n  only ast: {sorted(sa - sb)[:5]}\n  only {fe}: {sorted(sb - sa)[:5]}")
-                        self.fail(f"{path} [{fe}] section {i} differs")
-                self.fail(f"{path} [{fe}] differs")
+        message = scanner_mismatch(text, path, frontends)
+        if message:
+            self.fail(message)
 
     def test_sample(self):
         self._check(SAMPLE, "sample")
 
     def test_whole_src_tree(self):
+        files = src_files()
         checked = 0
-        for path in sorted(SRC.rglob("*.py")):
-            if {"site-packages", "venv", ".venv"} & set(path.relative_to(SRC).parts):
-                continue
-            text = path.read_text(encoding="utf-8")
-            try:
-                ast.parse(text)
-            except SyntaxError:
+        for path, message in zip(files, pmap(_scan_parity_one, files)):
+            if message is None:
                 continue
             with self.subTest(file=path.name):
-                self._check(text, path, frontends=("scan",))
+                self.assertEqual(message, "")
             checked += 1
         self.assertGreater(checked, 50)
 
     def test_worker_on_big_files(self):
-        for name in ("editor/text_editor.py", "core/runtime/toggles.py", "core/rendering/render_dispatch.py"):
-            path = SRC / name
-            self._check(path.read_text(encoding="utf-8"), path, frontends=("worker",))
+        names = ("editor/text_editor.py", "core/runtime/toggles.py", "core/rendering/render_dispatch.py")
+        for name, message in zip(names, pmap(_worker_parity_one, names)):
+            self.assertEqual(message, "", name)
 
     def test_worker_reports_syntax_errors_as_syntaxerror(self):
         with self.assertRaises(SyntaxError) as ctx:
@@ -936,38 +1026,20 @@ class TestIncremental(unittest.TestCase):
         yield "edit near the top", lines[0] + "  # touched\n" + "\n".join(lines[1:])
 
     def _check(self, text, label):
-        from meltygui.code.core_syntax import reparse_incremental
-        for name, new_text in self._edits(text):
-            if new_text == text:
-                continue
-            gp = parse_to_dict(text)          # the base parse consumed by each incremental step
-            with self.subTest(file=label, edit=name):
-                # No ast check needed any more (09-01): what `ast` rejects
-                # may still scan (the scanner / block structure took it) -
-                # then the incremental result must agree with a full parse
-                # exactly as for valid text; when the scanner rejects it,
-                # the incremental path must too.
-                try:
-                    full = parse_to_dict(new_text)
-                except SyntaxError:
-                    with self.assertRaises(SyntaxError):
-                        reparse_incremental(gp, new_text)
-                    continue
-                inc = reparse_incremental(gp, new_text)
-                self.assertEqual(snapshot(inc), snapshot(full))
-                # The reverse path keeps its integrity check (it guards a WRITE);
-                # here only the byte-exact reconstruction is under test.
-                self.assertEqual(general_parse_to_str(inc, check=False), new_text)
-                self.assertIsNot(inc, gp)
+        for message in incremental_errors(text, label):
+            self.fail(message)
 
     def test_sample(self):
         self._check(SAMPLE, "sample")
 
     def test_src_files(self):
-        for name in ("core/runtime/toggles.py", "code/live_view.py", "editor/text_editor.py",
-                     "editor/pending_save.py", "core/rendering/shaped.py"):
-            path = SRC / name
-            self._check(path.read_text(encoding="utf-8"), name)
+        names = ("core/runtime/toggles.py", "code/live_view.py", "editor/text_editor.py",
+                 "editor/pending_save.py", "core/rendering/shaped.py")
+        tasks = [(name, edit) for name in names
+                 for edit, _ in self._edits((SRC / name).read_text(encoding="utf-8"))]
+        for errors in pmap(_incremental_one, tasks):
+            for message in errors:
+                self.fail(message)
 
     def test_reuses_untouched_top_level_nodes(self):
         from meltygui.code.core_syntax import reparse_incremental
