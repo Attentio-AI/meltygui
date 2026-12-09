@@ -666,8 +666,9 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   may overflow, `imgui.calc_text_size(text).x` to measure.
 - A view's background is `tint=(r, g, b, a)` on the decorator or the call.
 - **Draw how the view wants to, with ImGui.** A view does not anticipate what the styling
-  system might do to it: changing the look while breaking as little as possible is the
-  styling system's job (Lukas, 2026-12-09).
+  system might do to it, and does not read back what it did: changing the look while
+  breaking as little as possible is the styling system's job (Lukas, 2026-12-09). The rule
+  is firm, even where a view stays wrong under it (bug `270a0dba0a7d`).
 - **A font is relative to the font around it** (`style` from `meltygui`): above a view
   (`@style(...)` over `@gui`) for that view and every view inside it, or around a part
   of a body.
