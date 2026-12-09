@@ -74,9 +74,9 @@ class FontSpec:
     # buys nothing; sizes above HINT_MAX_SIZE px are skipped regardless.
     hint: bool = True
     # Baked at boot by prewarm(), for every app. Everything else lazy-loads:
-    # the first get() queues the font and Melty.apply_ui_scale bakes it
-    # between frames, and what an app's first frame drew with is baked at its
-    # next boot (FontManager.asked / expect). Keep this to what imgui cannot
+    # the first get() queues the font, which bakes beside the frames, and one
+    # size of each face an app's first frame drew with is baked at its next
+    # boot (FontManager.asked / expect / _seed). Keep this to what imgui cannot
     # start without - every eager font is baked inside boot's critical path
     # of every app (stb rasterize + FreeType hint; the full 17-entry atlas
     # cost 230ms, the code face alone 7 ms).
@@ -107,8 +107,8 @@ class Font(RelaxedEnum):
     # Order matters: a `merge=True` font is folded into the most recently
     # added non-merged font, so primary fonts must come before their merges.
     # eager=True marks imgui's main font, the first entry; everything else
-    # bakes on first get(), or at boot when the app's last first frame drew
-    # with it (FontManager.expect).
+    # bakes on first get(), or at boot as the one size of a face the app's
+    # last first frame drew with (FontManager.expect).
     DEJAVU_SANS_18 = FontSpec(_DEJAVU_SANS, 18.0, eager=True)
     FONTAWESOME_14 = _fa_merge(14.0, eager=True)
     DEJAVU_SANS_50 = FontSpec(_DEJAVU_SANS, 50.0)
@@ -553,7 +553,7 @@ class FontManager:
     # width, until the atlas height fits: reorder or add rungs here.
     max_texture = 16384
     _FIT = ((0, 3), (8192, 3), (8192, 2), (8192, 1), (16384, 1))
-    # Until the app's first frame is on screen (True from __init__) a face or weight the atlas has
+    # Until the app's first frame is on screen (True from __init__) a face (`_face`) the atlas has
     # no size of holds the frame (Surface.held) for a bake of one size of it between frames
     # (`_seed`), so that frame changes no style; every other size bakes beside the frames, with
     # stand-ins (`dispatch`). These class values are what a manager made before them takes on hotswap.
@@ -619,7 +619,7 @@ class FontManager:
 
     def flush_pending(self, impl=None) -> bool:
         """Before a frame: take the bake that ended (`dispatch`), and True when the atlas is new.
-        While booting, a face or weight asked for that the atlas has no size of is baked here, one
+        While booting, a face asked for that the atlas has no size of (`_face`) is baked here, one
         size of it (`_seed`), and a bake beside it waits for after. Same between-frames contract and
         same dangling-handle consequence as rebuild; Melty.apply_ui_scale is the call site and
         does the handle re-gets + tile invalidation."""
@@ -732,9 +732,7 @@ class FontManager:
         Everything else loads lazily: get() on an unbaked font queues its
         group. Baking all 17 enum entries up front cost ~230ms of boot."""
         seek()      # beside the bake: the names the hint did not answer
-        self._loaded |= {font for font in Font if font.value.eager}
-        for font in list(self._loaded):
-            self._loaded.update(self._variant_groups.get(font, _GROUP_OF.get(font, (font,))))
+        self._loaded |= {member for font in Font if font.value.eager for member in _GROUP_OF[font]}
         self._seed()
         self._bake(self._loaded)
         self.dispatch()
@@ -762,29 +760,36 @@ class FontManager:
         return sorted(names)
 
     def waiting(self):
-        """A font was asked for that the frame drew without: while booting, one of a face or weight
-        the atlas has no size of (`_unseen`), or a family by name not looked up yet. A window's
+        """A font was asked for that the frame drew without: while booting, one of a face the
+        atlas has no size of (`_unseen`), or a family by name not looked up yet. A window's
         first frame is not handed over while this holds (Surface._frame)."""
         return (self.booting and self._unseen()) or bool(_WANTED)
 
+    def _face(self, font):
+        """What a stand-in from `font` can draw: the file (a weight is a file of its own) and glyph
+        ranges of it and its icons. Sizes of one file can differ: the editor's mono has box drawing
+        and icons, mono 14 has neither."""
+        return tuple((_spec(member).path, _spec(member).glyph_ranges)
+                     for member in self._variant_groups.get(font, _GROUP_OF.get(font, (font,))))
+
     def _faces(self):
-        """The font files the atlas has a size of: its faces and weights."""
-        return {_spec(font).path for font in self._loaded if not _spec(font).merge}
+        """The faces the atlas has a size of (`_face`)."""
+        return {self._face(font) for font in self._loaded if not _spec(font).merge}
 
     def _unseen(self):
-        """Whether a font asked for is of a face or weight the atlas has no size of."""
+        """Whether a font asked for is of a face the atlas has no size of."""
         faces = self._faces()
-        return any(not _spec(font).merge and _spec(font).path not in faces for font in self._pending)
+        return any(not _spec(font).merge and self._face(font) not in faces for font in self._pending)
 
     def _seed(self):
-        """One size of each face and weight asked for that the atlas has none of joins it, with its
-        icons, so its other sizes stand in with its own letters (`_stand_in`). The smallest asked is
+        """One size of each face asked for that the atlas has none of joins it, with its icons,
+        so its other sizes stand in with its own letters (`_stand_in`). The smallest asked is
         taken, the cheapest to bake before a first frame; the largest would stand in smoother."""
         faces = self._faces()
         for font in sorted(self._pending, key=lambda font: _spec(font).size):
-            spec = _spec(font)
-            if not spec.merge and spec.path not in faces:
-                faces.add(spec.path)
+            face = self._face(font)
+            if not _spec(font).merge and face not in faces:
+                faces.add(face)
                 self._loaded.update(self._variant_groups.get(font, _GROUP_OF.get(font, (font,))))
         self._pending -= self._loaded
 
@@ -894,13 +899,12 @@ class FontManager:
                 0.0, 0.0, hint)
 
     def get(self, font: Font):
-        """Handle for `font`, or None — for a failed load AND for a font not
-        baked yet. An unbaked font's group is queued here and baked between
-        frames (flush_pending, driven by Melty.apply_ui_scale), so callers
-        keep their existing None handling: skip push_font this frame, the
-        real handle arrives next frame and the flush invalidates every
-        cached tile. A failed font sits in _handles as None and never
-        re-queues."""
+        """Handle for `font`, or None for a failed load: skip push_font this
+        frame. A font not baked yet has its group queued here, baked beside
+        the frames (`dispatch`), and is drawn until then by a stand-in
+        (`_stand_in`); while booting, None for a face the atlas has no size
+        of, whose bake holds the frame (`_seed`). A failed font sits in
+        _handles as None and never re-queues."""
         from meltygui.core.melty import Melty
         from meltygui.core.runtime.toggles import Toggles
         if (Toggles.dynamic_styles and Melty.font_style_stack
@@ -929,18 +933,17 @@ class FontManager:
     def _stand_in(self, font):
         """The font that draws `font` until its bake: the letters of the nearest baked size of
         its face (of any face when none is, once the first frame is on screen), scaled to its size,
-        with its own advances and line
-        height, so nothing moves when the bake arrives (meltygui-imgui: font_stand_in). The
-        shaders draw scaled letters grey. Freed at the next adopt."""
+        with its own advances and line height, so nothing moves when the bake arrives
+        (meltygui-imgui: font_stand_in). The shaders draw scaled letters grey. Freed at the next adopt."""
         if self._stand_ins is None:
             self._stand_ins = {}
         elif font in self._stand_ins:
             return self._stand_ins[font]
-        spec = _spec(font)
+        spec, face = _spec(font), self._face(font)
         family = self._family(font, {variant: key[0] for key, variant in self._variant_memo.items()})
         sources = [(other, baked) for other, baked in self._handles.items()
                    if baked is not None and not _spec(other).merge
-                   and not (self.booting and _spec(other).path != spec.path)]   # no other style in a first frame
+                   and not (self.booting and self._face(other) != face)]    # no other style in a first frame
         if family is None or not sources:
             return None
         source = min(sources, key=lambda item: (_spec(item[0]).path != spec.path,
@@ -1021,8 +1024,8 @@ class FontManager:
         """The font of `family` (`tell`) at `size` points and `weight`, as the binding asks for
         one a style rule answered: the nearest half point and native face (`styled_font`).
         While it is not baked it is queued like any font asked for (`_get`), and a stand-in at
-        its size draws it until the bake; while booting, None for a face or weight the atlas has
-        no size of (the frame is held for it, `_seed`)."""
+        its size draws it until the bake; while booting, None for a face the atlas has no size
+        of (the frame is held for it, `_seed`)."""
         if family < len(_FAMILIES):
             base = _FAMILIES[family]
         else:

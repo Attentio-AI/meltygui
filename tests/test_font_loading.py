@@ -1,9 +1,9 @@
-"""Fonts load themselves: boot bakes the UI font and what the app's last first frame drew with."""
+"""Fonts load themselves: boot bakes the UI font and a size of each face the app's last first frame
+drew with; every other size bakes beside the launch and stands in until it arrives."""
 import os
 import shutil
 import subprocess
 import sys
-import threading
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,9 +30,6 @@ def io():
     finally:
         imgui.destroy_context(context)
         imgui.set_current_context(previous)
-        for thread in threading.enumerate():
-            if thread.name == 'font bake':
-                thread.join(10)         # a size left baking beside a test wakes the next one's app
 
 
 def baked(manager):
@@ -69,6 +66,21 @@ def test_the_first_frame_draws_a_face_it_has_at_any_size_and_waits_for_one_it_ha
     assert not any(fonts._spec(font).size == 24.0 for font in baked(manager))  # it bakes beside the launch
     manager.dispatch()
     assert {24.0, 30.0} <= {fonts._spec(font).size for font in manager._baking.include}
+    assert manager._baking.done.wait(10)  # its wake ends in this test, not the next
+
+
+def test_sizes_of_one_file_that_draw_other_letters_are_each_there_for_the_first_frame(io):
+    """Mono 14 has the UI's letters alone; the editor's mono 19 has box drawing and icons too.
+    A stand-in of 19 from 14 would draw those blank, so each is a face of its own."""
+    warm = fonts.FontManager(io)
+    warm.expect(['JETBRAINS_MONO_14', 'FONTAWESOME_MONO_19'])
+    warm.prewarm()
+    assert {Font.JETBRAINS_MONO_14, *MONO} <= baked(warm) and not warm.waiting()
+    cold = fonts.FontManager(io)
+    cold.prewarm()
+    cold.get(Font.JETBRAINS_MONO_14)
+    cold.flush_pending()
+    assert cold.get(Font.JETBRAINS_MONO_19) is None and cold.waiting()
 
 
 def test_the_next_boot_has_each_face_and_bakes_its_other_sizes_beside_the_launch(io):
@@ -115,6 +127,7 @@ def test_the_next_boot_bakes_what_the_first_frame_drew_with_sizes_included(io):
     # Its icons came with it, at the size's share of their own.
     assert len(boot._variant_groups[again]) == 2
     assert Font.DEJAVU_SANS_24 not in baked(boot)
+    assert boot._baking.done.wait(10)  # its wake ends in this test, not the next
 
 
 def test_a_font_the_first_frame_no_longer_draws_with_leaves_the_hint(io):
@@ -127,6 +140,7 @@ def test_a_font_the_first_frame_no_longer_draws_with_leaves_the_hint(io):
     # The record has ended: a font asked for later is none of the first frame's.
     manager.get(Font.DEJAVU_SANS_24)
     assert manager.asked() == []
+    assert manager._baking.done.wait(10)  # its wake ends in this test, not the next
 
 
 def test_a_hint_written_before_sizes_or_by_another_version_is_read(io):
@@ -181,14 +195,24 @@ def test_a_hint_that_cannot_be_written_leaves_nothing_behind(tmp_path, monkeypat
 
 HELD = '''\
 import meltygui
+from meltygui.core.runtime import app
+from meltygui.core.styling.fonts import Font, _FAMILY_OF
 
 @meltygui.glfw_window(name='Font hold', app_id='font-hold-test', width=320, height=200)
 def body():
     from meltygui.core.melty import Melty
-    from meltygui.core.styling.fonts import Font
-    fonts = Melty.font_mgr          # the second font is asked for only once the first is there
-    both = fonts.get(Font.DEJAVU_SANS_24) is not None and fonts.get(Font.JETBRAINS_MONO_14) is not None
+    fonts = Melty.font_mgr          # the bold is asked for only once the mono is there
+    fonts.get(Font.DEJAVU_SANS_24)  # the UI's face: a stand-in, never a held frame
+    both = (fonts.get(Font.JETBRAINS_MONO_14) is not None
+            and fonts.sized(_FAMILY_OF[Font.DEJAVU_SANS_18], 18.0, 700.0) is not None)
     print('drawn', 'with' if both else 'without', flush=True)
+
+@app.after_first_frame
+def beside():
+    from meltygui.core.melty import Melty
+    fonts, job = Melty.font_mgr, Melty.font_mgr._baking
+    print('24', 'baked' if fonts.peek(Font.DEJAVU_SANS_24) is not None
+          else 'baking' if job is not None and Font.DEJAVU_SANS_24 in job.include else 'left out', flush=True)
 
 meltygui.run()
 '''
@@ -198,8 +222,9 @@ meltygui.run()
                     reason='opens a window')
 def test_the_first_frame_on_screen_has_its_fonts(tmp_path, pytestconfig):
     """A real launch, twice. MELTY_BENCH ends it with the first frame that is handed over: without a
-    hint that is the second one drawn, the first having asked for a face that was not baked (the
-    UI's face at 24 stands in); with the hint the first launch left, it is the first."""
+    hint that is the third one drawn, the first two having each asked for a face that was not
+    baked, while the UI's face at 24 stands in and bakes beside the launch; with the hint the first
+    launch left, it is the first."""
     script = tmp_path / 'font_hold.py'
     script.write_text(HELD)
     # The folders are kept between runs, all but the app's own: a launch that compiles the
@@ -215,11 +240,11 @@ def test_the_first_frame_on_screen_has_its_fonts(tmp_path, pytestconfig):
         result = subprocess.run([sys.executable, str(script)], env=env, cwd=tmp_path, close_fds=False,
                                 text=True, capture_output=True, timeout=30)
         assert result.returncode == 0, result.stderr[-2000:]
-        return [line for line in result.stdout.splitlines() if line.startswith('drawn')]
+        return [line for line in result.stdout.splitlines() if line.startswith(('drawn', '24'))]
 
-    assert launch() == ['drawn without', 'drawn with']
-    assert hint.read_text() == 'DEJAVU_SANS_24 JETBRAINS_MONO_14'
-    assert launch() == ['drawn with']
+    assert launch() == ['drawn without', 'drawn without', 'drawn with', '24 baking']
+    assert hint.read_text() == 'DEJAVU_SANS_18@18@700 DEJAVU_SANS_24 JETBRAINS_MONO_14'
+    assert launch() in (['drawn with', '24 baking'], ['drawn with', '24 baked'])    # it may be in by then
     assert not list(hint.parent.glob('atlas-*'))                # no copy of an atlas (64 to 268 MB each)
 
 
@@ -433,6 +458,7 @@ def test_a_family_by_name_is_baked_with_its_icons_and_kept_in_the_hint(io):
     old.prewarm()
     assert thin.faces is None and {Font.JETBRAINS_MONO_19, Font.DEJAVU_SANS_18} <= baked(old)
     thin.take({400: THIN})
+    assert old._baking.done.wait(10)  # its wake ends in this test, not the next
 
 
 def test_a_name_with_no_font_is_asked_for_nothing(io, capsys):
