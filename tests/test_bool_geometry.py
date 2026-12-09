@@ -10,8 +10,11 @@ from meltygui.view.control_view import draw_bool
 
 class BoolGeometryTests(unittest.TestCase):
     def test_background_contains_label_in_offset_windows(self):
+        previous = imgui.get_current_context()
         context = imgui.create_context()
+        imgui.set_current_context(context)  # create_context leaves the shared one current
         self.addCleanup(imgui.destroy_context, context)
+        self.addCleanup(imgui.set_current_context, previous)
         from meltygui.core.melty import Melty
         from meltygui.core.styling.style_core import ImGuiStyleManager
         self.enterContext(patch.object(Melty, 'style_manager', ImGuiStyleManager()))
