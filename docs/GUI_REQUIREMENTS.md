@@ -2195,6 +2195,12 @@ working example.
     collection gives its first font, a variable font its default instance, a file path one
     weight. A view the frame's input ran draws with its old font for one more frame when its
     caller changes the font in that frame. The limits of the fonts above stand.
+- **Outline width is the next relative property** (2026-12-09, wanted, not built). "We need a
+  way to control the outline width in the new meltygui relative style system. Should fit into
+  the existing framework cleanly." He asked for the interface first, written against
+  `~/Desktop/tile-view/theming_lab.py`, then the implementation, both for review before any
+  code. Proposed in chat the same day (`style(outline=...)`, a rule of `parent` and `delta` or
+  a number); he has not chosen one.
 
 ## 19. Procedural textures
 
