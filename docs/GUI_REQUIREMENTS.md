@@ -2351,6 +2351,13 @@ working example.
     the child and pushes the later rows down, the way margins push siblings down: "this is how
     it needs to work". Not the font shrunk to fit the box ("no"), and not the child sizing
     itself with its size handed back to the caller on the next frame ("no definitely not").
+  - The rule is firm, and a scrolled dict view stays wrong under it (2026-12-09): "The rule
+    against communicating backwards with the style system is hard for now because I don't
+    trust agents not to see draw_any break the rule and start breaking it themselves. We will
+    keep the bug and the firm rule until the patterns are more entrenched." A view neither asks
+    the styling system ahead nor reads back what it did, not even to fix the dict view, which
+    picks its rows by the position it wrote them at while the styling system pushes them down
+    (bug 270a0dba0a7d, left open on purpose).
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
