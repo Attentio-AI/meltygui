@@ -2224,6 +2224,18 @@ working example.
   (2026-12-03) was set aside the same way. "Shapes inside one view are levels too" in his review
   of 2026-12-01 above is Claude's reading of "There is no gap in the theming lab", not his words.
   Not rebuilt yet ("no code changes"); open: what of a clip push and an ID push makes a level.
+- **A level is a run of pushes with no UI between them** (2026-12-09). Lukas: "I'd like a level
+  to be any combination of push_id push_group or push_clip with no ui in between them." His
+  examples, one level, then two:
+
+      pushid                              pushid
+          pushgroup                           pushgroup
+              pushclip                            imgui.text("level 1")
+                  imgui_text("level 1")           pushclip
+                                                      imgui_text("level 2")
+
+  "This needs to run with the same performance as the current version." A baseline is measured
+  first, and an Opus subagent designs the system before any code is written.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
