@@ -20,7 +20,7 @@ def test_surface_announces_entire_frame_and_clears_after_error(monkeypatch, fail
         assert glfw_utils.render_scope is surface
         if fails:
             raise RuntimeError('frame failed')
-    surface = SimpleNamespace(_frame=draw)
+    surface = SimpleNamespace(_frame=draw, window=None)
     if fails:
         with pytest.raises(RuntimeError, match='frame failed'):
             Surface.frame(surface)
@@ -47,7 +47,7 @@ def test_worker_yields_during_surface_frame_without_gl_owner(monkeypatch):
         thread.start()
         thread.join(timeout=1)
         assert not thread.is_alive()
-    Surface.frame(SimpleNamespace(_frame=draw))
+    Surface.frame(SimpleNamespace(_frame=draw, window=None))
     assert slept == [libcst_conversion._FRAME_PARK_SLICE_S]
     assert len(results) == 1
     assert Melty._frame_draw_start == 0
