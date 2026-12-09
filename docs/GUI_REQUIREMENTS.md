@@ -2389,6 +2389,19 @@ working example.
       is cut.
     - Q30: shapes ImGui sizes from the font that are not text (a checkbox's square, a radio's
       circle, arrows, the scrollbar) keep their unstyled size for now.
+  - Design version 7 approved (2026-12-09, `DESIGN (7).md` in Hub Files): "Yup sounds good.
+    approved on all points. Launch a new opus subagent to implement the design."
+    - Q12: the dict view pushes `push_id`, `push_clip_rect` and its box per open nested dict as
+      plain ImGui, at one pitch, with nothing kept or woken.
+    - Q27a: margins leave ImGui's layout for the reflow, if its benchmark cases (`margin_flow`,
+      `margin_flat`) come out within noise or better; otherwise they stay in layout.
+    - Q27b: fill-width items shrink by the margins, right-aligned items stay at the right edge,
+      wrapped text wraps again at the inset edge, and what is placed at coordinates stays.
+    - Q27c: an ImGui-scrolled window that cannot reach its last stretch stays with bug
+      270a0dba0a7d.
+    - Q27d: a popup, menu or tooltip is drawn grown by the reflow, and a click on the grown part
+      reaches it.
+    - Q27e: a click on a moved item finds it through the same `unmap`.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
