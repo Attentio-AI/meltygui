@@ -83,6 +83,15 @@ class RecordingRenderer:
         # Build the actual CPU atlas so the headless ImGui frame is valid.
         imgui.get_io().fonts.get_tex_data_as_rgba32()
 
+    def stage_font_texture(self, job):
+        return True
+
+    def take_font_texture(self, job):
+        pass
+
+    def drop_font_texture(self, job):
+        pass
+
     def create_tile_cache(self):
         self.calls.append('create-cache')
         return self.cache

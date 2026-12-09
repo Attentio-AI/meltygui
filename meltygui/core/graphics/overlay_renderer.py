@@ -98,6 +98,9 @@ class SplitOverlayRenderer(WindowRenderer):
     uniform int Lcd;          // window_api.text_subpixel: stripes or grayscale
     uniform int Bgr;          // window_api.text_subpixel: mirrored stripes
     uniform float Gamma;      // Toggles.Fonts.text_gamma
+    // How far from one atlas row a pixel a glyph counts as scaled, and is drawn grey: 0.01 is a
+    // half point at 50 px. The same in native/gui_prototype/src/texture.rs (FRAGMENT).
+    const float SCALED = 0.01;
     in vec2 Frag_UV;
     in vec4 Frag_Color;   // premultiplied (see VERTEX_SHADER_SRC)
     layout(location = 0, index = 0) out vec4 Out_Color;
@@ -115,9 +118,9 @@ class SplitOverlayRenderer(WindowRenderer):
                 // texel with a flat UV): cap HDR text at Toggles.HDR.text_max_stops.
                 color.rgb = melty_clamp_text(color.rgb);
                 if (DynamicStyles == 1) color.rgb = adjust_text_color(color.rgb);
-                // A stand-in's letters are scaled (FontManager._stand_in): not one atlas row a
-                // pixel, so the stripes miss their subpixels. Grey: the mean of the three.
-                bool scaled = abs(fw.y / TexelSize.y - 1.0) > 0.02;
+                // Scaled letters (a stand-in's, FontManager._stand_in, or under
+                // set_window_font_scale): the stripes would miss their subpixels. Grey: the mean of the three.
+                bool scaled = abs(fw.y / TexelSize.y - 1.0) > SCALED;
                 if (Lcd == 1 || scaled) {
                     float l = texture(Texture, Frag_UV.st - vec2(TexelSize.x, 0.0)).a;
                     float r = texture(Texture, Frag_UV.st + vec2(TexelSize.x, 0.0)).a;
@@ -258,10 +261,8 @@ class SplitOverlayRenderer(WindowRenderer):
     # Most atlas bytes a frame uploads of a bake that ended beside the frames (stage_font_texture):
     # a large atlas goes up over a few frames instead of stalling one.
     FONT_UPLOAD_BYTES = 8 << 20
-    # The texture the shared atlas is drawn from, whichever renderer uploaded it (they share GL
-    # objects). Kept here: the binding's `texture_id` reads a NULL pointer before one is set.
-    _atlas_texture = 0
-    # The one before it, deleted when the next arrives: retained views recorded with it are
+    # The atlas texture before the current one (io.fonts.texture_id), deleted when the next
+    # arrives: retained views recorded with it are
     # composed once more before they run again (RetainedGui), and bind it.
     _retired_texture = 0
 
@@ -270,8 +271,8 @@ class SplitOverlayRenderer(WindowRenderer):
         surface's renderer after the owner's) is taken as it is."""
         fonts = self.io.fonts
         pixels = fonts.alpha()
-        if not len(pixels) and SplitOverlayRenderer._atlas_texture:
-            self._font_texture = SplitOverlayRenderer._atlas_texture
+        if not len(pixels) and fonts.texture_id:
+            self._font_texture = fonts.texture_id
             self._atlas_texel = (1.0 / max(1, fonts.texture_width), 1.0 / max(1, fonts.texture_height))
             return
         width, height = fonts.texture_width, fonts.texture_height
@@ -283,18 +284,28 @@ class SplitOverlayRenderer(WindowRenderer):
 
     def stage_font_texture(self, job):
         """Upload up to FONT_UPLOAD_BYTES more of the atlas `job` baked (FontManager.dispatch)
-        into a texture of its own. True when all of it is up: FontManager._adopt then takes it."""
+        into a texture of its own, kept with the rows up so far in `job.upload`. True when all of
+        it is up: FontManager._adopt then takes it."""
         atlas = job.atlas
         width, height = atlas.texture_width, atlas.texture_height
-        if job.texture is None:
-            job.texture = self._coverage_texture(width, height)
-        rows = min(height - job.row, max(1, self.FONT_UPLOAD_BYTES // max(1, width)))
-        self._upload_rows(job.texture, atlas.alpha(), width, job.row, rows)
-        job.row += rows
-        return job.row >= height
+        if job.upload is None:
+            job.upload = [self._coverage_texture(width, height), 0]
+        texture, row = job.upload
+        rows = min(height - row, max(1, self.FONT_UPLOAD_BYTES // max(1, width)))
+        self._upload_rows(texture, atlas.alpha(), width, row, rows)
+        job.upload[1] = row + rows
+        return row + rows >= height
 
     def take_font_texture(self, job):
-        self._take(job.texture)
+        self._take(job.upload[0])
+        job.upload = None
+
+    @staticmethod
+    def drop_font_texture(job):
+        """A bake that is not taken (a scale rebuild under it): what was uploaded of it goes."""
+        if job.upload is not None:
+            gl.glDeleteTextures([job.upload[0]])
+            job.upload = None
 
     @staticmethod
     def _coverage_texture(width, height):
@@ -328,7 +339,7 @@ class SplitOverlayRenderer(WindowRenderer):
         cls, fonts = SplitOverlayRenderer, self.io.fonts
         if cls._retired_texture:
             gl.glDeleteTextures([cls._retired_texture])
-        cls._retired_texture, cls._atlas_texture = cls._atlas_texture, texture
+        cls._retired_texture = fonts.texture_id or 0
         fonts.texture_id = texture
         self._font_texture = texture
         fonts.clear_tex_data()

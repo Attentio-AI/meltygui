@@ -248,10 +248,6 @@ class Surface:
         imgui.set_current_context(self.ctx)
         imgui.get_io().ini_file_name = None
         imgui.get_io().font_global_scale = owner_io.font_global_scale
-        # The renderer uploads the atlas in its constructor, BEFORE it stamps
-        # display_size: the FreeType hinting pass (fonts.hint_atlas) frames on
-        # the current context and dies on the (-1, -1) default.
-        imgui.get_io().display_size = (float(width), float(height))
         self.activate()
         titlebar.note_surface_size(self.window)
         glfw.swap_interval(1)
@@ -495,8 +491,6 @@ class Surface:
                       f'mods_corner={id(self._mods[(titlebar, "_corner_gl")]):#x} active={Surface.active.title!r}',
                       flush=True)
             raise
-        if fonts is not None:
-            fonts.dispatch()        # what this frame asked for bakes beside the frames that follow
         self.remember_size()
         self.fps_counter.frame_finished(frame_started)
         self.frames += 1

@@ -269,7 +269,6 @@ def _init_melty():
     Surface.owner_window = owner
     Surface.owner_context = imgui.create_context()
     imgui.get_io().ini_file_name = None
-    imgui.get_io().display_size = (1.0, 1.0)     # the atlas hinting pass frames on it
     Melty.glfw_window = owner
     window_size, framebuffer_size = glfw.get_window_size(owner), glfw.get_framebuffer_size(owner)
     pixel_scale = max(1.0, *(pixels / max(1, points)
