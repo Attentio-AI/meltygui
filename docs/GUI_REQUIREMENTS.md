@@ -2301,8 +2301,12 @@ working example.
   of what opened it (`view`, `style`, `id`, `group`, `clip`, `background` for a box, `window`,
   `widget` for a push ImGui makes inside a widget) and a property steps where one of them is in
   its list. A property not named steps at `ALL`, `[]` at none, and a name no property reads is
-  allowed. The class starts with the values that give today's look. `StyleFlags` and `ALL` go
-  in `relative_style.py`. Not built: folded into the design first.
+  allowed. `StyleFlags` and `ALL` go in `relative_style.py`. Not built: folded into the design
+  first.
+- **Nothing in the relative style system is frozen** (2026-12-09). Asked to keep today's look as
+  the flags' starting values: "don't worry about today's look. everything we are doing and have
+  done up to this point is prototyping. nothing is frozen." What is built (seating, containment,
+  the margin kinds, the font number) may be removed or reshaped where the new design is simpler.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
