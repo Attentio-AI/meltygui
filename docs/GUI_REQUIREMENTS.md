@@ -2236,6 +2236,35 @@ working example.
 
   "This needs to run with the same performance as the current version." A baseline is measured
   first, and an Opus subagent designs the system before any code is written.
+- **His answers to the level design's questions** (2026-12-09; the design by an Opus subagent,
+  `DESIGN.md` in Hub Files). No code until he has read the thoughts on them:
+  - The pushes ImGui makes inside its own widgets make levels too: "I'm not really afraid of stray
+    levels. We can dial it back after I get a feel for where the levels live."
+  - A view call is always its own level.
+  - Pops: "it should work the same way it does for push":
+
+        pushgroup
+            pushid
+                imgui.text("level2")
+            popid
+            imgui.text("level1")
+        popgroup
+
+  - Every level takes the margin: "all levels".
+  - `with style(...)` is a level: "actually yes that's a good idea."
+  - A `push_id` in a loop:
+
+        for i in range(10):
+            imgui.text("level 1")
+            imgui.pushid(f"{i}")
+                imgui.text("level 2")
+            imgui.popid()
+            imgui.text("level 1")
+
+  - The box rule stays, inside the push rule: "I'm not opposed to keeping the box rule. Its fine
+    to keep it, but we should incorporate it into the pushid pushgroup push clip rules. First view
+    after a run of box, pushid, pushgroup pushclip works for me."
+  - The hook on every shape and the benchmark: "Do your best on this one."
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
