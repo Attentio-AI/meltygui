@@ -2212,14 +2212,18 @@ working example.
   bake beside the launch and stand in, grey, until they arrive. A face or weight the first frame
   asks for that the atlas has not got holds that frame for a bake of one size of it, as every new
   font held it before.
-- **A font steps with the fills it is in, as corner radius does** (2026-12-09). Asked where the
-  font that changes with each nested dict stood, Lukas: "it should work exactly like corner radius
-  works. we don't need a new way to do this, it should use the push clip push id like the rest of
-  the attributes." No new call for it: a font finds its level as radius does, the last fill drawn
-  that holds it (meltygui-imgui: `Style::under`). Not built; open: whether a view with no fill of
-  its own still steps, and how text a body measures before it draws its box (a dict's keys) steps.
-  Until it is built, "A dict inside a dict steps the same way from the dict around it" above does
-  not hold for the dicts of one `draw_collection`.
+- **A level is a scope of the clip and ID stack, for every attribute** (2026-12-09). Asked where
+  the font that changes with each nested dict stood, Lukas: "it should work exactly like corner
+  radius works. we don't need a new way to do this, it should use the push clip push id like the
+  rest of the attributes." Told that radius finds its level as the last fill drawn that holds a
+  shape (meltygui-imgui: `Style::under`), not from the clip stack: "no radius was built wrong
+  without my input apparently." The levels he asked for on 2026-11-30 ("push clip pop clip gives
+  us the view hierarchy and current depth") were replaced by fill containment in the second
+  attempt (2026-12-01) without his decision, and background, radius, outline and margin are
+  built on that; the margin's own "We use push clip to determine where we are in the view stack"
+  (2026-12-03) was set aside the same way. "Shapes inside one view are levels too" in his review
+  of 2026-12-01 above is Claude's reading of "There is no gap in the theming lab", not his words.
+  Not rebuilt yet ("no code changes"); open: what of a clip push and an ID push makes a level.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
