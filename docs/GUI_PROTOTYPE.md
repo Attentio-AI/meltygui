@@ -555,14 +555,26 @@ a style changes what is drawn, never what the body measures or where ImGui puts 
   hook (`Style::text`, on `AddText`) draws each run with the styled font of its level
   (`Style::font_of`) and records it (`TextRun`: its written and drawn size), and the items it
   is in (`Style::items`, from `ItemAdd`).
-- **The reflow** runs as the run ends (`RetainedCapture::reflow`, after the margin cascade).
+- **The reflow** runs as the run ends (`RetainedCapture::reflow`, before the margin cascade).
   The spans of what is drawn at another size (text runs, the items that hold them, views called
   here that are drawn at another size) are bands: y maps through them (`down`, `up`, a
   bisection), and across, an item that follows another on its line moves right by what grew
-  before it. What is placed at coordinates stays. `reshape` moves the vertices: a frame that
-  hugs its item grows with it, a box around whole bands stretches, anything else moves whole.
+  before it. What is placed at coordinates stays. `reshape` moves the vertices: a text run and
+  the image of a view called here move whole by where their top is drawn (an image is never
+  stretched), a frame that hugs its item grows with it, a box around whole bands stretches,
+  anything else moves whole.
   Nothing is told to the body and no body runs again. Under no font rule nothing is drawn at
   another size and the reflow does not run.
+- **Margins on what the reflow drew.** The margin cascade (`margin_cascade`) runs after the
+  reflow, on the levels' rectangles as the reflow drew them (`reflow_box`: the rule `reshape`
+  gives a shape). A level that takes a margin is a container, and a background wraps what is
+  drawn on it: its margin is around it, so it moves right and down by its margin with what is
+  on it, keeps its width as far as the level under it leaves room (its right margin from that
+  one's right edge), and is taller by what the containers on it push. A widget's opaque frame
+  (Melty's theme draws them so) is such a level: it moves with its label, and grows with it
+  through the reflow. A clip whose first shape is a container's box is its drawn rectangle
+  (a nested dict's scope). A view inset by its margin paints its ground at its drawn size
+  (`paint`, `drawn_of`).
 - **Written size and drawn size.** `end_view` returns both. The graph keeps the written size
   (the view's state, its layout, `_settle`), and `Geometry` keeps the drawn extent (`spread`)
   for the index, hit testing and composition. A view that wraps, or whose height its caller
@@ -570,8 +582,21 @@ a style changes what is drawn, never what the body measures or where ImGui puts 
   stays, and a fixed width clips. A child is placed at its written size (`child_dummy`) and its
   image drawn at its drawn size (`add_child_image`); a parent that scrolls composes its
   children's images itself and is told their drawn size by `child_dummy(w, h, drawn_w, drawn_h)`.
-- **The pointer** goes back the same way (`unmap`, `unflow`): ImGui's hover, a click and the
-  caret a click puts in a field land where the text under the pointer was written.
+  A child that moves without its parent running (a sibling above it grew) is placed where the
+  parent's reflow and margins draw it (`remap` in `RetainedGraph::compose`), as its next run
+  would: the first frame is composed like the next.
+- **The pointer** goes back the same way, through the margins and then the reflow (`unmap`:
+  `unplace`, `unflow`): ImGui's hover, a click and the caret a click puts in a field land where
+  the text under the pointer was written. A view called here and drawn at another size moves
+  whole, so a point on its image is that point of the view (`unflow`, by the image's move), and
+  the pointer finds it only on its image, not on what its spread covers below it
+  (`hit_branch`). A widget is one level for the pointer: a box it draws below its item's top
+  (a slider's grab, `Level::frame` 2) moves with its value and moves nothing under the pointer,
+  or a drag would push the value it sets; the rows its margins add under it are on its last row.
+  A view that runs alone reads the pointer through every view around it that moves what it
+  draws, as the hit test does (`RetainedGraph::local`): the view it is called in is told by
+  `surround` (a margin) and by `refont` (a font), so a view with no margin under an app whose
+  own text is drawn larger is read through that app too.
 - **Limits.** A scroll range is written: under a larger font its end cannot be reached (bug
   270a0dba0a7d). A box sized from `calc_text_size` of text drawn elsewhere keeps its written
   size and the text clips; shapes ImGui sizes from the font that are not text (a checkbox's
@@ -659,6 +684,12 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   `process_host_input` leaves the flush out and answers True, and the host leaves its own
   out too (`_GuiWindow.draw`): what the input woke runs where the tree declares it, once. A
   press or release in such a frame still runs in the input pass.
+- **The view the pointer acts on runs first.** A press dirties the view under it and the views
+  it moved the focus or the hover off; `flush` runs that view (`ImGuiInput.grab`, else
+  `mouse_owner`) before the others, which run top down as before. What its run changes reaches
+  the views around it before they run: a dict's branch that opens grows the dict and the view
+  holding it, and that view, which lost the focus to the branch, runs once for both, not once
+  for the focus and again for the size (seen with or without a style).
 - **The common views lay out as written**, from the line of the font in force:
   `row()` in [value_view.py](../meltygui/view/common/value_view.py), `pitch()` in
   [dict_view.py](../meltygui/view/common/dict_view.py). `ROW` there is that row at the
@@ -1088,7 +1119,7 @@ resolved in full.
 | Largest user so far | the [native editor](NATIVE_EDITOR.md): [editor_view.py](../meltygui/view/common/editor_view.py) |
 | Default views | [gui_any.py](../meltygui/core/rendering/gui_any.py) (`draw_any`, `is_default_for`), [keyed.py](../meltygui/core/rendering/keyed.py) (`Keyed`, `keyed_as`), [value_view.py](../meltygui/view/common/value_view.py), [dict_view.py](../meltygui/view/common/dict_view.py); tests [routing and rows](../tests/test_gui_any.py), [views](../tests/test_gui_any_view.py) |
 | Parameters built by their type, `draw_function` | `constructor`, `Ask`, `asking` in [gui_prototype.py](../meltygui/core/rendering/gui_prototype.py), `kind` in [lib.rs](../native/gui_prototype/src/lib.rs), [function_view.py](../meltygui/view/common/function_view.py); tests [built parameters](../tests/test_gui_value.py), [the function view](../tests/test_function_view.py); [example](../examples/gui_function.py) |
-| Style levels and the reflow | `StyleFlags`, `ALL`, `masks`, `flagged`, `Levels.push` in [relative_style.py](../meltygui/core/styling/relative_style.py); `Style` (`levels`, `box`, `text`, `font_of`, `unframe`) in the binding's `relative_style.h`; `RetainedCapture` (`style_start`, `margin_cascade`, `reflow`, `reshape`, `unflow`, `drawn_of`) in its `retained_capture.h`; `Geometry::drawn` / `spread` in [geometry.rs](../native/gui_prototype/src/geometry.rs); tests in [test_style_levels.py](../tests/test_style_levels.py), [test_relative_style.py](../tests/test_relative_style.py) and the binding's `tests/test_style_levels.py` |
+| Style levels and the reflow | `StyleFlags`, `ALL`, `masks`, `flagged`, `Levels.push` in [relative_style.py](../meltygui/core/styling/relative_style.py); `Style` (`levels`, `box`, `text`, `font_of`, `unframe`) in the binding's `relative_style.h`; `RetainedCapture` (`style_start`, `reflow`, `reshape`, `reflow_box`, `margin_cascade`, `unplace`, `unflow`, `drawn_of`, `paint`) in its `retained_capture.h`; `Geometry::drawn` / `spread` in [geometry.rs](../native/gui_prototype/src/geometry.rs); `RetainedGraph::hit_branch` / `compose` in [retained.rs](../native/gui_prototype/src/retained.rs); tests in [test_style_levels.py](../tests/test_style_levels.py), [test_relative_style.py](../tests/test_relative_style.py) and the binding's `tests/test_style_levels.py` |
 | Relative fonts | `style(font=, weight=)`, `Levels.tell_fonts` in [relative_style.py](../meltygui/core/styling/relative_style.py); `FontManager.tell` / `sized` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRun` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_font_demo.py) |
 | Levels and typefaces | `style(face=, level=)`, `place`, `found`, `facing` in [relative_style.py](../meltygui/core/styling/relative_style.py); `Named`, `family`, `seek`, `lookup`, `listed`, `faces_of`, `readable`, `FontManager._answered`, `FontManager._lost` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRules`, `FontRun::entered`, `font_stop` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py), [test_font_loading.py](../tests/test_font_loading.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_level_demo.py) |
 | Session persistence | [app_session.py](../meltygui/core/runtime/app_session.py), [load_save_v2.py](../meltygui/core/conversion/load_save_v2.py) |

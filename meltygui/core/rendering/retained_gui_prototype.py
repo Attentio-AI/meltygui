@@ -1225,10 +1225,18 @@ class RetainedGui:
                     return self.flush()
         # A legitimate deep chain may need one upward layout wave per level.
         limit = max(64, len(self.records) * 2 + 1)
+        pointer = self.imgui_input
         for _ in range(limit):
             dirty = [node for node in self.graph.dirty_nodes() if node not in self.geometry.frozen]
             if not dirty:
                 break
+            # The view the pointer acts on runs first, the others top down: what its run changes (a
+            # branch that opens grows the views around it) reaches them before they run, so a view
+            # it left (its focus, its hover) runs once, not once for that and again for the size.
+            acted = pointer.grab if pointer.grab is not None else pointer.mouse_owner
+            if acted is not None and acted != dirty[0] and acted in dirty:
+                dirty.remove(acted)
+                dirty.insert(0, acted)
             for node in dirty:
                 if self.graph.dirty(node):
                     try:
