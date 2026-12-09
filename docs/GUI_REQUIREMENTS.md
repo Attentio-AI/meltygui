@@ -2347,6 +2347,10 @@ working example.
     as little as possible." This supersedes rows "asked ahead of the call" (`value_view.row(1)`,
     `dict_view.pitch(1)`, `style_font_inside`) in the 2026-12-07 font entry; the designer is
     working out row heights without them.
+  - A child the styling system draws larger than its box (2026-12-09): the styling system grows
+    the child and pushes the later rows down, the way margins push siblings down: "this is how
+    it needs to work". Not the font shrunk to fit the box ("no"), and not the child sizing
+    itself with its size handed back to the caller on the next frame ("no definitely not").
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
