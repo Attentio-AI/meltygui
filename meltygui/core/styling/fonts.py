@@ -553,9 +553,10 @@ class FontManager:
     # width, until the atlas height fits: reorder or add rungs here.
     max_texture = 16384
     _FIT = ((0, 3), (8192, 3), (8192, 2), (8192, 1), (16384, 1))
-    # Until the app's first frame is on screen (True from __init__) a bake is between frames, so
-    # that frame has its fonts (Surface.held); from then on beside the frames, with stand-ins
-    # (`dispatch`). These class values are what a manager made before them takes on hotswap.
+    # Until the app's first frame is on screen (True from __init__) a face or weight the atlas has
+    # no size of holds the frame (Surface.held) for a bake of one size of it between frames
+    # (`_seed`), so that frame changes no style; every other size bakes beside the frames, with
+    # stand-ins (`dispatch`). These class values are what a manager made before them takes on hotswap.
     booting = False
     _baking = None
     # A font not baked yet -> the font drawing it until its bake (`_stand_in`), made at the first.
@@ -618,28 +619,32 @@ class FontManager:
 
     def flush_pending(self, impl=None) -> bool:
         """Before a frame: take the bake that ended (`dispatch`), and True when the atlas is new.
-        While booting it bakes what was asked for here instead. Same between-frames contract and
+        While booting, a face or weight asked for that the atlas has no size of is baked here, one
+        size of it (`_seed`), and a bake beside it waits for after. Same between-frames contract and
         same dangling-handle consequence as rebuild; Melty.apply_ui_scale is the call site and
         does the handle re-gets + tile invalidation."""
         if _ANSWERS:
             self._answered()
         job = self._baking
-        if job is not None:
-            return job.done.is_set() and self._adopt(job, impl)
-        if not (self.booting and self._pending):
-            return False                        # after boot, `dispatch` bakes them after the frame
-        self._loaded |= self._pending
-        self._pending.clear()
-        self._bake(self._loaded)
-        if impl is not None:
-            impl.refresh_font_texture()
-        return True
+        if self.booting and self._unseen():
+            if job is not None:                 # its atlas has not the new face: it bakes again after
+                self._pending |= job.include - self._loaded
+                if impl is not None:
+                    impl.drop_font_texture(job)
+                job.drop()
+                self._baking = None
+            self._seed()
+            self._bake(self._loaded)
+            if impl is not None:
+                impl.refresh_font_texture()
+            return True
+        return job is not None and job.done.is_set() and self._adopt(job, impl)
 
     def dispatch(self):
         """After a frame: bake what it asked for beside the frames that follow (`Bake`), which
         draw it with stand-ins meanwhile (`_stand_in`). One bake at a time: what is asked for
-        while it runs bakes after it."""
-        if self._baking is None and self._pending and not self.booting:
+        while it runs bakes after it. A first frame held for a face waits for its bake (`_seed`)."""
+        if self._baking is None and self._pending and not (self.booting and self._unseen()):
             include, self._pending = self._loaded | self._pending, set()
             self._retain(include)
             self._baking = Bake(self, include)
@@ -681,12 +686,12 @@ class FontManager:
         return True
 
     def expect(self, hint):
-        """Before `prewarm`: bake these too. They are what this app's last
-        first frame drew with (`asked`, kept by warm_start.font_hint): a
-        `Font` member by name (a code editor's mono face), or a size or
-        weight of one as NAME@size@weight (a style's). Each would otherwise
-        cost a second bake and a repaint of everything in frame 2. One this
-        version cannot read is skipped."""
+        """Before `prewarm`: these are what this app's last first frame drew
+        with (`asked`, kept by warm_start.font_hint): a `Font` member by name
+        (a code editor's mono face), or a size or weight of one as
+        NAME@size@weight (a style's). `prewarm` bakes one size of each face
+        and weight of them before the first frame, the rest beside it. One
+        this version cannot read is skipped."""
         self._answered()
         for token in hint:
             name, _, sized = token.partition('@')
@@ -718,22 +723,21 @@ class FontManager:
                 font = self._grouped(self.styled_font(font, (size, weight, True, True)))
                 if isinstance(font, FontSpec):
                     self._variant_last_used[font] = self.bakes
-            self._loaded.add(font)
+            self._pending.update(self._variant_groups.get(font, _GROUP_OF.get(font, (font,))))
 
     def prewarm(self):
-        """Bake the eager (first-frame) fonts only (and the ones `expect`
-        was told). Everything else loads
-        lazily: get() on an unbaked font queues its group and returns None —
-        exactly what callers already handle for a failed load (render with
-        the current font this frame) — and Melty.apply_ui_scale bakes the
-        queue between frames. Baking all 17 enum entries up front cost
-        ~230ms of boot (stb rasterize + FreeType hint of a 4096² atlas);
-        the eager set is a fraction of that."""
+        """Bake the eager (first-frame) fonts and one size of each face and
+        weight `expect` was told (`_seed`); their other sizes bake beside
+        the launch at once (`dispatch`) and stand in until they arrive.
+        Everything else loads lazily: get() on an unbaked font queues its
+        group. Baking all 17 enum entries up front cost ~230ms of boot."""
         seek()      # beside the bake: the names the hint did not answer
         self._loaded |= {font for font in Font if font.value.eager}
         for font in list(self._loaded):
             self._loaded.update(self._variant_groups.get(font, _GROUP_OF.get(font, (font,))))
+        self._seed()
         self._bake(self._loaded)
+        self.dispatch()
 
     def asked(self):
         """What the first frame drew with, as `expect` reads it at the next
@@ -758,10 +762,31 @@ class FontManager:
         return sorted(names)
 
     def waiting(self):
-        """A font was asked for that the frame drew without: one not baked while booting, or a
-        family by name not looked up yet. A window's first frame is not handed over while this
-        holds (Surface._frame)."""
-        return (self.booting and bool(self._pending)) or bool(_WANTED)
+        """A font was asked for that the frame drew without: while booting, one of a face or weight
+        the atlas has no size of (`_unseen`), or a family by name not looked up yet. A window's
+        first frame is not handed over while this holds (Surface._frame)."""
+        return (self.booting and self._unseen()) or bool(_WANTED)
+
+    def _faces(self):
+        """The font files the atlas has a size of: its faces and weights."""
+        return {_spec(font).path for font in self._loaded if not _spec(font).merge}
+
+    def _unseen(self):
+        """Whether a font asked for is of a face or weight the atlas has no size of."""
+        faces = self._faces()
+        return any(not _spec(font).merge and _spec(font).path not in faces for font in self._pending)
+
+    def _seed(self):
+        """One size of each face and weight asked for that the atlas has none of joins it, with its
+        icons, so its other sizes stand in with its own letters (`_stand_in`). The smallest asked is
+        taken, the cheapest to bake before a first frame; the largest would stand in smoother."""
+        faces = self._faces()
+        for font in sorted(self._pending, key=lambda font: _spec(font).size):
+            spec = _spec(font)
+            if not spec.merge and spec.path not in faces:
+                faces.add(spec.path)
+                self._loaded.update(self._variant_groups.get(font, _GROUP_OF.get(font, (font,))))
+        self._pending -= self._loaded
 
     def _answered(self):
         """Take the lookups that ended since the last frame (`Named.find`). Where a name has
@@ -821,7 +846,8 @@ class FontManager:
         for base in keep:
             retained.update(self._variant_groups.get(base, (base,)))
         include.intersection_update(retained)
-        self._variant_last_used = {f: t for f, t in self._variant_last_used.items() if f in include}
+        self._variant_last_used = {f: t for f, t in self._variant_last_used.items()
+                                   if f in include or f in self._pending}   # queued: the next bake's
 
     def _entries(self, include):
         """The fonts of `include` in the order an atlas adds them (a merge right after its base:
@@ -898,11 +924,12 @@ class FontManager:
             # The frame that bakes it: an app that goes idle would draw without the font until its next input.
             from meltygui.core.windowing import glfw_utils
             glfw_utils.request_render()
-        return None if self.booting else self._stand_in(group[0])
+        return self._stand_in(group[0])
 
     def _stand_in(self, font):
         """The font that draws `font` until its bake: the letters of the nearest baked size of
-        its face (of any face when none is), scaled to its size, with its own advances and line
+        its face (of any face when none is, once the first frame is on screen), scaled to its size,
+        with its own advances and line
         height, so nothing moves when the bake arrives (meltygui-imgui: font_stand_in). The
         shaders draw scaled letters grey. Freed at the next adopt."""
         if self._stand_ins is None:
@@ -912,7 +939,8 @@ class FontManager:
         spec = _spec(font)
         family = self._family(font, {variant: key[0] for key, variant in self._variant_memo.items()})
         sources = [(other, baked) for other, baked in self._handles.items()
-                   if baked is not None and not _spec(other).merge]
+                   if baked is not None and not _spec(other).merge
+                   and not (self.booting and _spec(other).path != spec.path)]   # no other style in a first frame
         if family is None or not sources:
             return None
         source = min(sources, key=lambda item: (_spec(item[0]).path != spec.path,
@@ -993,7 +1021,8 @@ class FontManager:
         """The font of `family` (`tell`) at `size` points and `weight`, as the binding asks for
         one a style rule answered: the nearest half point and native face (`styled_font`).
         While it is not baked it is queued like any font asked for (`_get`), and a stand-in at
-        its size draws it until the bake; while booting, None (the frame is held)."""
+        its size draws it until the bake; while booting, None for a face or weight the atlas has
+        no size of (the frame is held for it, `_seed`)."""
         if family < len(_FAMILIES):
             base = _FAMILIES[family]
         else:
