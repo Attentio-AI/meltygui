@@ -2195,12 +2195,39 @@ working example.
     collection gives its first font, a variable font its default instance, a file path one
     weight. A view the frame's input ran draws with its old font for one more frame when its
     caller changes the font in that frame. The limits of the fonts above stand.
-- **Outline width is the next relative property** (2026-12-09, wanted, not built). "We need a
-  way to control the outline width in the new meltygui relative style system. Should fit into
-  the existing framework cleanly." He asked for the interface first, written against
+- **Outline width is the next relative property** (2026-12-09). "We need a way to control the
+  outline width in the new meltygui relative style system. Should fit into the existing
+  framework cleanly." He asked for the interface first, written against
   `~/Desktop/tile-view/theming_lab.py`, then the implementation, both for review before any
-  code. Proposed in chat the same day (`style(outline=...)`, a rule of `parent` and `delta` or
-  a number); he has not chosen one.
+  code. To the proposal: "That sounds good. Please implement." Built the same day by Claude
+  (**not reviewed**), meltygui-imgui 2.0.20, as proposed, with its recommendations taken:
+  - `style(outline=lambda parent, delta: ...)`: `parent` is the width of the outline of the fill
+    an outline is drawn on, as drawn (0 where none is), `delta` its own written width less that
+    one's, both numbers; `parent + delta` is as written. It compounds level by level as
+    `background` and `radius` do. A number is the width of every outline; 0 draws none.
+  - Styled: stroked rectangles (`add_rect`, ImGui's frame and window borders). Lines, circles,
+    polylines and check marks keep their width; a shape written with no outline gets none.
+  - An outline that hugs its fill (`STYLE_HUG`) is that fill's own, and what is inside the fill
+    measures from it; any other (a focus ring) holds nothing. A wider outline keeps its outer
+    edge and grows inward, its round corners with it, until it fills its rectangle (so a wide
+    one on a small rectangle fills it and never spills past it); under a pixel it is a pixel
+    with its alpha scaled by the width.
+  - Choices made while building, his to overrule: every styled view records its outlines as
+    written (no rule needed), so a block that brings a rule in measures from the outlines
+    around it; a child is seated again for another outline around it only when it styles
+    outlines itself; a whole-pixel and a fractional width keep ImGui's half pixel difference in
+    where their fringe falls (it draws the one from a texture, the other from geometry).
+  - Measured: per outline in the binding (`tests/benchmark_relative_style.py`, three runs) as
+    written in a styled view 340 to 342 ns before, 349 to 363 after; with a rule whose answers
+    are known 356 to 372 ns, a new answer each 628 to 631 ns, a number 338 to 341 ns. Before
+    against after (a worktree of the binding as committed and `relative_style.py` from `HEAD`),
+    five alternating rounds pinned to one core on desk-2, median ms: `benchmark_gui_redraw.py`
+    512 views 3.50 and 3.54, 341 views 2.55 and 2.55; every view redrawn each frame drawing a
+    box, a field and their outlines, unstyled 4.18 and 4.04 (512) and 2.91 and 2.92 (341), with
+    background and radius rules 4.81 and 4.77, 3.41 and 3.43. Adding an outline rule in the
+    same run: 4.79 to 4.97 (+3.8%), 3.43 to 3.52 (+2.8%), part of it ImGui drawing the now
+    fractional widths from geometry.
+  - Shown in `theming_lab.py` (an Outline control) and `~/Desktop/cleanslate/style_outline_demo.py`.
 
 ## 19. Procedural textures
 
