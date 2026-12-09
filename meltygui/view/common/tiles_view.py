@@ -455,7 +455,7 @@ def pane(input_value: dict, views=(blank,), hand=None, going=False, width=0.0, h
         imgui.get_window_draw_list().add_rect_filled(0.0, 0.0, width, head, BAR)
         room = width - 2.0 * (GRIP + GAP)           # between the grips of the two top corners
         picked, view = draw_dropdown(view, name='view', choices=views, label=title, left=GRIP + GAP,
-                                     top=max((head - row(1)) * 0.5, 0.0), width=min(PICK, room))
+                                     top=max((head - row()) * 0.5, 0.0), width=min(PICK, room))
     if picked:
         input_value['view'] = view.__name__
     changed, _ = view(input_value, name='tile', left=0.0, top=head, width=width, height=height - head)

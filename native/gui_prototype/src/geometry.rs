@@ -88,6 +88,8 @@ struct Entry {
     slots: [usize; 6],
     index: Index,
     extent: (f64, f64),
+    // The size a font rule's reflow drew it at, (0, 0) where that is its rectangle's (`spread`).
+    drawn: (f64, f64),
     stamp: Rc<Cell<u64>>,
 }
 
@@ -130,6 +132,7 @@ impl Geometry {
                 slots,
                 index: Index::default(),
                 extent: (0., 0.),
+                drawn: (0., 0.),
                 stamp,
             },
         );
@@ -173,8 +176,20 @@ impl Geometry {
             .and_then(Value::point)
             .unwrap_or((0., 0.))
     }
+    pub fn drawn(&self, id: u64) -> (f64, f64) {
+        self.entries.get(&id).map_or((0., 0.), |e| e.drawn)
+    }
+    pub fn set_drawn(&mut self, id: u64, drawn: (f64, f64)) {
+        if let Some(e) = self.entries.get_mut(&id) { e.drawn = drawn; }
+    }
+    /// Its rectangle at the size it is drawn: where the pointer and its parent's viewport find it.
+    pub fn spread(&self, py: Python<'_>, id: u64) -> Rect {
+        let r = self.rect(py, id);
+        let d = self.entries[&id].drawn;
+        (r.0, r.1, r.2.max(d.0), r.3.max(d.1))
+    }
     fn reindex(&mut self, py: Python<'_>, id: u64) {
-        let rect = self.rect(py, id);
+        let rect = self.spread(py, id);
         let parent = self.entries[&id].parent;
         if let Some(p) = self.entries.get_mut(&parent) {
             p.index.insert(id, rect);
@@ -242,7 +257,7 @@ impl Geometry {
         self.candidates += ids.len() as u64;
         let mut ids: Vec<_> = ids
             .into_iter()
-            .filter(|c| intersects(self.rect(py, *c), viewport))
+            .filter(|c| intersects(self.spread(py, *c), viewport))
             .collect();
         ids.sort_unstable();
         ids

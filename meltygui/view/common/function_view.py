@@ -93,12 +93,12 @@ def draw_function(input_value: Callable, arguments: dict, label='', seen=None, r
         draw_state.seen = version
     top = 0.0
     if arguments:
-        high = min(len(arguments), SHOWN) * pitch(1)        # the rows of its dict, at the font the dict is drawn with
+        high = min(len(arguments), SHOWN) * pitch()         # the rows of its dict
         draw_any(arguments, name='arguments', left=0.0, top=top, width=width, height=high)
         top += high + GAP
     name = getattr(input_value, '__name__', type(input_value).__name__)
     pressed, _ = draw_button(label or f'{name}()', name='call', left=0.0, top=top, width=min(width, BUTTON))
-    top += row(1)                                       # the button, a view of its own
+    top += row()                                        # the button, a view of its own
     ran = False
     if pressed:
         try:

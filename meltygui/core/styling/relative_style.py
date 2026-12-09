@@ -13,10 +13,15 @@
 (meltygui-imgui: relative_style.h, the hooks in imgui_draw.cpp), for Melty's views and ImGui's own
 widgets alike.
 
-- An opaque filled rectangle is a level, and so is a view's `tint`. Its colour is
-  `background(parent, delta)`: `parent` is the colour of the level it is drawn on, as styled, and
-  `delta` its own offset from that level as the code wrote it, each `(r, g, b)`. `parent + delta`
-  draws the app as written.
+- A style steps from level to level, and a level is made by what the code pushes: a view, and
+  each push of its body with something drawn after it (an ID, a group, a clip, a style block, a
+  window, an opaque filled rectangle or a view's `tint`). Pushes with nothing drawn between them
+  are one level; a pop ends its level. A level has the kinds of its pushes (`ALL`), and
+  `StyleFlags` names per property the kinds it steps at: elsewhere a level passes on the value
+  around it. A widget's frame (a box inside the widget, drawn after it) ends at the next view call.
+- A fill's colour is `background(parent, delta)`: `parent` is the colour of the level it is drawn
+  on, as styled, and `delta` its own offset from that level as the code wrote it, each `(r, g, b)`.
+  `parent + delta` draws the app as written.
 - `parent` and `delta` do arithmetic channel by channel, with a number, a bare tuple or each other
   (the binding's `StyleValue`): `parent + delta + 0.03`, `(parent + delta) * (1.0, 0.9, 0.8)`.
   `abs(delta)` and `.clip(low, high)` are per channel too. A rule answers three channels (a
@@ -24,9 +29,9 @@ widgets alike.
   or None for the colour as written.
 - Everything else (text, outlines, lines, see-through fills) keeps its written offset from the
   level it is drawn on.
-- A view sits on the fill of its parent that holds it; a popup or a floating window where the view
-  that declares it sits; a root view on the window's background, which no rule moves. A view is
-  drawn over all its parent draws, so its parent seats it as the parent's run ends (`Levels.settle`).
+- A view sits on the level at its call in its parent; a popup or a floating window on the ground
+  of the view that declares it; a root view on the window's background, which no rule moves. The
+  level at a call is part of the call (`imgui.style_level`), so a view runs again when it changes.
 - `base` is the one colour that is not relative: the view below `@style` is painted with it, in
   place of what it sits on, and everything follows by its offset. A Melty colour, `(r, g, b)`.
 - `radius(parent, delta)` is the same for corners: a rectangle's corners are four radii (top left,
@@ -52,20 +57,19 @@ widgets alike.
   A view as large as its content is that much larger, and so pushes what follows it; one that
   fills keeps the margin clear inside the room it was given. Not given one: what an immediate
   root lays out itself, and what a body draws with the draw list at a place of its own choosing.
-  A margin rule says which elements take it by naming `kind`: `'view'` (a view or an ImGui
-  widget), `'box'` (a fill the body painted that holds one), `'rect'` (a painted fill that holds
-  none) or `'line'` (a thin painted fill), and `depth`, how many margins are around it. It answers
-  None for one that takes none: what is on that sees the margin around it, where 0 is a margin of
-  no room. A number, and a rule that names no `kind`, are for views and boxes:
-  `margin=lambda parent, kind: parent + 4 if kind != 'line' else None`.
+  A margin is for the levels of the kinds `StyleFlags.margin` names. A rule can name `kind`, the
+  set of the level's kinds (names of `ALL`), and `depth`, how many margins are around it. It
+  answers None for one that takes none: what is on that sees the margin around it, where 0 is a
+  margin of no room: `margin=lambda parent, kind: parent + 4 if 'background' in kind else None`.
 - `font` is the size of text, in points as the fonts are written (DejaVu 18 is 18 at any UI
   scale): a font is relative to the font around it. `font(parent, delta)` returns a size:
   `parent` is the size in force around it, as styled, and `delta` how much larger the code wrote
   this font than the one around it, which is 0 unless the code pushed one. The rule is asked
-  where a font comes into force: as a view begins, as a style block opens, and for each
-  `imgui.push_font` of a body. Not as a shape is drawn: a body measures and places its text
-  before it draws any, so a font is a property of the layout, like `margin`.
-  `font=lambda parent, delta: parent + delta - 1` makes each view 1 smaller than the view
+  where a font comes into force: at each level `StyleFlags.font` steps at, and for each
+  `imgui.push_font` of a body. A font is drawing, not layout: the body measures and lays out with
+  the fonts as written (ImGui keeps them), its text is drawn with the styled font, and what is
+  drawn at another size makes its room as the run ends (the reflow), with nothing told to the body.
+  `font=lambda parent, delta: parent + delta - 1` makes each such level 1 smaller than the one
   around it; `with style(font=lambda parent: parent + 2):` the text of a block 2 larger than the
   text around it. A number is the size, as `base` is the colour: `font=16` is the size of the
   view under the style (of the block it opens), and inside it a pushed font, and a view called
@@ -80,13 +84,14 @@ widgets alike.
   typeface (a code font) keeps its own.
 - A list is the stops: `face=['DejaVu Serif', 'DejaVu Sans']`, `font=[32, 22, 16, 13]`,
   `weight=[700, 600, 400]`, heading end first. Text sits at a place on them: 0 where the stops
-  are written (the view under the style, the block it opens), and each view inside is one stop
-  further, held at the last stop of the longest list (a shorter one holds its last value).
+  are written (the view under the style, the block it opens), and each level inside of a kind
+  `StyleFlags.level` names is one stop further, held at the last stop of the longest list (a
+  shorter one holds its last value).
   Between two stops a size and a weight blend, and the family is the nearer one.
 - `level` is that place, relative as `font` is: `level=lambda parent: parent - 1` is one stop
-  toward the heading from the text around it, `level=0` the first stop. A rule is asked as a
-  view begins and as the block that gives it opens, in place of the step of one; a pushed font
-  and a block without `level` keep the place.
+  toward the heading from the text around it, `level=0` the first stop. A rule is asked where
+  the place steps, in place of the step of one; a pushed font and a block without `level` keep
+  the place.
 - Each property is found by itself: a `@style` further in that gives only `radius` keeps the
   `background` of the one around it.
 - A rule is given the arguments its signature names, in any order: `lambda parent, delta: ...`,
@@ -111,7 +116,7 @@ A style can also hold for a part of a view's body, pushed and popped by hand:
 
 - A pushed style is the nearest one for what is drawn until it is popped: for the shapes of the
   body, and for the views called there as a `@style` above them would be. Each property by itself,
-  as above. It is no level: the fills drawn before it stay what things sit on.
+  as above. It is a level of kind `style` that steps only what it gives.
 - Pushes nest and are popped last first. One still on when the body ends, ends with it.
 - A pushed `base` is for the views called there, each painted with it as under a `@style` of
   its own, at any depth: a style with a base inside a style with another is how looks nest. The
@@ -140,20 +145,23 @@ Where things are, and how to change them:
 - `Levels`: what one surface (a RetainedGui) keeps. `capture` makes the recorder of a view: its
   `begin_view` tells the binding the rule and the tint of the run, its `end_view` runs the views
   inside again when the fills they sit on changed.
-- Who takes a margin: `Style::room` in relative_style.h of the binding; the kinds: `_style_kinds`
-  in its core.pyx.
+- The levels: `Style` in relative_style.h of the binding (`open`, `close`, `box`, `seal`,
+  `unframe`), the pushes that make them in `STYLE_KINDS` there and the hooks in imgui.cpp and
+  imgui_draw.cpp. Where each property steps: `StyleFlags` here, told by `flagged` (`masks`).
+- Who takes a margin: `Style::room` in relative_style.h of the binding.
 - The arguments a rule can name: `STYLE_ARGUMENTS` in relative_style.h of the binding. One line
   there adds one, for every rule, and nothing here changes (`named` asks the binding).
 - The margin: retained_capture.h of the binding (`margin_enter` for a view, `lay` for the items
   of a body, `paint` for the tint of a view that keeps a margin clear inside its rectangle) and
   `ImGui::ItemSize` / `ImGui::SameLine` in imgui.cpp. Here it is a keyword like the others
   (`sides` reads it), told in `begin_view` (`remargin`) and with a push (`tell_run`: `margins`).
-- The margin of the fills a body paints itself: `cascade` in retained_capture.h. A fill that
-  holds an item is a container: inset, and what is drawn on it moves with it. A view whose run
-  drew some is told to the graph (`end_view`: `RetainedGraph.cascade`), which asks the capture
+- The margin of the fills a body paints itself: `margin_cascade` in retained_capture.h. A fill
+  that holds an item is a container: inset, and what is drawn on it moves with it. A view whose
+  run drew some is told to the graph (`end_view`: `RetainedGraph.cascade`), which asks the capture
   where a child is drawn (`remap`) and what is under the pointer (`unmap`, `RetainedGraph.local`).
-  A view that scrolls says how far as each run begins (`rescroll`): its children are laid out
-  where they scroll, its fills painted where they are drawn.
+- The reflow: `reflow`, `reshape`, `unflow` and `drawn_of` in retained_capture.h. `end_view`
+  returns the written size and the drawn size; the graph keeps the written one and the drawn
+  extent beside it (geometry.rs: `drawn`, `spread`).
 - What is a level, and the colour math: relative_style.h of the binding (`STYLE_LEAST`,
   `STYLE_EDGE`, `Style::fill`, `Style::mark`, `Style::turned`). A further rule is a name in
   `PROPERTIES` and a keyword of `style`, found with `Levels.rule` and handed to the binding in
@@ -163,7 +171,8 @@ Where things are, and how to change them:
   keyword like `radius` (`stroke` reads it), told in `begin_view` (`restyle`) and with a push
   (`tell_run`: `rules`).
 - The font: `FontRun` in relative_style.h of the binding, with the hooks in `ImGui::PushFont` and
-  `PopFont` (imgui.cpp) and `font_begin` in retained_capture.h. Here `font` and `weight` are told
+  `PopFont` (imgui.cpp: a code font, `FontRun::pushed`), the text drawn with the styled font in
+  `Style::text` (the `AddText` hook) and `font_begin` in retained_capture.h. Here `font` and `weight` are told
   as each run begins (`refont`), with a push (`Levels.tell_fonts`: `fonts`) and as a block opens
   and closes (`font_open`, `font_close`). The fonts themselves are `FontManager.sized` in
   fonts.py: a size or weight that is not baked is drawn as the font around it for a frame, baked
@@ -182,6 +191,7 @@ import sys
 import weakref
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
+from meltygui.core.runtime.app_save import save
 
 # What a style can give, each found by itself (`Levels.rule`): a rule, or the value `style` reads
 # it as (`base` a colour, `margin` four sides, `outline` a width, `font` and `weight` a number or
@@ -190,6 +200,90 @@ from meltygui.core.rendering.gui_prototype import _renderer_name
 PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font', 'weight', 'face', 'level', 'base')
 # The three that take stops.
 STOPPED = ('font', 'weight', 'face')
+# Every kind of level, in the binding's order (meltygui-imgui: style_level_kinds). One more is a
+# name here, one in the binding's STYLE_KINDS and the place that adds it.
+ALL = ('view', 'style', 'id', 'group', 'clip', 'background', 'window', 'widget')
+# The properties that step, in the order the binding takes their masks (style_flags).
+STEPPED = tuple(name for name in PROPERTIES if name != 'base')
+
+
+@save(to_code=True)
+class StyleFlags:
+    """At which kinds of level each property steps, by `style()` keyword. A level of none of the
+    kinds passes on the value around it. Not given: ALL. (): never steps."""
+    background = ALL
+    radius = ALL
+    outline = ('background', 'clip')
+    margin = ALL
+    font = ('style',)
+    weight = ('style',)
+    face = ('style',)
+    level = ('style',)
+
+
+def masks():
+    """One int per property of STEPPED: bit i where ALL[i] is in its tuple."""
+    return tuple(sum(1 << at for at, kind in enumerate(ALL) if kind in getattr(StyleFlags, name, ALL))
+                 for name in STEPPED)
+
+
+# What `notice` has said: each once.
+SAID = set()
+
+
+def notice():
+    """Say once, on stderr, what StyleFlags holds that no level reads: a kind no level has, a
+    property whose value is not a tuple, a tuple no property reads. Other attributes stay quiet."""
+    for name, value in tuple(vars(StyleFlags).items()):
+        if name.startswith('_'):
+            continue
+        if name in STEPPED and type(value) is not tuple:
+            said = name, None
+            line = f'StyleFlags.{name} is a {type(value).__name__}, not a tuple: an edit made in place is not seen'
+        elif name in STEPPED:
+            unknown = [kind for kind in value if kind not in ALL]
+            if not unknown:
+                continue
+            said = name, tuple(unknown)
+            line = f"StyleFlags.{name}: no level is of kind {', '.join(map(repr, unknown))} (ALL names them)"
+        elif type(value) is tuple:
+            said = name, ()
+            line = f'StyleFlags.{name}: no property reads it ({", ".join(STEPPED)} do)'
+        else:
+            continue
+        if said not in SAID:
+            SAID.add(said)
+            sys.stderr.write(line + '\n')
+
+
+# The StyleFlags attributes the binding was last told about, by identity (`flagged`), and its masks.
+SEEN = [None] * len(STEPPED)
+TOLD = [None]
+
+
+def flagged(binding):
+    """Tell the binding the flags when an attribute of StyleFlags is another object than last
+    seen (an edit replaces a tuple: the check is identity). True when the masks changed: every
+    view is to run again (EDITS)."""
+    changed = False
+    for at, name in enumerate(STEPPED):
+        value = getattr(StyleFlags, name, ALL)
+        if value is not SEEN[at]:
+            SEEN[at] = value
+            changed = True
+    if not changed:
+        return False
+    told = masks()
+    notice()
+    if told == TOLD[0] or not hasattr(binding, 'style_flags'):
+        return False
+    if TOLD[0] is None and tuple(binding.style_level_kinds()) != ALL:
+        raise RuntimeError(f'meltygui-imgui names the kinds of level {tuple(binding.style_level_kinds())}, '
+                           f'relative_style.ALL {ALL}: install the binding of ~/Desktop/meltygui-imgui')
+    TOLD[0] = told
+    binding.style_flags(*told)
+    EDITS[0] += 1
+    return True
 # view name (`_renderer_name`) -> what its `@style` gave: {property: its rule or value, or None}
 STYLES = {}
 # How many rows were written (`style`). A surface that sees another count runs its views again.
@@ -519,6 +613,8 @@ class style:
                 sys.modules['meltygui_imgui'].close_style_font()
             elif ended.get('opened'):
                 levels.owner.captures[levels.owner.stack[-1]].font_close()
+            if levels is not None:
+                levels.owner.captures[levels.owner.stack[-1]].pop()
             if ended['by'] is self:
                 break
         if levels is not None:
@@ -587,7 +683,6 @@ def tell(scope, font, weight, on, face, level):
 def recorder(base):
     """The binding's DrawCapture, told its style as each run begins."""
     cascades = hasattr(base, 'cascaded')    # meltygui-imgui 2.0.14: the fills a view writes take the margin
-    rescrolls = hasattr(base, 'rescroll')   # its containers are found where a view that scrolls draws them
     class Capture(base):
         levels = None       # the Levels of its surface
         node = 0
@@ -606,13 +701,13 @@ def recorder(base):
         refonted = False    # the binding was told one for its runs (`refont`)
         lettered = None     # the rules the run that is drawing was last told (`Levels.tell_fonts`)
         edged = None        # the margin the binding was last told for its runs (`remargin`)
-        scrolling = False   # it scrolls under that margin: says how far as each run begins (`rescroll`)
+        scrolling = False   # it scrolls under that margin: its containers have room past its height
         spaced = False      # a pushed margin is on in the run that is drawing (`Levels.tell_run`)
         flowing = False     # the graph was told its drawing moved what it laid out (`cascaded`)
         ground = None       # the base its own @style gives it
         own = ()            # the rules its own @style gives: asked again as each run begins (`recheck`)
+        given = ()          # the properties its own @style gives: its level is of kind `style` for those
         edits = -1          # EDITS when those were found
-        seated = False      # its parent has seated it (Levels.seat)
 
         def begin_view(self, width, height, x, y, label):
             levels = self.levels
@@ -637,6 +732,7 @@ def recorder(base):
                 # Its own, or the one pushed where it is called: a base is for the view under it alone.
                 self.ground = row['base'] or (levels.pushed.get(self.node) or NOTHING)['base']
                 self.own = tuple(rule for rule in row.values() if callable(rule))
+                self.given = tuple(name for name in STEPPED if row.get(name) is not None)
                 # A number is the size of the view it is written above, and of a view called under
                 # it outside any view (no run opens it there): the views inside keep the font around
                 # them, as a pushed font keeps its offset.
@@ -679,8 +775,6 @@ def recorder(base):
                 self.scrolling = margin is not None and levels.owner.graph.is_scrollable(self.node)
                 self.remargin(margin, self.scrolling)
             if margin is not None:
-                if rescrolls and self.scrolling:
-                    self.rescroll(*levels.owner.graph.state(self.node).scroll_offset)
                 # The view around this one may have run without it, and this one may run alone: a
                 # rule is asked with that view's margin as it is now, and the pointer is read
                 # through the containers that view drew.
@@ -702,12 +796,7 @@ def recorder(base):
                     self.refont(self.font, self.weight, self.fonted, above, self.face, self.level, self.place)
                 self.refonted = self.fonted
             self.lettered = (self.font, self.weight, self.face, self.level) if self.fonted else None
-            if self.outline is not None:
-                self.restyle(self.rule, tint, self.portal, self.ground, self.radius, self.outline)
-            elif self.radius is None:
-                self.restyle(self.rule, tint, self.portal, self.ground)
-            else:
-                self.restyle(self.rule, tint, self.portal, self.ground, self.radius)
+            self.restyle(self.rule, tint, self.portal, self.ground, self.radius, self.outline, self.given)
             base.begin_view(self, width, height, x, y, label)
 
         def end_view(self, end_if_idle):
@@ -716,14 +805,14 @@ def recorder(base):
             if self.node in levels.fresh or self.node in levels.spans:
                 levels.close(self.node, True)
             if self.moved:
-                self.levels.settle(self)
+                # The run split a level: its colours were corrected in place, its corners, outlines
+                # and the ground of a view called there are the next run's.
+                levels.owner.wake_next(self.node)
             if cascades and self.cascaded != self.flowing:
                 # Its containers moved what it laid out, or no longer do: the graph asks this
                 # capture where a child is drawn and what is under the pointer (`remap`, `unmap`).
                 self.flowing = self.cascaded
                 levels.owner.graph.cascade(self.node, self if self.flowing else None)
-            if not self.seated:
-                self.levels.seat(self)
             return ended
 
     return Capture
@@ -863,6 +952,8 @@ class Levels:
         It is asked where the frame's input pass begins, so a view the input runs has the rules as
         edited and a recorder that takes them; an edit after that is the next frame's."""
         owner = self.owner
+        if not owner.stack and self.kind is not None:
+            flagged(owner.imgui)
         if self.edits == EDITS[0] or owner.stack or self.held or owner.hosted is not tree:
             return False
         self.edits = EDITS[0]
@@ -938,6 +1029,11 @@ class Levels:
             EDITS[0] += 1
             self.held = 2
             owner.wake_next(node)
+            if lettered(pushed) and hasattr(scope, 'fonts'):
+                # The first push of an app: this run still has the binding's own recorder, which
+                # draws the fonts of a block all the same. So the first frame asks for them.
+                baked(owner.imgui)
+                tell(scope, row['font'], row['weight'], True, found(row['face']), row['level'])
         elif scope.rule is None and coloured:
             self.blocks.add(node)
             self.spacing.discard(node)
@@ -946,12 +1042,10 @@ class Levels:
             self.tell_fonts(scope, row)
         else:
             self.tell_run()
+        # A level of kind `style`, for what it gives (StyleFlags): it joins the pushes next to it.
+        # Told after the rules, so a run that had no style has its levels from here on.
+        scope.push(tuple(name for name in STEPPED if getattr(pushed, name) is not None))
         if lettered(pushed) and hasattr(scope, 'font_open'):
-            if scope.__class__ is not self.kind:
-                # The first push of an app: this run still has the binding's own recorder, which
-                # takes the fonts of a block all the same. So the first frame asks for them.
-                baked(owner.imgui)
-                tell(scope, row['font'], row['weight'], True, found(row['face']), row['level'])
             # A font comes into force here: what the block's rule makes of the one around it,
             # at the place the block gives its text.
             at = place(pushed.font, pushed.weight, pushed.face, pushed.level)
@@ -1121,37 +1215,3 @@ class Levels:
             if scope.paint(background, asked.get('width', 0.0) is None, asked.get('height', 0.0) is None):
                 return CLEAR
         return background
-
-    def seat(self, scope):
-        """A view's first run is done. Inside its parent's run it took the fill drawn so far, and that
-        run's `settle` seats it. Alone (mounted after its parent ran, as a list that grows runs the
-        rows it culled) it took the window's background: the parent's last run seats it here, and it
-        runs again in the next frame."""
-        scope.seated = True
-        owner = self.owner
-        parent = owner.graph.parent(scope.node)
-        if not parent or parent in owner.stack:
-            return
-        held = owner.captures.get(parent)
-        if held.__class__ is self.kind:
-            (left, top), (x, y) = owner.graph.origin(parent), owner.graph.origin(scope.node)
-            if held.seat(scope, x - left, y - top):
-                owner.wake_next(scope.node)
-
-    def settle(self, scope):
-        """A view drew other fills than in its last run: each view inside is seated on the fill
-        that holds it now, and one that was styled on another level runs again. A view is drawn
-        over all its parent draws, so its level is known only here, as the parent ends. One that
-        has run in this frame already (it was drawn before the box around it) runs in the next."""
-        owner = self.owner
-        origin = owner.graph.origin
-        left, top = origin(scope.node)
-        for child in owner.capture_children.get(scope.node, ()):
-            held = owner.captures.get(child)
-            if held.__class__ is self.kind:
-                x, y = origin(child)
-                seated = scope.seat(held, x - left, y - top)
-                if seated == 1:
-                    owner.graph.invalidate_node(child)
-                elif seated == 2:
-                    owner.wake_next(child)

@@ -22,7 +22,7 @@ TINT = SLATE                    # the tint a button's colours are made from
 def draw_button(input_value: str, width=0.0, height=0.0, canvas=None, event=None):
     """Returns (True, label) in the run of a left press. A wrapping size (`width=None`,
     `height=None`, the default) is the label's with `PAD` either side, and a row high (`row()` of
-    value_view.py: it follows the font)."""
+    value_view.py)."""
     pressed = event.left_mouse_down()
     label = imgui.calc_text_size(input_value).x
     # On a wrapping axis `width` / `height` are the room the button may take: it takes its own size of it.

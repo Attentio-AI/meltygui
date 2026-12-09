@@ -305,14 +305,19 @@ impl Declarations {
                     .ok_or_else(|| pyo3::exceptions::PyRuntimeError::new_err("missing child texture"))?;
                 let snap = |v: f64| (v + 0.5).floor();
                 let (left, top, right, bottom) = (snap(x), snap(y), snap(x + w), snap(y + h));
+                // One crossing: the image and its clip are no level or mark of the caller's.
                 let draw = api.draw_list.bind(py).call0()?;
-                draw.call_method1(intern!(py, "push_clip_rect"), (left, top, right, bottom, true))?;
-                let image = draw.call_method1(intern!(py, "add_image"),
-                    (texture, (left, top), (left + tw as f64, top + th as f64), (0, 1), (1, 0)));
-                draw.call_method0(intern!(py, "pop_clip_rect"))?;
-                image?;
+                draw.call_method1(intern!(py, "add_child_image"),
+                    (texture, left, top, right, bottom, left, top, left + tw as f64, top + th as f64))?;
+                api.dummy.bind(py).call1((w, h))?;
+            } else {
+                // A parent that scrolls composes the image; its reflow is told the size it is drawn at.
+                match gpu.as_ref().unwrap().borrow(py).image(node) {
+                    Some((_, tw, th)) if (tw as f64 - w.ceil()).abs() >= 1. || (th as f64 - h.ceil()).abs() >= 1. =>
+                        api.dummy.bind(py).call1((w, h, tw as f64, th as f64))?,
+                    _ => api.dummy.bind(py).call1((w, h))?,
+                };
             }
-            api.dummy.bind(py).call1((w, h))?;
         }
         Ok(if extras { (changed, value, state).into_pyobject(py)?.into_any() }
            else { (changed, value).into_pyobject(py)?.into_any() })
