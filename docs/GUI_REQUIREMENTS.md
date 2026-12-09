@@ -2381,6 +2381,14 @@ working example.
   - Margins out of layout (2026-12-09, Q27 of `DESIGN (6).md`): today's flow margin (`ItemSize`,
     `SameLine`) and a view's own margin (`margin_enter`, `lay`) move the cursor and shrink the
     room a body reads back. "we should change this if we can without impacting performance."
+  - The design's recommendations on Q28 to Q30 taken (2026-12-09, "28-30 sound good"):
+    - Q28: a style edit restyles the captured output without running any view body, as a
+      second step once the reflow works; until then every view runs once with the same input.
+    - Q29: the reflow moves things sideways only along ImGui lines and in views whose width
+      wraps; what is placed at coordinates never moves sideways, and text wider than its clip
+      is cut.
+    - Q30: shapes ImGui sizes from the font that are not text (a checkbox's square, a radio's
+      circle, arrows, the scrollbar) keep their unstyled size for now.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
