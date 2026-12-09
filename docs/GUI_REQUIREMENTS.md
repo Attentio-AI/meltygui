@@ -2378,6 +2378,9 @@ working example.
     - `style_font_inside` is removed with every view that predicts a child's font
       (`value_view.row(1)`, `dict_view.pitch(1)` and the others): "agreed".
     - A test that fails when a common view talks to the styling system: "don't do that."
+  - Margins out of layout (2026-12-09, Q27 of `DESIGN (6).md`): today's flow margin (`ItemSize`,
+    `SameLine`) and a view's own margin (`margin_enter`, `lay`) move the cursor and shrink the
+    room a body reads back. "we should change this if we can without impacting performance."
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
