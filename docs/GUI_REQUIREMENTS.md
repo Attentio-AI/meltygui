@@ -220,6 +220,11 @@ rust is finally fast enough"). Current numbers:
   write back to python source. This component should be modified to use the
   rust based syntax parsing instead of the python. We should already have
   rust parsing that we can reuse." (2026-11-14)
+- **`@save` is what the framework is built around, and every agent is to know it**
+  (2026-12-09). "I designed that little api and the entire framework orbits around it. It's
+  meant to feel like python and lisp had a gui baby. Let's update the project documentation,
+  this and what it represents should be immediately known by all agents." It is in AGENTS.md
+  (CLAUDE.md).
 - Built to those three rows on 2026-11-14 (by Claude; **Lukas has not
   reviewed it**): `meltygui.save`
   ([app_save.py](../meltygui/core/runtime/app_save.py)).
@@ -2277,6 +2282,27 @@ working example.
   - Performance as proposed (a fixed array of levels reused every frame, the current level read
     directly by each shape, a property resolved where something first needs it): "Performance
     sounds good. Lets do the design."
+- **Where each property steps is a flag, for experiments** (2026-12-09). "I think this is gonna
+  need some experimentation. I need to write code against the library, build some uis and see
+  how it feels. I think the thing to do is gate the level cuts behind a constant in code." His
+  sketch:
+
+      @save(to_code=True)
+      class StyleFlags:
+          font = ["style"]
+          outline = ["background", "clip"]
+          margin = ALL
+          not_a_relative_attrib = "allow this, adding new attributes should be easy"
+
+          # not specified default to all
+
+  Agreed ("that sounds good"): the levels stay one rule and the flags only say, per property,
+  at which of them it steps; elsewhere it passes the parent's value on. A level has the kinds
+  of what opened it (`view`, `style`, `id`, `group`, `clip`, `background` for a box, `window`,
+  `widget` for a push ImGui makes inside a widget) and a property steps where one of them is in
+  its list. A property not named steps at `ALL`, `[]` at none, and a name no property reads is
+  allowed. The class starts with the values that give today's look. `StyleFlags` and `ALL` go
+  in `relative_style.py`. Not built: folded into the design first.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
