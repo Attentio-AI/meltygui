@@ -13,6 +13,9 @@ import struct
 
 class MetalRenderer:
     max_texture_size = 16384
+    # Most atlas bytes a frame uploads of a bake that ended beside the frames (stage_font_texture),
+    # as SplitOverlayRenderer.FONT_UPLOAD_BYTES: a large atlas goes up over a few frames.
+    FONT_UPLOAD_BYTES = 8 << 20
 
     def __init__(self, native):
         import meltygui_imgui as imgui
@@ -26,6 +29,9 @@ class MetalRenderer:
         self._textures = {}
         self._targets = {}
         self._font_texture = None
+        # The atlas texture before the current one, freed when the next arrives: retained views
+        # recorded with it are composed once more before they run again, and look its id up.
+        self._retired_texture = None
         self._palette = None
         self.scene_framebuffer = None
         self._has_overlay = False
@@ -81,14 +87,52 @@ class MetalRenderer:
         self.native.upload_texture(self._palette, int(count), 1, rgba_float32)
 
     def refresh_font_texture(self):
-        # Mobile text uses grayscale coverage. No desktop LCD subpixel ordering
-        # is assumed; the same packed colors, contrast policy and gamma apply.
-        width, height, pixels = self.io.fonts.get_tex_data_as_rgba32()
-        old = self._font_texture
-        self._font_texture = self.create_texture(width, height, "rgba8", pixels)
-        self.io.fonts.texture_id = self._font_texture
+        """Upload the atlas as it is now, whole, and free its CPU copy (boot and scale rebuilds)."""
+        fonts = self.io.fonts
+        pixels, width, height = fonts.alpha(), fonts.texture_width, fonts.texture_height
+        if not len(pixels):
+            width, height, pixels = fonts.get_tex_data_as_alpha8()
+        texture = self._coverage_texture(width, height)
+        self._upload_rows(texture, memoryview(pixels), width, 0, height)
+        self._take(texture)
+
+    def stage_font_texture(self, job):
+        """Upload up to FONT_UPLOAD_BYTES more of the atlas `job` baked into a texture of its own,
+        kept with the next row in job.upload. True when all of it is up: FontManager._adopt takes it."""
+        atlas = job.atlas
+        width, height = atlas.texture_width, atlas.texture_height
+        texture, row = job.upload or (self._coverage_texture(width, height), 0)
+        rows = min(height - row, max(1, self.FONT_UPLOAD_BYTES // max(1, width)))
+        self._upload_rows(texture, atlas.alpha(), width, row, rows)
+        job.upload = texture, row + rows
+        return row + rows >= height
+
+    def take_font_texture(self, job):
+        self._take(job.upload[0])
+
+    def drop_font_texture(self, job):
+        if job.upload:
+            self.delete_texture(job.upload[0])
+
+    def _coverage_texture(self, width, height):
+        """An atlas texture: one byte of coverage a texel, read as white with that alpha (the native
+        "alpha8" swizzle, as GL's). Mobile text uses grayscale coverage: no LCD subpixel order is
+        assumed; the same packed colors, contrast policy and gamma apply."""
+        handle = self.native.create_texture(int(width), int(height), "alpha8", None)
+        self._textures[handle] = (int(width), int(height), "alpha8")
+        return handle
+
+    def _upload_rows(self, texture, pixels, width, row, rows):
+        """Rows [row, row + rows) of `pixels`, a memoryview of the atlas: the slice is not a copy."""
+        self.native.upload_texture(texture, width, rows, pixels[row * width:(row + rows) * width], row)
+
+    def _take(self, texture):
+        """`texture` is the atlas's from now on; the one before it is retired, the one retired
+        before that freed. The atlas's CPU copy goes."""
+        self.delete_texture(self._retired_texture)
+        self._retired_texture, self._font_texture = self._font_texture, texture
+        self.io.fonts.texture_id = texture
         self.io.fonts.clear_tex_data()
-        self.delete_texture(old)
 
     def draw(self, name, target, *, rect=None, uv=(1, 1, 0, 0), blend="replace", clip=None, **values):
         """Queue one built-in pass. Coordinates and UVs retain Melty's Y-up contract."""

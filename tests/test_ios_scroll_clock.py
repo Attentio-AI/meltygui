@@ -100,7 +100,7 @@ def frame(events=(), delay=0):
     tick = 1000 + index / 120
     clock[0] = tick + delay
     gpu.positions = b''
-    job = Melty.font_mgr._job
+    job = Melty.font_mgr._baking
     if job is not None:  # A font bake runs beside the frames: taken by this one, in both timings.
         assert job.done.wait(10)
     again = native.frame(dict(width=440, height=600, scale=2, now=tick,

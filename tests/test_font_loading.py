@@ -173,6 +173,7 @@ def test_the_first_frame_on_screen_has_its_fonts(tmp_path, pytestconfig):
     assert launch() == ['drawn without', 'drawn without', 'drawn with']
     assert hint.read_text() == 'DEJAVU_SANS_24 JETBRAINS_MONO_14'
     assert launch() == ['drawn with']
+    assert not list(hint.parent.glob('atlas-*'))                # no copy of an atlas (64 to 268 MB each)
 
 
 def test_hinting_a_bake_leaves_the_widget_that_is_held(io):
@@ -227,8 +228,8 @@ def test_a_styled_size_that_is_not_baked_stands_in_at_its_own_size_until_the_bak
     standing = manager.sized(family, 21.0, 400.0)
     assert standing is not None and standing is not written and standing.size == 21.0
     assert manager.sized(family, 21.0, 400.0) is standing and not manager.waiting()
-    assert not manager.flush_pending()      # the bake starts: nothing waits for it
-    assert manager._job.done.wait(10) and manager.flush_pending()
+    manager.dispatch()                      # after the frame: the bake starts beside the frames
+    assert manager._baking.done.wait(10) and manager.flush_pending()
     larger = manager.sized(family, 21.0, 400.0)
     assert larger is not standing and larger.size == 21.0 and larger is manager.sized(family, 21.0, 400.0)
     mono = manager.sized(fonts._FAMILY_OF[Font.JETBRAINS_MONO_19], 12.0, 400.0)
@@ -249,7 +250,7 @@ def test_an_atlas_uploaded_over_frames_asks_for_each_of_them(io, monkeypatch):
     manager.booting = False
     manager.get(Font.DEJAVU_SANS_24)
     manager.dispatch()
-    assert manager._job.done.wait(10)
+    assert manager._baking.done.wait(10)
     stages = iter((False, False, True))
     impl = SimpleNamespace(stage_font_texture=lambda job: next(stages), take_font_texture=lambda job: None)
     del asked[:]
@@ -258,19 +259,50 @@ def test_an_atlas_uploaded_over_frames_asks_for_each_of_them(io, monkeypatch):
     assert manager.flush_pending(impl) and manager.peek(Font.DEJAVU_SANS_24) is not None
 
 
-def test_no_atlas_reaches_the_disk(io, tmp_path):
-    """A bake writes nothing to the app's cache folder: no hinted copy of the atlas (they were
-    64 to 268 MB each and never removed)."""
+def test_a_bake_dropped_while_it_uploads_frees_its_texture(io):
+    """A UI scale change while a bake is half uploaded (`stage_font_texture`): the scale's own bake
+    replaces it, and the renderer frees what it uploaded of it (`drop_font_texture`)."""
     manager = fonts.FontManager(io)
-    if hasattr(warm_start, 'cache_hinted_atlas'):
-        warm_start.cache_hinted_atlas(manager, tmp_path)        # as app.run wired it
     manager.prewarm()
+    manager.booting = False
     manager.get(Font.DEJAVU_SANS_24)
-    manager.flush_pending()
-    hint = getattr(manager, 'hint_atlas', None)
-    if hint is not None:                                        # as the renderer handed it each bake
-        hint(*io.fonts.get_tex_data_as_rgba32())
-    assert not list(tmp_path.glob('atlas-*'))
+    manager.dispatch()
+    job = manager._baking
+    assert job.done.wait(10)
+    dropped = []
+    impl = SimpleNamespace(stage_font_texture=lambda job: False, take_font_texture=lambda job: None,
+                           drop_font_texture=dropped.append, refresh_font_texture=lambda: None)
+    assert not manager.flush_pending(impl)                      # a part of it is up
+    assert manager.rebuild(1.5, impl) and dropped == [job] and manager._baking is None
+
+
+def test_a_manager_made_before_stand_ins_takes_them_when_hotswapped(io):
+    """A FontManager the code before stand-ins made, hotswapped to this code while its app runs
+    (no `booting`, `_stand_ins` or `_broken` of its own): a new size draws with a stand-in at once
+    and bakes beside the frames."""
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    for name in ('booting', '_stand_ins', '_broken'):
+        vars(manager).pop(name, None)
+    standing = manager.sized(fonts._FAMILY_OF[Font.DEJAVU_SANS_18], 21.0, 400.0)
+    assert standing is not None and standing.size == 21.0
+    manager.dispatch()
+    assert manager._baking is not None and manager._baking.done.wait(10) and manager.flush_pending()
+
+
+def test_a_native_frame_bakes_what_it_asked_for_after_it(io, monkeypatch):
+    """A native host's frame (Melty.post_frame on Metal) starts the bake of the sizes it asked for
+    when it ends, as a GLFW surface's frame does, not at the start of the next."""
+    from meltygui.core.melty import Melty
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    manager.booting = False
+    monkeypatch.setattr(Melty, 'font_mgr', manager)
+    monkeypatch.setattr(Melty, 'graphics_backend', SimpleNamespace())
+    monkeypatch.setattr(Melty, '_post_native_frame', classmethod(lambda cls: None))
+    manager.get(Font.DEJAVU_SANS_24)
+    Melty.post_frame(None, None)
+    assert manager._baking is not None and manager._baking.done.wait(10)
 
 
 # --- families by name (`style(face=...)`) --------------------------------------
@@ -448,6 +480,18 @@ def test_a_face_file_that_goes_while_the_app_runs_leaves_the_next_bake_whole(io,
     said = capsys.readouterr().out
     assert said.count(f'no font named {gone!r}') == 1 and said.count(f'no font named {swapped!r}') == 1
     assert not manager.flush_pending()
+
+
+def test_a_font_file_replaced_while_the_app_runs_bakes_with_its_new_bytes(tmp_path):
+    """The bytes a bake and a stand-in are handed (`_font_bytes`) are read again when the file
+    changes, as `readable` checks it, not kept from the first read until a restart."""
+    path = tmp_path / 'face.ttf'
+    path.write_bytes(Path(THIN).read_bytes())
+    assert fonts._font_bytes(str(path)) == Path(THIN).read_bytes()
+    bold = Path(THIN).with_name('DejaVuSans-Bold.ttf').read_bytes()
+    path.write_bytes(bold)
+    os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 10 ** 9))
+    assert fonts._font_bytes(str(path)) == bold
 
 
 def test_a_warm_launch_looks_up_no_name_whose_hinted_files_are_there(io, tmp_path, monkeypatch):

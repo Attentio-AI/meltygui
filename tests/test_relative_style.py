@@ -1232,7 +1232,11 @@ def typeface(monkeypatch):
     from editor_host import Host
     from meltygui.core.melty import Melty
     from meltygui.core.styling import fonts
-    _, impl = _ensure_gl_context()
+    _, glfw_impl = _ensure_gl_context()
+    # The binding's renderer uploads a bake whole when it is taken (Melty's: over frames).
+    impl = SimpleNamespace(stage_font_texture=lambda job: True, drop_font_texture=lambda job: None,
+                           take_font_texture=lambda job: glfw_impl.refresh_font_texture(),
+                           refresh_font_texture=glfw_impl.refresh_font_texture)
     io = imgui.get_io()
     manager = fonts.FontManager(io)
     manager.prewarm()
@@ -1254,21 +1258,19 @@ def typeface(monkeypatch):
             """One frame; the bodies that ran in it, none of them twice. A bake on its way is
             waited for first, so that the frame after it takes it (as an app woken by its end)."""
             del RAN[:]
-            job = getattr(manager, '_job', None)
+            job = manager._baking
             if job is not None:
                 assert job.done.wait(10), 'a bake never ended'
             manager.flush_pending(impl)
             host.frame(**changed)
-            dispatch = getattr(manager, 'dispatch', None)
-            if dispatch is not None:
-                dispatch()                  # as Surface._frame: what the frame asked for bakes after it
+            manager.dispatch()              # as Melty.post_frame: what the frame asked for bakes after it
             assert len(set(RAN)) == len(RAN), RAN
             return list(RAN)
 
         def settle(**changed):
             """Frames until nothing runs and no bake is on its way: how many it took."""
             for frames in range(1, 9):
-                if not step(**changed) and getattr(manager, '_job', None) is None:
+                if not step(**changed) and manager._baking is None:
                     return frames
             raise AssertionError('the app never comes to rest')
         host.step, host.settle, host.fonts = step, settle, manager
@@ -1373,34 +1375,34 @@ def test_the_frames_after_a_new_size_do_not_wait_for_its_bake(rules, typeface, m
     """The bake of a new size runs beside the frames: while it runs each frame is drawn at once,
     its text at its own size, and the first frame after it ends takes it."""
     import threading
-    import time
     from meltygui.core.styling import fonts
     rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 1)
     host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
     host.settle()
     gate, run = threading.Event(), fonts.Bake._run
-    monkeypatch.setattr(fonts.Bake, '_run', lambda self: (gate.wait(10), run(self)))
+    monkeypatch.setattr(fonts.Bake, '_run', lambda self: (gate.wait(30), run(self)))
     rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 3)
     relative_style.EDITS[0] += 1
     bakes = host.fonts.bakes
     host.frame()
     host.fonts.dispatch()                                       # the sizes the frame asked for: a bake starts
     for _ in range(3):
-        started = time.perf_counter()
         assert not host.fonts.flush_pending()                   # still on its way: nothing waits for it
         host.frame()
-        assert time.perf_counter() - started < 0.05
+    assert not host.fonts._baking.done.is_set()                 # three frames drawn while it is held
     assert host.fonts.bakes == bakes and SEEN['panel'] == 15 and SEEN['a'] == 12
     gate.set()
     host.settle()
     assert host.fonts.bakes == bakes + 1 and SEEN['panel'] == 15 and SEEN['a'] == 12
 
 
-def test_sizes_no_view_asks_for_leave_the_atlas(rules, typeface):
+def test_sizes_no_view_asks_for_leave_the_atlas(rules, typeface, monkeypatch):
     """Every edit of a rule asks for new sizes. The sizes no view draws with any more leave at the
     next bakes (`Toggles.Fonts.variant_idle_bakes`), so the atlas does not grow with each size ever
     asked for, and neither does the time a bake takes."""
+    from meltygui.core.runtime.toggles import Toggles
     from meltygui.core.styling.fonts import FontSpec
+    monkeypatch.setattr(Toggles.Fonts, 'freetype_hinting', False)  # its 12 edits bake 14 atlases: a third of each is the hint
     host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
     alive = []
     for smaller in range(1, 13):
@@ -1511,7 +1513,7 @@ def test_a_bake_and_a_new_value_in_one_frame_run_no_body_twice(rules, typeface):
     host.settle()
     size[0] = 15.0
     host.step()
-    assert host.fonts._job is not None                          # 15 bakes beside the frames; the next takes it
+    assert host.fonts._baking is not None                          # 15 bakes beside the frames; the next takes it
     size[0] = 16.0
     assert 'panel' in host.step()                               # (`step` fails on a body that ran twice)
     host.settle()
@@ -1526,7 +1528,7 @@ def test_a_bake_runs_a_view_with_the_views_inside_it(rules, typeface):
     rules[panel_name()] = row(font=20)
     host = typeface(lambda: PANEL(count[0], name='panel', left=10.0, top=10.0))
     host.step()
-    assert host.fonts._job is not None                          # 20 bakes beside the frames
+    assert host.fonts._baking is not None                          # 20 bakes beside the frames
     count[0] = 1
     assert host.step() == ['panel', 'a', 'b', 'c']
     assert (SEEN['panel'], SEEN['a']) == (20, 20)

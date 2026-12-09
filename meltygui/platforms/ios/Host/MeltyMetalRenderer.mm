@@ -161,13 +161,17 @@ static MTLRenderPassDescriptor *passFor(id<MTLTexture> target) {
     MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
     p.colorAttachments[0].texture=target; p.colorAttachments[0].loadAction=MTLLoadActionLoad; p.colorAttachments[0].storeAction=MTLStoreActionStore; return p;
 }
+static NSUInteger strideOf(MTLPixelFormat f) {
+    return f==MTLPixelFormatRGBA32Float ? 16 : f==MTLPixelFormatRGBA16Float ? 8 : f==MTLPixelFormatR16Unorm ? 2 : f==MTLPixelFormatR8Unorm ? 1 : 4;
+}
 static PyObject *createTexture(PyObject *,PyObject *args) {
     int w,h; const char *format; PyObject *pixels=Py_None; unsigned long long existing=0;
     if(!PyArg_ParseTuple(args,"iis|OK",&w,&h,&format,&pixels,&existing)||!ready()) return nullptr;
     if(existing && !texture(existing)) return nullptr;
     if(w<1 || h<1 || w>16384 || h>16384) { PyErr_SetString(PyExc_ValueError,"Texture dimensions must be 1..16384"); return nullptr; }
-    MTLPixelFormat f; size_t stride;
-    if(!strcmp(format,"rgba16f")) { f=MTLPixelFormatRGBA16Float; stride=8; }
+    MTLPixelFormat f; size_t stride; bool coverage=!strcmp(format,"alpha8");
+    if(coverage) { f=MTLPixelFormatR8Unorm; stride=1; }
+    else if(!strcmp(format,"rgba16f")) { f=MTLPixelFormatRGBA16Float; stride=8; }
     else if(!strcmp(format,"rgba32f")) { f=MTLPixelFormatRGBA32Float; stride=16; }
     else if(!strcmp(format,"r16")) { f=MTLPixelFormatR16Unorm; stride=2; }
     else if(!strcmp(format,"rgba8")) { f=MTLPixelFormatRGBA8Unorm; stride=4; }
@@ -175,6 +179,12 @@ static PyObject *createTexture(PyObject *,PyObject *args) {
     else { PyErr_SetString(PyExc_ValueError,"Unsupported Metal texture format"); return nullptr; }
     MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f width:w height:h mipmapped:NO];
     d.storageMode=MTLStorageModeShared; d.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;
+    // "alpha8": the font atlas, one byte of coverage read as white with that alpha (GL's swizzle).
+    // Only sampled and uploaded to, never drawn into.
+    if(coverage) {
+        d.swizzle=MTLTextureSwizzleChannelsMake(MTLTextureSwizzleOne,MTLTextureSwizzleOne,MTLTextureSwizzleOne,MTLTextureSwizzleRed);
+        d.usage=MTLTextureUsageShaderRead;
+    }
     id<MTLTexture> t=[engine.device newTextureWithDescriptor:d];
     if(!t) return PyErr_NoMemory();
     if(pixels!=Py_None) {
@@ -197,24 +207,28 @@ static PyObject *setTextureSampling(PyObject *,PyObject *args) {
     engine.sampling[@(handle)]=@(mode); Py_RETURN_NONE;
 }
 static PyObject *uploadTexture(PyObject *,PyObject *args) {
-    unsigned long long handle; int w,h; PyObject *pixels;
-    if(!PyArg_ParseTuple(args,"KiiO",&handle,&w,&h,&pixels)||!ready()) return nullptr;
+    // Rows y..y+h from the top, so a large upload can go up a band a frame (stage_font_texture).
+    unsigned long long handle; int w,h,y=0; PyObject *pixels;
+    if(!PyArg_ParseTuple(args,"KiiO|i",&handle,&w,&h,&pixels,&y)||!ready()) return nullptr;
     id<MTLTexture> t=texture(handle); if(!t) return nullptr;
-    NSData *data=bytes(pixels); if(!data) return nullptr;
-    NSUInteger stride=t.pixelFormat==MTLPixelFormatRGBA32Float ? 16 : t.pixelFormat==MTLPixelFormatRGBA16Float ? 8 : t.pixelFormat==MTLPixelFormatR16Unorm ? 2 : 4;
-    if(w<1 || h<1 || (NSUInteger)w>t.width || (NSUInteger)h>t.height || data.length!=(NSUInteger)w*h*stride) { PyErr_SetString(PyExc_ValueError,"Texture upload dimensions/byte size mismatch"); return nullptr; }
+    Py_buffer view; if(PyObject_GetBuffer(pixels,&view,PyBUF_CONTIG_RO)) return nullptr;
+    NSUInteger stride=strideOf(t.pixelFormat);
+    if(w<1 || h<1 || y<0 || (NSUInteger)w>t.width || (NSUInteger)y+(NSUInteger)h>t.height || (NSUInteger)view.len!=(NSUInteger)w*h*stride) {
+        PyBuffer_Release(&view); PyErr_SetString(PyExc_ValueError,"Texture upload dimensions/byte size mismatch"); return nullptr;
+    }
     // Ordered with preceding and subsequent draws, not an immediate CPU write
-    // into a texture still being sampled by another queued pass.
+    // into a texture still being sampled by another queued pass. One copy: the
+    // caller's buffer straight into the padded staging rows.
     NSUInteger pitch=((w*stride+255)/256)*256;
-    NSMutableData *padded=[NSMutableData dataWithLength:pitch*h];
-    for(int row=0;row<h;row++) memcpy((uint8_t *)padded.mutableBytes+row*pitch,(const uint8_t *)data.bytes+row*w*stride,w*stride);
-    id<MTLBuffer> staging=[engine.device newBufferWithBytes:padded.bytes length:padded.length options:MTLResourceStorageModeShared];
+    id<MTLBuffer> staging=[engine.device newBufferWithLength:pitch*h options:MTLResourceStorageModeShared];
+    if(staging) for(int row=0;row<h;row++) memcpy((uint8_t *)staging.contents+row*pitch,(const uint8_t *)view.buf+row*w*stride,w*stride);
+    PyBuffer_Release(&view);
     if(!staging) return PyErr_NoMemory();
     [engine.pending addObject:^(id<MTLCommandBuffer> commands) {
         [engine endRenderPass];
         id<MTLBlitCommandEncoder> blit=[commands blitCommandEncoder];
         [blit copyFromBuffer:staging sourceOffset:0 sourceBytesPerRow:pitch sourceBytesPerImage:pitch*h
-                 sourceSize:MTLSizeMake(w,h,1) toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+                 sourceSize:MTLSizeMake(w,h,1) toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,y,0)];
         [blit endEncoding];
     }];
     Py_RETURN_NONE;
@@ -388,7 +402,7 @@ static PyObject *testFlush(PyObject *,PyObject *) {
 static PyObject *testPixels(PyObject *,PyObject *arg) {
     unsigned long long handle=PyLong_AsUnsignedLongLong(arg); if(PyErr_Occurred()||!ready()) return nullptr;
     id<MTLTexture> t=texture(handle);if(!t) return nullptr;
-    NSUInteger stride=t.pixelFormat==MTLPixelFormatRGBA32Float ? 16 : t.pixelFormat==MTLPixelFormatRGBA16Float ? 8 : t.pixelFormat==MTLPixelFormatR16Unorm ? 2 : 4;
+    NSUInteger stride=strideOf(t.pixelFormat);
     PyObject *result=PyBytes_FromStringAndSize(nullptr,t.width*t.height*stride);if(!result)return nullptr;
     [t getBytes:PyBytes_AS_STRING(result) bytesPerRow:t.width*stride fromRegion:MTLRegionMake2D(0,0,t.width,t.height) mipmapLevel:0];
     return result;

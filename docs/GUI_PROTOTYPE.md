@@ -678,13 +678,15 @@ the same recorder calls, the same stack of font levels, the same stamp of a view
   answered with a stand-in (`FontManager._stand_in`, the binding's `font_stand_in`): the
   letters of the nearest baked size of its face (any face when none is), scaled to its size,
   with the advances, ascent and line height of the real font, so layout does not move when it
-  arrives. After the frame, `Surface._frame` calls `FontManager.dispatch`: one `Bake` of the
+  arrives. After the frame, `Melty.post_frame` calls `FontManager.dispatch` (GL and native
+  hosts alike): one `Bake` of the
   atlas with the new fonts, filled, packed and hinted (FreeType, `imgui.set_freetype` with
   freetype-py's library) on a thread, into a `FontAtlas` of its own. The first frame after it
-  ends takes it in `flush_pending`: the GL renderer uploads it as one byte of coverage a texel
+  ends takes it in `flush_pending`: the renderer (GL or Metal) uploads it as one byte of coverage a texel
   over frames, 8 MB a frame (`stage_font_texture`), then `_FontAtlas.adopt` swaps it in, the
   bake count moves and every view runs once. Fonts asked for while a bake runs go in the next.
-  The shaders draw a glyph that is not one atlas row a pixel (a stand-in's) grey, the mean of
+  The shaders draw a glyph that is not one atlas row a pixel (a stand-in's, or text under
+  `set_window_font_scale`) grey, the mean of
   its three stripes (`overlay_renderer.py`, `texture.rs`). A size no view asked for in the
   last `Toggles.Fonts.variant_idle_bakes` bakes leaves at the next one. Before the first frame
   a bake is between frames, as before, so that frame has its fonts. Nothing is written to disk.

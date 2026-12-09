@@ -301,8 +301,10 @@ pub struct TextureCache {
 // raster's alpha is the mean stripe coverage: exact over what the raster
 // itself painted under the text, an approximation (stripes on the text
 // colour, mean coverage on the backdrop) where it is transparent there.
-// A glyph that is not one atlas row a pixel is a stand-in's, scaled (fonts.py: FontManager._stand_in):
-// its stripes would miss their subpixels, so it is grey, the mean of the three texels.
+// A glyph that is not one atlas row a pixel is scaled (a stand-in's, fonts.py FontManager._stand_in,
+// or under set_window_font_scale): its stripes would miss their subpixels, so it is grey, the mean of
+// the three texels. `scaled` is how far from one row a pixel counts (0.01: a half point at 50 px), the
+// same as SCALED in overlay_renderer.py.
 const VERTEX: &str = "#version 330 core
 layout(location=0) in vec2 pos;layout(location=1) in vec2 uv;layout(location=2) in vec4 col;
 uniform vec2 size;uniform int melty;uniform vec2 hdr;uniform mat3 wide;
@@ -317,13 +319,13 @@ void main(){UV=uv;Color=melty==1?decode(col):col;
   gl_Position=vec4(pos.x/size.x*2.-1.,1.-pos.y/size.y*2.,0.,1.);}";
 const FRAGMENT: &str = "#version 330 core
 in vec2 UV;in vec4 Color;uniform sampler2D image;uniform int resolve;uniform int melty;
-uniform int atlas;uniform float gamma;uniform float tap;
+uniform int atlas;uniform float gamma;uniform float tap;const float scaled=0.01;
 layout(location=0,index=0) out vec4 Out;layout(location=0,index=1) out vec4 Cov;
 void main(){vec4 c;vec3 cov=vec3(1.);float mean=1.;
   if(melty==1){c=vec4(Color.rgb/max(Color.a,1e-6),Color.a);
     if(resolve!=2){vec4 t=texture(image,UV);c.rgb*=t.rgb;cov=vec3(t.a);mean=t.a;
       if(atlas==1){vec2 fw=fwidth(UV);if(fw.x>0.0&&fw.y>0.0){vec2 px=1./vec2(textureSize(image,0));
-        if(abs(fw.y/px.y-1.)>0.02)cov=vec3((texture(image,UV-vec2(px.x,0.)).a+t.a+texture(image,UV+vec2(px.x,0.)).a)/3.);
+        if(abs(fw.y/px.y-1.)>scaled)cov=vec3((texture(image,UV-vec2(px.x,0.)).a+t.a+texture(image,UV+vec2(px.x,0.)).a)/3.);
         else if(tap!=0.)cov=vec3(texture(image,UV-vec2(tap,0.)).a,t.a,texture(image,UV+vec2(tap,0.)).a);
         cov=pow(cov,vec3(1.0/gamma));mean=(cov.r+cov.g+cov.b)/3.;}}}}
   else{c=resolve==2?Color:texture(image,UV)*Color;}
