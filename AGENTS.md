@@ -90,9 +90,10 @@ menus, and status messages. Separate details with spacing, parentheses, or clear
 
 - Consume background results before drawing; dispatch work afterwards. Call window
   lifecycles every frame with `open_requested`; both backends must behave alike.
-- A window's starting size / position is `initial={"width":, "height":, "window_pos":}`
-  (applied once; user geometry persists). `width=` / `height=` / `window_pos=` kwargs
-  apply every frame and pin the window: never size a window with them.
+- A window's starting place and size is `initial={'left':, 'top':, 'width':, 'height':}`
+  (applied once; user geometry persists). A passed `left=` / `top=` / `width=` / `height=`
+  applies on every frame it is passed and pins the window: never size a window with them.
+  `@gui` raises on `window_pos`. The root's starting size is `width=` / `height=` on `@os_window`.
 - Make resource ownership/cleanup explicit. GL stays on the render thread;
   `ShaderRegistry` is not thread safe. Detect staleness via mtime, generations or
   identity, never whole-file hashes/comparisons.
@@ -108,13 +109,6 @@ menus, and status messages. Separate details with spacing, parentheses, or clear
 For window, column/row, resize or collision changes, read the [reconciled behavior rules](docs/WINDOW_COLLISION_COLUMNS.md). Historical reviews and stale source comments do not override them.
 
 For anything that draws or moves a tensor, read the [tensor rendering requirements](docs/TENSOR_RENDERING_REQUIREMENTS.md): a CUDA tensor is raymarched in place on its own GPU (80 GB at 120 fps), only the image crosses, and a failure is an error, never a copy.
-
-## Designing a feature
-
-Locality: each thing lives next to what it belongs to, at the smallest scope that
-holds all of its users (code, state, UI, lifetime). A feature starts as one file in the app that
-uses it and grows structure only when a second user appears. The full rule is in
-[docs/APPS.md](docs/APPS.md#designing-a-feature); apply it to any new view, model or app work.
 
 ## Designing a feature
 
