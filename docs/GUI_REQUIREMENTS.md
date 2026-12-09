@@ -2327,6 +2327,16 @@ working example.
     in the source. Long term "I want this pattern to work seamlessly": `@save(to_code=True)
     class Flags: some_options = [1,2,3]`, a list edited in place or in the source and seen by
     what reads it. Filed as bug e2f5981de65d.
+  - The design's recommendations taken (2026-12-09, "16,17,18,20,21 those are fine"; `DESIGN (4).md`):
+    - Q16: a second box directly inside the first opens a level of its own; one box per run.
+    - Q17: a style block counts as `style` only for the properties it gives, so a block that only
+      sets a colour does not step the font.
+    - Q18: one stderr line per name, once, for a tuple attribute no property reads, a kind no
+      level has, and a property whose value is not a tuple. Other attributes stay quiet.
+    - Q20: a margin rule's `kind` is the level's kinds as a frozenset (`'background' in kind`),
+      replacing `'view'`, `'box'`, `'rect'` and `'line'`.
+    - Q21: text a view draws at coordinates in its own level is not moved by the view's margin,
+      which reaches its items through the cursor.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
