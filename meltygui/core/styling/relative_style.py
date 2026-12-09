@@ -35,6 +35,16 @@ widgets alike.
   `radius=lambda parent: parent + (4.0, 4.0, 0.0, 0.0)`, or a number for all. An outline or a thin
   fill keeps its written offset from the fill under it, so it follows that fill's shape. The
   window's corners count as 0, and so do a `tint`'s: the raster paints a tint sharp.
+- `outline(parent, delta)` is the width of an outline, in pixels: a rectangle's (`add_rect`), and
+  ImGui's frame and window borders. `parent` is the width of the outline of the fill it is drawn
+  on, as styled (0 where none is), and `delta` its own width as written less that one's, each a
+  number: `parent + delta` draws it as written, `parent + delta + 0.5` each outline inside
+  another half a pixel wider, `parent + delta * 2` every one twice as wide. An outline that hugs
+  its fill is that fill's own, and what is drawn inside the fill measures from it; any other (a
+  focus ring) holds nothing. A number is the width of every outline under the style: `outline=0`
+  draws none. A wider outline keeps its outer edge where it was written and grows inward, one
+  under a pixel is a fainter pixel. Lines, circles and other strokes keep their width, and a
+  shape written with no outline gets none.
 - `margin` is room, in pixels: a number, four sides `(left, top, right, bottom)`, or a rule asked
   for each side, with `parent` the margin of the view around it (`delta` is 0: no code writes a
   margin). It is around every view under the style and around every ImGui widget their bodies
@@ -148,6 +158,10 @@ Where things are, and how to change them:
   `STYLE_EDGE`, `Style::fill`, `Style::mark`, `Style::turned`). A further rule is a name in
   `PROPERTIES` and a keyword of `style`, found with `Levels.rule` and handed to the binding in
   `begin_view`.
+- The width of an outline: `Style::outlined` (and `hugs`, which outline is a fill's own) in
+  relative_style.h of the binding, drawn in `ImDrawList::AddRect` (imgui_draw.cpp). Here it is a
+  keyword like `radius` (`stroke` reads it), told in `begin_view` (`restyle`) and with a push
+  (`tell_run`: `rules`).
 - The font: `FontRun` in relative_style.h of the binding, with the hooks in `ImGui::PushFont` and
   `PopFont` (imgui.cpp) and `font_begin` in retained_capture.h. Here `font` and `weight` are told
   as each run begins (`refont`), with a push (`Levels.tell_fonts`: `fonts`) and as a block opens
@@ -170,10 +184,10 @@ import weakref
 from meltygui.core.rendering.gui_prototype import _renderer_name
 
 # What a style can give, each found by itself (`Levels.rule`): a rule, or the value `style` reads
-# it as (`base` a colour, `margin` four sides, `font` and `weight` a number or stops, `face` a
-# family number or stops of them, `level` a number). One more is its name here, its keyword and
-# check in `style`, and where the binding is told it (`recorder`).
-PROPERTIES = ('background', 'radius', 'margin', 'font', 'weight', 'face', 'level', 'base')
+# it as (`base` a colour, `margin` four sides, `outline` a width, `font` and `weight` a number or
+# stops, `face` a family number or stops of them, `level` a number). One more is its name here,
+# its keyword and check in `style`, and where the binding is told it (`recorder`).
+PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font', 'weight', 'face', 'level', 'base')
 # The three that take stops.
 STOPPED = ('font', 'weight', 'face')
 # view name (`_renderer_name`) -> what its `@style` gave: {property: its rule or value, or None}
@@ -239,6 +253,18 @@ def sides(margin):
 
 def number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+
+
+def stroke(outline):
+    """An `outline` as the binding takes it: a rule, or the width of every outline in pixels."""
+    if outline is None:
+        return None
+    if callable(outline):
+        named(outline)
+        return kept(outline)
+    if not number(outline) or not 0.0 <= outline < float('inf'):
+        raise TypeError('style(outline=...) takes pixels or a function of the arguments it names (parent, delta)')
+    return float(outline)
 
 
 def scalar(name, value, stops=True):
@@ -391,6 +417,9 @@ class style:
     per channel (`parent + delta + 0.03`, `(parent + delta) * (1.0, 0.9, 0.8)`). It answers three
     channels or a number for all.
     `radius(parent, delta)` returns a fill's four corner radii the same way, in pixels.
+    `outline(parent, delta)` returns an outline's width in pixels: `parent` the width of the
+    outline of the fill it is drawn on, `delta` its own as written less that one's, each a number.
+    A number is the width of every outline under the style.
     A rule takes the arguments it names (`named`): both, one or none of them, in any order.
     `margin` is the room around every view and ImGui widget under the style, in pixels: a number,
     four sides `(left, top, right, bottom)`, or a rule asked for each side with `parent` the
@@ -412,8 +441,8 @@ class style:
     above a view only."""
     __slots__ = PROPERTIES
 
-    def __init__(self, *, background=None, base=None, radius=None, margin=None, font=None, weight=None,
-                 face=None, level=None):
+    def __init__(self, *, background=None, base=None, radius=None, outline=None, margin=None, font=None,
+                 weight=None, face=None, level=None):
         for name, rule in (('background', background), ('radius', radius)):
             if rule is not None and not callable(rule):
                 raise TypeError(f'style({name}=...) takes a function of the arguments it names (parent, delta)')
@@ -427,6 +456,7 @@ class style:
                 raise TypeError('style(base=...) takes a colour, (r, g, b)')
         self.background = background if background is None else kept(background)
         self.radius = radius if radius is None else kept(radius)
+        self.outline = stroke(outline)
         self.base = base
         self.margin = sides(margin)
         self.font = scalar('font', font)
@@ -565,6 +595,7 @@ def recorder(base):
         portal = False      # a popup or a floating window
         rule = None         # the `background` of the nearest @style at or above the view that gives one
         radius = None       # the `radius` of the nearest that gives one
+        outline = None      # the `outline` of the nearest that gives one: a rule or a width
         margin = None       # the `margin` of the nearest that gives one: a rule or four sides
         font = None         # the `font` the binding is told: the rule of the nearest that gives one, the number its
         weight = None       # own @style gives, or None (it keeps the font around it); `weight` the same
@@ -593,6 +624,10 @@ def recorder(base):
                 self.radius = levels.rule(self.node, self.name, 'radius')
                 if self.radius is not None and not hasattr(levels.owner.imgui, 'STYLE_RADIUS'):
                     raise RuntimeError('@style(radius=...) needs meltygui-imgui 2.0.8: install the binding of '
+                                       '~/Desktop/meltygui-imgui into the environment that runs this app')
+                self.outline = levels.rule(self.node, self.name, 'outline')
+                if self.outline is not None and not hasattr(levels.owner.imgui, 'STYLE_STROKE'):
+                    raise RuntimeError('style(outline=...) needs meltygui-imgui 2.0.20: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
                 self.margin = levels.rule(self.node, self.name, 'margin')
                 if self.margin is not None and not hasattr(levels.owner.imgui, 'STYLE_CASCADE'):
@@ -627,9 +662,10 @@ def recorder(base):
                 # the text of that block there, and the view is one stop on.
                 self.place = place(row.get('font'), row.get('weight'), row.get('face'), row.get('level'))
                 self.rule = levels.rule(self.node, self.name, 'background')
-                if self.rule is None and (self.radius is not None or self.node in levels.blocks and self.node not in levels.spacing
+                if self.rule is None and (self.radius is not None or self.outline is not None
+                                          or self.node in levels.blocks and self.node not in levels.spacing
                                           or levels.rule(self.node, self.name, 'base') is not None):
-                    # Under a `radius` or a `base` alone, colours are relative too, and drawn as written.
+                    # Under a `radius`, an `outline` or a `base` alone, colours are relative too, and drawn as written.
                     # So is a view whose body pushes a style: the fills before the push are its levels.
                     self.rule = written
                 self.edits = EDITS[0]
@@ -666,7 +702,9 @@ def recorder(base):
                     self.refont(self.font, self.weight, self.fonted, above, self.face, self.level, self.place)
                 self.refonted = self.fonted
             self.lettered = (self.font, self.weight, self.face, self.level) if self.fonted else None
-            if self.radius is None:
+            if self.outline is not None:
+                self.restyle(self.rule, tint, self.portal, self.ground, self.radius, self.outline)
+            elif self.radius is None:
                 self.restyle(self.rule, tint, self.portal, self.ground)
             else:
                 self.restyle(self.rule, tint, self.portal, self.ground, self.radius)
@@ -869,6 +907,9 @@ class Levels:
         if scope.__class__ is self.kind and scope.rule is not None and not hasattr(scope, 'rules'):
             raise RuntimeError('a pushed style needs meltygui-imgui 2.0.9 (DrawCapture.rules): install the binding '
                                'of ~/Desktop/meltygui-imgui into the environment that runs this app')
+        if pushed.outline is not None and not hasattr(owner.imgui, 'STYLE_STROKE'):
+            raise RuntimeError('style(outline=...) needs meltygui-imgui 2.0.20: install the binding of '
+                               '~/Desktop/meltygui-imgui into the environment that runs this app')
         stack = self.stacks.setdefault(node, [])
         row = over(stack[-1] if stack else NOTHING, pushed)
         stack.append(row)
@@ -888,7 +929,7 @@ class Levels:
                         called.discard(child)
         rows.append(row)
         OPEN[0] += 1
-        coloured = pushed.background is not None or pushed.radius is not None
+        coloured = pushed.background is not None or pushed.radius is not None or pushed.outline is not None
         if scope.__class__ is not self.kind:
             # No view of this app has a recorder that takes a style: all get one (`refresh`).
             if not coloured and node not in self.blocks:
@@ -931,7 +972,8 @@ class Levels:
         users = {user for user, rows in self.spans.items()
                  if any(getattr(row['by'], name) is rule for row in rows for name in PROPERTIES)}
         for user, scope in owner.captures.items():
-            if scope.__class__ is self.kind and (scope.rule is rule or scope.radius is rule or scope.margin is rule
+            if scope.__class__ is self.kind and (scope.rule is rule or scope.radius is rule or scope.outline is rule
+                                                 or scope.margin is rule
                                                  or scope.font is rule or scope.weight is rule
                                                  or scope.face is rule or scope.level is rule):
                 users.add(user)
@@ -955,7 +997,12 @@ class Levels:
             stack = self.stacks.get(node)
             row = stack[-1] if stack else NOTHING
             if scope.rule is not None:
-                scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius)
+                # (`is None`, not `or`: an outline of 0 is one.)
+                outline = scope.outline if row['outline'] is None else row['outline']
+                if outline is None:
+                    scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius)
+                else:
+                    scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius, outline)
             if row['margin'] is not None or scope.spaced:
                 scope.margins(scope.margin if row['margin'] is None else row['margin'])
                 scope.spaced = row['margin'] is not None

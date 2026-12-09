@@ -25,12 +25,14 @@ class Base:
         self.told = []
         self.seats = {}
 
-    def restyle(self, rule, tint=None, portal=False, base=None, radius=None):
+    def restyle(self, rule, tint=None, portal=False, base=None, radius=None, outline=None):
         told = (rule, tint, portal)
         if base is not None or radius is not None:
             told += (base,)
         if radius is not None:
             told += (radius,)
+        if outline is not None:
+            told += (('outline', outline),)
         self.told.append(told)
 
     def begin_view(self, width, height, x, y, label):
@@ -39,8 +41,8 @@ class Base:
     def end_view(self, end_if_idle):
         return 1.0, 1.0, False, ()
 
-    def rules(self, rule, radius=None):
-        self.told.append(('now', rule, radius))
+    def rules(self, rule, radius=None, *outline):
+        self.told.append(('now', rule, radius, *outline))
 
     inset = False       # the view keeps a margin clear inside its rectangle
     cascaded = False    # its last run drew containers: a layout position is drawn elsewhere
@@ -96,7 +98,8 @@ def surface(parents, portals=(), scrolling=()):
         executor=SimpleNamespace(forget_capture=lambda node: None, ran_since=lambda node, since: False),
         imgui=SimpleNamespace(DrawCapture=Base, forget_styles=lambda: None, forget_style=lambda address: None, style_arguments=lambda rule=None: ('parent', 'delta'), set_style_curve=lambda *curve: None,
                               set_style_fonts=lambda fonts, resolver: None,
-                              STYLE_RADIUS=True, STYLE_MARGIN=True, STYLE_CASCADE=True, STYLE_FONT=True, STYLE_FACE=True),
+                              STYLE_RADIUS=True, STYLE_MARGIN=True, STYLE_CASCADE=True, STYLE_FONT=True, STYLE_FACE=True,
+                              STYLE_STROKE=True),
         graph=SimpleNamespace(parent=parents.__getitem__, is_portal=lambda node: node in portals,
                               is_scrollable=lambda node: node in scrolling,
                               state=lambda node: SimpleNamespace(scroll_offset=(0.0, 0.0)),
@@ -110,10 +113,11 @@ def surface(parents, portals=(), scrolling=()):
     return owner, levels
 
 
-def row(background=None, radius=None, base=None, margin=None, font=None, weight=None, face=None, level=None):
+def row(background=None, radius=None, base=None, margin=None, font=None, weight=None, face=None, level=None,
+        outline=None):
     """What a `@style` writes for its view."""
-    return {'background': background, 'radius': radius, 'margin': margin, 'font': font, 'weight': weight,
-            'face': face, 'level': level, 'base': base}
+    return {'background': background, 'radius': radius, 'outline': outline, 'margin': margin, 'font': font,
+            'weight': weight, 'face': face, 'level': level, 'base': base}
 
 
 @pytest.fixture(autouse=True)
@@ -146,6 +150,48 @@ def test_style_writes_a_row_by_view_name():
         style(radius=4.0)
     with pytest.raises(TypeError):
         style(background=rule)(lambda: None)
+
+
+def test_style_takes_an_outline_rule_or_pixels():
+    assert style(outline=2).outline == 2.0 and style(outline=0).outline == 0.0
+    assert callable(style(outline=lambda parent, delta: parent + delta + 0.5).outline)
+    for wrong in (-1.0, float('inf'), float('nan'), True, '1', (1.0, 2.0)):
+        with pytest.raises(TypeError):
+            style(outline=wrong)
+
+
+def test_an_outline_alone_styles_a_view_as_written_and_holds_for_the_views_inside(rules):
+    owner, levels = surface({1: 0, 2: 1})
+    rule = relative_style.kept(lambda parent, delta: parent + delta + 0.5)
+    rules['app:view1'] = row(outline=rule)
+    for node in (1, 2):
+        scope = owner.captures[node]
+        scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+        assert scope.rule is relative_style.written and scope.told[-1] == (relative_style.written, None, False, ('outline', rule))
+    levels.turn(rule, 0)                                        # it answers anew: the views drawn with it run again
+    assert sorted(owner.later) == [1, 2]
+
+
+def test_a_pushed_outline_is_told_for_the_rest_of_the_run_and_0_is_one(rules):
+    owner, levels = surface({1: 0})
+    tone = relative_style.kept(lambda parent, delta: parent)
+    rules['app:view1'] = row(tone, outline=3.0)
+    scope = owner.captures[1]
+    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
+    owner.stack.append(1)
+    with style(outline=0):
+        assert scope.told[-1] == ('now', tone, None, 0.0)
+        with style(background=lambda parent, delta: parent + delta):
+            assert scope.told[-1][-1] == 0.0                    # a push that gives none keeps the one under it
+    assert scope.told[-1] == ('now', tone, None, 3.0)           # what the run began with
+
+
+def test_an_outline_needs_the_binding_that_draws_it(rules):
+    owner, levels = surface({1: 0})
+    del owner.imgui.STYLE_STROKE
+    rules['app:view1'] = row(outline=2.0)
+    with pytest.raises(RuntimeError, match='2.0.20'):
+        owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
 
 
 def test_a_run_is_told_the_nearest_rule_its_tint_and_whether_it_floats(rules):
@@ -1535,6 +1581,7 @@ def hover_body(event=None):
     event.is_hovered()
     imgui.button('Move onto this button')
     imgui.get_window_draw_list().add_rect_filled(0.0, 30.0, 60.0, 50.0, (0.2, 0.2, 0.2, 1.0), 4.0)    # a fill, for the colour and radius rules
+    imgui.get_window_draw_list().add_rect(0.0, 30.0, 60.0, 50.0, (0.5, 0.5, 0.5, 1.0), 4.0, 0, 2.0)   # its outline, for the outline rule
 
 
 def hover_edited(event=None):
@@ -1545,6 +1592,7 @@ def hover_edited(event=None):
     event.is_hovered()
     imgui.button('Move onto this button')
     imgui.get_window_draw_list().add_rect_filled(0.0, 30.0, 60.0, 50.0, (0.2, 0.2, 0.2, 1.0), 4.0)    # a fill, for the colour and radius rules
+    imgui.get_window_draw_list().add_rect(0.0, 30.0, 60.0, 50.0, (0.5, 0.5, 0.5, 1.0), 4.0, 0, 2.0)   # its outline, for the outline rule
 
 
 def _hover():
@@ -1564,6 +1612,7 @@ EDITED = {
     'background': (lambda parent, delta: ASKED.append('old') or parent + delta + 0.1,
                    lambda parent, delta: ASKED.append('new') or parent + delta + 0.2),
     'radius': (lambda parent: ASKED.append('old') or 3.0, lambda parent: ASKED.append('new') or 6.0),
+    'outline': (lambda parent: ASKED.append('old') or 1.0, lambda parent: ASKED.append('new') or 3.0),
     'margin': (lambda parent: ASKED.append('old') or parent + 2.0, lambda parent: ASKED.append('new') or parent + 6.0),
 }
 
