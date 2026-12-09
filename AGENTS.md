@@ -11,6 +11,18 @@ Assume every request, in every chat, is about `@gui` unless Lukas names
 `@render_func` or the legacy code. Build new views, fixes and features in `@gui`;
 do not add to or extend `@render_func` code unless he asks for that specifically.
 
+**`@save` is what the framework is built around** (2026-12-09). Lukas: "It's
+meant to feel like python and lisp had a gui baby." An app's state is a class
+with no instance: `@save` keeps its attributes between runs in a pickle beside
+its module, and `@save(to_code=True)` keeps them in the class's own source. A
+value edited in the running app, in any view (`draw_any(Look)`), is written back
+into the code as a literal where it stands, and an edit to the source hotswaps
+into the live class: the code and the data it holds are one thing, edited from
+either side. What an app keeps is a field of a `@save` class; a constant meant
+to be tuned by hand while the app runs is a `@save(to_code=True)` class. The
+contract is in `meltygui/core/runtime/app_save.py`, the use in
+`docs/GUI_VIEW_GUIDE.md` section 5.
+
 **Rust `@gui`.** `@gui` is the Rust reimplementation of `@render_func`
 (`@os_window`, `draw_editor`, `meltygui.rust.draw_any`); it sits beside the
 legacy code the rules below were written for, and they apply to it as restated
