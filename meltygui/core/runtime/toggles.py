@@ -1459,7 +1459,7 @@ class Toggles:
         text_gamma = 1.0
 
         # Replace stb_truetype's glyph bitmaps with FreeType light-hinted
-        # LCD renders at atlas bake (FontManager.hint_atlas): baselines,
+        # LCD renders at atlas bake (meltygui-imgui: FontAtlas.bake): baselines,
         # x-heights and crossbars snap to pixel rows instead of smearing
         # over two - the other half of the LCD look, grayscale being the
         # first. Needs freetype-py; glyphs the hinter grows past their
@@ -1468,13 +1468,12 @@ class Toggles:
         freetype_hinting = True
 
         # Style variants (FontManager.styled_font: a Font at another native
-        # size / weight) stay in the atlas until they're not drawn for this
-        # many flushes (one flush = one surface resize, Melty.apply_ui_scale)
-        # AND a bake happens anyway. Too short and windows that draw in turns
-        # evict each other's fonts, so every frame re-bakes the atlas (~0.6 s
-        # each, text jumping to the fallback face in between; the 09-13
-        # playground ran at 1.5 fps). Only a bake can evict.
-        variant_idle_flushes = 600
+        # size / weight) leave the atlas at a bake when no view asked for
+        # them in this many bakes before it. Every bake runs each view again,
+        # so a size in use is asked for at each: raise it to keep sizes a
+        # slider passed through (each one makes every later bake longer:
+        # at 2 a 3 s size drag grew the atlas to 8192x16384 and its bakes to 1 s).
+        variant_idle_bakes = 1
         # Hard cap on retained variants past the idle window: the least
         # recently drawn go first. Bounds the atlas after a long style drag.
         max_font_variants = 96

@@ -2365,10 +2365,9 @@ class Melty:
         if cls.font_mgr.scale != cls.ui_scale or cls.font_mgr.pixel_scale != pixel_scale:
             if not cls.font_mgr.rebuild(cls.ui_scale, impl, pixel_scale=pixel_scale):
                 return
-        # Lazy fonts: bake whatever last-frame's get()s queued (fonts
-        # are seeded minimally at boot - see FontManager.prewarm). Same
-        # between-frames slot and same aftermath as a scale rebuild: the
-        # atlas repacked, so old handles dangle and every tile is stale.
+        # A bake that ended becomes the atlas (FontManager.flush_pending; while
+        # booting, what the last frame asked for is baked here). As after a
+        # scale rebuild, old handles dangle and every tile is stale.
         elif not cls.font_mgr.flush_pending(impl):
             return
         # Handles grabbed once at boot now point into the freed atlas.
@@ -5130,7 +5129,13 @@ class Melty:
         presents its own drawable."""
         if cls.graphics_backend is not None:
             cls._post_native_frame()
-            return
+        else:
+            cls._post_gl_frame(imgui_impl, window, present)
+        if cls.font_mgr is not None:
+            cls.font_mgr.dispatch()     # what the frame asked for bakes beside the frames that follow
+
+    @classmethod
+    def _post_gl_frame(cls, imgui_impl, window, present):
         import OpenGL.GL as gl
         # TEMP perf (present-stall hunt): CPU split of each frame segment
         # plus GPU timestamps at the same boundaries. The CPU numbers say

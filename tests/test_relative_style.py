@@ -1165,11 +1165,15 @@ def test_a_font_rule_that_answers_anew_runs_the_views_drawn_with_it(rules):
 # and a weight; each `leaf` pushes the 24 point font, 6 over the UI font (18). The tests style
 # `panel` and read the size every part drew with.
 SEEN, RAN, NODES, HOSTS = {}, [], {}, []
+# One line's size at each place SEEN has: a font that stands in for a size not baked yet lays it
+# out as the real font will (`test_a_new_size_is_drawn_at_its_own_size_in_the_frame_that_asks`).
+WIDE, LINE = {}, 'Quick brown fox 0123456789 iiiiiiii WWWW'
 
 
 def saw(part):
     import meltygui_imgui as imgui
     SEEN[part] = imgui.get_font_size()
+    WIDE[part] = tuple(imgui.calc_text_size(LINE))
 
 
 def leaf_body(input_value=''):
@@ -1228,33 +1232,45 @@ def typeface(monkeypatch):
     from editor_host import Host
     from meltygui.core.melty import Melty
     from meltygui.core.styling import fonts
-    _, impl = _ensure_gl_context()
+    _, glfw_impl = _ensure_gl_context()
+    # The binding's renderer uploads a bake whole when it is taken (Melty's: over frames).
+    impl = SimpleNamespace(stage_font_texture=lambda job: True, drop_font_texture=lambda job: None,
+                           take_font_texture=lambda job: glfw_impl.refresh_font_texture(),
+                           refresh_font_texture=glfw_impl.refresh_font_texture)
     io = imgui.get_io()
     manager = fonts.FontManager(io)
     manager.prewarm()
     impl.refresh_font_texture()
+    manager.booting = False                 # the app's first frame is on screen: new sizes bake beside the frames
     monkeypatch.setattr(Melty, 'font_mgr', manager)
-    SEEN.clear(), NODES.clear()
+    SEEN.clear(), NODES.clear(), WIDE.clear()
     del RAN[:]
 
-    def make(view, **arguments):
+    def make(view, booting=False, **arguments):
+        """`booting`: the app's first frame is not on screen yet (a new size bakes between frames)."""
+        manager.booting = booting
         HOSTS.append(None)
         host = Host.__new__(Host)
         HOSTS[-1] = host
         host.__init__(view, **arguments)
 
         def step(**changed):
-            """One frame; the bodies that ran in it, none of them twice."""
+            """One frame; the bodies that ran in it, none of them twice. A bake on its way is
+            waited for first, so that the frame after it takes it (as an app woken by its end)."""
             del RAN[:]
+            job = manager._baking
+            if job is not None:
+                assert job.done.wait(10), 'a bake never ended'
             manager.flush_pending(impl)
             host.frame(**changed)
+            manager.dispatch()              # as Melty.post_frame: what the frame asked for bakes after it
             assert len(set(RAN)) == len(RAN), RAN
             return list(RAN)
 
         def settle(**changed):
-            """Frames until nothing runs: how many it took."""
-            for frames in range(1, 8):
-                if not step(**changed):
+            """Frames until nothing runs and no bake is on its way: how many it took."""
+            for frames in range(1, 9):
+                if not step(**changed) and manager._baking is None:
                     return frames
             raise AssertionError('the app never comes to rest')
         host.step, host.settle, host.fonts = step, settle, manager
@@ -1328,6 +1344,74 @@ def test_a_font_rule_that_reads_a_live_value_follows_it(rules, typeface):
         assert host.settle() <= 4
         assert (SEEN['panel'], SEEN['a'], SEEN['block'], SEEN['b']) == (size[0], size[0], size[0] + 2, size[0] + 4)
         assert host.fonts.bakes <= bakes + 2                    # the size and the block's, 2 over it
+
+
+TWO_SMALLER = {'panel': 16, 'a': 14, 'a pushed': 18, 'block': 18, 'b': 20, 'b pushed': 22,
+               'number': 12, 'c': 12, 'c pushed': 18, 'after': 16}
+
+
+def test_a_new_size_is_drawn_at_its_own_size_in_the_frame_that_asks(rules, typeface):
+    """A rule edited to sizes that are not baked: the frame of the edit draws every text at its own
+    size, laid out as the real font lays it out (the nearest baked font of the face stands in for
+    it, scaled), and bakes nothing. The real fonts come from a bake beside the frames: the same
+    sizes and the same widths, so nothing moves when they arrive."""
+    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 1)
+    host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
+    host.settle()
+    assert SEEN == ONE_SMALLER
+    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 2)
+    relative_style.EDITS[0] += 1
+    SEEN.clear(), WIDE.clear()
+    bakes = host.fonts.bakes
+    assert sorted(host.step()) == ['a', 'b', 'c', 'panel']      # the edit: every view once
+    assert SEEN == TWO_SMALLER and host.fonts.bakes == bakes
+    standing = dict(WIDE)
+    host.settle()
+    assert host.fonts.bakes > bakes
+    assert SEEN == TWO_SMALLER and WIDE == standing
+
+
+def test_the_frames_after_a_new_size_do_not_wait_for_its_bake(rules, typeface, monkeypatch):
+    """The bake of a new size runs beside the frames: while it runs each frame is drawn at once,
+    its text at its own size, and the first frame after it ends takes it."""
+    import threading
+    from meltygui.core.styling import fonts
+    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 1)
+    host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
+    host.settle()
+    gate, run = threading.Event(), fonts.Bake._run
+    monkeypatch.setattr(fonts.Bake, '_run', lambda self: (gate.wait(30), run(self)))
+    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 3)
+    relative_style.EDITS[0] += 1
+    bakes = host.fonts.bakes
+    host.frame()
+    host.fonts.dispatch()                                       # the sizes the frame asked for: a bake starts
+    for _ in range(3):
+        assert not host.fonts.flush_pending()                   # still on its way: nothing waits for it
+        host.frame()
+    assert not host.fonts._baking.done.is_set()                 # three frames drawn while it is held
+    assert host.fonts.bakes == bakes and SEEN['panel'] == 15 and SEEN['a'] == 12
+    gate.set()
+    host.settle()
+    assert host.fonts.bakes == bakes + 1 and SEEN['panel'] == 15 and SEEN['a'] == 12
+
+
+def test_sizes_no_view_asks_for_leave_the_atlas(rules, typeface, monkeypatch):
+    """Every edit of a rule asks for new sizes. The sizes no view draws with any more leave at the
+    next bakes (`Toggles.Fonts.variant_idle_bakes`), so the atlas does not grow with each size ever
+    asked for, and neither does the time a bake takes."""
+    from meltygui.core.runtime.toggles import Toggles
+    from meltygui.core.styling.fonts import FontSpec
+    monkeypatch.setattr(Toggles.Fonts, 'freetype_hinting', False)  # its 12 edits bake 14 atlases: a third of each is the hint
+    host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
+    alive = []
+    for smaller in range(1, 13):
+        rules[panel_name()] = row(font=eval(f'lambda parent, delta: parent + delta - {smaller}'))
+        relative_style.EDITS[0] += 1
+        host.settle()
+        alive.append(sum(isinstance(font, FontSpec) and not font.merge for font in host.fonts._loaded))
+    asked = len(host.fonts._variant_memo)
+    assert alive[-4:] == [alive[-1]] * 4 and alive[-1] < asked, (alive, asked)     # level, under all asked
 
 
 @pytest.mark.parametrize('size', [10, 18, 32])
@@ -1412,7 +1496,7 @@ def test_the_first_frame_of_a_lone_block_asks_for_its_fonts(rules, typeface):
     that takes a style yet, and still draws the block with its font, so the sizes are asked for
     in the first frame (a surface holds that frame until they are baked) and the next one has them."""
     rules.clear()
-    host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
+    host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0), booting=True)
     assert host.fonts.waiting()
     host.step()
     assert (SEEN['block'], SEEN['b'], SEEN['number'], SEEN['c']) == (20, 22, 12, 12)
@@ -1429,7 +1513,7 @@ def test_a_bake_and_a_new_value_in_one_frame_run_no_body_twice(rules, typeface):
     host.settle()
     size[0] = 15.0
     host.step()
-    assert host.fonts.waiting()                                 # 15 is baked as the next frame begins
+    assert host.fonts._baking is not None                          # 15 bakes beside the frames; the next takes it
     size[0] = 16.0
     assert 'panel' in host.step()                               # (`step` fails on a body that ran twice)
     host.settle()
@@ -1437,13 +1521,14 @@ def test_a_bake_and_a_new_value_in_one_frame_run_no_body_twice(rules, typeface):
 
 
 def test_a_bake_runs_a_view_with_the_views_inside_it(rules, typeface):
-    """The frame after a size was asked for bakes it, and every view runs once: a view its
-    caller gives another value in that frame runs with that value and with the views inside it,
-    which are as large as their new font before it lays them out."""
+    """The frame that takes the bake of a size runs every view once: a view its caller gives
+    another value in that frame runs with that value and with the views inside it, which are as
+    large as their new font before it lays them out."""
     count = [0]
     rules[panel_name()] = row(font=20)
     host = typeface(lambda: PANEL(count[0], name='panel', left=10.0, top=10.0))
-    assert host.fonts.waiting()                                 # 20 is baked as the next frame begins
+    host.step()
+    assert host.fonts._baking is not None                          # 20 bakes beside the frames
     count[0] = 1
     assert host.step() == ['panel', 'a', 'b', 'c']
     assert (SEEN['panel'], SEEN['a']) == (20, 20)
