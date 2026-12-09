@@ -2217,16 +2217,20 @@ working example.
     around it; a child is seated again for another outline around it only when it styles
     outlines itself; a whole-pixel and a fractional width keep ImGui's half pixel difference in
     where their fringe falls (it draws the one from a texture, the other from geometry).
-  - Measured: per outline in the binding (`tests/benchmark_relative_style.py`, three runs) as
-    written in a styled view 340 to 342 ns before, 349 to 363 after; with a rule whose answers
-    are known 356 to 372 ns, a new answer each 628 to 631 ns, a number 338 to 341 ns. Before
-    against after (a worktree of the binding as committed and `relative_style.py` from `HEAD`),
-    five alternating rounds pinned to one core on desk-2, median ms: `benchmark_gui_redraw.py`
-    512 views 3.50 and 3.54, 341 views 2.55 and 2.55; every view redrawn each frame drawing a
-    box, a field and their outlines, unstyled 4.18 and 4.04 (512) and 2.91 and 2.92 (341), with
-    background and radius rules 4.81 and 4.77, 3.41 and 3.43. Adding an outline rule in the
-    same run: 4.79 to 4.97 (+3.8%), 3.43 to 3.52 (+2.8%), part of it ImGui drawing the now
-    fractional widths from geometry.
+  - Measured before against after: the binding built at its previous commit and the previous
+    `relative_style.py`, five rounds alternating which side runs first, one core, desk-2. The
+    unmodified benchmarks (no styled outline in them): `tests/benchmark_gui_redraw.py --trees
+    5:4,2:512 --hot --frames 600`, median of the five means, 512 views 3.56 and 3.62 ms (runs
+    3.52 to 3.70 and 3.51 to 3.74), 341 views 2.60 and 2.58, the parent alone 1.54 and 1.55 and
+    0.66 and 0.67, unchanged frames 0.33 before and after; the binding's
+    `tests/benchmark_relative_style.py` as it was, per fill 185 and 181 ns plain, 495 and 496
+    kept, 771 and 778 asked, recheck 173 and 173, `push_font` 38 and 38 plain, 70 and 70 kept,
+    200 and 210 asked (it counts in steps of 10), 64 and 66 on stops. Drawing outlines, from the
+    cases added to that benchmark: per outline as written in a styled view 340 to 342 ns before,
+    349 to 363 after; with a rule whose answers are known 356 to 372, a new answer each 628 to
+    631, a number 338 to 341. A redraw of 512 and 341 views, each a box, a field and their
+    outlines under background and radius rules: 4.79 and 3.43 ms, 4.97 (+3.8%) and 3.52 (+2.8%)
+    with an outline rule added, part of it ImGui drawing the fractional widths from geometry.
   - Shown in `theming_lab.py` (an Outline control) and `~/Desktop/cleanslate/style_outline_demo.py`.
 
 ## 19. Procedural textures
