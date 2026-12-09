@@ -19,7 +19,10 @@ value edited in the running app, in any view (`draw_any(Look)`), is written back
 into the code as a literal where it stands, and an edit to the source hotswaps
 into the live class: the code and the data it holds are one thing, edited from
 either side. What an app keeps is a field of a `@save` class; a constant meant
-to be tuned by hand while the app runs is a `@save(to_code=True)` class. The
+to be tuned by hand while the app runs is a `@save(to_code=True)` class.
+`to_code` "is meant as an alternative to editing code in a text editor. It's
+inherently unsafe and meant to be": it writes where the class's source is, a
+wheel's site-packages included, and is not to be made safer. The
 contract is in `meltygui/core/runtime/app_save.py`, the use in
 `docs/GUI_VIEW_GUIDE.md` section 5.
 
