@@ -2358,6 +2358,22 @@ working example.
     the styling system ahead nor reads back what it did, not even to fix the dict view, which
     picks its rows by the position it wrote them at while the styling system pushes them down
     (bug 270a0dba0a7d, left open on purpose).
+  - His answers on the level design, version 5 (2026-12-09; `DESIGN (5).md` in Hub Files):
+    - A view sees the same world styled as unstyled: "no feedback loops. the view should
+      receive the same input styled as unstyled. The world looks the same from the views
+      perspective." Said of v5's dict view, which kept its own measurement per depth and asked
+      for a run on the next frame when it changed; that is out, and so is a body told a height
+      grown by the styling system.
+    - How much a styled view grows: v5 grew it by the difference of one line height at a view
+      call. "The style system always granular hight changes, way more granular than 1 line
+      hight." A child that does not fit: "if it clips it clips that's fine will deal with it
+      later."
+    - A smaller font: "no. Absolutely not. if style system says draw the font smaller it draws
+      smaller." (v5 proposed that a view at a smaller font keep its box.)
+    - The scrolled dict view: "leave the bug" (270a0dba0a7d).
+    - `style_font_inside` is removed with every view that predicts a child's font
+      (`value_view.row(1)`, `dict_view.pitch(1)` and the others): "agreed".
+    - A test that fails when a common view talks to the styling system: "don't do that."
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
