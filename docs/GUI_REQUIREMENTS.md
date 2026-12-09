@@ -2320,6 +2320,13 @@ working example.
     fine."
   - Adding and removing list entries in `draw_any`: "draw_any rust is a wip it doesn't have add
     delete yet. ignore that, out of scope for this change."
+  - How the style system sees a `StyleFlags` edit (2026-12-09): "for now tuples are fine, direct
+    comparison of object ids is fine as well ... what's not fine is a deep recursive loop over
+    large objects for comparison purposes". So every flag value is a tuple and a frame compares
+    the attributes with `is`; a tuple's entries are read only in `draw_any`, so flags are edited
+    in the source. Long term "I want this pattern to work seamlessly": `@save(to_code=True)
+    class Flags: some_options = [1,2,3]`, a list edited in place or in the source and seen by
+    what reads it. Filed as bug e2f5981de65d.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
