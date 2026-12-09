@@ -70,7 +70,7 @@ def layout_parent(input_value: object, draw_state=None, cache=None, demo=None, l
     cached_sibling(None, demo=demo, label=label)
     if demo.window and label == 'Auto':
         owned_window(demo.data, demo=demo, label=label, melty_window=True,
-                     initial={'window_pos': (1030, 230)})
+                     initial={'left': 1030, 'top': 80})
     return False, input_value
 
 
