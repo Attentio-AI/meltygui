@@ -2402,6 +2402,10 @@ working example.
     - Q27d: a popup, menu or tooltip is drawn grown by the reflow, and a click on the grown part
       reaches it.
     - Q27e: a click on a moved item finds it through the same `unmap`.
+  - A background wraps its contents (2026-12-09, on the first build's screenshots): "I notice the
+    backgrounds don't wrap their contents properly. That should be solvable." Seen there: a nested
+    dict's box kept its written height while margins pushed its rows below it, and a button's
+    frame was inset by its margin while its label spilled past it.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
