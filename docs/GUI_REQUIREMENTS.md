@@ -2307,6 +2307,19 @@ working example.
   the flags' starting values: "don't worry about today's look. everything we are doing and have
   done up to this point is prototyping. nothing is frozen." What is built (seating, containment,
   the margin kinds, the font number) may be removed or reshaped where the new design is simpler.
+- **His answers on the level design, version 3** (2026-12-09; `DESIGN (3).md` in Hub Files):
+  - `ALL` is a tuple: "tuple is fine, actually preferable".
+  - `to_code` stays as it is: "don't change to_code. I brought it up to align us on the design
+    and principals of the framework. I'm aware of the edge cases. to_code is meant as an
+    alternative to editing code in a text editor. It's inherently unsafe and meant to be."
+    Writing into site-packages from a wheel "is intended behavior for now"; "to_code will
+    eventually be smart enough to open pr's against meltygui on github but not yet."
+  - `margin = ALL` under the lab's compounding rule: "that's fine I want to see what it looks
+    like".
+  - Radius and outline after a split: "as long as they're up to date on the next frame that's
+    fine."
+  - Adding and removing list entries in `draw_any`: "draw_any rust is a wip it doesn't have add
+    delete yet. ignore that, out of scope for this change."
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
