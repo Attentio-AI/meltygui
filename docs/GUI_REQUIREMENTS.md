@@ -2265,6 +2265,18 @@ working example.
     to keep it, but we should incorporate it into the pushid pushgroup push clip rules. First view
     after a run of box, pushid, pushgroup pushclip works for me."
   - The hook on every shape and the benchmark: "Do your best on this one."
+- **His answers to the follow-ups on levels** (2026-12-09):
+  - Pops work as pushes do, as Claude read his example: pushes are one level only when no UI
+    comes between them and none between their pops. A run of pushes is taken as one level as it
+    opens; when its pops split it, the colours are corrected in the same run and the font on the
+    view's next run, in the next frame: "that sounds fine".
+  - A box's level ends at the first UI drawn outside its rectangle, the rule of today: "todays
+    rule is fine".
+  - A level that paints nothing steps all the same (`rule(parent, 0)`): "that's fine". "margins
+    apply to text as well."
+  - Performance as proposed (a fixed array of levels reused every frame, the current level read
+    directly by each shape, a property resolved where something first needs it): "Performance
+    sounds good. Lets do the design."
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
