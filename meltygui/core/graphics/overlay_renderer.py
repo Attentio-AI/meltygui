@@ -115,10 +115,14 @@ class SplitOverlayRenderer(WindowRenderer):
                 // texel with a flat UV): cap HDR text at Toggles.HDR.text_max_stops.
                 color.rgb = melty_clamp_text(color.rgb);
                 if (DynamicStyles == 1) color.rgb = adjust_text_color(color.rgb);
-                if (Lcd == 1) {
+                // A stand-in's letters are scaled (FontManager._stand_in): not one atlas row a
+                // pixel, so the stripes miss their subpixels. Grey: the mean of the three.
+                bool scaled = abs(fw.y / TexelSize.y - 1.0) > 0.02;
+                if (Lcd == 1 || scaled) {
                     float l = texture(Texture, Frag_UV.st - vec2(TexelSize.x, 0.0)).a;
                     float r = texture(Texture, Frag_UV.st + vec2(TexelSize.x, 0.0)).a;
-                    cov = (Bgr == 1) ? vec3(r, t.a, l) : vec3(l, t.a, r);
+                    cov = scaled ? vec3((l + t.a + r) / 3.0)
+                                 : (Bgr == 1) ? vec3(r, t.a, l) : vec3(l, t.a, r);
                 }
                 cov = pow(cov, vec3(1.0 / Gamma));
             }
@@ -251,46 +255,84 @@ class SplitOverlayRenderer(WindowRenderer):
             self.FRAGMENT_SHADER_SRC = self._STOCK_FRAGMENT_SHADER_SRC
             super()._create_device_objects()
 
-    def refresh_font_texture(self):
-        """Stock upload, with the atlas routed through FontManager.hint_atlas
-        (FreeType light-hinted LCD glyphs) when enabled. Same GL state
-        handling as the base: save/restore the bound texture, delete the
-        previous atlas texture, clear imgui's CPU copy after upload."""
-        last_texture = gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D)
-        width, height, pixels = self.io.fonts.get_tex_data_as_rgba32()
-        pixels = self._hinted_atlas(width, height, pixels) or pixels
+    # Most atlas bytes a frame uploads of a bake that ended beside the frames (stage_font_texture):
+    # a large atlas goes up over a few frames instead of stalling one.
+    FONT_UPLOAD_BYTES = 8 << 20
+    # The texture the shared atlas is drawn from, whichever renderer uploaded it (they share GL
+    # objects). Kept here: the binding's `texture_id` reads a NULL pointer before one is set.
+    _atlas_texture = 0
+    # The one before it, deleted when the next arrives: retained views recorded with it are
+    # composed once more before they run again (RetainedGui), and bind it.
+    _retired_texture = 0
 
-        if self._font_texture is not None:
-            gl.glDeleteTextures([self._font_texture])
-        self._font_texture = gl.glGenTextures(1)
-        gl.glBindTexture(gl.GL_TEXTURE_2D, self._font_texture)
+    def refresh_font_texture(self):
+        """Upload the atlas as it is now, whole, and free its CPU copy. An atlas already up (a
+        surface's renderer after the owner's) is taken as it is."""
+        fonts = self.io.fonts
+        pixels = fonts.alpha()
+        if not len(pixels) and SplitOverlayRenderer._atlas_texture:
+            self._font_texture = SplitOverlayRenderer._atlas_texture
+            self._atlas_texel = (1.0 / max(1, fonts.texture_width), 1.0 / max(1, fonts.texture_height))
+            return
+        width, height = fonts.texture_width, fonts.texture_height
+        if not len(pixels):
+            width, height, pixels = fonts.get_tex_data_as_alpha8()
+        texture = self._coverage_texture(width, height)
+        self._upload_rows(texture, pixels, width, 0, height)
+        self._take(texture)
+
+    def stage_font_texture(self, job):
+        """Upload up to FONT_UPLOAD_BYTES more of the atlas `job` baked (FontManager.dispatch)
+        into a texture of its own. True when all of it is up: FontManager._adopt then takes it."""
+        atlas = job.atlas
+        width, height = atlas.texture_width, atlas.texture_height
+        if job.texture is None:
+            job.texture = self._coverage_texture(width, height)
+        rows = min(height - job.row, max(1, self.FONT_UPLOAD_BYTES // max(1, width)))
+        self._upload_rows(job.texture, atlas.alpha(), width, job.row, rows)
+        job.row += rows
+        return job.row >= height
+
+    def take_font_texture(self, job):
+        self._take(job.texture)
+
+    @staticmethod
+    def _coverage_texture(width, height):
+        """An empty atlas texture: one byte of coverage a texel, read as white with that alpha."""
+        last = gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D)
+        texture = gl.glGenTextures(1)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
         gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_LINEAR)
         gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_LINEAR)
-        gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA, width, height, 0,
-                        gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, pixels)
-        self.io.fonts.texture_id = self._font_texture
-        gl.glBindTexture(gl.GL_TEXTURE_2D, last_texture)
-        self.io.fonts.clear_tex_data()
-        self._atlas_texel = (1.0 / max(1, width), 1.0 / max(1, height))
+        gl.glTexParameteriv(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_SWIZZLE_RGBA,
+                            [gl.GL_ONE, gl.GL_ONE, gl.GL_ONE, gl.GL_RED])
+        gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_R8, width, height, 0, gl.GL_RED, gl.GL_UNSIGNED_BYTE, None)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, last)
+        return int(texture)
 
-    def _hinted_atlas(self, width, height, pixels):
-        """FreeType-hinted texels for the atlas imgui just built, or None to
-        upload stb's. Only a FontManager with live handles (it baked the
-        current atlas) may probe it. NB: pyimgui returns a fresh wrapper
-        from every get_io(), so io identity can't be compared."""
-        from meltygui.core.runtime.toggles import Toggles
-        if not Toggles.Fonts.freetype_hinting:
-            return None
-        from meltygui.core.melty import Melty
-        fm = getattr(Melty, "font_mgr", None)
-        if fm is None or not fm._handles:
-            return None
-        try:
-            return fm.hint_atlas(width, height, pixels)
-        except Exception as e:  # never let the atlas upload fail over hinting
-            print(f"SplitOverlayRenderer: FreeType hinting pass failed ({e!r}); "
-                  f"uploading stb atlas")
-            return None
+    @staticmethod
+    def _upload_rows(texture, pixels, width, row, rows):
+        import numpy as np
+        last = gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D)
+        alignment = gl.glGetIntegerv(gl.GL_UNPACK_ALIGNMENT)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
+        gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, 1)
+        texels = np.frombuffer(pixels, np.uint8)[row * width:(row + rows) * width]
+        gl.glTexSubImage2D(gl.GL_TEXTURE_2D, 0, 0, row, width, rows, gl.GL_RED, gl.GL_UNSIGNED_BYTE, texels)
+        gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, alignment)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, last)
+
+    def _take(self, texture):
+        """`texture` is the atlas's from now on, whichever surface's renderer uploaded the one
+        before it, which is retired; the atlas's CPU copy goes."""
+        cls, fonts = SplitOverlayRenderer, self.io.fonts
+        if cls._retired_texture:
+            gl.glDeleteTextures([cls._retired_texture])
+        cls._retired_texture, cls._atlas_texture = cls._atlas_texture, texture
+        fonts.texture_id = texture
+        self._font_texture = texture
+        fonts.clear_tex_data()
+        self._atlas_texel = (1.0 / max(1, fonts.texture_width), 1.0 / max(1, fonts.texture_height))
 
     def _bind_text_mode(self) -> int:
         """Blend func + per-frame LCD uniforms for the bound program. Returns

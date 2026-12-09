@@ -495,6 +495,8 @@ class Surface:
                       f'mods_corner={id(self._mods[(titlebar, "_corner_gl")]):#x} active={Surface.active.title!r}',
                       flush=True)
             raise
+        if fonts is not None:
+            fonts.dispatch()        # what this frame asked for bakes beside the frames that follow
         self.remember_size()
         self.fps_counter.frame_finished(frame_started)
         self.frames += 1
