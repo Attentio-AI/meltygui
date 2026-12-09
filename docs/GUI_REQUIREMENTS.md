@@ -2364,6 +2364,10 @@ working example.
       perspective." Said of v5's dict view, which kept its own measurement per depth and asked
       for a run on the next frame when it changed; that is out, and so is a body told a height
       grown by the styling system.
+      It covers what a view measures, not only its arguments: `calc_text_size`,
+      `get_text_line_height` and ImGui's own measuring in its widgets answer the same styled as
+      unstyled, so the styling system draws text at the styled font and moves what follows
+      ("Nope you understood correctly. let's update the design.").
     - How much a styled view grows: v5 grew it by the difference of one line height at a view
       call. "The style system always granular hight changes, way more granular than 1 line
       hight." A child that does not fit: "if it clips it clips that's fine will deal with it
