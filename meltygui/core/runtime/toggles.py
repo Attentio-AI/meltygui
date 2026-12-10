@@ -2913,7 +2913,7 @@ class Toggles:
     contrast = 1.213
 
     debug_z_depth = False
-    filters = True
+    filters = False
     filter_brightness = False
     show_excluded = True
     layer_stack_trace = False
