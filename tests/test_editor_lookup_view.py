@@ -224,7 +224,7 @@ def test_a_peek_fits_a_small_editor_with_its_place_in_sight(project):
             OPENED.pop(os.path.realpath(folder / name), None)
 
 
-def test_a_peek_opens_at_its_first_size_and_keeps_the_one_it_is_resized_to(project):
+def test_a_peek_opens_at_its_first_place_and_size_and_keeps_the_ones_it_is_given(project):
     lone = project('shapes.py')
     folder, cache = lone.folder, lone.cache
 
@@ -239,15 +239,16 @@ def test_a_peek_opens_at_its_first_size_and_keeps_the_one_it_is_resized_to(proje
     try:
         node = show()
         x, y, _, _ = cache.graph.info(node)['rect']
-        cache.graph.allocate(node, (x, y, 520., 600.))  # the user resized it (a right drag): taller than the editor
+        given = (x + 30., y + 40., 520., 600.)          # the user moved and resized it: taller than the editor
+        cache.graph.allocate(node, given)
         lone.frame()                                    # (the frame the drag ends in)
         lone.ed.wake()                                  # the opener runs and declares the popup again
         lone.frame()
         lone.frame()
-        assert cache.window_rect(node)[2:] == (520., 600.), 'not cut to the editor, not set back'
+        assert cache.graph.info(node)['rect'] == given, 'not cut to the editor, not set back'
         keys(lone, glfw.KEY_ESCAPE)
         lone.frame()
-        assert cache.window_rect(show())[2:] == (520., 600.), 'the next opening keeps it'
+        assert cache.graph.info(show())['rect'] == given, 'the next opening keeps them'
     finally:
         for name in FILES:
             OPENED.pop(os.path.realpath(folder / name), None)
