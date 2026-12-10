@@ -10,6 +10,7 @@ import meltygui.core.windowing.window_constants as glfw
 import meltygui.view.common.editor_view as view
 from editor_host import Host
 from meltygui.core.melty import Melty
+from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.runtime.toggles import Toggles
 from meltygui.editor import syntax
 from meltygui.model.editor_model import Analysis
@@ -207,6 +208,75 @@ def test_the_saved_rows_keep_what_a_pane_shows_of_a_long_line(file):
         assert shown.state.view_text.startswith('x = 1\ny = "aaa') and len(shown.state.view_text) < 4096
     finally:
         shown.close()
+
+
+PANEL = '''from knob import Knob, turn
+
+
+def build():
+    return turn(Knob())
+'''
+
+
+def show(path, line, column):
+    """`on_open`: Ctrl+B led to another file, its editor goes there."""
+    Source(path).jump(line, column)
+
+
+def press_b(shown, ed):
+    """Ctrl+B, then the frames until its answer was taken (it is looked up on a pool thread)."""
+    shown.frame(keys=[(glfw.KEY_B, glfw.MOD_CONTROL)])
+    return shows(shown, lambda: ed.lookup.pending is None and not ed.lookup.owed)
+
+
+HALF = 350.        # each editor's share of the window
+
+
+@gui
+def pair(input_value, other=None, states=(), width=0., height=0.):
+    """Two files side by side, as cleanslate's ideal/two_column_demo.py shows them."""
+    for at, (source, state) in enumerate(zip((input_value, other), states)):
+        view.draw_editor(source, key=at, state=state, left=at * HALF, top=0., width=HALF - 4., height=400., on_open=show)
+
+
+
+def test_ctrl_b_goes_through_the_files_project_and_jump_shows_another_files_place(file):
+    """Ctrl+B needs nothing but the files: a use leads to its definition in its own file, and a place
+    in another file is the caller's (`on_open`), where `Source(path).jump` moves the editor on that
+    file there and gives it the keyboard, each editor running once a frame."""
+    panel = file.with_name('panel.py')
+    panel.write_text(PANEL)
+    states = (EditorState(), EditorState())
+    shown = Host(pair, input_value=Source(str(file)), other=Source(str(panel)), states=states)
+    doubles = shown.cache.executor.end_frame
+    try:
+        assert shows(shown, lambda: all(state.editor is not None and not state.editor.standin and state.editor.doc.lines > 1 for state in states))
+        Melty.rosters[str(file.parent.resolve())].settle()
+        ed, other = states[0].editor, states[1].editor
+        shown.click(*at(ed, 12, 12))                  # `return Knob` in extra_0
+        assert press_b(shown, ed) and ed.doc.place(ed.doc.caret) == (3, 6), 'to the definition in its own file'
+        shown.click(*at(ed, 0, 0))
+        x, y = at(other, 4, 18)                       # inside `Knob()` in panel.py
+        shown.click(x + HALF, y)
+        caret = other.doc.caret
+        assert other.focused and not ed.focused and other.doc.place(caret)[0] == 4
+        doubles()
+        twice = [None]
+        shown.frame(keys=[(glfw.KEY_B, glfw.MOD_CONTROL)])
+        twice.append(doubles())
+        end = time.monotonic() + 2.
+        while not (ed.doc.place(ed.doc.caret) == (3, 6) and ed.focused and not other.focused) and time.monotonic() < end:
+            time.sleep(.002)
+            shown.frame()
+            twice.append(doubles())
+        shown.frame()
+        twice.append(doubles())
+        assert other.doc.caret == caret, 'the place is the other file\'s'
+        assert ed.doc.place(ed.doc.caret) == (3, 6) and ed.focused and not other.focused, 'the editor on that file went there'
+        assert not any(twice), f'a view ran twice in a frame: {twice}'
+    finally:
+        shown.close()
+        FILES.pop(os.path.realpath(panel), None)
 
 
 def test_a_version_that_is_not_the_file_is_read_only(file):

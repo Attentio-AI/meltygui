@@ -71,8 +71,8 @@ class Pane:
 
     def ask(self, *command):
         self.ed.asks.append(command)
-        if self.ed.wake is not None:
-            self.ed.wake()
+        if self.ed.later is not None:
+            self.ed.later()
 
     # --- commands --------------------------------------------------------
     def jump(self, line, token=None, column=0, select=False, flash=True):
@@ -176,6 +176,7 @@ class Editor:
         # token; `landing` (low, high, flash) is what an undo or a jump wants shown.
         self.step = self.landing = self.wake = self.path = None
         self.waker = None          # the view's (handle, token) for the source's reading thread (`RetainedCache.waker`)
+        self.later = None          # runs the view for the caller's commands (`Pane.ask`)
         self.dragging = self.closed = False
         self.flash = 0.            # when the 'flash' marks expire (0: none shown)
         # Lines to rows over two fold layers: the scopes the source reads

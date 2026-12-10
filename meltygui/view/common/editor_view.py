@@ -33,7 +33,7 @@ from collections import namedtuple
 import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
-from meltygui.core.rendering.gui_prototype import gui
+from meltygui.core.rendering.gui_prototype import _window, gui
 from meltygui.editor import edit, keys, suggest, syntax
 from meltygui.editor.marks import problems, values, pause, given
 from meltygui.editor.suggest import ROWS
@@ -1083,6 +1083,10 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
         if not source.loaded:
             source = LOADING
     ed = session(state, source, language if not single_line else None, fold_defaults, wake, path, cache.waker(node))
+    # A command asked in a frame (`state.pane` from a view's body, such as an `on_open` that jumps the editor on another
+    # file) runs this view in the next: it may have run in this one, and the keyboard it takes would run the view that
+    # had it again (the double render mark).
+    ed.later = lambda: cache.wake_next(node) if _window.get() is not None and cache.stack else cache.wake(node)
     doc = ed.doc
     menu = ed.suggest
     pushed, ed.cw, ed.lh = font()

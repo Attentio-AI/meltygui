@@ -205,6 +205,14 @@ class Source:
             except RuntimeError:
                 pass
 
+    def jump(self, line, column=0):
+        """Every editor on the text puts its caret on file line `line` at `column` (from 0), opens the
+        folds over it, brings it into sight, flashes it and takes the keyboard: where a caller shows a
+        place Ctrl+B found in another file (`draw_editor(on_open=)`). With no editor on it, nothing."""
+        for session in self.each():
+            session.handle.jump(line, column=column)
+            session.handle.focus()
+
     def ask(self, term='', rest=0., now=False, rows=None):
         """Read the facts of the text as it is now, and the occurrences of
         `term`. `rest`: seconds to wait for a newer request first (typing).

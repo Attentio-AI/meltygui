@@ -7,6 +7,7 @@
     toggles.tree['show_fps'] = False     # the file on disk says so from here on
     toggles.text                         # its source text; set it and the file is changed
     toggles.file                         # the whole file's `Source`: draw_editor(toggles.file, ...)
+    toggles.jump(120, 4)                 # the editors on its file go to file line 120, column 4
 
     Source(Toggles, at='launch')         # the code as it was when the app started
     Source(Toggles, at='HEAD~1')         # at a git commit
@@ -169,6 +170,10 @@ class Scope:
         tail = next((at for at in range(most) if old[-1 - at] != text[-1 - at]), most)
         if head + tail < max(len(old), len(text)):
             file.splice(low + head, high - tail, text[head:len(text) - tail])
+
+    def jump(self, line, column=0):
+        """The editors on the file go to file line `line`, at `column` (`Source.jump`)."""
+        self.file.jump(line, column)
 
     def __repr__(self):
         name = '.'.join(key for key in self.keys if key != 'locals') or 'the module'
