@@ -123,7 +123,8 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
     `project(path)`) makes that the project's; without one it is the text's
     own symbols. A place in another file is the caller's to show:
     `on_open(path, line, column)` (a file line; the column counts from 0).
-    Without it such places are listed but only the buffer's own are jumped to.
+    Without it the editor shows the place itself: that file in a popup
+    `draw_editor` on the place (`peek`), whose Ctrl+B opens the next one.
     Give the same callable on every run (as for `on_submit`): another object,
     such as a bound method taken anew, runs the view again.
     The injected `state` gives the caller a handle on the running editor:

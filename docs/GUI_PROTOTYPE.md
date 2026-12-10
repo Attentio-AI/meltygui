@@ -603,6 +603,11 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   in the next frame as edited. The recorders an app's first style block asks for
   (`Levels.held`) are swapped at the same place, where the next frame's input pass
   begins, so a view that frame's input runs has one and the tree leaves it alone.
+- **A worker's wake that lands after its view ran in the frame is the next frame's.** A
+  `cache.wake` from a thread (a file read, a lookup, a reading's C waker) is served by the
+  frame's next flush; one for a view that already ran since the input pass goes to
+  `wake_next` there (`RetainedGui.flush`), so a fast worker does not run it twice. A host
+  without an input pass (the legacy bridge) never serves `wake_next`: there it runs at once.
 - **A frame that resizes the window runs its views with the tree.** The input pass's flush
   ran a view that is woken every frame (one holding a live widget, `ImGuiInput.active`) at
   the old size, and the tree then ran its caller for the new size and the view again. With
