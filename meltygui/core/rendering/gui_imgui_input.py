@@ -193,7 +193,13 @@ class ImGuiInput:
                 event.gained = True
             else:
                 event.lost = True
-            self.wake(node)
+            cache = self.cache
+            if cache.stack and (node in cache.stack or cache.executor.ran_since(node, cache.since)):
+                # A view's body moved the keyboard: one that runs or ran in this frame reads it in the next.
+                cache.fresh.add(node)
+                cache.wake_next(node)
+            else:
+                self.wake(node)
 
     def deliver(self, position, buttons, old, wheel, modifiers, scrolled):
         """Turn this frame's sample into what the views' events say (core/input/event.py), and

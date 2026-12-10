@@ -152,11 +152,12 @@ changed, source = draw_editor(source, state=state, errors=analysis.errors, impor
   caller with a field of its own passes its term as `search=`, steps with
   `state.pane.find(1)` / `find(-1)` and reads `state.pane.search`: `(term,
   index, count)`, the current hit counted from 1 (0: none).
-- **Ctrl+B needs nothing for one file.** `roster=` makes its places the
-  project's. The editor opens no file: a place outside the buffer is handed to
-  `on_open(path, line, column)` (a file line, a column from 0), where the
-  caller jumps in the pane that shows the file (`state.pane.jump(line,
-  column=column)`, `focus()`) or opens it. Without `on_open` such places are
+- **Ctrl+B needs nothing for one file.** A code file's places are its
+  project's (its own roster, or `roster=`). The editor opens no file: a place
+  outside the buffer is handed to `on_open(path, line, column)` (a file line, a
+  column from 0), where the caller shows it: `Source(path).jump(line, column)`
+  moves every editor on that file there and gives it the keyboard (one pane:
+  `state.pane.jump`, `focus()`), or it opens the file. Without `on_open` such places are
   listed in the picker and picking one only flashes the name. Pass the same
   callable every frame: the host compares callables by identity, so a bound
   method taken anew each frame (`on_open=model.open`) runs the editor's body

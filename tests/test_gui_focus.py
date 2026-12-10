@@ -272,3 +272,33 @@ def test_a_closed_popup_costs_no_node_and_no_body(host):
     for _ in range(5):
         host.frame()
     assert len(cache.records) == nodes and cache.executor.runs == runs and not cache.focus.shut
+
+
+def test_a_body_that_takes_the_keyboard_runs_no_view_twice():
+    """Two views take the keyboard in their bodies, the second from the first, which already ran: each runs
+    once a frame, and what each was told (gained, lost) it reads in the next frame, once."""
+    seen = []
+
+    @gui(width=100, height=40)
+    def taker(label, event=None, cache=None):
+        seen.append((label, event.is_focused(), event.focus_gained(), event.focus_lost()))
+        if not event.is_focused() and (label == 'second' or cache.focus.keyboard is None):
+            cache.focus.take(cache.current)
+
+    @gui(width=300, height=160)
+    def pair(input_value=None):
+        taker('first', key='first')
+        taker('second', key='second', left=110.)
+
+    shown = Host(pair)
+    doubles = shown.cache.executor.end_frame
+    try:
+        twice = [doubles()]
+        for _ in range(3):
+            shown.frame()
+            twice.append(doubles())
+        assert not any(twice), f'a view ran twice in a frame: {twice}'
+        assert seen[:2] == [('first', False, False, False), ('second', False, False, False)]
+        assert sorted(seen[2:]) == [('first', False, True, True), ('second', True, True, False)], 'told once, read once'
+    finally:
+        shown.close()
