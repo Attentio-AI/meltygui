@@ -192,6 +192,27 @@ main()
     assert app.error is None and len(app.colors) == 1
 
 
+def test_a_hosted_app_is_told_its_colours_are_taken_as_extended_srgb():
+    """An app with an HDR scheme of its own (entry-points' key colours) must not encode when hosted: the
+    host's imgui says so with WIDE, which the binding itself does not have, and packs what it is handed."""
+    import meltygui_imgui
+
+    from meltygui import hdr_color
+    app = App(split('''
+import glfw, imgui
+wide = getattr(imgui, 'WIDE', False)
+packed = imgui.get_color_u32_rgba(2.0, -0.2, 0.5, 1.0)
+while True:
+    glfw.poll_events()
+    imgui.new_frame()
+'''))
+    app.start({})
+    app.draw(None, None)
+    assert app.error is None and app.namespace['wide'] is True
+    assert app.namespace['packed'] == hdr_color.pack_color(2.0, -0.2, 0.5, 1.0)
+    assert not hasattr(meltygui_imgui, 'WIDE')
+
+
 def test_windowing_calls_that_do_nothing_are_compiled_away():
     import dis
     program = split('''
