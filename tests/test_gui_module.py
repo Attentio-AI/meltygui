@@ -550,6 +550,50 @@ while True:
         del sys.modules['gui_module_popup_sink']
 
 
+def test_a_hosted_renderer_has_the_shader_it_would_have_standalone(cache, tmp_path):
+    """An app's renderer may go on from the base class's setup with GL calls of its own (entry-points
+    checks the link and reads attribute locations): its program is real, compiled from its own shaders,
+    though the host draws the frame."""
+    import sys
+    import types
+    sink = sys.modules['gui_module_shader_sink'] = types.SimpleNamespace(seen=[])
+    path = tmp_path / 'shader.py'
+    path.write_text('''
+import glfw, imgui
+from imgui.integrations.glfw import GlfwRenderer
+from OpenGL import GL
+import gui_module_shader_sink as sink
+
+class Renderer(GlfwRenderer):
+    VERTEX_SHADER_SRC = GlfwRenderer.VERTEX_SHADER_SRC.replace('void main()', 'uniform float Mine;\\nvoid main()')
+
+    def __init__(self, window):
+        super().__init__(window)
+        sink.seen.append((bool(GL.glGetProgramiv(self._shader_handle, GL.GL_LINK_STATUS)),
+                          GL.glGetAttribLocation(self._shader_handle, 'Position') >= 0, self._vao_handle > 0,
+                          'Mine' in self.VERTEX_SHADER_SRC, self.undefined_hook()))
+
+window = glfw.create_window(1, 1, "x", None, None)
+renderer = Renderer(window)
+while True:
+    glfw.wait_events()
+    imgui.new_frame()
+    renderer.render(imgui.get_draw_data())
+''')
+    func, options = gui_module(path, background=False).__gui_definition__
+    hosted = cache.gui(func, **{name: value for name, value in options.items() if name not in ('use_cache', 'live')})
+
+    @cache.gui(width=200, height=100)
+    def root():
+        hosted(name='shader', left=0, top=0, width=100, height=50)
+
+    try:
+        root()
+        assert sink.seen == [(True, True, True, True, None)]
+    finally:
+        del sys.modules['gui_module_shader_sink']
+
+
 def test_shared_shim_does_not_bind_cython_functions():
     """Cython 3 functions bind like Python ones without being FunctionType: the second lookup,
     from the class, must give the function and not a method of the shim."""
