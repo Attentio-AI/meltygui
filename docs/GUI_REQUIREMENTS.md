@@ -877,6 +877,10 @@ rust is finally fast enough"). Current numbers:
   `popup=` window (a temporary Melty window: Escape or a press outside closes
   it, a popup opens from a popup, no open flag). `on_open`, when given, still
   decides. Built by Claude, **Lukas has not reviewed it**.
+- **The Ctrl+B popup's size is given once** (2026-12-10): "update it so that
+  initial width and height are passed. Don't restrict the width and height
+  after that". `peek` passes its first size with `initial=` and
+  `resizable=True`; the size it is resized to is kept, not cut to the editor.
 
 ## 12. Module views (`gui_module`)
 
