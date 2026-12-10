@@ -73,7 +73,11 @@ def test_ctrl_b_on_a_use_jumps_to_its_definition_out_of_sight_and_flashes_it(pro
     assert ed.doc.place(ed.doc.caret) == (TAIL, 7) and ed.pane.scroll_offset[1] > 1000
     editor.frame(keys=[(glfw.KEY_B, CTRL)])
     assert ed.doc.place(ed.doc.caret) == (TAIL, 7), 'the press only asks: nothing is looked up in its frame'
-    changed, value = press_b(editor)
+    ed.lookup.pending.result(timeout=1)
+    deadline = time.monotonic() + 1
+    while ed.lookup.pending is not None and time.monotonic() < deadline:
+        editor.frame()
+    changed, _ = editor.result
     assert ed.doc.place(ed.doc.caret) == (5, 4) and ed.doc.caret == ed.doc.anchor and not changed, 'the caret is on the name of the definition'
     assert ed.pane.scroll_offset[1] == 0 and ed.marks['flash'].on(5) == [(5, Mark('flash', 4, 9))], 'brought into view and flashed'
     assert editor.state.caret == ed.doc.caret and not ed.lookup.open and declared(editor, 'choices') == []
