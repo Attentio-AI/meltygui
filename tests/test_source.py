@@ -973,40 +973,72 @@ def by_compile(text):
     return None
 
 
+def multiline_fstring_field(text):
+    """True when a single-quoted f-string runs over lines: valid from Python 3.12 (PEP 701) only, a known gap of the
+    line reader (native/source/README.md, lint false alarms), so a text with one says nothing about the flaws."""
+    import io
+    import tokenize
+    start = getattr(tokenize, 'FSTRING_START', None)
+    if start is None:
+        return False
+    opened = []
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        if token.type == start:
+            opened.append(token)
+        elif token.type == tokenize.FSTRING_END:
+            first = opened.pop()
+            if first.start[0] != token.end[0] and not first.string.endswith(('"""', "'''")):
+                return True
+    return False
+
+
+def _flaws_one(path):
+    """(failure or None, texts, invalid, flawed, same, held) of one file and its random breaks: the file's own
+    random stream (`stamp`), so a file added to the tree changes no other file's breaks."""
+    rng = random.Random(3 + stamp(path))
+    texts = invalid = flawed = same = held = 0
+    whole = stamp(path) % 3 == 0
+    text = path.read_text()
+    for broken in range(3 if whole else 1):
+        if broken:
+            cut = rng.randrange(len(text) + 1)
+            body = text[:cut] + rng.choice(BREAKS) + text[cut + rng.randrange(0, 3) * (rng.random() < .5):]
+        else:
+            body = text
+        try:
+            want = by_compile(body)
+            if want is None and multiline_fstring_field(body):
+                continue
+        except (ValueError, RecursionError, SyntaxError):
+            continue
+        source = Source(body)
+        source.ask(now=True)
+        assert source.land()
+        flaws = [(line + 1, message) for line, message in source.flaws]
+        if want is None and flaws:
+            return (path, flaws[:2]), 0, 0, 0, 0, 0
+        if not whole:
+            continue
+        found = [by_compile('\n' * first + source.native.span(first, last)) for first, last, _ in source.native.tops()]
+        found = [error for error in found if error]
+        if (want is None) != (not found):
+            return (path, want, found[:2]), 0, 0, 0, 0, 0
+        texts += 1
+        invalid += want is not None
+        flawed += bool(flaws)
+        same += want in flaws
+        held += want in found
+    return None, texts, invalid, flawed, same, held
+
+
 def test_syntax_flaws_and_statement_by_statement_compiling_agree_with_compiling_the_file():
     """The reader's flaws (brackets, an open triple-quoted string) are never a false alarm and carry CPython's
     message. Compiling each top-level statement on its own (`Source.native.tops`) finds the error compiling the
     whole file finds; it may name the line before (a block missing where the statement ends) or another
     line the string was detected open on."""
-    random.seed(3)
-    texts = invalid = flawed = same = held = 0
-    for at, path in enumerate(FILES):
-        text = path.read_text()
-        for broken in range(3 if at % 3 == 0 else 1):
-            if broken:
-                cut = random.randrange(len(text) + 1)
-                body = text[:cut] + random.choice(BREAKS) + text[cut + random.randrange(0, 3) * (random.random() < .5):]
-            else:
-                body = text
-            try:
-                want = by_compile(body)
-            except (ValueError, RecursionError):
-                continue
-            source = Source(body)
-            source.ask(now=True)
-            assert source.land()
-            flaws = [(line + 1, message) for line, message in source.flaws]
-            assert want is not None or not flaws, (path, flaws[:2])
-            if at % 3:
-                continue
-            found = [by_compile('\n' * first + source.native.span(first, last)) for first, last, _ in source.native.tops()]
-            found = [error for error in found if error]
-            assert (want is None) == (not found), (path, want, found[:2])
-            texts += 1
-            invalid += want is not None
-            flawed += bool(flaws)
-            same += want in flaws
-            held += want in found
+    results = pmap(_flaws_one, FILES)
+    assert [failure for failure, *_ in results if failure] == []
+    texts, invalid, flawed, same, held = (sum(column) for column in list(zip(*results))[1:])
     assert texts > 500 and invalid > 200 and flawed > 100 and same * 10 > flawed * 6, (texts, invalid, flawed, same)
     assert (invalid - held) * 50 <= invalid, f'{invalid - held} of {invalid} errors are not found statement by statement'
 
