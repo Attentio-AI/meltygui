@@ -18,4 +18,4 @@ draw_entry_points = gui_module(APP, width=420, height=760)
 @os_window(name='Entry Points in @gui', app_id='gui-module-entry-points', width=460, height=830)
 def app(input_value=None):
     imgui.text(f'hosting {APP}')
-    draw_entry_points(name='entry points', left=20, top=50)
+    draw_entry_points(name='entry points')

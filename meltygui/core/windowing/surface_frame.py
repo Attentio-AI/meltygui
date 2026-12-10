@@ -7,7 +7,7 @@ render-host updates and the Melty frame lifecycle have a single owner here.
 from meltygui import imgui
 from meltygui.core.melty import Melty
 from meltygui.core.runtime.toggles import Toggles
-from meltygui.core.windowing import titlebar, os_frame, window_api
+from meltygui.core.windowing import gui_titlebar, titlebar, os_frame, window_api
 from meltygui.utils import render_utils as views
 
 
@@ -166,12 +166,11 @@ def draw_surface_frame(surface, *, transparent=False, chrome=False, request=None
         Melty.bg_stack.pop()
         Melty.bg_color_stack.pop()
         Melty.style_manager.set_imgui_tint(*previous_tint)
-    if getattr(surface, '_gui_prototype', None) is not None:
-        # Native @gui has no legacy Main Window. Only mixed-in legacy hosts can
-        # supply a mask owner; never scan the native state registry to find one.
-        owner = next((state for entries in Melty.root_draw_states.values()
-                      for state in entries), None)
-        titlebar.paint_window_controls(draw_list, owner=owner)
+    # A @gui window's title bar is one plain ImGui call (gui_titlebar.py): input, buttons and
+    # the fps readout on this draw list. A legacy window keeps titlebar.py's three passes.
+    native = getattr(surface, '_gui_prototype', None) is not None
+    if native:
+        gui_titlebar.draw(surface, draw_list, fps_counter, fps_only)
     else:
         titlebar.paint_window_controls(draw_list)
     Melty.end_frame()
@@ -185,13 +184,14 @@ def draw_surface_frame(surface, *, transparent=False, chrome=False, request=None
     draw_list.channels_merge()
     Melty.channels_split = False
     views.end()
-    titlebar.draw_titlebar(surface.window)
-    if Toggles.show_fps and fps_counter is not None:
-        # Here in the root loop, outside every view and Melty.end_frame:
-        # no cache, tile or invalidation decides whether it is current.
-        titlebar.paint_fps(Melty.overlay_top_channel(), chrome, fps_counter.frame_ms,
-                           fps_counter.fps, fps_only=fps_only,
-                           presentation_ms=window_api.presentation_latency_ms())
+    if not native:
+        titlebar.draw_titlebar(surface.window)
+        if Toggles.show_fps and fps_counter is not None:
+            # Here in the root loop, outside every view and Melty.end_frame:
+            # no cache, tile or invalidation decides whether it is current.
+            titlebar.paint_fps(Melty.overlay_top_channel(), chrome, fps_counter.frame_ms,
+                               fps_counter.fps, fps_only=fps_only,
+                               presentation_ms=window_api.presentation_latency_ms())
     views.end_frame()
     if frame_started is not None:
         gui_compat.frame_done(frame_started)
