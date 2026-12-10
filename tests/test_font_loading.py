@@ -598,3 +598,68 @@ def test_a_warm_launch_looks_up_no_name_whose_hinted_files_are_there(io, tmp_pat
     fonts.family(late)
     lookups()
     assert looked == cold + [late]
+
+
+def scrub(io, monkeypatch):
+    """A manager past boot on a clock the test moves, with the wakes it asks for."""
+    clock, wakes = [100.0], []
+    monkeypatch.setattr(fonts.FontManager, 'BAKE_AFTER', 0.3)
+    monkeypatch.setattr(fonts, '_now', lambda: clock[0])
+    monkeypatch.setattr(fonts.FontManager, '_wake_in', lambda self, seconds: wakes.append(seconds))
+    manager = fonts.FontManager(io)
+    manager.prewarm()
+    manager.booting = False
+    return manager, clock, wakes
+
+
+def baking(manager):
+    return {fonts._spec(font).size for font in manager._baking.include if not fonts._spec(font).merge}
+
+
+def test_a_scrubbed_size_bakes_after_a_pause_with_what_is_on_screen(io, monkeypatch):
+    """Lukas (12-10): scrubbing a font size took "a long time to chug through the font atlas
+    imports"; it "should really wait for a break in the input changes to load the font atlas".
+    A size asked for after a quiet spell bakes at once; sizes that follow it frame after frame
+    stand in until none was new for BAKE_AFTER. Before a bake every view runs once and asks for
+    its fonts anew (relative_style.EDITS, and the binding is told them again), and the bake takes
+    what that frame asked for: what is on screen, not the sizes passed."""
+    from meltygui.core.styling import relative_style
+    manager, clock, wakes = scrub(io, monkeypatch)
+    family = fonts._FAMILY_OF[Font.DEJAVU_SANS_18]
+
+    def frame(*sizes):
+        for size in sizes:
+            assert manager.sized(family, size, 400.0) is not None      # baked, or a stand-in draws it
+        manager.dispatch()
+
+    edits = relative_style.EDITS[0]
+    frame(20.0)                                 # a new size after a quiet spell: a census at once
+    assert manager._baking is None and relative_style.EDITS[0] == edits + 1 and fonts._TOLD[1] == -1
+    frame(20.0)                                 # every view ran and asked: it bakes
+    first = manager._baking
+    assert first is not None and 20.0 in baking(manager)
+    for size in (21.0, 22.0, 23.0):             # the scrub goes on, a frame each, 50 ms apart
+        clock[0] += 0.05
+        frame(size)
+    assert first.done.wait(10) and manager.flush_pending()
+    manager.dispatch()
+    assert manager._baking is None and wakes and wakes[-1] <= manager.BAKE_AFTER   # an idle app is woken
+    clock[0] += manager.BAKE_AFTER
+    frame()                                     # the frame that wake brings: the census
+    assert manager._baking is None
+    frame(23.0)                                 # what is on screen
+    assert baking(manager) & {20.0, 21.0, 22.0, 23.0} == {23.0}
+    assert manager._baking.done.wait(10)
+
+
+def test_one_edit_that_asks_for_sizes_in_one_frame_bakes_them_at_once(io, monkeypatch):
+    """Found 12-10 in the theming lab: one Font factor edit asks for a size of each level in the
+    same frame; the first is new after a quiet spell, and so is the frame, so none waits."""
+    manager, clock, wakes = scrub(io, monkeypatch)
+    family = fonts._FAMILY_OF[Font.DEJAVU_SANS_18]
+    for _ in range(2):                          # the edit's frame, then the census frame
+        for size in (20.0, 21.5, 23.0):
+            manager.sized(family, size, 400.0)
+        manager.dispatch()
+    assert {20.0, 21.5, 23.0} <= baking(manager) and not wakes
+    assert manager._baking.done.wait(10)

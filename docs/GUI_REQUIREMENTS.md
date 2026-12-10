@@ -169,11 +169,12 @@ rust is finally fast enough"). Current numbers:
   atlas, or something like that." (12-10) Built by Claude the same day
   (`meltygui/core/styling/fonts.py`, `FontManager.BAKE_AFTER` and `dispatch`):
   a frame with a new size after a quiet spell bakes at once; frames of new
-  sizes that follow within 0.3 s stand in until none was new for 0.3 s. Then
-  every view runs once, and the bake keeps the sizes that frame asked for, so
-  a scrub leaves no size it passed in the atlas. A scrub had baked every size
-  it passed, which filled the atlas past its 3x rungs; text from a lower rung
-  now draws grey instead of smeared stripes.
+  sizes that follow within 0.3 s stand in until none was new for 0.3 s.
+  Before each bake every view runs once and asks for its fonts anew, and the
+  bake keeps what that frame asked for, so a scrub leaves no size it passed in
+  the atlas. A scrub had baked every size it passed, which filled the atlas
+  past its 3x rungs; text from a lower rung now draws grey instead of smeared
+  stripes.
 - **No text brightness clamp.** `@gui` officially supports very bright text:
   "No text clamp, new @gui to officially support very bright text." The
   `@render_func` renderer caps glyph pixels at `Toggles.HDR.text_max_stops`
