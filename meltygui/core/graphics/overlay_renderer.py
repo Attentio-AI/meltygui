@@ -98,8 +98,8 @@ class SplitOverlayRenderer(WindowRenderer):
     uniform int Lcd;          // window_api.text_subpixel: stripes or grayscale
     uniform int Bgr;          // window_api.text_subpixel: mirrored stripes
     uniform float Gamma;      // Toggles.Fonts.text_gamma
-    // How far from one atlas row a pixel a glyph counts as scaled, and is drawn grey: 0.01 is a
-    // half point at 50 px. The same in native/gui_prototype/src/texture.rs (FRAGMENT).
+    // How far from one atlas row (and three texels across) a pixel a glyph counts as scaled, and is
+    // drawn grey: 0.01 is a half point at 50 px. The same in native/gui_prototype/src/texture.rs (FRAGMENT).
     const float SCALED = 0.01;
     in vec2 Frag_UV;
     in vec4 Frag_Color;   // premultiplied (see VERTEX_SHADER_SRC)
@@ -119,8 +119,10 @@ class SplitOverlayRenderer(WindowRenderer):
                 color.rgb = melty_clamp_text(color.rgb);
                 if (DynamicStyles == 1) color.rgb = adjust_text_color(color.rgb);
                 // Scaled letters (a stand-in's, FontManager._stand_in, or under
-                // set_window_font_scale): the stripes would miss their subpixels. Grey: the mean of the three.
-                bool scaled = abs(fw.y / TexelSize.y - 1.0) > SCALED;
+                // set_window_font_scale), or an atlas not three texels a pixel across (a bake that
+                // fell to a lower oversampling, FontManager._FIT): the stripes would miss their
+                // subpixels. Grey: the mean of the three.
+                bool scaled = abs(fw.y / TexelSize.y - 1.0) > SCALED || abs(fw.x / TexelSize.x - 3.0) > 3.0 * SCALED;
                 if (Lcd == 1 || scaled) {
                     float l = texture(Texture, Frag_UV.st - vec2(TexelSize.x, 0.0)).a;
                     float r = texture(Texture, Frag_UV.st + vec2(TexelSize.x, 0.0)).a;

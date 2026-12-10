@@ -4,6 +4,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -447,6 +448,7 @@ def _native_faces(path: str, weight: int) -> dict:
 # hinting is a small-size legibility aid and the FreeType hint costs ~1 ms
 # per glyph row-set, so the 40/50 px display faces are not worth it.
 HINT_MAX_SIZE = 32.0
+_now = time.monotonic      # the clock of a bake's pause (FontManager.dispatch)
 # path -> ((mtime, size), the file's bytes) every bake and stand-in hands over (`FontManager._entry`),
 # read again when the file changes, as `readable` checks it.
 _FONT_BYTES = {}
@@ -553,6 +555,21 @@ class FontManager:
     # width, until the atlas height fits: reorder or add rungs here.
     max_texture = 16384
     _FIT = ((0, 3), (8192, 3), (8192, 2), (8192, 1), (16384, 1))
+    # Lever: seconds that make a pause in new sizes (`dispatch`). A size asked for after one bakes at
+    # once; sizes that follow it within this (a slider scrubbing a font) stand in until none was new
+    # for this long. Every bake then takes what is on screen (`_census`) instead of every size passed
+    # through, which filled the atlas past its 3x rungs. 0: a bake when the frame that asked ends,
+    # keeping what Toggles.Fonts.variant_idle_bakes keeps.
+    BAKE_AFTER = 0.3
+    # Frames so far (`dispatch`), the frame each size was last asked for in, the frame of the newest
+    # size, when it was asked for and when its pause ends; the frame every view runs in before a
+    # bake (`_census`, -1: none asked for) and the timer that brings a frame when the pause ends.
+    _frame = 0
+    _new_frame = _census = -1
+    _quiet_at = 0.0
+    _last_new = float('-inf')
+    _asked = None
+    _wake = None
     # Until the app's first frame is on screen (True from __init__) a face (`_face`) the atlas has
     # no size of holds the frame (Surface.held) for a bake of one size of it between frames
     # (`_seed`), so that frame changes no style; every other size bakes beside the frames, with
@@ -643,11 +660,56 @@ class FontManager:
     def dispatch(self):
         """After a frame: bake what it asked for beside the frames that follow (`Bake`), which
         draw it with stand-ins meanwhile (`_stand_in`). One bake at a time: what is asked for
-        while it runs bakes after it. A first frame held for a face waits for its bake (`_seed`)."""
+        while it runs bakes after it. A first frame held for a face waits for its bake (`_seed`).
+        After boot a new size in a frame after another within BAKE_AFTER (a scrub) waits until
+        none was new for BAKE_AFTER. Then every view runs once and asks for its fonts anew
+        (relative_style.EDITS, `tell`), and the bake takes what that frame asked for: what is on
+        screen, not every size a scrub passed."""
+        self._frame += 1
         if self._baking is None and self._pending and not (self.booting and self._unseen()):
-            include, self._pending = self._loaded | self._pending, set()
+            include = self._loaded | self._pending
+            if not self.booting and self.BAKE_AFTER > 0:
+                wait = self._quiet_at - _now()
+                if wait > 0:
+                    self._census = -1
+                    self._wake_in(wait)
+                    return
+                if self._census < 0:
+                    self._census = self._frame      # the next frame's asks are stamped with it
+                    _TOLD[1] = -1                   # the binding forgets its answers (`tell`)
+                    from meltygui.core.styling import relative_style
+                    from meltygui.core.windowing import glfw_utils
+                    relative_style.EDITS[0] += 1    # and every view runs once more
+                    glfw_utils.request_render()
+                    return
+                include = self._shown(include)
+                self._pending &= include
+                if not self._pending:               # what was asked for is not on screen any more
+                    return
+            self._pending = set()
             self._retain(include)
             self._baking = Bake(self, include)
+
+    def _shown(self, include):
+        """What of `include` a bake keeps: what is not a size, and the sizes the frame every view
+        ran in asked for (`_census`). A size a scrub passed leaves, with the icons merged into it
+        that no size shown has; asked for again, it stands in and queues again."""
+        census, self._census = self._census, -1
+        asked, self._asked = self._asked or {}, {}
+        group = lambda head: self._variant_groups.get(head, _GROUP_OF.get(head, (head,)))
+        shown = {member for head, frame in asked.items() if frame >= census for member in group(head)}
+        sizes = {font for font in include if isinstance(font, FontSpec) and not font.merge}
+        return include - ({member for head in sizes - shown for member in group(head)} - shown)
+
+    def _wake_in(self, seconds):
+        """A frame in `seconds`, when the pause ends, for an app gone idle: one timer at a time. A
+        new size meanwhile moves the end, and the frame the timer brings waits for the rest."""
+        if self._wake is not None and self._wake.is_alive():
+            return
+        from meltygui.core.windowing import glfw_utils
+        self._wake = threading.Timer(seconds, glfw_utils.request_render)
+        self._wake.daemon = True
+        self._wake.start()
 
     def _adopt(self, job, impl):
         """The atlas of `job` is the app's from this frame on. The renderer (`impl`; None for a
@@ -917,6 +979,9 @@ class FontManager:
             self._used.add(font)
         if isinstance(font, FontSpec) and not font.merge:
             self._variant_last_used[font] = self.bakes
+            if self._asked is None:
+                self._asked = {}
+            self._asked[font] = self._frame             # what a bake after a scrub keeps (`_shown`)
         if font in self._handles:
             return self._handles[font]
         group = self._variant_groups.get(font, _GROUP_OF.get(font))
@@ -925,7 +990,14 @@ class FontManager:
         job = self._baking
         if group[0] not in self._pending and (job is None or group[0] not in job.include):
             self._pending.update(group)
-            # The frame that bakes it: an app that goes idle would draw without the font until its next input.
+            # A new size: after a pause it bakes at once, in a run of them it waits for the next
+            # pause. The first of a frame decides for the frame: one edit can ask for several.
+            if self._new_frame != self._frame:
+                now = _now()
+                scrub = now - self._last_new < self.BAKE_AFTER
+                self._quiet_at, self._last_new, self._new_frame = now + self.BAKE_AFTER * scrub, now, self._frame
+            # A frame after this one, whose dispatch starts the bake or its wait: an app that goes
+            # idle would draw without the font until its next input.
             from meltygui.core.windowing import glfw_utils
             glfw_utils.request_render()
         return self._stand_in(group[0])

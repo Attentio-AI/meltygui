@@ -129,6 +129,28 @@ def test_view_tints_are_srgb_colors_in_the_linear_target(gl_context):
         cache.close()
 
 
+@pytest.fixture
+def lcd_atlas(gl_context):
+    """The context's atlas holds a font as MeltyGUI bakes one, three texels a pixel across, where
+    the LCD shader takes its stripes; ImGui's default font is one texel a pixel, which draws grey.
+    The default comes back after."""
+    from pathlib import Path
+    import meltygui
+    window, impl = _ensure_gl_context()
+    font = Path(meltygui.__file__).parent / 'resources' / 'dejavu' / 'DejaVuSans.ttf'
+    baked = imgui.FontAtlas()
+    baked.bake([(font.read_bytes(), 16.0, None, False, 3, True, 0.0, 0.0, False)], ((0, 3),), 16384)
+    io = imgui.get_io()
+    io.fonts.adopt(baked)
+    impl.refresh_font_texture()
+    try:
+        yield
+    finally:
+        io.fonts.adopt(baked)
+        impl.refresh_font_texture()
+        baked.release()
+
+
 def glyph_pixels(monkeypatch, layout, tint=(0., 0., 0., 1.)):
     """White text in a view, rasterized under Toggles.Fonts.subpixel = layout."""
     from meltygui.core.runtime.toggles import Toggles
@@ -146,7 +168,15 @@ def glyph_pixels(monkeypatch, layout, tint=(0., 0., 0., 1.)):
         cache.close()
 
 
-def test_glyphs_take_per_stripe_coverage(gl_context, monkeypatch):
+def test_a_font_one_texel_a_pixel_across_draws_grey(gl_context, monkeypatch):
+    # Found 12-10: a scrub filled the atlas past its 3x rungs and the bake fell to 1x, where the
+    # stripes, a texel either side, took the pixels either side and smeared each stem in colour.
+    rgb = glyph_pixels(monkeypatch, 'rgb')
+    assert rgb[..., 1].max() > 0.5
+    np.testing.assert_allclose(rgb[..., 0], rgb[..., 2], atol=1e-3)
+
+
+def test_glyphs_take_per_stripe_coverage(gl_context, lcd_atlas, monkeypatch):
     gray, rgb, bgr = (glyph_pixels(monkeypatch, layout) for layout in ('off', 'rgb', 'bgr'))
     # Grayscale: one coverage for all three channels.
     assert gray[..., 0].max() > 0.5
@@ -160,7 +190,7 @@ def test_glyphs_take_per_stripe_coverage(gl_context, monkeypatch):
     np.testing.assert_allclose(bgr[..., 2], rgb[..., 0], atol=1e-3)
 
 
-def test_stripes_survive_a_transparent_raster(gl_context, monkeypatch):
+def test_stripes_survive_a_transparent_raster(gl_context, lcd_atlas, monkeypatch):
     image = glyph_pixels(monkeypatch, 'rgb', tint=(0., 0., 0., 0.))
     alpha = image[..., 3:4]
     premultiplied = image[..., :3] * alpha

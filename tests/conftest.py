@@ -104,6 +104,14 @@ def end_frame():
 
 
 @pytest.fixture(autouse=True)
+def _bake_at_once(monkeypatch):
+    """A font bake starts when the frame that asked for it ends: tests are about what bakes. The
+    pause before it (FontManager.BAKE_AFTER) has its own test in test_font_loading.py, which sets it."""
+    from meltygui.core.styling import fonts
+    monkeypatch.setattr(fonts.FontManager, 'BAKE_AFTER', 0.0)
+
+
+@pytest.fixture(autouse=True)
 def _imgui_cleanup():
     """Clean up imgui state after each test."""
     yield
