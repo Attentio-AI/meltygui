@@ -1053,6 +1053,11 @@ working example.
   Done the same day: released as 2.0.6, and every `pack_color` call of the
   library, the examples, `meltygui_pro` and the code editor is a tuple of
   floats. `pack_color` stays in hdr_color.py as the packer the binding asks.
+- **Packing a colour runs no Python** (2026-12-10): asked for as a performance change.
+  `hdr_color.pack_color` and `style_color` are the binding's native functions
+  (`pack_color.h` in `meltygui-imgui`, byte for byte what the Python packer gave), and a
+  draw list packs the floats outside [0, 1] there too. The matrix is handed over at import,
+  the curve of `Toggles.HDR` by `hdr_color._curve_params`, which every draw calls.
 - **The binding is run from disk, not released per change** (2026-11-25):
   "when a project pulls in meltygui from the filesystem, it gets
   meltygui-imgui from the file system ... Nothing is frozen we shouldn't be

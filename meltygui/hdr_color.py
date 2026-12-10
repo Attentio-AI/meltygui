@@ -17,7 +17,10 @@ The convention every colour in Melty follows:
 
 * Between the two sits imgui's 32-bit vertex colour, the one narrow pipe.
   ``pack_color`` encodes into it and the vertex shader (``GLSL_DECODE``)
-  decodes out of it; the two are the only code that knows the layout:
+  decodes out of it; the two are the only code that knows the layout.
+  ``pack_color`` and ``style_color`` are native: the binding's
+  ``pack_color.h`` (meltygui-imgui), which this module gives its matrix and
+  the curve of ``Toggles.HDR``:
 
       bit 31        : SDR bit — 1 = the RGB bytes are plain 8-bit sRGB in [0, 1]
                       (byte-identical to imgui's own packing, so an opaque
@@ -432,21 +435,21 @@ ALPHA_MASK = 0x7F000000
 RGB_MASK = 0x00FFFFFF
 
 
+# The curve the native packer has: handed on by _curve_params, kept by a hotswap.
+_CURVE = globals().get("_CURVE", (64.0, 12.0))
+
+
 def _curve_params():
-    """(range, octaves) of the HDR byte curve — Toggles.HDR, read live so a
-    toggle edit reaches the packer and the shaders (uniforms) together."""
+    """(range, octaves) of the HDR byte curve: Toggles.HDR, read live. An edit is handed
+    to the native packer here, and every draw asks (set_decode_uniforms), so the packer
+    and the shaders change together."""
+    global _CURVE
     from meltygui.core.runtime.toggles import Toggles
-    return float(Toggles.HDR.vertex_range), float(Toggles.HDR.vertex_octaves)
-
-
-def _encode_hdr_byte(v: float, rng: float, octaves: float) -> int:
-    """Linear Rec. 2020 component → byte on the log curve: code 0 is exactly 0,
-    codes 1..255 span [range · 2^-octaves, range] evenly in log2."""
-    if v <= 0.0:
-        return 0
-    t = 1.0 + math.log2(v / rng) / octaves      # 1.0 at the ceiling
-    code = int(1.0 + 254.0 * t + 0.5)
-    return 0 if code < 1 else (255 if code > 255 else code)
+    curve = float(Toggles.HDR.vertex_range), float(Toggles.HDR.vertex_octaves)
+    if curve != _CURVE:
+        meltygui_imgui.set_color_curve(*curve)
+        _CURVE = curve
+    return curve
 
 
 def _decode_hdr_byte(code: int, rng: float, octaves: float) -> float:
@@ -455,57 +458,17 @@ def _decode_hdr_byte(code: int, rng: float, octaves: float) -> float:
     return rng * 2.0 ** (octaves * ((code - 1) / 254.0 - 1.0))
 
 
-# (r, g, b, alpha7) -> packed, HDR branch only. Cleared when the curve
-# toggles change (clear_cache) - hotswap keeps the dict.
-_HDR_PACK_CACHE = globals().get("_HDR_PACK_CACHE", {})
-
-
-def clear_cache() -> None:
-    """Forget memoized HDR packs — call after editing Toggles.HDR.vertex_*."""
-    _HDR_PACK_CACHE.clear()
-
-
-def _is_sdr(r, g, b) -> bool:
-    return 0.0 <= r <= 1.0 and 0.0 <= g <= 1.0 and 0.0 <= b <= 1.0
-
-
-def pack_color(r: float, g: float, b: float, a: float = 1.0) -> int:
-    """Extended-sRGB components → imgui u32. The drop-in for
-    ``imgui.get_color_u32_rgba``: identical bytes for a colour inside [0, 1]
-    (bar the 7-bit alpha), the HDR layout for anything outside it."""
-    if a != a:
-        a = 0.0
-    alpha7 = int(a * 127.0 + 0.5)
-    alpha7 = 0 if alpha7 < 0 else (127 if alpha7 > 127 else alpha7)
-    if _is_sdr(r, g, b):
-        return (SDR_BIT | (alpha7 << 24)
-                | (int(b * 255.0 + 0.5) << 16)
-                | (int(g * 255.0 + 0.5) << 8)
-                | int(r * 255.0 + 0.5))
-    # Tiny negative noise from colour math (a computed purple tint like
-    # (0, -0.005, -0.009)) is not a wide-gamut intent: snap it to SDR.
-    if r >= -0.02 and g >= -0.02 and b >= -0.02 and r <= 1.0 and g <= 1.0 and b <= 1.0:
-        return pack_color(max(0.0, r), max(0.0, g), max(0.0, b), a)
-    # The HDR path is ~25 us of matrix + log math. HDR colours are few
-    # distinct values but many samples, so memoize on the exact inputs.
-    key = (r, g, b, alpha7)
-    packed = _HDR_PACK_CACHE.get(key)
-    if packed is not None:
-        return packed
-    rng, octaves = _curve_params()
-    lin = linear_srgb_to_bt2020((srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)))
-    codes = [_encode_hdr_byte(min(rng, max(0.0, c)), rng, octaves) for c in lin]
-    packed = (alpha7 << 24) | (codes[2] << 16) | (codes[1] << 8) | codes[0]
-    if len(_HDR_PACK_CACHE) > 4096:
-        _HDR_PACK_CACHE.clear()
-    _HDR_PACK_CACHE[key] = packed
-    return packed
-
-
-# A colour is floats everywhere outside this module: (r, g, b) or (r, g, b, a) straight into a
-# draw list call. The binding packs what lies inside [0, 1] itself and asks here for the rest.
+# pack_color(r, g, b, a=1.0): extended-sRGB components to the imgui u32, identical bytes to
+# imgui's own packing for a colour inside [0, 1] (bar the 7-bit alpha), the HDR layout outside it.
+# style_color(r, g, b, a=1.0): the float4 to store in an imgui STYLE entry: imgui converts style
+# floats to u32 with round(x * 255) per channel, so these are the packed bytes / 255.
+# Both are the binding's (pack_color.h), which also packs the floats a draw list call is given.
+# The curve reaches it through _curve_params; toggles.py hands it the first.
 import meltygui_imgui
-meltygui_imgui.set_wide_color(pack_color)
+meltygui_imgui.set_color_gamut(SRGB_TO_BT2020)
+meltygui_imgui.set_color_curve(*_CURVE)
+pack_color = meltygui_imgui.pack_color
+style_color = meltygui_imgui.style_color
 
 
 def unpack_color(packed):
@@ -547,16 +510,6 @@ def packed_alpha(packed) -> float:
 def scale_alpha(packed: int, k: float) -> int:
     """``packed`` with its alpha multiplied by ``k`` (the fade helper)."""
     return with_alpha(packed, packed_alpha(packed) * k)
-
-
-def style_color(r: float, g: float, b: float, a: float = 1.0):
-    """The float4 to store in an imgui STYLE entry for this colour: imgui
-    converts style floats to u32 with ``round(x * 255)`` per channel, so the
-    stored floats are the packed bytes / 255 and the conversion lands on
-    exactly the bytes ``pack_color`` would produce."""
-    packed = pack_color(r, g, b, a)
-    return ((packed & 0xFF) / 255.0, ((packed >> 8) & 0xFF) / 255.0,
-            ((packed >> 16) & 0xFF) / 255.0, ((packed >> 24) & 0xFF) / 255.0)
 
 
 # ---------------------------------------------------------------------------

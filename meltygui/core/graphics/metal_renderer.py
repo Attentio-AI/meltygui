@@ -9,6 +9,7 @@ import ctypes
 import json
 import hashlib
 import struct
+from meltygui import hdr_color
 
 
 class MetalRenderer:
@@ -198,7 +199,7 @@ class MetalRenderer:
         vertices = ctypes.string_at(draw_list.vtx_buffer_data, draw_list.vtx_buffer_size * 20)
         indices = ctypes.string_at(draw_list.idx_buffer_data, draw_list.idx_buffer_size * 4)
         params = struct.pack("12f", *self.io.display_size, *self.io.display_fb_scale,
-                             float(Toggles.HDR.vertex_range), float(Toggles.HDR.vertex_octaves),
+                             *hdr_color._curve_params(),       # hands an edit to the native packer too
                              2.0**float(Toggles.HDR.text_max_stops), 0,
                              float(Toggles.dynamic_styles), float(Toggles.dynamic_text_contrast),
                              float(Toggles.Fonts.text_gamma), -1)
