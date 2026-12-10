@@ -632,14 +632,14 @@ def test_analysis_takes_undefined_names_from_the_source_and_tells_it_the_live_na
             time.sleep(.01)
         assert done()
 
-    source = Source('import os\nprint(os.sep, missing, sys.argv)\nvalue = (\ndef area(side): pass\narea(1, 2)\nlen(1, 2)\n')
+    source = Source('import os\nprint(os.sep, qzx_nowhere_name, sys.argv)\nvalue = (\ndef area(side): pass\narea(1, 2)\nlen(1, 2)\n')
     analysis = editor_model.Analysis(source)
     try:
         source.ask(now=True)
         assert source.land() and source.lint
         assert (5, 'area() takes 1 positional argument but 2 were given') in analysis.errors, 'a misfitting call is the source\'s too'
         wait(lambda: analysis.analysed == source.native.version)
-        assert (2, "name 'missing' is not defined") in analysis.errors and analysis.errors is analysis.errors
+        assert (2, "name 'qzx_nowhere_name' is not defined") in analysis.errors and analysis.errors is analysis.errors
         # What a call reaches in the running process: the worker tells the source its signature, which is read again.
         wait(lambda: 'builtins.len' in analysis.signed and source.stale)
         source.stale = False
@@ -648,17 +648,17 @@ def test_analysis_takes_undefined_names_from_the_source_and_tells_it_the_live_na
         assert any(line == 3 for line, _ in analysis.errors), 'the syntax error is the worker\'s'
         # Which import would bring a name is asked of the running process by the worker, once per name.
         assert analysis.imports == {} or analysis.imports == {2: ['import sys']}
-        wait(lambda: 'sys' in analysis.suggested and 'missing' in analysis.suggested)
-        assert analysis.imports == {2: ['import sys']} and analysis.imports is analysis.imports and analysis.suggested['missing'] == []
+        wait(lambda: 'sys' in analysis.suggested and 'qzx_nowhere_name' in analysis.suggested)
+        assert analysis.imports == {2: ['import sys']} and analysis.imports is analysis.imports and analysis.suggested['qzx_nowhere_name'] == []
         # The running module turns out to have the name: told to the source, which is read again.
         module = types.ModuleType('running')
-        module.missing = 1
+        module.qzx_nowhere_name = 1
         monkeypatch.setattr(code_checks, '_module_for', lambda path: module)
         source.stale = False        # (an editor does this when it asks again)
         editor_model.hotswapped()
         wait(lambda: source.stale)
         source.ask(now=True)
-        assert source.land() and not any('missing' in message for _, message in analysis.errors)
+        assert source.land() and not any('qzx_nowhere_name' in message for _, message in analysis.errors)
     finally:
         analysis.close()
 
