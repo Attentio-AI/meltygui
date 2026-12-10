@@ -518,8 +518,7 @@ NULL = Null()
 class Shim(types.ModuleType):
     """A real module with some names replaced; star imports still see the real names.
 
-    A name is looked up in the real module once and kept (`imgui.text` in a draw
-    loop costs what it costs unhosted). `Passing` is for modules whose values change.
+    The app is handed `module_of(shim)`, not the shim. `Passing` is for modules whose values change.
     """
 
     def __init__(self, real, **replaced):
@@ -538,6 +537,26 @@ class Passing(Shim):
         return getattr(self._real, name)
 
 
+def module_of(shim):
+    """`shim` as the app imports it: a module of the plain type that keeps every name it was asked
+    for in its own dict. Only that type takes the interpreter's fast attribute path, so `imgui.text`
+    in a draw loop costs what it costs unhosted (5 ns a read; 44 on a module class with a
+    `__getattr__`, as the shims are). A name it has not got is asked of the shim, once."""
+    module = shim.__dict__.get('_plain')
+    if module is None:
+        module = shim.__dict__['_plain'] = types.ModuleType(shim.__name__)
+        space = module.__dict__
+
+        def missing(name):
+            value = getattr(shim, name)
+            if isinstance(value, Shim) and not isinstance(value, Passing):
+                value = module_of(value)
+            space[name] = value
+            return value
+        space['__getattr__'] = missing
+    return module
+
+
 @functools.cache
 def gl_shim():
     import OpenGL
@@ -552,13 +571,20 @@ def signal_shim():
 
 
 class Guest:
-    """A host object as the app sees it: reads pass through, writes are dropped."""
+    """A host object as the app sees it: reads pass through, writes are dropped. The host's object
+    is fetched once for a run of the app (`fresh`, from App.step), not at every read."""
 
     def __init__(self, real, **replaced):
-        self.__dict__.update(replaced, _real=real)
+        self.__dict__.update(replaced, _real=real, _held=None)
 
     def __getattr__(self, name):
-        return getattr(self._real(), name)
+        held = self.__dict__['_held']
+        if held is None:
+            held = self.__dict__['_held'] = self._real()
+        return getattr(held, name)
+
+    def fresh(self):
+        self.__dict__['_held'] = None
 
     def __setattr__(self, name, value):
         pass
@@ -567,21 +593,72 @@ class Guest:
 class Io(Guest):
     """ImGui's io for a hosted app: the display is its view, input state is a copy."""
     display_size = property(lambda self: sys.modules['meltygui_imgui'].Vec2(*self._app.extent()))
-    mouse_down = property(lambda self: list(self._real().mouse_down))
+    mouse_down = property(lambda self: list(self.__getattr__('mouse_down')))
 
 
 class Font:
-    """Stands in for a font the app added: text drawn with it uses the host's font."""
+    """A font the app added to its atlas. The host bakes it into its own (FontManager.file) when
+    the app first draws with it, beside the frames: until then, and for ImGui's default font
+    (`key` None), the text is drawn with the font around it."""
+    __slots__ = ('atlas', 'path', 'size', 'ranges', 'merges', 'key', 'run', 'held')
+
+    def __init__(self, atlas, path=None, size=0.0, ranges=None):
+        self.atlas, self.path, self.size, self.ranges, self.merges = atlas, path, size, ranges, []
+        self.key, self.run, self.held = None, -1, None
+
+    def handle(self):
+        """The host's font to push for this one, or None. Render thread. The host is asked once a run
+        of the app (Fonts.run), which is also what tells it the font is still drawn with."""
+        if self.run != self.atlas.run:
+            self.run, self.held = self.atlas.run, None
+            if self.path is not None:
+                from meltygui.core.melty import Melty
+                manager = Melty.font_mgr
+                if manager is not None:
+                    if self.key is None:
+                        self.key = manager.file(self.path, self.size, self.ranges, tuple(self.merges))
+                    self.held = manager.handle(self.key)
+        return self.held
+
+
+class FontConfig:
+    """imgui.core.FontConfig for a hosted app: what the host reads of it is whether it merges."""
+
+    def __init__(self, **options):
+        self.__dict__.update(options)
+
+
+def glyph_ranges(codes):
+    """imgui.core.GlyphRanges for a hosted app: the codes themselves, as the host's bake takes them."""
+    return tuple(codes)
 
 
 class Fonts:
-    """The app's font atlas: nothing is baked, the host's atlas is not touched."""
+    """The app's font atlas: none is built. `added` is its fonts in the order it added them, the
+    first its default (App.draw pushes it); a font added in merge mode folds into the one before."""
     texture_id = 0
 
-    def add_font_from_file_ttf(self, *args, **kwargs):
-        return Font()
+    def __init__(self):
+        self.added, self.run = [], 0    # run: counted up by App.step, a font asks the host for its handle once in each
 
-    add_font_default = add_font_from_file_ttf
+    def clear(self):
+        self.added = []
+
+    clear_fonts = clear
+
+    def add_font_from_file_ttf(self, filename, size_pixels, font_config=None, glyph_ranges=None):
+        ranges = tuple(glyph_ranges) if isinstance(glyph_ranges, (tuple, list)) else None
+        if getattr(font_config, 'merge_mode', False) and self.added and self.added[-1].key is None:
+            self.added[-1].merges.append((str(filename), float(size_pixels), ranges))
+            return self.added[-1]
+        font = Font(self, str(filename), float(size_pixels), ranges)
+        self.added.append(font)
+        return font
+
+    def add_font_default(self, *args, **kwargs):
+        font = Font(self)
+        self.added.append(font)
+        return font
 
     def get_tex_data_as_rgba32(self):
         return 1, 1, bytes(4)
@@ -724,7 +801,10 @@ class Imgui(Shared):
     def get_io(self):
         io = self.__dict__.get('_io')
         if io is None:
-            io = self.__dict__['_io'] = Io(self._real.get_io, fonts=Fonts(), _app=self._app)
+            app = self._app
+            app.fonts = Fonts()
+            io = self.__dict__['_io'] = Io(self._real.get_io, fonts=app.fonts, _app=app)
+            app.guests.append(io)
         return io
 
     def get_style(self):
@@ -732,7 +812,13 @@ class Imgui(Shared):
         if style is None:
             colors = self._app.colors = Colors(self._real.get_style)
             style = self.__dict__['_style'] = Guest(self._real.get_style, colors=colors)
+            self._app.guests.append(style)
         return style
+
+    @property
+    def core(self):
+        # The font types an app describes its atlas with are the host's stand-ins (Fonts); the rest is the binding's.
+        return Shim(self._real.core, GlyphRanges=glyph_ranges, FontConfig=FontConfig)
 
     @property
     def integrations(self):
@@ -835,9 +921,10 @@ class Imgui(Shared):
         self._real.text_colored(text, *self._pack(r, g, b, a))
 
     def push_font(self, font):
-        real = not isinstance(font, Font)
-        self.__dict__.setdefault('_pushed', []).append(real)
-        if real:
+        if font.__class__ is Font:
+            font = font.handle()
+        self.__dict__.setdefault('_pushed', []).append(font is not None)
+        if font is not None:
             self._real.push_font(font)
 
     def pop_font(self):
@@ -1137,7 +1224,7 @@ def load(name, globals=None, locals=None, fromlist=(), level=0):
         if fromlist and isinstance(module, types.ModuleType) and not isinstance(module, Shim):
             # A real submodule: the real import also loads the submodules `from` names.
             return builtins.__import__(module.__name__, globals, locals, fromlist, 0)
-        return module
+        return module if isinstance(module, Passing) or not isinstance(module, (Shim, Glfw)) else module_of(module)
     if not rest:
         # A file next to the app is part of it: one copy per instance, on the same shims.
         module = app.modules.get(top)
@@ -1254,6 +1341,7 @@ class App:
         # frames: its own frame loops (generators); roots: a meltygui app's window functions (window_frame).
         self.frames, self.roots, self.exits, self.refresh, self.modules = [], [], [], [], {}
         self.colors, self.made = {}, {}     # made: its own shims, by maker (SHIMS)
+        self.fonts, self.guests = None, []  # its font atlas once it asked for its io (Fonts); its io and style (Guest)
         # wake: thread safe, from the app's threads and timers: `probe` then decides whether the view runs.
         # show: thread safe, the view runs (a background load ended); again: the next frame, from its own draw.
         # wait: seconds asked by an event wait that went through its shim, until `step` takes it.
@@ -1320,6 +1408,10 @@ class App:
         With `probe`, a loop stops where it begins a frame instead (`held`).
         Returns the shortest wait they asked for, in seconds (None: none of them said)."""
         frames, wait = self.frames, None
+        for guest in self.guests:
+            guest.fresh()
+        if self.fonts is not None:
+            self.fonts.run += 1
         for loop in tuple(frames):
             try:
                 if loop.gi_suspended:
@@ -1379,6 +1471,11 @@ class App:
                 for index, value in colors.items():
                     imgui.push_style_color(index, *style_color(*value))
                 pushed = len(colors)    # counted now: the app's setup may set colours during this run
+            # The app's first font is its default, as ImGui's is: what it draws without a push of its own.
+            font = self.fonts.added[0].handle() if self.fonts is not None and self.fonts.added else None
+            if font is not None:
+                import meltygui_imgui as imgui
+                imgui.push_font(font)
             try:
                 self.held = False
                 wait = self.step()
@@ -1399,6 +1496,8 @@ class App:
                     while self.children:
                         self.children -= 1
                         imgui.end_child()
+                if font is not None:
+                    imgui.pop_font()
                 if pushed:
                     imgui.pop_style_color(pushed)
             if self.shows:

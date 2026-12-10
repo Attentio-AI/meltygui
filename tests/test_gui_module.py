@@ -594,6 +594,107 @@ while True:
         del sys.modules['gui_module_shader_sink']
 
 
+def test_a_hosted_apps_modules_are_plain_modules():
+    """`imgui.text` in a draw loop must cost what it costs unhosted: only a module of the plain type takes the
+    interpreter's fast attribute path (5 ns a read against 44 for a module class with a __getattr__)."""
+    import types
+
+    import meltygui_imgui
+    app = App(split('''
+import glfw, imgui
+import meltygui_imgui as binding
+from OpenGL import GL
+import OpenGL.GL as also
+kinds = type(imgui), type(glfw), type(GL), type(also), type(binding)
+same = imgui is binding, GL is also
+seen = imgui.WIDE, imgui.begin('x'), imgui.COLOR_TEXT, imgui.text, glfw.init(), GL.glClear(0), GL.GL_TEXTURE_2D
+kept = 'text' in vars(imgui), 'GL_TEXTURE_2D' in vars(GL)
+while True:
+    glfw.poll_events()
+    imgui.new_frame()
+'''))
+    app.start({})
+    app.draw(None, None)
+    space = app.namespace
+    assert app.error is None
+    assert space['kinds'] == (types.ModuleType,) * 5 and space['same'] == (True, True)
+    import OpenGL.GL
+    assert space['seen'] == (True, (True, True), meltygui_imgui.COLOR_TEXT, meltygui_imgui.text, True, None,
+                             OpenGL.GL.GL_TEXTURE_2D)
+    assert space['kept'] == (True, True)        # a name is asked of the shim once, then read from the module's dict
+
+
+def test_a_hosted_apps_fonts_are_baked_by_the_host_and_its_first_is_its_default(monkeypatch):
+    """The app's own atlas is not built: each font it adds is one the host bakes (FontManager.file) and
+    `push_font` pushes, and its first font draws what it draws without a push, as ImGui's default does."""
+    import meltygui_imgui
+
+    from meltygui.core.melty import Melty
+
+    class Manager:
+        def __init__(self):
+            self.files, self.asked = [], []
+
+        def file(self, path, size, ranges=None, merges=()):
+            self.files.append((path, size, ranges, merges))
+            return path, size
+
+        def handle(self, font):
+            self.asked.append(font)
+            return None if font[0] == 'late.ttf' else f'handle of {font[0]}'
+
+    manager, pushed = Manager(), []
+    monkeypatch.setattr(Melty, 'font_mgr', manager)
+    monkeypatch.setattr(meltygui_imgui, 'push_font', lambda font: pushed.append(font), raising=False)
+    monkeypatch.setattr(meltygui_imgui, 'pop_font', lambda: pushed.append('pop'), raising=False)
+    app = App(split('''
+import glfw, imgui
+fonts = imgui.get_io().fonts
+fonts.clear()
+latin = imgui.core.GlyphRanges([0x20, 0xFF, 0])
+text = fonts.add_font_from_file_ttf('text.ttf', 20, imgui.core.FontConfig(oversample_h=3), latin)
+fonts.add_font_from_file_ttf('icons.ttf', 16, imgui.core.FontConfig(merge_mode=True), imgui.core.GlyphRanges([0xF000, 0xF2E0, 0]))
+mono = fonts.add_font_from_file_ttf('mono.ttf', 14)
+late = fonts.add_font_from_file_ttf('late.ttf', 30)
+plain = fonts.add_font_default()
+while True:
+    glfw.poll_events()
+    imgui.new_frame()
+    imgui.push_font(mono)
+    imgui.pop_font()
+    imgui.push_font(late)       # not baked yet: drawn with the font around it
+    imgui.pop_font()
+    imgui.push_font(plain)
+    imgui.pop_font()
+'''))
+    app.start({})
+    app.draw(None, None)        # setup: the fonts are added
+    del pushed[:]
+    app.draw(None, None)
+    assert app.error is None
+    assert pushed == ['handle of text.ttf', 'handle of mono.ttf', 'pop', 'pop']
+    assert manager.files[0] == ('text.ttf', 20, (0x20, 0xFF, 0), (('icons.ttf', 16, (0xF000, 0xF2E0, 0)),))
+    assert ('mono.ttf', 14, None, ()) in manager.files
+
+
+def test_a_host_object_is_asked_for_once_a_run():
+    """`io.mouse_pos` on a hosted app's io: the host's io is fetched once for the run, not at every read."""
+    import meltygui.core.rendering.gui_module as hosting
+    calls = []
+
+    class Real:
+        value = 3
+
+    def real():
+        calls.append(1)
+        return Real
+
+    guest = hosting.Guest(real)
+    assert (guest.value, guest.value, len(calls)) == (3, 3, 1)
+    guest.fresh()
+    assert (guest.value, len(calls)) == (3, 2)
+
+
 def test_shared_shim_does_not_bind_cython_functions():
     """Cython 3 functions bind like Python ones without being FunctionType: the second lookup,
     from the class, must give the function and not a method of the shim."""
