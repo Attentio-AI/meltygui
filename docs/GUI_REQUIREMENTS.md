@@ -156,6 +156,10 @@ rust is finally fast enough"). Current numbers:
 - **Sub pixel text hinting**, as the Python renderer has, for ImGui text and
   the editor. Asked for on 11-12; the assistant reported it done that day
   (`Toggles.Fonts.subpixel`).
+- **Text on the subpixels at every size.** "I shouldn't see the font subpixel
+  alignment shift when I adjust the font size. It needs to always align with
+  the sub pixels. Even when font is a whole number it still doesn't look
+  right." (12-10)
 - **No text brightness clamp.** `@gui` officially supports very bright text:
   "No text clamp, new @gui to officially support very bright text." The
   `@render_func` renderer caps glyph pixels at `Toggles.HDR.text_max_stops`
