@@ -854,6 +854,12 @@ rust is finally fast enough"). Current numbers:
   hints in suggestions; inline bools flip on a double click; a clean `@gui`
   colour picker to 2000 nits (`e151bec592c4`; built on 2026-11-18 to the
   wider request in section 17).
+- **Application code first** (2026-12-10): "I write the code app side exactly
+  how I think it should look, and then update the framework to make it
+  happen." The goal for the editor: "I want to be able to implement a code
+  editor with melty from memory." The code editor as it should read is
+  `~/Desktop/cleanslate/ideal/` (`editor_demo.py`, `code_editor_demo.py`; by
+  Claude, **Lukas has not reviewed it**). It does not run yet, by design.
 
 ## 12. Module views (`gui_module`)
 
