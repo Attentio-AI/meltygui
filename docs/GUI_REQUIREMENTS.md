@@ -159,7 +159,9 @@ rust is finally fast enough"). Current numbers:
 - **Text on the subpixels at every size.** "I shouldn't see the font subpixel
   alignment shift when I adjust the font size. It needs to always align with
   the sub pixels. Even when font is a whole number it still doesn't look
-  right." (12-10)
+  right." (12-10) Built by Claude the same day in the binding's hint pass
+  (`meltygui-imgui/meltygui_imgui/font_bake.h`, `hint_font`): every stem on
+  whole subpixels at every size, and room in the atlas for every hinted glyph.
 - **No text brightness clamp.** `@gui` officially supports very bright text:
   "No text clamp, new @gui to officially support very bright text." The
   `@render_func` renderer caps glyph pixels at `Toggles.HDR.text_max_stops`
