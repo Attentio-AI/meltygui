@@ -224,6 +224,35 @@ def test_a_peek_fits_a_small_editor_with_its_place_in_sight(project):
             OPENED.pop(os.path.realpath(folder / name), None)
 
 
+def test_a_peek_opens_at_its_first_size_and_keeps_the_one_it_is_resized_to(project):
+    lone = project('shapes.py')
+    folder, cache = lone.folder, lone.cache
+
+    def show():
+        lone.click(*at(lone, 5, 6))
+        press_b(lone)
+        keys(lone, glfw.KEY_PAGE_DOWN, glfw.KEY_ENTER)
+        assert peeked(lone, lone.ed, lambda: lone.ed.peeked is not None and lone.ed.peeked.editor is not None
+                      and not lone.ed.peeked.editor.standin)
+        (popup,) = cache.focus.stack
+        return popup.node
+    try:
+        node = show()
+        x, y, _, _ = cache.graph.info(node)['rect']
+        cache.graph.allocate(node, (x, y, 520., 600.))  # the user resized it (a right drag): taller than the editor
+        lone.frame()                                    # (the frame the drag ends in)
+        lone.ed.wake()                                  # the opener runs and declares the popup again
+        lone.frame()
+        lone.frame()
+        assert cache.window_rect(node)[2:] == (520., 600.), 'not cut to the editor, not set back'
+        keys(lone, glfw.KEY_ESCAPE)
+        lone.frame()
+        assert cache.window_rect(show())[2:] == (520., 600.), 'the next opening keeps it'
+    finally:
+        for name in FILES:
+            OPENED.pop(os.path.realpath(folder / name), None)
+
+
 def test_a_peek_opened_again_shows_its_own_place_not_the_last_ones_scroll(project):
     small = project('scene.py', width=480., height=100.)
     folder = small.folder
