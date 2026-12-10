@@ -59,6 +59,11 @@ class AppSession(DictConversion):
         self.global_search_store = None
 
 
+# Fields of the studio's runtime-only list (`load_save_v2.STUDIO_SAVE_EXCLUDED`) an app session does write:
+# a view's `state` parameter (`draw_editor`'s `EditorState`: the caret and rows of the last session).
+KEPT = frozenset({'state'})
+
+
 def session_dir(app_id):
     """Private saved-state directory; see runtime.paths.state_root."""
     return state_root(app_id)
@@ -134,7 +139,7 @@ def save(session, app_id):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         prune(session)
-        load_save_v2.save(session, str(path), excluded=list(load_save_v2.STUDIO_SAVE_EXCLUDED))
+        load_save_v2.save(session, str(path), excluded=list(load_save_v2.STUDIO_SAVE_EXCLUDED - KEPT))
     except Exception as error:
         print(f'{app_id}: session save to {path} failed ({type(error).__name__}: {error})',
               file=sys.stderr)

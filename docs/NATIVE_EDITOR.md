@@ -84,17 +84,34 @@ Every module's docstring says how to change it.
 ## Using `draw_editor`
 
 ```python
-source = Source(text, path)                       # a code file; a str is for small fields
-roster = project(path)                            # the project's symbols: one per project, kept by Melty
-analysis = Analysis(source, roster=roster)        # optional models, each a plain value source
-spelling = Spelling(source)
+from meltygui import Source
+from meltygui.rust import draw_editor
 
-changed, source = draw_editor(source, state=state, path=path,
-                              errors=analysis.errors, imports=analysis.imports, tints=analysis.tints,
-                              breakpoints=breakpoints, marks={'spelling': spelling.marks},
-                              roster=roster, on_open=open_place)   # Ctrl+B across files
+source = Source(__file__)      # the file: an edit is in it at once, there is nothing to save
+draw_editor(source)            # lint, tints, spelling and Ctrl+B across its project are its own
 ```
 
+Each of those can be the caller's instead: a value passed wins over the source's own.
+
+```python
+changed, source = draw_editor(source, state=state, errors=analysis.errors, imports=analysis.imports,
+                              tints=analysis.tints, marks={'spelling': spelling.marks}, roster=roster,
+                              breakpoints=breakpoints, on_open=open_place)   # a place in another file
+```
+
+- **A file is `Source(path)`** (or `Source(Toggles)`, the file a class is
+  written in): the editor edits the file's text (`File`) and returns the
+  value the caller passed. Until the io thread has read the file, the rows
+  the last session showed stand in, read only, and the view runs again when
+  the text arrives (`File.readers`): the caret and folds of the last session
+  land on the real text. `path` is the source's.
+- **A code file's own models** (`Own`, editor_view.py), for what the caller
+  does not pass: the roster of its project (`project(path)`, the file joined
+  to it), and one `Analysis` and one `Spelling` per source, shared by every
+  editor on it. Each is made by the first run that needs it and lives as long
+  as the source (a file's: the process). Python code only (`PYTHON`: `.py`,
+  `.pyi`, `.pyw`, or a text with no path), never a single line field or a
+  `str`. Breakpoints and `on_open` stay the caller's (2026-12-10).
 - **A code file is passed as a `Source`.** It is edited in place and returned, so
   no edit copies the text and the caller's models read the same facts. A `str`
   is joined again for every returned edit (at 100k lines: 8.3 ms to mount and

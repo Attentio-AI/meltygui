@@ -860,6 +860,14 @@ rust is finally fast enough"). Current numbers:
   editor with melty from memory." The code editor as it should read is
   `~/Desktop/cleanslate/ideal/` (`editor_demo.py`, `code_editor_demo.py`; by
   Claude, **Lukas has not reviewed it**). It does not run yet, by design.
+- **The editor as `ideal/editor_demo.py` writes it** (2026-12-10): "I don't
+  want to do the files tabs search or console yet. Just the editor for now.
+  your interface looks right to me." Built the same day: `from meltygui import
+  Source`, `draw_editor(Source(path))` or `Source(Toggles)` edits the file, and a
+  Python file's lint, tints, spelling and project roster are its source's own
+  unless the caller passes them (NATIVE_EDITOR.md, Using draw_editor). Not yet:
+  breakpoints by default, a class scope showing only its class, and the files,
+  tabs, search and console of `code_editor_demo.py`.
 
 ## 12. Module views (`gui_module`)
 

@@ -1,7 +1,7 @@
 """Background analysis of an editor's text, exposed as plain values.
 
-    source = Source(text, path)
-    analysis = Analysis(source)
+    draw_editor(Source(path))           # a Python file makes its own (editor_view.py, `Own`)
+    analysis = Analysis(source)         # or the caller's, passed as values
     draw_editor(source, state=state, errors=analysis.errors, imports=analysis.imports, tints=analysis.tints)
 
 The model follows its source by events (`Source.models`: every splice and
@@ -74,7 +74,8 @@ class Analysis:
         # the tints other files state. None: only the tints this text states itself.
         self.roster = roster if source.path else None
         self.washed, self.needs = [], None     # the source's own tint rows; what the roster's answer hung on
-        source.lint = True
+        if not source.lint:
+            source.lint = source.stale = True  # the readings so far looked for no undefined names: read again
         self.readers = Readers()   # the views that read the results: run again when one lands
         self.found, self._tints = [], None     # the attributes the running module's modules lack, by `compile`; `tints`
         self.told = []             # what extensions report of the whole text (`analyse`)

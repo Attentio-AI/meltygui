@@ -52,6 +52,28 @@ def test_a_cached_view_runs_again_when_a_worker_swaps_the_value_it_read():
     assert not model.readers.found, 'a reader whose host closed is forgotten'
 
 
+def test_a_swap_made_while_its_reader_runs_runs_it_on_the_next_frame_not_twice_in_this_one():
+    model, ran = Model(), []
+
+    @gui(width=300, height=200)
+    def root(input_value, width=0., height=0.):
+        ran.append(model.value)
+        if model.held == 'old':
+            model.swap('new')          # as a source landed in the view's own run tells its models
+        leaf(model.value, name='leaf')
+
+    host = Host(root, input_value=None, name='root')
+    doubles = host.cache.executor.end_frame
+    try:
+        assert ran == ['old'] and not doubles(), 'once in the frame of the swap'
+        host.frame()
+        assert ran == ['old', 'new'] and not doubles(), 'and once on the next'
+        host.frame()
+        assert ran == ['old', 'new'], 'then it rests'
+    finally:
+        host.close()
+
+
 def test_reading_outside_a_view_notes_nothing():
     model = Model()
     assert model.value == 'old' and not model.readers.found

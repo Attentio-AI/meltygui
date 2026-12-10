@@ -1,7 +1,8 @@
 """`draw_editor`: the code and text editor as native `@gui` views.
 
-    changed, text = draw_editor(text, name='source', width=800, height=600)
+    draw_editor(Source(path))                        # a file: lint, tints, spelling and the project's roster are its own
     changed, source = draw_editor(source, ...)      # a `Source` (model/source_model.py), edited in place
+    changed, text = draw_editor(text, name='field', single_line=True)     # a `str`: a small field
 
 Structure, outermost first:
 
@@ -24,6 +25,7 @@ with `@inline(kind)` (see the built in ones at the end of this file).
 Positions never come from `column * cw`: a line's widgets may add cells, so
 `paint` asks the line's column map and everything else `Editor.x` / `column`.
 """
+import os
 import threading
 import time
 from collections import namedtuple
@@ -40,7 +42,11 @@ from meltygui.editor.rows import Numbers
 from meltygui.editor.inline import inline, for_token, for_value
 from meltygui.editor.syntax import shift
 from meltygui.core.runtime.toggles import Tint, Toggles
+from meltygui.model.editor_model import Analysis
+from meltygui.model.source_file_model import File
 from meltygui.model.source_model import Source
+from meltygui.model.source_scope_model import Scope
+from meltygui.model.spell_model import Spelling
 from meltygui.state.editor_state import EditorState, LOADING
 import meltygui.core.windowing.window_constants as glfw
 
@@ -688,6 +694,52 @@ def bar(ed, width, height):
 
 
 # --- the editor -----------------------------------------------------------
+# Lever: the files whose editor shows its source's own models where the caller passes none (`Own`).
+PYTHON = ('.py', '.pyi', '.pyw')
+
+
+class Own:
+    """A code file's own models, for what the caller of its editor does not pass: the roster of its
+    project (`Melty.rosters`, the file joined to it) and the one `Analysis` and `Spelling` of its
+    source, which every editor on the source shares (`Source.models`). Each is made by the first run
+    that asks for it, and lives as long as the source."""
+    __slots__ = ('source', 'path', 'found')
+
+    def __init__(self, source, path):
+        self.source, self.path = source, path
+        self.found = {}            # 'roster', Analysis, Spelling -> the model, once asked for
+
+    @property
+    def roster(self):
+        """None for a text that is no file."""
+        found = self.found.get('roster')
+        if found is None and self.path is not None:
+            from meltygui.model.roster_model import project
+            found = self.found['roster'] = project(self.path)
+            if found.joined.get(os.path.realpath(self.path)) is not self.source:
+                found.join(self.source)
+        return found
+
+    @property
+    def analysis(self):
+        found = self.found.get(Analysis)
+        if found is None:
+            found = self.found[Analysis] = shared(self.source, Analysis) or Analysis(self.source, self.roster)
+        return found
+
+    @property
+    def spelling(self):
+        found = self.found.get(Spelling)
+        if found is None:
+            found = self.found[Spelling] = shared(self.source, Spelling) or Spelling(self.source)
+        return found
+
+
+def shared(source, kind):
+    """The model of `kind` someone made on `source` already, or None."""
+    return next((model for model in source.each(source.models) if type(model) is kind), None)
+
+
 def session(state, value, language, fold_defaults, wake, path, waker=None):
     """The view's `Editor`, created on first use and restored from `state`.
     `wake` runs this view again from Python; `waker` is the same for the
@@ -713,6 +765,8 @@ def session(state, value, language, fold_defaults, wake, path, waker=None):
             ed.close()
         ed = state.editor = Editor(value if source is None else '', language, fold_defaults, state.collapsed, state.gaps, source)
         ed.path = path
+        if source is not None and language == 'python' and (path is None or path.endswith(PYTHON)):
+            ed.own = Own(source, path)
         ed.doc.select(state.caret, state.anchor)
         if language == 'python':
             syntax.warm(wake)
@@ -961,9 +1015,17 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
                 breakpoints=None, paused=None, marks=None, path=None, complete=True,
                 completion_source=None, ghost='', on_submit=None, roster=None, on_open=None, focus=False,
                 width=None, height=None, canvas=None, cache=None, event=None):
-    """Edit `input_value`; returns `(changed, text)`. While the text is
-    still loading pass `LOADING` (state/editor_state.py): the rows the last
-    session showed are painted from the state's snapshot, read only.
+    """Edit `input_value`; returns `(changed, value)`.
+
+    A file is `draw_editor(Source(path))`: its text, in the file on disk at
+    every edit (model/source_file_model.py); `Source(Toggles)` is the file a
+    class is written in. Until the text is here the rows the last session
+    showed stand in, read only, from the state's snapshot; a caller whose own
+    text is still loading passes `LOADING` (state/editor_state.py) for that.
+    Python code shows its source's own lint, tints and spelling, and Ctrl+B
+    reaches its whole project, for whatever the caller does not pass itself
+    (`errors`, `imports`, `tints`, `marks`, `roster`: `Own`); `path` is the
+    source's.
 
     A code file's value is a `Source` (model/source_model.py): it is edited
     in place and returned, so no edit copies the text, and the caller's
@@ -1011,7 +1073,16 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
     """
     node = cache.current
     wake = lambda: cache.wake(node)
-    ed = session(state, input_value, language if not single_line else None, fold_defaults, wake, path, cache.waker(node))
+    # The code of a file (`Source(path)`, `Source(Toggles)`) is its file's text. Until that is here the rows of
+    # the last session stand in, read only; the file runs this view again when it arrives.
+    source = input_value.file if isinstance(input_value, Scope) else input_value
+    if path is None and isinstance(source, Source):
+        path = source.path
+    if isinstance(source, File):
+        source.ready()
+        if not source.loaded:
+            source = LOADING
+    ed = session(state, source, language if not single_line else None, fold_defaults, wake, path, cache.waker(node))
     doc = ed.doc
     menu = ed.suggest
     pushed, ed.cw, ed.lh = font()
@@ -1034,6 +1105,19 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
         ed.touch()
     # Background results first: what the source finished reading since the last run.
     ed.land()
+    own = ed.own
+    if own is not None:
+        # A code file: what the caller does not pass is its source's own (`Own`), read after the landing.
+        if roster is None:
+            roster = own.roster
+        if errors is None:
+            errors = own.analysis.errors
+        if imports is None:
+            imports = own.analysis.imports
+        if tints is None:
+            tints = own.analysis.tints
+        if marks is None:
+            marks = {'spelling': own.spelling.marks}
     scroll_y = ed.pane.scroll_offset[1] if ed.pane is not None else 0.
     ed.scroll_to = None
     if canvas.height is None:
@@ -1231,7 +1315,7 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
     done = doc.version != ed.returned
     ed.returned = doc.version
     if ed.given is ed.source:
-        return done, ed.given
+        return done, input_value
     ed.gave = doc.text
     return done, ed.gave
 

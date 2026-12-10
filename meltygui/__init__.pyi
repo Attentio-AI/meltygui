@@ -49,6 +49,7 @@ from meltygui.hdr_color import SRGB as SRGB
 from meltygui.hdr_color import SRGB_PLUS as SRGB_PLUS
 from meltygui.core.rendering.gui_layout_prototype import columns as columns
 from meltygui.core.rendering.gui_layout_prototype import rows as rows
+from meltygui.model.source_model import Source as Source
 from meltygui.core.rendering.gui_prototype import gui as gui
 from meltygui.core.rendering.gui_prototype import os_window as os_window
 from meltygui.core.input.context_menu import context_menu as context_menu

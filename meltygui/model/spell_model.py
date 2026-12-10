@@ -1,6 +1,7 @@
 """Spell check of an editor's text, as a decoration.
 
-    spelling = Spelling(source)
+    draw_editor(Source(path))           # a Python file makes its own (editor_view.py, `Own`)
+    spelling = Spelling(source)         # or the caller's
     draw_editor(source, state=state, marks={'spelling': spelling.marks})
 
 The model follows its source by events (`Source.models`: every splice calls
