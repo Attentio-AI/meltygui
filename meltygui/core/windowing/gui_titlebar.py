@@ -42,7 +42,7 @@ _RESIZE = ('non_blocking_right_mouse_dragged', 'non_blocking_right_mouse_double_
 
 class Bar:
     """One window's title bar between frames, kept on its surface (`surface.title_bar`)."""
-    __slots__ = ('pressed', 'moving', 'key', 'buttons', 'band', 'fps_key', 'fps')
+    __slots__ = ('pressed', 'moving', 'key', 'buttons', 'band', 'art', 'fps_key', 'fps')
 
     def __init__(self):
         self.pressed = None     # index of the button a press armed
@@ -50,6 +50,7 @@ class Bar:
         self.key = None         # what `buttons` and `band` were laid out for
         self.buttons = ()       # (kind, icon, rect, glyph position, look), in on-screen order
         self.band = (0., 0.)    # x range between the two button groups: the drag strip
+        self.art = {}           # icon path: (its texture, the texture's id in this window)
         self.fps_key = None
         self.fps = None         # the readout's places (`fps_places`)
 
@@ -134,8 +135,18 @@ def shade(value, saturation):
                                               requested_tint=Toggles.Melty.melty_window_tint)[:3]
 
 
+_colors = {}    # (look, state, tint): `colors`. Emptied by a hotswap, so an edited constant shows.
+
+
 def colors(look, state):
     """(disc or None, glyph) of a button: state 0 at rest, 1 hovered, 2 pressed."""
+    key = look, state, Toggles.Melty.melty_window_tint
+    if key not in _colors:
+        _colors[key] = mix(look, state)
+    return _colors[key]
+
+
+def mix(look, state):
     if look == 'app':
         disc = (*_brightness_clamp(*shade(DISC + DISC_LIFT[1], 1.2), 0., DISC_MAX), APP_DISC_ALPHA) if state else None
         return disc, (*APP_GLYPH[state], 1.)
@@ -147,11 +158,11 @@ def colors(look, state):
     return disc, (*shade(GLYPH + GLYPH_LIFT[state], 0.8), 1.)
 
 
-def paint(draw_list, buttons, over, pressed):
+def paint(bar, draw_list, buttons, over):
     """Each button a rounded rect and its glyph (or the desktop's own artwork)."""
     rounding = Melty.px(ROUNDING)
     for index, (kind, icon, (x0, y0, x1, y1), glyph, look) in enumerate(buttons):
-        disc, ink = colors(look, 0 if index != over else 2 if index == pressed else 1)
+        disc, ink = colors(look, 0 if index != over else 2 if index == bar.pressed else 1)
         if disc is not None:
             draw_list.add_rect_filled(x0, y0, x1, y1, disc, rounding=rounding)
         if not icon.startswith('/'):
@@ -159,10 +170,12 @@ def paint(draw_list, buttons, over, pressed):
             continue
         texture = titlebar.titlebar_buttons.artwork_texture(icon)
         if texture is not None:
+            if bar.art.get(icon, (None,))[0] is not texture:
+                bar.art[icon] = texture, int(texture)       # reading the id checks the GL context: once
             scale = imgui.get_font_size() / max(texture.pixels.width, texture.pixels.height)
             w, h = texture.pixels.width * scale, texture.pixels.height * scale
             x, y = (x0 + x1 - w) * 0.5, (y0 + y1 - h) * 0.5
-            draw_list.add_image(int(texture), (x, y), (x + w, y + h), col=(1, 1, 1, 0.4 if look == 'faded' else 1))
+            draw_list.add_image(bar.art[icon][1], (x, y), (x + w, y + h), col=(1, 1, 1, 0.4 if look == 'faded' else 1))
 
 
 def fps_places(right, latency, compact):
@@ -253,6 +266,6 @@ def draw(surface, draw_list, fps_counter=None, fps_only=False):
         draw_list = Melty.overlay_top_channel()
     elif Melty.channels_split:
         draw_list.channels_set_current(Melty.max_depth - 1)
-    paint(draw_list, buttons, over, bar.pressed)
+    paint(bar, draw_list, buttons, over)
     if counter is not None:
         paint_fps(bar, draw_list, bar.band[1] if buttons else width, counter, fps_only)
