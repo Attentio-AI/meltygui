@@ -17,7 +17,7 @@ class EditorState(DictConversion):
         super().__init__()
         self.text = "Hello"
 
-@meltygui.glfw_window(name="Editor", app_id="my-editor", width=900, height=700)
+@meltygui.glfw_window
 @render_func(use_cache=False)
 def editor(input_value=None, state: EditorState = None):
     changed, state.text = meltygui.draw_text(state.text)
@@ -166,7 +166,7 @@ like any dict; nested dicts are sub-folders of the settings window.
 ```python
 SETTINGS = {'font_size': 14, 'editor': {'tab_width': 4, 'wrap': False}}
 
-@meltygui.glfw_window(name="Editor", app_id="my-editor", settings=SETTINGS)
+@meltygui.glfw_window(settings=SETTINGS)
 def editor():
     size = SETTINGS['font_size']
 ```

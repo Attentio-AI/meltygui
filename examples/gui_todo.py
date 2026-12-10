@@ -11,7 +11,7 @@ What to look at:
   `cache.focus.close()`.
 - `row`, `items`: a scroll list of keyed child views that edit the dict they are given.
 - `uptime`: a result from another thread, shown through `cache.wake`.
-- `app`: `cache.invalidate` after the root changed the model in place.
+- `todo`: `cache.invalidate` after the root changed the model in place.
 """
 import threading
 import time
@@ -157,8 +157,8 @@ def uptime(input_value: Clock, started=False, width=0.0, height=0.0, draw_state=
     imgui.get_window_draw_list().add_text(left, top, DIM, text)
 
 
-@os_window(name='To do', app_id='meltygui-todo', width=520, height=420, min_width=320, min_height=200, use_cache=False)
-def app(width=None, height=None, cache=None):
+@os_window(min_width=320, min_height=200, use_cache=False)
+def todo(width=None, height=None, cache=None):
     top, tall = PAD, pitch()                # the toolbar, at the font in force
     added, _ = button('Add', name='add', left=PAD, top=top, width=60.0, height=tall)
     if added:
