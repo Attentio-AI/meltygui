@@ -162,6 +162,18 @@ rust is finally fast enough"). Current numbers:
   right." (12-10) Built by Claude the same day in the binding's hint pass
   (`meltygui-imgui/meltygui_imgui/font_bake.h`, `hint_font`): every stem on
   whole subpixels at every size, and room in the atlas for every hinted glyph.
+- **A new font size bakes after a pause.** "font change takes a lonnng time
+  when I interactively scrub through fonts. The realtime display works fine,
+  high fps, but it takes a long time to chug through the font atlas imports.
+  It should really wait for a break in the input changes to load the font
+  atlas, or something like that." (12-10) Built by Claude the same day
+  (`meltygui/core/styling/fonts.py`, `FontManager.BAKE_AFTER` and `dispatch`):
+  a frame with a new size after a quiet spell bakes at once; frames of new
+  sizes that follow within 0.3 s stand in until none was new for 0.3 s. Then
+  every view runs once, and the bake keeps the sizes that frame asked for, so
+  a scrub leaves no size it passed in the atlas. A scrub had baked every size
+  it passed, which filled the atlas past its 3x rungs; text from a lower rung
+  now draws grey instead of smeared stripes.
 - **No text brightness clamp.** `@gui` officially supports very bright text:
   "No text clamp, new @gui to officially support very bright text." The
   `@render_func` renderer caps glyph pixels at `Toggles.HDR.text_max_stops`
@@ -2493,6 +2505,15 @@ working example.
     outlines under background and radius rules: 4.79 and 3.43 ms, 4.97 (+3.8%) and 3.52 (+2.8%)
     with an outline rule added, part of it ImGui drawing the fractional widths from geometry.
   - Shown in `theming_lab.py` (an Outline control) and `~/Desktop/cleanslate/style_outline_demo.py`.
+- **Effects are one shader mechanism, not one property each** (2026-12-10). Offered shadows,
+  specular highlights, surface normals and frosted glass as separate style properties, he chose:
+  "Instead of adding shadow, specular, glow, I'd like to build a render pipeline mechanism that
+  lets me register effects by passing shader code." "I want something I can remember off the top
+  of my head. Pass it a fragment shader and not worry about plumbing and boiler plate, or
+  lifecycle stuff. I don't want to have to remember uniform names or an intricate api." "Goal is
+  one system that I can use to implement shadows, inset shadows, glow, transparent blur,
+  nonlinear effects like apples liquid glass, lighting effects." Design proposed the same day
+  (`@effect`, `style(effect=)`), not yet approved or built.
 
 ## 19. Procedural textures
 
