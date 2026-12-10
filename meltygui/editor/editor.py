@@ -44,6 +44,9 @@ INLINE = 60000
 # Lever: seconds the text must rest before the source reads it again: a
 # burst of typing is read once.
 QUIET = 0.15
+# Lever: characters of each row the viewport snapshot keeps (`snapshot`): what a pane shows of a long line,
+# not the line, since the snapshot is written to the app's session at every exit and read at launch.
+KEPT = 1000
 # Parameter types compared by value; anything else by identity.
 PLAIN = (int, float, str, bool, frozenset)
 # The built in mark sets, in paint order within a layer; sets a caller adds come after.
@@ -183,6 +186,7 @@ class Editor:
                          [tuple(item) for item in gaps])
         self.saved = -1            # the `rows.stamp` the collapsed names were last saved at
         self.standin = False       # the text is a viewport snapshot, shown until the real one arrives
+        self.own = None            # a code file's own models, for what the view's caller does not pass (editor_view.py, `Own`)
         self.numbers = Numbers()   # buffer lines to file lines
         self.look = None           # the colour table (view/common/editor_view.py), as last painted
         self.handle = Pane(self)   # what callers may reach: `EditorState.pane`
@@ -659,18 +663,19 @@ class Editor:
 
     def snapshot(self):
         """(first row, rows in all, text, file numbers) of the declared
-        blocks as they are shown: what `EditorState` keeps so that a later
-        session can paint before its text is loaded."""
+        blocks as they are shown, each row its first `KEPT` characters: what
+        `EditorState` keeps so that a later session can paint before its
+        text is loaded."""
         doc, rows, numbers = self.doc, self.rows, self.numbers
         if not self.shown:
             return 0, rows.count, '', []
         if rows.runs:
             lines = [line for block, first, _, _ in self.shown for line in range(first, first + block.count)
                      if not rows.hidden(line)]
-            text = '\n'.join([doc.line(line) for line in lines])
+            text = '\n'.join([doc.line(line)[:KEPT] for line in lines])
         else:
             lines = range(self.shown[0][1], self.shown[-1][1] + self.shown[-1][0].count)
-            text = '\n'.join(doc.rows(lines[0], len(lines)))
+            text = '\n'.join([row[:KEPT] for row in doc.rows(lines[0], len(lines))])
         return self.shown[0][2], rows.count, text, [numbers.number(line) for line in lines]
 
     def settle(self):

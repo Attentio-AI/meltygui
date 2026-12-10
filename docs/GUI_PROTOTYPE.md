@@ -523,7 +523,9 @@ its caller's body, so it is the caller that has to run again when a worker
 swaps the value. `Readers`
 ([gui_readers.py](../meltygui/core/rendering/gui_readers.py)) does that for
 any model: `readers.note()` in the getter records the view whose body is
-running, `readers.wake()` (thread safe) runs every recorded view again. A
+running, `readers.wake()` (thread safe) runs every recorded view again;
+called from a view's body (a source landed in the run tells its models), a
+reader that runs or ran in this frame runs in the next (`wake_next`). A
 host that runs its root on every frame has nothing recorded and gets a frame
 request, as before. Without it a cached root keeps passing the value it read
 on its last run ([test_gui_readers.py](../tests/test_gui_readers.py)).

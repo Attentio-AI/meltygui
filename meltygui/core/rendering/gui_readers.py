@@ -17,7 +17,7 @@ A retained view runs again only when it is asked to, so a model that swaps in
 a result on a worker thread has to say who read the old one: without this a
 cached root keeps passing the value it read on its last run. `note` costs a
 context lookup; `wake` is `RetainedGui.wake`, the one cache call a worker
-may make. A host that runs its root on every frame (`use_cache=False`, the
+may make (from a view's body, `wake_next` for a reader that already ran). A host that runs its root on every frame (`use_cache=False`, the
 legacy host) has no reading view: `wake` then only asks for a frame.
 """
 import weakref
@@ -41,12 +41,18 @@ class Readers:
                 self.found[key] = weakref.ref(cache)
 
     def wake(self):
-        """Thread safe: the model has new values. Every reading view runs again; views that are gone are forgotten."""
+        """Thread safe: the model has new values. Every reading view runs again; views that are gone are forgotten.
+        Called by a view's body (a source landed in the run tells its models), a reader that runs or ran in
+        this frame runs in the next (`wake_next`), as for a source edit: no body runs twice in a frame."""
         from meltygui.core.windowing.glfw_utils import request_render
+        window = _window.get()
+        running = window.cache if window is not None and window.cache.stack else None
         for key, held in list(self.found.items()):
-            cache = held()
-            if cache is None or key[1] not in cache.records:
+            cache, node = held(), key[1]
+            if cache is None or node not in cache.records:
                 self.found.pop(key, None)
+            elif cache is running and (node in cache.stack or cache.executor.ran_since(node, cache.since)):
+                cache.wake_next(node)
             else:
-                cache.wake(key[1])
+                cache.wake(node)
         request_render()

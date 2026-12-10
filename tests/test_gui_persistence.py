@@ -78,6 +78,30 @@ def test_object_roundtrip_owned_state_exclusions_and_default_precedence():
     cache.close()
 
 
+def test_an_app_session_keeps_a_view_parameter_named_state(tmp_path, monkeypatch):
+    """`draw_editor(state: EditorState)`: the caret and the rows of the last session come back after a restart
+    of an app (`app_session.save`, which drops the studio's own runtime fields)."""
+    from meltygui.core.runtime import app_session
+    from meltygui.state.editor_state import EditorState
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path))
+    session = AppSession()
+    cache = RetainedGui(graphics=False, state_registry=session.draw_state_registry)
+
+    @cache.gui()
+    def view(input_value, state: EditorState = None, cache=None):
+        if input_value == 'edit':
+            state.caret, state.view_text = 42, 'class Knob:'
+        return False, state
+
+    with cache.frame():
+        _, state = view('edit')
+    cache.close()
+    assert app_session.save(session, 'state-parameter') is not None
+    [restored] = app_session.load('state-parameter').draw_state_registry.values()
+    kept = restored.as_dict().get('state')
+    assert kept is not None and (kept.caret, kept.view_text) == (42, 'class Knob:')
+
+
 def test_cached_descendants_stay_live_and_hidden_views_are_pruned():
     session = AppSession()
     cache = RetainedGui(graphics=False, state_registry=session.draw_state_registry)

@@ -97,6 +97,7 @@ class File(Source):
         self.error = None              # why the file is not written, as the io thread last said
         self.bell = None               # the `Bell` the io thread wakes, once a frame asked (`heed`)
         self.held = (-1, '')           # (head, the whole text): one str per version, for `text`
+        self.readers = None            # the views that asked for the text before it was here (`Readers`): run when it arrives
         # (`disk` off: a text that is no file, which its maker fills: model/source_version_model.py.)
         self.native.open(path if disk else None, compiled(path) if disk else [])
 
@@ -110,12 +111,18 @@ class File(Source):
 
     def ready(self, reading=False):
         """Have the file's text here, and with `reading` its first reading. Code outside a
-        frame waits for the io thread, which is on it since `opened`; a frame takes what is there."""
+        frame waits for the io thread, which is on it since `opened`; a frame takes what is there,
+        and the view that asked runs again when the text arrives."""
         if framing():
             self.heed()
         elif reading or not self.loaded:
             self.native.wait(reading)
         self.arrive()
+        if not self.loaded:
+            if self.readers is None:
+                from meltygui.core.rendering.gui_readers import Readers
+                self.readers = Readers()
+            self.readers.note()
 
     def arrive(self):
         """Take what came from the file: its text once loaded, later a change another program
@@ -144,6 +151,8 @@ class File(Source):
         finally:
             if grown is not None:
                 grown.writing = False
+        if loading and self.readers is not None:
+            self.readers.wake()
         return True
 
     def land(self):

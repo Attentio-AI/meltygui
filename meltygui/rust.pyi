@@ -73,9 +73,17 @@ def draw_dropdown(input_value=..., choices=(), label=..., *, name: str = ..., ke
 
 
 def draw_editor(input_value: str = '', state: EditorState = None, editable=True, single_line=False, line_numbers=True, language='python', widgets=True, scopes=True, fold_defaults=True, first_line=1, file_tint=None, folds=None, search='', errors=None, imports=None, tints=None, live=None, breakpoints=None, paused=None, marks=None, path=None, complete=True, completion_source=None, ghost='', on_submit=None, roster=None, on_open=None, focus=False, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
-    """Edit `input_value`; returns `(changed, text)`. While the text is
-    still loading pass `LOADING` (state/editor_state.py): the rows the last
-    session showed are painted from the state's snapshot, read only.
+    """Edit `input_value`; returns `(changed, value)`.
+    
+    A file is `draw_editor(Source(path))`: its text, in the file on disk at
+    every edit (model/source_file_model.py); `Source(Toggles)` is the file a
+    class is written in. Until the text is here the rows the last session
+    showed stand in, read only, from the state's snapshot; a caller whose own
+    text is still loading passes `LOADING` (state/editor_state.py) for that.
+    Python code shows its source's own lint, tints and spelling, and Ctrl+B
+    reaches its whole project, for whatever the caller does not pass itself
+    (`errors`, `imports`, `tints`, `marks`, `roster`: `Own`); `path` is the
+    source's.
     
     A code file's value is a `Source` (model/source_model.py): it is edited
     in place and returned, so no edit copies the text, and the caller's
