@@ -528,80 +528,6 @@ host that runs its root on every frame has nothing recorded and gets a frame
 request, as before. Without it a cached root keeps passing the value it read
 on its last run ([test_gui_readers.py](../tests/test_gui_readers.py)).
 
-### Style levels and the reflow
-
-A relative style steps from level to level ([what was decided](GUI_REQUIREMENTS.md#18-styling)).
-The levels are made by what a body pushes, and the view sees the same world styled as unstyled:
-a style changes what is drawn, never what the body measures or where ImGui puts it.
-
-- **A level is made by pushes.** Each view's recorder keeps a stack of levels (`Style::levels`
-  in the binding's `relative_style.h`): the ground (the level at the view's call in its
-  caller), the view's own level, then one for each push of its body that has UI after it:
-  `push_id`, `begin_group`, `push_clip_rect`, a style block, a `Begin` window, a box (a
-  filled rectangle, `Style::box`). Pushes with nothing drawn between them are one level; a pop
-  ends its level. A widget's frame (a box inside its item, drawn after the item was added) is a
-  level that ends at the next view call (`Style::unframe`): a view called after a button is
-  not on the button.
-- **Kinds and `StyleFlags`.** A level has the kinds of the pushes that made it (`view`,
-  `style`, `id`, `group`, `clip`, `background`, `window`, `widget`). `StyleFlags` in
-  [relative_style.py](../meltygui/core/styling/relative_style.py), a `@save(to_code=True)`
-  class, names per property (`background`, `radius`, `outline`, `margin`, `font`, `weight`,
-  `face`, `level`) the kinds it steps at; `ALL` is every kind. The binding is told when they
-  change (`flagged`, `imgui.style_flags`); a level that does not step a property has the value
-  of the level under it. A view call is stamped with the level at the call
-  (`imgui.style_level()`), so a view runs again when the level around it changes, and only then.
-- **Fonts are drawing, not layout.** ImGui keeps the fonts as written: `calc_text_size`,
-  `get_text_line_height`, the cursor and ImGui's own measuring are the unstyled ones. The text
-  hook (`Style::text`, on `AddText`) draws each run with the styled font of its level
-  (`Style::font_of`) and records it (`TextRun`: its written and drawn size), and the items it
-  is in (`Style::items`, from `ItemAdd`).
-- **The reflow** runs as the run ends (`RetainedCapture::reflow`, before the margin cascade).
-  The spans of what is drawn at another size (text runs, the items that hold them, views called
-  here that are drawn at another size) are bands: y maps through them (`down`, `up`, a
-  bisection), and across, an item that follows another on its line moves right by what grew
-  before it. What is placed at coordinates stays. `reshape` moves the vertices: a text run and
-  the image of a view called here move whole by where their top is drawn (an image is never
-  stretched), a frame that hugs its item grows with it, a box around whole bands stretches,
-  anything else moves whole.
-  Nothing is told to the body and no body runs again. Under no font rule nothing is drawn at
-  another size and the reflow does not run.
-- **Margins on what the reflow drew.** The margin cascade (`margin_cascade`) runs after the
-  reflow, on the levels' rectangles as the reflow drew them (`reflow_box`: the rule `reshape`
-  gives a shape). A level that takes a margin is a container, and a background wraps what is
-  drawn on it: its margin is around it, so it moves right and down by its margin with what is
-  on it, keeps its width as far as the level under it leaves room (its right margin from that
-  one's right edge), and is taller by what the containers on it push. A widget's opaque frame
-  (Melty's theme draws them so) is such a level: it moves with its label, and grows with it
-  through the reflow. A clip whose first shape is a container's box is its drawn rectangle
-  (a nested dict's scope). A view inset by its margin paints its ground at its drawn size
-  (`paint`, `drawn_of`).
-- **Written size and drawn size.** `end_view` returns both. The graph keeps the written size
-  (the view's state, its layout, `_settle`), and `Geometry` keeps the drawn extent (`spread`)
-  for the index, hit testing and composition. A view that wraps, or whose height its caller
-  lays out, is captured at its drawn size; a fixed height of a root or of a view that scrolls
-  stays, and a fixed width clips. A child is placed at its written size (`child_dummy`) and its
-  image drawn at its drawn size (`add_child_image`); a parent that scrolls composes its
-  children's images itself and is told their drawn size by `child_dummy(w, h, drawn_w, drawn_h)`.
-  A child that moves without its parent running (a sibling above it grew) is placed where the
-  parent's reflow and margins draw it (`remap` in `RetainedGraph::compose`), as its next run
-  would: the first frame is composed like the next.
-- **The pointer** goes back the same way, through the margins and then the reflow (`unmap`:
-  `unplace`, `unflow`): ImGui's hover, a click and the caret a click puts in a field land where
-  the text under the pointer was written. A view called here and drawn at another size moves
-  whole, so a point on its image is that point of the view (`unflow`, by the image's move), and
-  the pointer finds it only on its image, not on what its spread covers below it
-  (`hit_branch`). A widget is one level for the pointer: a box it draws below its item's top
-  (a slider's grab, `Level::frame` 2) moves with its value and moves nothing under the pointer,
-  or a drag would push the value it sets; the rows its margins add under it are on its last row.
-  A view that runs alone reads the pointer through every view around it that moves what it
-  draws, as the hit test does (`RetainedGraph::local`): the view it is called in is told by
-  `surround` (a margin) and by `refont` (a font), so a view with no margin under an app whose
-  own text is drawn larger is read through that app too.
-- **Limits.** A scroll range is written: under a larger font its end cannot be reached (bug
-  270a0dba0a7d). A box sized from `calc_text_size` of text drawn elsewhere keeps its written
-  size and the text clips; shapes ImGui sizes from the font that are not text (a checkbox's
-  square, arrows, the scrollbar) keep their written size.
-
 ### Relative fonts: `style(font=...)`, `style(weight=...)`
 
 A font is relative to the font around it ([the interface](GUI_VIEW_GUIDE.md#10-drawing),
@@ -611,12 +537,12 @@ number above a view or around a part of a body, found by `Levels.rule`, told to 
 view's recorder as each run begins (`DrawCapture.refont`) and again where a block opens
 or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the text:
 
-- **The binding resolves the font for drawing only** (above): ImGui's stack holds the fonts
-  as written. A recorded view keeps its font levels (`FontRun` in the binding's
-  `relative_style.h`): the font around the view, the view's own, then each level of its body
-  that steps the font (`StyleFlags.font`) and each `imgui.push_font`, which asks the rule with
-  the level under it as `parent` and the written difference as `delta` (`FontRun::pushed`).
-  The text of a level is drawn with the font the answer names.
+- **The binding swaps the font where it comes into force**, never when it is drawn.
+  A recorded view keeps a stack of font levels (`FontRun` in the binding's
+  `relative_style.h`): the font around the view, the view's own, then each block and
+  each `imgui.push_font` of its body. `ImGui::PushFont` asks the rule with the level
+  under it as `parent` and the written difference as `delta`, and pushes the font the
+  answer names. Layout and text therefore agree: ImGui measures with the font it draws.
 - **Which font an answer names** is the host's: `FontManager.tell` gives the binding the
   fonts of the atlas after each bake (`set_style_fonts`: font, family, authored size,
   weight), and `FontManager.sized(family, size, weight)` is asked once per bake for a
@@ -628,8 +554,8 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   The sizes a first frame asked for are in the app's font hint, so the next launch has
   one size of each of their faces and weights at boot and bakes the rest beside it.
 - **The font around a view is part of its call**, in every app, with a style or none.
-  The wrapper of every view call reads the level in force there as a number
-  (`imgui.style_level()`: the level, and its family, size and weight as written and as styled) and adds
+  The wrapper of every view call reads the font in force there as a number
+  (`imgui.style_font()`: the family, size and weight as written and as styled) and adds
   it to the stamp the remembered declaration is compared by (`RetainedGui.gui`,
   `around` and `stamp`). Under the same font the call is finished natively as before;
   under another one nothing remembered applies, the view's recorder is told
@@ -651,9 +577,8 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   style gives the views recorders that take a style (`Levels.loose`).
 - **The first frame of a lone block.** A view whose body pushes the app's first style
   still has the binding's own recorder in that run; `Levels.push` tells it the block's
-  fonts all the same, and the run's levels begin there (`font_rules`), so the block's text
-  is drawn with its font in the first frame. A surface holds that frame while a font is of
-  a face or weight with no baked size.
+  fonts all the same, so the sizes are asked for in the first frame, which a surface
+  holds while one is of a face or weight with no baked size.
 - **A rule that reads a live value** is asked again where it comes into force
   (`recheck`); when it answers anew the views drawn with it run again (`Levels.turn`).
 - **What runs every view counts an epoch** under a host with a tree: a bake (the packets
@@ -684,23 +609,20 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   `process_host_input` leaves the flush out and answers True, and the host leaves its own
   out too (`_GuiWindow.draw`): what the input woke runs where the tree declares it, once. A
   press or release in such a frame still runs in the input pass.
-- **The view the pointer acts on runs first.** A press dirties the view under it and the views
-  it moved the focus or the hover off; `flush` runs that view (`ImGuiInput.grab`, else
-  `mouse_owner`) before the others, which run top down as before. What its run changes reaches
-  the views around it before they run: a dict's branch that opens grows the dict and the view
-  holding it, and that view, which lost the focus to the branch, runs once for both, not once
-  for the focus and again for the size (seen with or without a style).
-- **The common views lay out as written**, from the line of the font in force:
+- **The common views lay out from the line** of the font they are drawn with:
   `row()` in [value_view.py](../meltygui/view/common/value_view.py), `pitch()` in
   [dict_view.py](../meltygui/view/common/dict_view.py). `ROW` there is that row at the
-  UI font, for sizes worked out with no font in force. No view predicts the font of a view
-  it calls: the reflow draws a dict's row as high as the larger of its key and its value
-  view as drawn.
+  UI font, for sizes worked out with no font in force. A view called in a body has its
+  own font, which a rule can make another than the body's (`lambda parent: parent + 2`):
+  `row(1)` is the row of a value view called here and `pitch(1)` that of a dict called
+  here (`imgui.style_font_inside`, which asks the rule ahead). A dict's row is as high
+  as the larger of its key's line and its value view's.
 - **A size or weight out of range is the nearest in range**, written or answered: 4 to
   96 points, 100 to 900. `scalar` takes any number and the binding clamps where the
   font comes into force (`FontRun`), so the two forms cannot differ.
 - **Limits.** A bake costs the whole atlas again (see the numbers in the requirements).
-  A popup is measured where it is
+  A dict's rows are all one height, so a value view that pushes a larger font in its
+  body, or has a `@style` of its own, is cut at the row. A popup is measured where it is
   declared, with the font there (a context menu, a dropdown's list: its width; the
   list's height follows the list's font). A view that ran in a frame before a source
   edit landed in it is drawn as edited one frame later.
@@ -780,7 +702,7 @@ the same recorder calls, the same stack of font levels, the same stamp of a view
   with a file that is gone or something else leaves the atlas and is looked up again, and
   its text keeps the family around it until that answers, and after if nothing is found.
 - **What runs.** The place is part of the font a view call is stamped with
-  (`imgui.style_level()` hashes it), so a view runs again when the place or family around it
+  (`imgui.style_font()` hashes it), so a view runs again when the place or family around it
   is another and not otherwise. A rule that answers anew runs the views drawn with it
   (`Levels.turn`); one of them that the frame's input already ran is left for the next frame
   (`wake_next`), and so is a view whose font around changed after the input ran it
@@ -1119,7 +1041,6 @@ resolved in full.
 | Largest user so far | the [native editor](NATIVE_EDITOR.md): [editor_view.py](../meltygui/view/common/editor_view.py) |
 | Default views | [gui_any.py](../meltygui/core/rendering/gui_any.py) (`draw_any`, `is_default_for`), [keyed.py](../meltygui/core/rendering/keyed.py) (`Keyed`, `keyed_as`), [value_view.py](../meltygui/view/common/value_view.py), [dict_view.py](../meltygui/view/common/dict_view.py); tests [routing and rows](../tests/test_gui_any.py), [views](../tests/test_gui_any_view.py) |
 | Parameters built by their type, `draw_function` | `constructor`, `Ask`, `asking` in [gui_prototype.py](../meltygui/core/rendering/gui_prototype.py), `kind` in [lib.rs](../native/gui_prototype/src/lib.rs), [function_view.py](../meltygui/view/common/function_view.py); tests [built parameters](../tests/test_gui_value.py), [the function view](../tests/test_function_view.py); [example](../examples/gui_function.py) |
-| Style levels and the reflow | `StyleFlags`, `ALL`, `masks`, `flagged`, `Levels.push` in [relative_style.py](../meltygui/core/styling/relative_style.py); `Style` (`levels`, `box`, `text`, `font_of`, `unframe`) in the binding's `relative_style.h`; `RetainedCapture` (`style_start`, `reflow`, `reshape`, `reflow_box`, `margin_cascade`, `unplace`, `unflow`, `drawn_of`, `paint`) in its `retained_capture.h`; `Geometry::drawn` / `spread` in [geometry.rs](../native/gui_prototype/src/geometry.rs); `RetainedGraph::hit_branch` / `compose` in [retained.rs](../native/gui_prototype/src/retained.rs); tests in [test_style_levels.py](../tests/test_style_levels.py), [test_relative_style.py](../tests/test_relative_style.py) and the binding's `tests/test_style_levels.py` |
 | Relative fonts | `style(font=, weight=)`, `Levels.tell_fonts` in [relative_style.py](../meltygui/core/styling/relative_style.py); `FontManager.tell` / `sized` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRun` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_font_demo.py) |
 | Levels and typefaces | `style(face=, level=)`, `place`, `found`, `facing` in [relative_style.py](../meltygui/core/styling/relative_style.py); `Named`, `family`, `seek`, `lookup`, `listed`, `faces_of`, `readable`, `FontManager._answered`, `FontManager._lost` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRules`, `FontRun::entered`, `font_stop` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py), [test_font_loading.py](../tests/test_font_loading.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_level_demo.py) |
 | Session persistence | [app_session.py](../meltygui/core/runtime/app_session.py), [load_save_v2.py](../meltygui/core/conversion/load_save_v2.py) |

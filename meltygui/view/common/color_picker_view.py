@@ -847,8 +847,8 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     # shape of its colours (the selector's aspect, and the part of its width that has any), as
     # large as the rest of the size lets it be; an axis that wraps takes the field's size.
     count = len(color)
-    # A channel's number (a view of its own), the swatch and its caption: a row high.
-    tall = row()
+    # A channel's number (a view of its own, at its own font), the swatch and its caption: as high as the larger font.
+    tall = max(row(), row(1))
     line = tall + SPACE
     under = GAP + count * line + tall
     wraps_width = canvas.width is None
