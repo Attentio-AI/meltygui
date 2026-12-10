@@ -881,6 +881,9 @@ rust is finally fast enough"). Current numbers:
   initial width and height are passed. Don't restrict the width and height
   after that". `peek` passes its first size with `initial=` and
   `resizable=True`; the size it is resized to is kept, not cut to the editor.
+  The same day for its place: "Can you unlock the positioning as well? Set
+  initial position don't fix the position". `left` and `top` are in `initial=`
+  too, with `movable=True`: later popups open where the last one was left.
 
 ## 12. Module views (`gui_module`)
 

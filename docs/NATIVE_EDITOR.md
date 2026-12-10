@@ -158,11 +158,12 @@ changed, source = draw_editor(source, state=state, errors=analysis.errors, impor
   column from 0), where the caller shows it: `Source(path).jump(line, column)`
   moves every editor on that file there and gives it the keyboard (one pane:
   `state.pane.jump`, `focus()`), or it opens the file. Without `on_open` the
-  editor shows the place itself: that file in a `draw_editor` popup below the
-  caret's line (above it, or on the larger side, where the editor has no room),
-  on the place and with the keyboard (`peek`, editor_view.py). It first opens
-  at `PEEK`'s size cut to the editor's room (`initial=`); after that a right
-  drag resizes it, unrestricted, and every later popup keeps that size. The popup has no `on_open` either, so its Ctrl+B opens the
+  editor shows the place itself: that file in a `draw_editor` popup on the
+  place and with the keyboard (`peek`, editor_view.py). It first opens below the
+  caret's line (above it, or on the larger side, where the editor has no room)
+  at `PEEK`'s size cut to the editor's room (`initial=`); after that a left drag
+  on its empty space moves it and a right drag resizes it, unrestricted, and
+  every later popup opens where the last one was, at its size. The popup has no `on_open` either, so its Ctrl+B opens the
   next one from it; Escape closes the innermost, a press outside closes it. Pass the same
   callable every frame: the host compares callables by identity, so a bound
   method taken anew each frame (`on_open=model.open`) runs the editor's body

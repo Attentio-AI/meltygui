@@ -1374,10 +1374,10 @@ def popovers(ed, x, y, width, height):
 
 def peek(ed, top, width, height, language, fold_defaults, roster):
     """A place Ctrl+B found in another file, with no `on_open` to show it: that file in a `draw_editor` popup
-    below the caret's line (above it, or on the larger side, without the room), on the place and with the
-    keyboard. Escape or a press outside closes it. It has no `on_open` either, so its Ctrl+B opens the next
-    one from it. Lever: `PEEK`, the size it first opens at (cut to the editor's room); then it is the size
-    it is resized to."""
+    on the place and with the keyboard. Escape or a press outside closes it. It has no `on_open` either, so
+    its Ctrl+B opens the next one from it. It first opens below the caret's line (above it, or on the larger
+    side, without the room) at `PEEK`'s size cut to the editor's room; then it is where it is moved to and
+    the size it is resized to. Lever: `PEEK`."""
     place = ed.peek
     if place is None:
         return
@@ -1395,9 +1395,9 @@ def peek(ed, top, width, height, language, fold_defaults, roster):
     under, over = height - top - ed.lh, top
     tall = max(min(rows * ed.lh, max(under, over)), ed.lh)
     _, _, shown = peeking(file, name='peek', popup=opening, kept=ed.peeked, language=language,
-                          fold_defaults=fold_defaults, roster=roster, left=ed.gutter,
-                          top=top + ed.lh if under >= tall else top - tall, resizable=True,
-                          initial={'width': max(min(cells * ed.cw, width - ed.gutter), ed.cw), 'height': tall},
+                          fold_defaults=fold_defaults, roster=roster, movable=True, resizable=True,
+                          initial={'left': ed.gutter, 'top': top + ed.lh if under >= tall else top - tall,
+                                   'width': max(min(cells * ed.cw, width - ed.gutter), ed.cw), 'height': tall},
                           return_extras=True)
     if shown is None:
         ed.peek = ed.peeked = None      # closed
