@@ -234,7 +234,7 @@ HALF = 350.        # each editor's share of the window
 
 @gui
 def pair(input_value, other=None, states=(), width=0., height=0.):
-    """Two files side by side, as cleanslate's ideal/two_column_demo.py shows them."""
+    """Two files side by side, as cleanslate's two_column_demo.py shows them."""
     for at, (source, state) in enumerate(zip((input_value, other), states)):
         view.draw_editor(source, key=at, state=state, left=at * HALF, top=0., width=HALF - 4., height=400., on_open=show)
 
