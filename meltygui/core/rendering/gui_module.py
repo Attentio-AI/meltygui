@@ -631,7 +631,26 @@ class Frame:
         pass
 
 
-class Backend:
+def pipeline():
+    """The binding's shader renderer, which a backend's own GL setup builds on: imported when one asks."""
+    from meltygui_imgui.integrations.opengl import ProgrammablePipelineRenderer
+    return ProgrammablePipelineRenderer
+
+
+class Shaders(type):
+    """A backend class reads the base's shader sources (to edit them into its own) as the binding has them."""
+
+    def __getattr__(cls, name):
+        if name in SHADERS:
+            return getattr(pipeline(), name)
+        raise AttributeError(name)
+
+
+# Lever: the shader sources a backend class may name, and what marks a device object of the base's setup.
+SHADERS, DEVICE = ('VERTEX_SHADER_SRC', 'FRAGMENT_SHADER_SRC'), ('_handle', '_attrib_')
+
+
+class Backend(metaclass=Shaders):
     """A platform backend (imgui.integrations): the app may subclass it, the host does its work."""
     io = None       # the app's guest io, set on the per app subclass (Integrations)
 
@@ -644,6 +663,15 @@ class Backend:
                 setattr(cls, name, quiet)
 
     def __getattr__(self, name):
+        # A device object of the base's setup (`_shader_handle`, `_vao_handle`, `_attrib_proj_mtx`): the app's
+        # own GL setup goes on from it, so it is made as standalone, from the app's shaders, when first read.
+        # The host still draws the frame. Anything else the base has is a call that does nothing.
+        if name in SHADERS:
+            return getattr(pipeline(), name)
+        if name.startswith('_') and any(mark in name for mark in DEVICE) and '_shader_handle' not in self.__dict__:
+            pipeline()._create_device_objects(self)
+            if name in self.__dict__:
+                return self.__dict__[name]
         return quiet
 
 
