@@ -5,6 +5,7 @@ import pytest
 
 from meltygui.core.rendering.gui_module import App, SplitError, gui_module, split
 from test_gui_window_prototype import host
+from test_gui_imgui_widgets import cache  # noqa: F401 (real ImGui in the shared host context)
 
 # The loop in a thread's target, cleanup in a finally, the main thread joining.
 THREADED = '''
@@ -426,8 +427,9 @@ ticks.append('left')
     assert ticks[-1] == 'left'
 
 
-def test_popups_and_tooltips_open_where_the_host_has_the_pointer(monkeypatch, tmp_path):
-    """A popup is the host's window: opened and filled with the pointer in host coordinates, and the view runs on."""
+def test_popups_and_tooltips_keep_the_views_pointer_and_run_the_view_on(monkeypatch, tmp_path):
+    """The capture floats a popup onto the host: the app opens and fills it with the view's own pointer,
+    and while one shows the view runs in the next frame."""
     import meltygui_imgui as imgui
     from types import SimpleNamespace
     from meltygui.core.runtime.app import _root_body
@@ -454,6 +456,9 @@ while True:
              'set_tooltip': lambda text: log.append(('tip', text, io.mouse_pos))}
     for name, fake in fakes.items():
         monkeypatch.setattr(imgui, name, fake)
+    # The shim keeps a real function on its class once looked up: this fake is put there, and taken away after.
+    from meltygui.core.rendering.gui_module import Imgui
+    monkeypatch.setattr(Imgui, 'end_popup', staticmethod(fakes['end_popup']), raising=False)
     window, surface = host(monkeypatch)
     view = gui_module(path, background=False)
     body = _root_body(view, 'menu root')
@@ -467,18 +472,61 @@ while True:
     cache.wake(node)                        # (this host has no input pass to hand `later` over)
     body(surface)
     assert app.error is None and cache.executor.runs == runs + 1
-    assert seen == [('item', (5., 7.)), ('menu', (65., 107.)), ('after', (5., 7.))]
-    assert log == [('open', 'menu', (65., 107.)), ('begin', 'menu', (65., 107.)), ('end', (65., 107.)),
-                   ('tip', 'tip', (65., 107.))]
-    assert io.mouse_pos == (5., 7.) and not app.outside
+    assert seen == [('item', (5., 7.)), ('menu', (5., 7.)), ('after', (5., 7.))]
+    assert log == [('open', 'menu', (5., 7.)), ('begin', 'menu', (5., 7.)), ('end', (5., 7.)), ('tip', 'tip', (5., 7.))]
+    assert io.mouse_pos == (5., 7.)
     # A right release that ended a drag (the host's window resize) is not a click: nothing opens.
     dragged[0] = (50., 30.)
     del log[:]
     cache.wake(node)
     body(surface)
-    assert app.error is None and ('open', 'menu', (65., 107.)) not in log
-    assert io.mouse_pos == (5., 7.) and not app.outside
+    assert app.error is None and ('open', 'menu', (5., 7.)) not in log
     window.close()
+
+
+def test_a_hosted_popup_opens_at_the_pointer_and_picks_the_row_under_it(cache, tmp_path):
+    """The capture floats a popup a view opens onto the host (meltygui-imgui retained_capture.h, `floats`):
+    the app opens and fills it with the view's own pointer, so a view away from the surface's corner
+    opens it at the press, and a click picks the row under the pointer."""
+    import sys
+    import types
+    from test_gui_imgui_widgets import click, frame, owned
+    sink = sys.modules['gui_module_popup_sink'] = types.SimpleNamespace(picked=[])
+    path = tmp_path / 'rows.py'
+    path.write_text('''
+import glfw, imgui
+import gui_module_popup_sink as sink
+while True:
+    glfw.wait_events()
+    imgui.new_frame()
+    if imgui.button("open"):
+        imgui.open_popup("rows")
+    if imgui.begin_popup("rows"):
+        for at in range(6):
+            if imgui.selectable(f"row {at}")[0]:
+                sink.picked.append(at)
+        imgui.end_popup()
+''')
+    func, options = gui_module(path, background=False).__gui_definition__
+    hosted = cache.gui(func, **{name: value for name, value in options.items() if name not in ('use_cache', 'live')})
+
+    @cache.gui(width=500, height=300)
+    def root():
+        hosted(name='rows', left=120, top=90, width=300, height=70)
+
+    try:
+        root()
+        press = (130, 100)
+        click(cache, press)
+        frame(cache, press)
+        (left, top, right, bottom), = owned()
+        assert abs(left - press[0]) < 16 and abs(top - press[1]) < 16     # at the press, not the view's offset away
+        last = (left + 10, bottom - 6)
+        click(cache, last)
+        frame(cache, last)
+        assert sink.picked == [5] and owned() == []
+    finally:
+        del sys.modules['gui_module_popup_sink']
 
 
 def test_shared_shim_does_not_bind_cython_functions():

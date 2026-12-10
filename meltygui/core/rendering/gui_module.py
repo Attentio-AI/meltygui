@@ -49,10 +49,11 @@ How the module becomes lifecycle code (`split`):
   are stand-ins (text uses the host's font), style colors are recorded and
   pushed around each draw, a backend's frame methods do nothing. The foreground
   draw list is the view's top layer (`Top`), not the host window's.
-- A popup or a tooltip is a window of the host's, over every view and not held
-  to this one's rectangle. The app opens and fills it with the pointer in the
-  host window's coordinates (`Imgui.outside`), and while one shows the view
-  runs every frame, as ImGui needs it submitted (`App.shows`).
+- A popup or a tooltip is a window ImGui owns, over every view and not held to
+  this one's rectangle: the capture floats it from the view onto the host
+  (meltygui-imgui retained_capture.h, `floats`), so the app opens and fills it
+  with the view's own pointer. While one shows the view runs every frame, as
+  ImGui needs it submitted (`App.shows`).
 
 When the view runs: on the host's invalidation (input, arguments); and, for an
 app that also blocks in a wait, on the frame after one it polled in (`live`).
@@ -723,64 +724,27 @@ class Imgui(Shared):
 
     get_overlay_draw_list = get_foreground_draw_list
 
-    # Popups and tooltips. ImGui places them at the pointer and tests their items against it, and
-    # they are drawn by the host, not with the view: between `outside` and `inside` the pointer is
-    # where the host window has it. Lever: a window ImGui places at the pointer belongs here.
-    def outside(self):
-        app = self._app
-        if not app.outside:
-            io, (left, top) = self._real.get_io(), app.origin()
-            x, y = app.pointer = tuple(io.mouse_pos)
-            io.mouse_pos = x + left, y + top
-        app.outside += 1
-
-    def inside(self):
-        app = self._app
-        app.outside -= 1
-        if not app.outside:
-            self._real.get_io().mouse_pos = app.pointer
-
-    def open_popup(self, *args, **kwargs):
-        self.outside()
-        try:
-            self._real.open_popup(*args, **kwargs)
-        finally:
-            self.inside()
-
+    # Popups and tooltips are windows ImGui owns: the capture places them with the view's own pointer
+    # and floats them onto the host. One that shows asks for the next frame (`App.shows`).
     def begin_popup(self, *args, **kwargs):
-        self.outside()
         shown = self._real.begin_popup(*args, **kwargs)
-        if shown:       # the pointer stays the host's until end_popup
+        if shown:
             self._app.shows = True
-        else:
-            self.inside()
         return shown
 
     def begin_popup_modal(self, *args, **kwargs):
-        self.outside()
         shown = self._real.begin_popup_modal(*args, **kwargs)
         if shown[0]:
             self._app.shows = True
-        else:
-            self.inside()
         return shown
-
-    def end_popup(self):
-        self._real.end_popup()
-        self.inside()
 
     def clicked(self, button):
         """The button was released where it was pressed: what opens a context menu. A release further
-        than CLICK_PIXELS from its press ended a drag (the host's window resize, on the right button).
-        The drag is measured where the host has the pointer: the view may have moved under it."""
+        than CLICK_PIXELS from its press ended a drag (the host's window resize, on the right button)."""
         real = self._real
         if not real.is_mouse_released(button):
             return False
-        self.outside()
-        try:
-            dx, dy = real.get_mouse_drag_delta(button, CLICK_PIXELS)
-        finally:
-            self.inside()
+        dx, dy = real.get_mouse_drag_delta(button, CLICK_PIXELS)
         return not (dx or dy)
 
     def begin_popup_context_item(self, label=None, mouse_button=1):
@@ -788,14 +752,12 @@ class Imgui(Shared):
         if label is None:
             if real.is_mouse_released(mouse_button & 3) and not self.clicked(mouse_button & 3):
                 return False        # the end of a drag: ImGui would open on it
-            # ImGui names this popup after the item, an id this binding does not give: left to
-            # ImGui, it opens where the pointer is in the view's own coordinates.
+            # ImGui names this popup after the item, an id this binding does not give: left to ImGui.
             shown = real.begin_popup_context_item(None, mouse_button)
             self._app.shows |= shown
             return shown
-        # The item is the view's: asked where the pointer is the view's, opened where it is the host's.
         if self.clicked(mouse_button & 3) and real.is_item_hovered(real.HOVERED_ALLOW_WHEN_BLOCKED_BY_POPUP):
-            self.open_popup(label)
+            real.open_popup(label)
         return self.begin_popup(label)
 
     def begin_popup_context_window(self, label=None, popup_flags=1, also_over_items=True):
@@ -804,25 +766,16 @@ class Imgui(Shared):
         if self.clicked(popup_flags & 3) and (also_over_items or not real.is_any_item_hovered()):
             (x, y), (width, height) = real.get_mouse_pos(), self._app.extent()
             if 0 <= x < width and 0 <= y < height:      # the app's window is its view
-                self.open_popup(label)
+                real.open_popup(label)
         return self.begin_popup(label)
 
     def set_tooltip(self, text):
-        self.outside()
-        try:
-            self._real.set_tooltip(text)
-        finally:
-            self.inside()
+        self._real.set_tooltip(text)
         self._app.shows = True
 
     def begin_tooltip(self):
-        self.outside()
         self._app.shows = True
         return self._real.begin_tooltip()
-
-    def end_tooltip(self):
-        self._real.end_tooltip()
-        self.inside()
 
     def begin_child(self, *args, **kwargs):
         # Workaround: the capture resets a child window's draw list without its base clip rect and
@@ -1279,9 +1232,9 @@ class App:
         self.loaded = self.ready = self.closing = self.follow = self.held = False
         self.children = 0       # child windows the app has open
         self.top = None         # its foreground draw list (Top), once it asked for one
-        # Popups and tooltips (Imgui.outside). origin: the view's corner in the host window; outside: how
-        # many the app is inside of; pointer: the view's own, kept meanwhile; shows: one showed in this run.
-        self.origin, self.outside, self.pointer, self.shows = nowhere, 0, None, False
+        # origin: the view's corner in the host window (a legacy root is pinned there, `draw_legacy`);
+        # shows: a popup or tooltip showed in this run (Imgui.begin_popup).
+        self.origin, self.shows = nowhere, False
 
     def extent(self):
         """The view's size, as the app's window size."""
@@ -1416,7 +1369,6 @@ class App:
                         imgui.end_child()
                 if pushed:
                     imgui.pop_style_color(pushed)
-                self.outside = 0        # an app that raised inside a popup: the capture puts the pointer back
             if self.shows:
                 # A popup or tooltip is shown for the frames it is submitted in: the view runs in the next one.
                 self.shows = False
