@@ -350,7 +350,7 @@ What the framework does, so that no view has to:
 | | |
 | --- | --- |
 | Open | A truthy `popup=` opens it. Pass an event (a click, `is_item_activated()`), not a level that stays true. |
-| Shown as | A Melty window without title, move or resize, above its caller's clip. It is kept on the surface: one hanging below (right of) its caller with no room there goes above (left of) it by the same gap, then it is moved inside. |
+| Shown as | A Melty window without title, above its caller's clip, moved and resized like any window when the call passes `movable=True` / `resizable=True` (the guide's default: GUI_VIEW_GUIDE.md section 7), fixed without them. One placed by a passed `left` / `top` is kept on the surface: one hanging below (right of) its caller with no room there goes above (left of) it by the same gap, then it is moved inside (`_fit`). One placed by `initial=` is not. |
 | Press outside | Closes it, and the press still reaches what is under it (a caret is placed). A press inside keeps it. |
 | Press on the anchor | Toggles: the press that closed a popup cannot open it again. |
 | Escape | Closes the innermost open popup and is not delivered as a key. |

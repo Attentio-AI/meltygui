@@ -189,6 +189,11 @@ own file only to show every pattern in one place.
   is `initial={'left': 80, 'top': 120, 'width': 300, 'height': 200}`, applied
   once; after that the user's geometry wins and is saved. It has a title
   strip of its own, and its content starts below it.
+- **Child windows and popups are movable and resizable by default.** Give
+  their start in `initial=` and leave `left` / `top` / `width` / `height` off
+  the call: those pin it, for a window that has to stay on its anchor. A popup
+  also passes `movable=True, resizable=True`: without them the framework
+  declares a popup fixed (section 7).
 - **What the call passes decides what the user can resize**, for width and
   height independently:
 
@@ -502,14 +507,20 @@ A list under a button, a picker, a menu: an ordinary view called with
 def dropdown(input_value, choices=(), width=0.0, height=0.0, event=None):
     pressed = event.left_mouse_down()
     face = HOT if event.is_hovered() else FACE
-    picked, value = options(input_value, name='options', popup=pressed, choices=choices,
-                            left=0.0, top=height + 2.0, width=width, height=len(choices) * pitch())
+    picked, value = options(input_value, name='options', popup=pressed, choices=choices, movable=True, resizable=True,
+                            initial={'left': 0.0, 'top': height + 2.0, 'width': width, 'height': len(choices) * pitch()})
     ...                                             # draw the box in `face`, and `value`
     return picked, value
 ```
 
 - `popup=` takes an event (true on the run of the press), not a flag that
-  stays true. `left` / `top` are in the caller's coordinates.
+  stays true. `initial=` is in the caller's coordinates.
+- A popup is a window like any other: it opens where `initial=` puts it, at
+  that size, and then a left drag on its empty space moves it and a right drag
+  resizes it; the next opening is where it was left. One that has to stay on
+  its anchor passes `left` / `top` (and a size) on every run instead, which
+  also keeps it inside the surface; one placed by `initial=` is not moved
+  inside.
 - The popup view is any `@gui` view. It closes itself after a pick with
   `cache.focus.close()` and returns `(True, choice)` from that run.
 - A press outside, Escape and a second press on the anchor close it; the

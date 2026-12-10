@@ -413,6 +413,15 @@ rust is finally fast enough"). Current numbers:
   naturally and feels like a first class component of melty". The result is
   `popup=<open event>` and `cache.focus`; no view keeps an open flag.
   (11-12, approved)
+- **Child windows and popups are movable and resizable by default**
+  (2026-12-10): "update the meltygui guidance to make re sizable and movable
+  child windows and popups the default". Their start is `initial=`; a passed
+  `left` / `top` / `width` / `height` pins them and is the exception. Written
+  into the guidance (CLAUDE.md, GUI_VIEW_GUIDE.md sections 3 and 7). Not
+  built: the framework still declares a popup fixed unless the call passes
+  `movable=True, resizable=True`, and the existing popups still pin their
+  place and size; the Ctrl+B peek (`peek`, editor_view.py) is the one that
+  follows it.
 - **Context menus are an interface point of their own**, not part of `@gui`:
   "Render func biggest problem was that we overloaded it with too much
   functionality." Adding one is to be natural, with no "performance impact or
