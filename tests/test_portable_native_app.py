@@ -28,6 +28,9 @@ def test_portable_app_boots_draws_and_checkpoints_without_pro_or_desktop_graphic
         Path.home = classmethod(lambda cls: sandbox)
         os.chdir(application)
         sys.platform = 'ios'
+        # The iOS host app provides _hub_files; stand in for it on desktop.
+        sys.modules['_hub_files'] = SimpleNamespace(watch_paths=lambda callback: None,
+                                                    remote_path=lambda path: None)
         from meltygui.core.runtime.native_app import start_native_application
         from meltygui.core.graphics.metal_renderer import MetalRenderer
         from meltygui.core.windowing.surface_frame import root_view_kwargs

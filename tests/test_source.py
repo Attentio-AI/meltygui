@@ -9,10 +9,12 @@ for a statement, the Rust reader follows open brackets (`bent` counts the
 lines where that makes a difference).
 """
 import ast
+import multiprocessing
 import random
 import threading
 import time
 import zlib
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -23,6 +25,19 @@ from meltygui.model.source_model import Source
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = sorted(path for folder in ('meltygui', 'tests', 'examples', 'tools') for path in (ROOT / folder).rglob('*.py'))
+
+
+_POOL = None
+
+
+def pmap(fn, items):
+    """Run fn over items in worker processes (the whole-tree checks are independent per file and CPU bound);
+    results come back in order. fn must be module level and return plain values. One pool is shared by every
+    test, so the workers import meltygui once (spawn: fork hangs on the parent's live threads)."""
+    global _POOL
+    if _POOL is None:
+        _POOL = ProcessPoolExecutor(mp_context=multiprocessing.get_context('spawn'))
+    return list(_POOL.map(fn, items, chunksize=8))
 
 
 def stamp(path):
@@ -436,20 +451,23 @@ def by_oracle(text, path=None):
     return {item for item in found if item}
 
 
-def test_undefined_names_agree_with_the_lint_oracle_on_every_file_here():
+def _undefined_one(path):
+    """(path when the source and the oracle disagree else None, names reported)."""
     from meltygui.code import code_checks
-    reported = 0
-    for path in FILES:
-        text = path.read_text()
-        module = code_checks._module_for(str(path))
-        live = set(vars(module)) if module is not None else set()
-        got, source = undefined(text, str(path), live)
-        # A name the live module has is still reported when an import would bring it (the oracle's rule).
-        got |= {(line + 1, name) for line, _, name, known, noted in source.undefined
-                if known and not noted and code_checks._suggest_import_for_path(name, str(path))}
-        assert got == by_oracle(text, str(path)), path
-        reported += len(got)
-    assert reported > 5
+    text = path.read_text()
+    module = code_checks._module_for(str(path))
+    live = set(vars(module)) if module is not None else set()
+    got, source = undefined(text, str(path), live)
+    # A name the live module has is still reported when an import would bring it (the oracle's rule).
+    got |= {(line + 1, name) for line, _, name, known, noted in source.undefined
+            if known and not noted and code_checks._suggest_import_for_path(name, str(path))}
+    return (None if got == by_oracle(text, str(path)) else path), len(got)
+
+
+def test_undefined_names_agree_with_the_lint_oracle_on_every_file_here():
+    results = pmap(_undefined_one, FILES)
+    assert [path for path, _ in results if path] == []
+    assert sum(count for _, count in results) > 5
 
 
 def test_undefined_names_agree_with_the_oracle_when_a_binding_is_taken_out():
@@ -478,23 +496,29 @@ def test_undefined_names_agree_with_the_oracle_when_a_binding_is_taken_out():
     assert texts > 200 and found > 300 and silent <= found * .02, f'{silent} of {found + silent} names the oracle reports are missed'
 
 
+def _suggestions_one(path):
+    """(failure or None, source suggestions, oracle suggestions) of one file."""
+    from meltygui.code import code_checks
+    suggest = code_checks._suggest_import_for_path
+    text = path.read_text()
+    want = {(line, statement) for line, statements in code_checks.collect_import_suggestions(text, str(path), full=True).items()
+            for statement in statements}
+    source = undefined(text, str(path))[1]
+    got = {(line + 1, statement) for line, _, name, _, _ in source.undefined for statement in suggest(name, str(path)) or ()}
+    if not got <= want:
+        return (path, 'extra', sorted(got - want)[:3]), 0, 0
+    if not {(line, statement) for line, name in by_oracle(text, str(path)) for statement in suggest(name, str(path)) or ()} <= got:
+        return (path, 'missing'), 0, 0
+    return None, len(got), len(want)
+
+
 def test_import_suggestions_are_the_oracles_for_the_names_really_undefined():
     """`collect_import_suggestions` scans tokens against a flat set of bound names: it also suggests imports for
     annotated fields, lambda parameters, keyword names and unpacked targets. The source suggests for undefined
     names only: every one of its suggestions is among the oracle's, and none for a name the lint oracle misses."""
-    from meltygui.code import code_checks
-    suggest = code_checks._suggest_import_for_path
-    ours = theirs = 0
-    for path in FILES:
-        text = path.read_text()
-        want = {(line, statement) for line, statements in code_checks.collect_import_suggestions(text, str(path), full=True).items()
-                for statement in statements}
-        source = undefined(text, str(path))[1]
-        got = {(line + 1, statement) for line, _, name, _, _ in source.undefined for statement in suggest(name, str(path)) or ()}
-        assert got <= want, (path, sorted(got - want)[:3])
-        assert {(line, statement) for line, name in by_oracle(text, str(path)) for statement in suggest(name, str(path)) or ()} <= got, path
-        ours += len(got)
-        theirs += len(want)
+    results = pmap(_suggestions_one, FILES)
+    assert [failure for failure, _, _ in results if failure] == []
+    ours, theirs = sum(got for _, got, _ in results), sum(want for _, _, want in results)
     assert ours > 10 and theirs >= ours
 
 
@@ -762,50 +786,60 @@ def live_miscalls_by_oracle(text, path):
     return found
 
 
+def _live_calls_one(task):
+    """(failure or None, texts changed, calls found, calls the oracle has more) of one file; `at` is its place in FILES."""
+    at, path = task
+    rng = random.Random(7 + stamp(path))
+    texts = found = silent = 0
+    text = path.read_text()
+    want = live_miscalls_by_oracle(text, str(path))
+    if want is None:
+        return None, 0, 0, 0
+    got, source = live_miscalls(text, str(path))
+    if got != want:
+        return (path, 'unchanged'), 0, 0, 0
+    source.native.callees()
+    if at % 2:
+        return None, 0, 0, 0
+    # Every third call given other arguments.
+    try:
+        tree = ast.parse(text)
+    except RecursionError:
+        return None, 0, 0, 0
+    raw = text.encode()
+    starts = [0]
+    for row in raw.split(b'\n'):
+        starts.append(starts[-1] + len(row) + 1)
+    spans, kept = [], []
+    for node in ast.walk(tree):
+        func = getattr(node, 'func', None)
+        if isinstance(node, ast.Call) and isinstance(func, (ast.Name, ast.Attribute)) and rng.random() < .3:
+            low, high = starts[func.end_lineno - 1] + func.end_col_offset, starts[node.end_lineno - 1] + node.end_col_offset - 1
+            if raw[low:low + 1] == b'(' and raw[high:high + 1] == b')':
+                spans.append((low, high))
+    for low, high in sorted(spans):
+        if not kept or low >= kept[-1][1]:
+            kept.append((low, high))
+    for low, high in reversed(kept):
+        raw = raw[:low + 1] + rng.choice(ARGUMENTS).format(raw[low + 1:high].decode()).encode() + raw[high:]
+    want = live_miscalls_by_oracle(raw.decode(), str(path))
+    if want is None:
+        return None, 0, 0, 0
+    got = live_miscalls(raw.decode(), str(path))[0]
+    if not got <= want:
+        return (path, 'changed', sorted(got - want)[:3]), 0, 0, 0
+    texts += 1
+    found += len(got)
+    silent += len(want - got)
+    return None, texts, found, silent
+
+
 def test_calls_into_the_running_process_agree_with_the_oracle_on_every_file_and_on_changed_calls():
     """Signatures of what is called in the running process are pushed in as plain rows. No false alarm; the
     oracle may report a call more in an f-string that nests its own quote."""
-    random.seed(7)
-    texts = found = silent = chains = 0
-    for at, path in enumerate(FILES):
-        text = path.read_text()
-        want = live_miscalls_by_oracle(text, str(path))
-        if want is None:
-            continue
-        got, source = live_miscalls(text, str(path))
-        assert got == want, path
-        chains += len(source.native.callees())
-        if at % 2:
-            continue
-        # Every third call given other arguments.
-        try:
-            tree = ast.parse(text)
-        except RecursionError:
-            continue
-        raw = text.encode()
-        starts = [0]
-        for row in raw.split(b'\n'):
-            starts.append(starts[-1] + len(row) + 1)
-        spans, kept = [], []
-        for node in ast.walk(tree):
-            func = getattr(node, 'func', None)
-            if isinstance(node, ast.Call) and isinstance(func, (ast.Name, ast.Attribute)) and random.random() < .3:
-                low, high = starts[func.end_lineno - 1] + func.end_col_offset, starts[node.end_lineno - 1] + node.end_col_offset - 1
-                if raw[low:low + 1] == b'(' and raw[high:high + 1] == b')':
-                    spans.append((low, high))
-        for low, high in sorted(spans):
-            if not kept or low >= kept[-1][1]:
-                kept.append((low, high))
-        for low, high in reversed(kept):
-            raw = raw[:low + 1] + random.choice(ARGUMENTS).format(raw[low + 1:high].decode()).encode() + raw[high:]
-        want = live_miscalls_by_oracle(raw.decode(), str(path))
-        if want is None:
-            continue
-        got = live_miscalls(raw.decode(), str(path))[0]
-        assert got <= want, (path, sorted(got - want)[:3])
-        texts += 1
-        found += len(got)
-        silent += len(want - got)
+    results = pmap(_live_calls_one, list(enumerate(FILES)))
+    assert [failure for failure, *_ in results if failure] == []
+    texts, found, silent = (sum(column) for column in list(zip(*results))[1:])
     assert texts > 100 and found > 200 and silent * 100 <= found, (texts, found, silent)
 
 
@@ -1215,35 +1249,42 @@ def test_the_writer_edits_while_another_thread_reads_whole_file_facts():
     assert not failed, failed
 
 
+def _sites_one(path):
+    """(failure or None, sites) of one file; (None, None) when the oracle cannot scan it."""
+    from meltygui.code import melty_scan
+    text = path.read_text()
+    metadata = {}
+    try:
+        index = melty_scan.SourceSiteIndex(text, melty_scan.scan(text, site_metadata=metadata)[0], metadata)
+    except (SyntaxError, ValueError, RecursionError):
+        return None, None
+    source = Source(text)
+    source.ask(now=True)
+    assert source.land()
+    want = {tuple(key): (site.start_line - 1, site.start_column, site.end_line - 1, site.end_column, site.kind) for key, site in index.sites.items()}
+    got = {tuple(key): (line, column, last, end, kind) for line, column, last, end, kind, key in source.sites}
+    if got != want:
+        return (path, 'table'), 0
+    # A site is found on the lines it covers that have code (`at_line`).
+    lines = text.split('\n')
+    covered = {}
+    for line, column, last, end, kind, key in source.sites:
+        for row in range(line, last + (end != 0)):
+            covered.setdefault(row, set()).add(tuple(key))
+    for row, keys in covered.items():
+        found = {tuple(site.path) for site in index.at_line(row + 1)}
+        if not (found == keys or (not found and (not lines[row].strip() or lines[row].lstrip().startswith('#')))):
+            return (path, row), 0
+    return None, len(got)
+
+
 def test_the_statement_table_is_the_source_site_index_on_every_file_here():
     """Every statement and compound header with its place, kind and key path: what
     `melty_scan.SourceSiteIndex` (the breakpoint sites) holds, and the lines each site is found on."""
-    from meltygui.code import melty_scan
-    files = sites = 0
-    for path in FILES:
-        text = path.read_text()
-        metadata = {}
-        try:
-            index = melty_scan.SourceSiteIndex(text, melty_scan.scan(text, site_metadata=metadata)[0], metadata)
-        except (SyntaxError, ValueError, RecursionError):
-            continue
-        source = Source(text)
-        source.ask(now=True)
-        assert source.land()
-        want = {tuple(key): (site.start_line - 1, site.start_column, site.end_line - 1, site.end_column, site.kind) for key, site in index.sites.items()}
-        got = {tuple(key): (line, column, last, end, kind) for line, column, last, end, kind, key in source.sites}
-        assert got == want, path
-        # A site is found on the lines it covers that have code (`at_line`).
-        lines = text.split('\n')
-        covered = {}
-        for line, column, last, end, kind, key in source.sites:
-            for row in range(line, last + (end != 0)):
-                covered.setdefault(row, set()).add(tuple(key))
-        for row, keys in covered.items():
-            found = {tuple(site.path) for site in index.at_line(row + 1)}
-            assert found == keys or (not found and (not lines[row].strip() or lines[row].lstrip().startswith('#'))), (path, row)
-        files += 1
-        sites += len(got)
+    results = pmap(_sites_one, FILES)
+    assert [failure for failure, _ in results if failure] == []
+    counts = [sites for _, sites in results if sites is not None]
+    files, sites = len(counts), sum(counts)
     assert files > 700 and sites > 150000, (files, sites)
 
 
