@@ -678,6 +678,10 @@ class Imgui(Shared):
     """ImGui for a hosted app: the context, frame and window belong to the host (IMGUI_HOST_CALLS)."""
     begin = staticmethod(lambda *args, **kwargs: (True, True))
     get_draw_data = Frame
+    # The HDR convention of hosted apps: a colour is extended sRGB floats (above 1 brighter than SDR white,
+    # below 0 outside sRGB), packed here where it enters ImGui. An app with an encoding of its own for its
+    # own renderer reads this (`getattr(imgui, 'WIDE', False)`) and hands its colours on as they are.
+    WIDE = True
 
     _pack = None    # hdr_color.style_color, bound with the first hosted app
 

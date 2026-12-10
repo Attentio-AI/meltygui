@@ -929,6 +929,11 @@ rust is finally fast enough"). Current numbers:
   frame, render, swap) become stubs; its ImGui calls run in the host's
   context. (11-12, 11-13)
 - **No overhead over an `@gui` function**, and a fast first frame. (11-12)
+- **One HDR convention, silently.** A hosted app's colours are extended sRGB
+  floats, packed where they enter ImGui. An app that encodes HDR for a
+  renderer of its own (entry-points' key colours) skips that when the imgui it
+  is given says `WIDE`, and imports nothing more from Melty: "I'd rather just
+  silently have an hdr convention." (12-10)
 - **No runs without cause**: a hosted app that is idle does not invalidate.
   (11-13)
 
