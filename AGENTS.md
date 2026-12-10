@@ -93,7 +93,8 @@ menus, and status messages. Separate details with spacing, parentheses, or clear
 - A window's starting place and size is `initial={'left':, 'top':, 'width':, 'height':}`
   (applied once; user geometry persists). A passed `left=` / `top=` / `width=` / `height=`
   applies on every frame it is passed and pins the window: never size a window with them.
-  `@gui` raises on `window_pos`. The root's starting size is `width=` / `height=` on `@os_window`.
+  `@gui` raises on `window_pos`. `@os_window` needs no arguments: the title is the function's name and
+  the user's size is kept. `name=`, `app_id=` and a first-launch `width=` / `height=` are options, rarely wanted.
 - Make resource ownership/cleanup explicit. GL stays on the render thread;
   `ShaderRegistry` is not thread safe. Detect staleness via mtime, generations or
   identity, never whole-file hashes/comparisons.

@@ -57,9 +57,8 @@ def counter(input_value: str, count=0, draw_state=None):
     return False, input_value
 
 
-@os_window(name='Counter prototype', app_id='counter-prototype',
-           width=620, height=300)
-def app():
+@os_window
+def counters():
     counter('First counter', name='first', left=5, top=10)
     counter('Second counter', name='second', left=300, top=10)
 ```

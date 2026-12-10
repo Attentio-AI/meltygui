@@ -10,8 +10,8 @@
     class Look:
         font_size = 21
 
-    @os_window(name='Tile View', app_id='tile-view')
-    def main(width=None, height=None):
+    @os_window
+    def tile_view(width=None, height=None):
         draw_tiles(Tiles.tree, name='tiles', width=width, height=height)
 
 The class is the state: there is no instance. Its public plain attributes are the fields and the

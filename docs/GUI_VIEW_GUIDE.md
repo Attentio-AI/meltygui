@@ -47,8 +47,8 @@ An app is three kinds of thing:
 The root of the example, whole:
 
 ```python
-@os_window(name='To do', app_id='meltygui-todo', width=520, height=420, min_width=320, min_height=200, use_cache=False)
-def app(width=None, height=None, cache=None):
+@os_window(min_width=320, min_height=200, use_cache=False)
+def todo(width=None, height=None, cache=None):
     top, tall = PAD, pitch()                # the toolbar, at the font in force
     added, _ = button('Add', name='add', left=PAD, top=top, width=60.0, height=tall)
     if added:
@@ -176,10 +176,15 @@ own file only to show every pattern in one place.
   `left` / `top` on a `use_cache=False` view: move the flow instead
   (`imgui.set_cursor_pos((8.0, imgui.get_cursor_pos_y() + 8.0))`), or put the
   ImGui widgets in a view, where (0, 0) is the view's corner.
-- Give the root a starting size and a smallest one: `width=`, `height=`,
-  `min_width=`, `min_height=` on `@os_window`. The user's size is saved.
-  (Hyprland does not hold a window to it: whatever size the compositor gives,
-  the root is handed at least 1 by 1.)
+- **`@os_window` needs no arguments.** The window's title is the function's
+  name: name the root for what it shows. Give it a smallest size when the
+  layout needs one, `min_width=`, `min_height=`. (Hyprland does not hold a
+  window to it: whatever size the compositor gives, the root is handed at
+  least 1 by 1.) It opens at 1280 by 800 and the user's size is saved.
+  Options, rarely wanted: `name=` a title other than the function's name,
+  `app_id=` the folder its session, cache and settings are kept in (default:
+  the script's file name with `_` as `-`; give one when two scripts of one
+  name would share it), `width=` / `height=` the size of the first launch.
 - **A floating window** is any view called with `melty_window=True`. Its start
   is `initial={'left': 80, 'top': 120, 'width': 300, 'height': 200}`, applied
   once; after that the user's geometry wins and is saved. It has a title
@@ -339,8 +344,8 @@ class Todo:
     next = 2
 
 
-@os_window(name='To do', app_id='meltygui-todo')
-def app(width=None, height=None, cache=None):
+@os_window
+def todo(width=None, height=None, cache=None):
     picked, Todo.filter = dropdown(Todo.filter, name='filter', choices=FILTERS)
     items(Todo.items, name='items', show=Todo.filter)
 ```
@@ -699,7 +704,7 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   @style(face=['Playfair', 'DejaVu Sans', 'JetBrains Mono'],
          font=[32, 22, 16, 13],
          weight=[700, 600, 400])
-  @os_window(name='App')
+  @os_window
   def app(): ...
 
   # nothing to write in the views: each view inside is one stop further along, the last stop holds
@@ -838,7 +843,7 @@ What is there already:
   the code that shows it. Say so in your report.
 
 **Check it before reporting.** Run the app on a reserved agent desktop with
-an `app_id` of its own, and look at screenshots:
+a home of its own (Running, at the top), and look at screenshots:
 
 1. It draws, and fills the window to the bottom edge.
 2. Every control does its job, and what it shows afterwards is the new value.
