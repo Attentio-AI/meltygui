@@ -3200,3 +3200,8 @@ def shadow_depth_at(depth, active_layer):
 
 class WindowManager:
     excluded_windows = ["demo test", "Egg Time", "Layer 1"]
+
+
+# The native colour packer packs on Toggles.HDR's curve from here on; a later edit reaches it with the next draw.
+from meltygui.hdr_color import _curve_params
+_curve_params()
