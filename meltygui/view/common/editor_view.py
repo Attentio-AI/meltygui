@@ -43,7 +43,7 @@ from meltygui.editor.inline import inline, for_token, for_value
 from meltygui.editor.syntax import shift
 from meltygui.core.runtime.toggles import Tint, Toggles
 from meltygui.model.editor_model import Analysis
-from meltygui.model.source_file_model import File
+from meltygui.model.source_file_model import File, opened
 from meltygui.model.source_model import Source
 from meltygui.model.source_scope_model import Scope
 from meltygui.model.spell_model import Spelling
@@ -66,6 +66,7 @@ FIELD = 24                               # cells of the find bar's field (it gro
 CHIP = 3                                 # cells of an error's chip over the line number
 DETAIL = 6.                              # an error's detail window: its vertical padding, and its gap to the chip
 BRIGHT = .8                              # a symbol's tint as text (a list row): its brightest channel is lifted to this
+PEEK = (12, 96)                          # rows and cells (the gutter's included) of a peek: Ctrl+B into another file
 Look = namedtuple('Look', 'back gutter number caret band select guide guide_width scope block symbol hit flash folded '
                           'error chip glyph breakpoint pause paused value pill ghost thumb pop pick dim')
 
@@ -946,6 +947,7 @@ def typed(ed, pressed, text, desk, complete, path, source, ghost, wake, roster):
             menu.escape(ed)
             ed.lookup.drop()
             ed.detail = None
+            ed.peek = ed.peeked = None      # a peek whose file is still on its way (an open one took the Escape)
             continue
         # An open list takes the navigation keys: the suggestions, else the usage picker, else the quick fixes of the open detail.
         found = menu if menu.open else ed.lookup if ed.lookup.open else ed.fixes if ed.detail is not None and ed.fixes.open else None
@@ -1065,7 +1067,8 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
     `project(path)`) makes that the project's; without one it is the text's
     own symbols. A place in another file is the caller's to show:
     `on_open(path, line, column)` (a file line; the column counts from 0).
-    Without it such places are listed but only the buffer's own are jumped to.
+    Without it the editor shows the place itself: that file in a popup
+    `draw_editor` on the place (`peek`), whose Ctrl+B opens the next one.
     Give the same callable on every run (as for `on_submit`): another object,
     such as a bound method taken anew, runs the view again.
     The injected `state` gives the caller a handle on the running editor:
@@ -1221,7 +1224,9 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
         menu.hint(ed, path, wake)
     if ed.landing is not None:
         # An undo or redo changed text that may be out of sight: unfold it, bring it into view, flash it.
-        ed.scroll_to = ed.reveal(*ed.landing[:2], scroll_y, view, ed.landing[2])
+        found = ed.reveal(*ed.landing[:2], scroll_y, view, ed.landing[2])
+        # (A first run does not know the pane's scroll, such as a popup's left from its last opening: it gets the one assumed.)
+        ed.scroll_to = scroll_y if found is None and ed.pane is None else found
         sideways(ed, *ed.landing[:2], width)
         ed.landing = None
         threading.Timer(FLASH, wake).start()
@@ -1272,9 +1277,13 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
             ed.scroll_x = scroll_x
             ed.touch()
     target = float(int(min(max(target, 0.), reach)))
-    if ed.pane is not None and target != scroll_y:
+    pinned = {}
+    if ed.pane is None:
+        if ed.scroll_to is not None or target != scroll_y:
+            pinned = {'scroll_offset': (0., target)}    # a jump in the first run: the pane's call carries it, its state keeps it
+    elif target != scroll_y:
         ed.pane.scroll_offset = (0., target)
-        scroll_y = target
+    scroll_y = target
     ed.window(scroll_y, view)
     # The pointer is the editor's over its rows; the empty space below the last one is the window's (a left drag moves it).
     below = min(ed.rows.count * ed.lh - scroll_y, height)
@@ -1295,7 +1304,10 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
     shown = ghost if editable and not menu.open else ''
     changed, _, ed.pane = pane(ed, name='pane', stamp=ed.tick, left=0., top=0., width=width, height=height,
                                widgets=widgets and editable, numbers=bool(line_numbers), scopes=scopes,
-                               focused=ed.focused and not ed.search.focused, ghost=shown, single=single_line, return_extras=True)
+                               focused=ed.focused and not ed.search.focused, ghost=shown, single=single_line, return_extras=True,
+                               **pinned)
+    if pinned:
+        ed.pane.scroll_offset = pinned['scroll_offset']
     if reach and not single_line:
         size = max(view * view / (reach + view), 24.)
         top = (view - size) * scroll_y / reach
@@ -1303,6 +1315,7 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
     if gutter and below > 0:
         margin(None, name='margin', left=0., top=0., width=gutter, height=below)
     popovers(ed, x - ed.scroll_x, y - scroll_y, width, height)
+    peek(ed, y - scroll_y, width, height, language, fold_defaults, roster)
     if ed.search.open:
         bar(ed, width, height)
     if changed:
@@ -1357,6 +1370,44 @@ def popovers(ed, x, y, width, height):
              frame=ed.look.chip, left=left, top=top, width=wide, height=tall)
         if fixes:
             pop(ed, 'fixes', 'fixes', left, 0., height, at=top + tall)
+
+
+def peek(ed, top, width, height, language, fold_defaults, roster):
+    """A place Ctrl+B found in another file, with no `on_open` to show it: that file in a `draw_editor` popup
+    below the caret's line (above it, or on the larger side, without the room), on the place and with the
+    keyboard. Escape or a press outside closes it. It has no `on_open` either, so its Ctrl+B opens the next
+    one from it. Lever: `PEEK`, its size where the editor has the room."""
+    place = ed.peek
+    if place is None:
+        return
+    file, opening = opened(place.path), ed.peeked is None
+    if opening:
+        file.ready()
+        if not file.loaded:
+            return          # (its arrival runs this view again: `File.readers`)
+        # Its state and session are made here and asked to go to the place: its first frame shows it.
+        ed.peeked = EditorState()
+        handle = session(ed.peeked, file, language, fold_defaults, None, file.path).handle
+        handle.jump(place.number, column=place.column)
+        handle.focus()
+    rows, cells = PEEK
+    under, over = height - top - ed.lh, top
+    tall = max(min(rows * ed.lh, max(under, over)), ed.lh)
+    _, _, shown = peeking(file, name='peek', popup=opening, kept=ed.peeked, language=language,
+                          fold_defaults=fold_defaults, roster=roster, left=ed.gutter,
+                          top=top + ed.lh if under >= tall else top - tall,
+                          width=max(min(cells * ed.cw, width - ed.gutter), ed.cw), height=tall, return_extras=True)
+    if shown is None:
+        ed.peek = ed.peeked = None      # closed
+
+
+@gui
+def peeking(input_value: File, kept: EditorState = None, language='python', fold_defaults=True, roster=None,
+            width=0., height=0.):
+    """`peek`'s popup: the editor on a ground of its own (the text under it does not show through)."""
+    imgui.get_window_draw_list().add_rect_filled(0, 0, width, height, look().pop, 4.)
+    return draw_editor(input_value, name='editor', state=kept, language=language, fold_defaults=fold_defaults,
+                       roster=roster, width=width, height=height)
 
 
 # --- built in inline widgets ----------------------------------------------

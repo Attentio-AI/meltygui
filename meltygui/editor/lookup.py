@@ -12,9 +12,10 @@ Ctrl+Shift+B opens the caret's line in the external editor (`external`).
 
 `Lookup` is the session's state of it and the picker's `Menu`, painted by the
 one `choices` view like every list. Places are plain rows (`Place`); a place
-in another file is handed to the caller (`draw_editor(on_open=)`), the
-editor opens no file. To list something else per row, give `Place` the
-field, fill it in `seek` and show it in `Lookup.offer`.
+in another file is handed to the caller (`draw_editor(on_open=)`), and without
+one the editor shows it in a popup of its own (`peek`, editor_view.py). To
+list something else per row, give `Place` the field, fill it in `seek` and
+show it in `Lookup.offer`.
 """
 import logging
 import os
@@ -226,12 +227,14 @@ class Lookup(Menu):
 
     def go(self, ed, place, on_open):
         """Jump to a place: the caret onto a name of the buffer (the view
-        reveals and flashes `ed.landing`), another file's to the caller."""
+        reveals and flashes `ed.landing`), another file's to the caller, or
+        without one to the view's popup (`peek`)."""
         doc = ed.doc
         if place.path is not None:
             if on_open is None:
-                return self.miss(ed)
-            on_open(place.path, place.number, place.column)
+                ed.peek, ed.peeked = place, None
+            else:
+                on_open(place.path, place.number, place.column)
             return False
         low = doc.index(ahead(doc, self.version, place.line), place.column)
         doc.select(low)

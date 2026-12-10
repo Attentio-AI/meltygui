@@ -169,9 +169,9 @@ def test_a_place_in_another_file_goes_to_the_caller(made):
     caret = ed.doc.caret
     assert not answered(ed, roster, lambda *where: opened_at.append(where))
     assert opened_at == [(str(folder / 'shapes.py'), 1, 6)] and ed.doc.caret == caret and ed.marks['flash'] is None
-    # Without a caller for it the place is not jumped to: the name flashes.
-    assert not answered(ed, roster) and ed.doc.caret == caret
-    assert ed.marks['flash'].on(6) == [(6, Mark('flash', 13, 19, lookup.MISS))]
+    # Without a caller for it the editor shows the place itself, in a popup (`peek`, editor_view.py).
+    assert not answered(ed, roster) and ed.doc.caret == caret and ed.marks['flash'] is None
+    assert (ed.peek.path, ed.peek.number, ed.peek.column) == (str(folder / 'shapes.py'), 1, 6) and ed.peeked is None
     scene.close()
 
 

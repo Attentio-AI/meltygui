@@ -177,6 +177,8 @@ class Editor:
         self.step = self.landing = self.wake = self.path = None
         self.waker = None          # the view's (handle, token) for the source's reading thread (`RetainedCache.waker`)
         self.later = None          # runs the view for the caller's commands (`Pane.ask`)
+        self.peek = None           # a place Ctrl+B found in another file, shown in a popup without the caller's `on_open`
+        self.peeked = None         # the `EditorState` of that popup's editor (`peek`, editor_view.py)
         self.dragging = self.closed = False
         self.flash = 0.            # when the 'flash' marks expire (0: none shown)
         # Lines to rows over two fold layers: the scopes the source reads

@@ -869,6 +869,14 @@ rust is finally fast enough"). Current numbers:
   unless the caller passes them (NATIVE_EDITOR.md, Using draw_editor). Not yet:
   breakpoints by default, a class scope showing only its class, and the files,
   tabs, search and console of `code_editor_demo.py`.
+- **Ctrl+B into another file opens the file in a window of the editor's own**
+  (2026-12-10): "without the on open line draw editor would simply render a
+  child window with an editor on the line of code we jumped to. as long as that
+  editor is a draw_editor we can jump to another nested window and so on."
+  Lukas suggested `draw_editor(source, melty_window=True)`; Claude built it as a
+  `popup=` window (a temporary Melty window: Escape or a press outside closes
+  it, a popup opens from a popup, no open flag). `on_open`, when given, still
+  decides. Built by Claude, **Lukas has not reviewed it**.
 
 ## 12. Module views (`gui_module`)
 

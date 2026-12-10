@@ -74,6 +74,31 @@ def test_a_swap_made_while_its_reader_runs_runs_it_on_the_next_frame_not_twice_i
         host.close()
 
 
+def test_a_workers_wake_served_after_its_reader_ran_in_the_frame_runs_it_on_the_next_not_twice_in_this_one():
+    model, ran = Model(), []
+
+    @gui(width=300, height=200)
+    def root(input_value, width=0., height=0.):
+        ran.append(model.value)
+        if model.held == 'old':
+            # A worker's answer lands while the view runs (a file read, a lookup): the frame's next flush finds its wake.
+            worker = threading.Thread(target=model.swap, args=('new',))
+            worker.start()
+            worker.join()
+        leaf(model.value, name='leaf')
+
+    host = Host(root, input_value=None, name='root')
+    doubles = host.cache.executor.end_frame
+    try:
+        assert ran == ['old'] and not doubles(), 'once in the frame of the wake'
+        host.frame()
+        assert ran == ['old', 'new'] and not doubles(), 'and once on the next'
+        host.frame()
+        assert ran == ['old', 'new'], 'then it rests'
+    finally:
+        host.close()
+
+
 def test_reading_outside_a_view_notes_nothing():
     model = Model()
     assert model.value == 'old' and not model.readers.found

@@ -194,6 +194,9 @@ class RetainedGui:
         # Those, from the input pass until the host's tree has run (`frame`): the ones no caller ran are woken
         # then. `since` is Executor.runs at that input pass; `hosted`: a host declares through `frame`.
         self.due, self.since, self.hosted = [], 0, False
+        # The host runs an input pass every frame (`_take_later`), the only place `later` is served: a host
+        # without one (the legacy bridge) would never run a view whose wake waits there.
+        self.paced = False
         # Under a host with a tree, what runs every view (a bake of the font atlas, a rule that was
         # written) counts an epoch instead of marking them all (`_renew`): `atlas` is the epoch as
         # each view call compares it (with the font around the call: the wrapper's `around`), so a
@@ -343,7 +346,7 @@ class RetainedGui:
         # A frame after the app's first push (Levels.refresh): the recorders are swapped here, ahead
         # of the input pass, so a view the input runs has one and the tree leaves it alone.
         self.levels.held = 0
-        self.since = self.executor.runs
+        self.since, self.paced = self.executor.runs, True
         if self.hosted:
             self.marked = True
             self._renew()
@@ -1199,9 +1202,15 @@ class RetainedGui:
         if self.drain is not None:
             self.drain()
         self.levels.refresh()
+        # Under a host with a tree and an input pass, a wake for a view that already ran in this frame (a
+        # worker's answer that landed after) is served in the next (`wake_next`): no body runs twice in a frame.
+        ran, since = (self.executor.ran_since, self.since) if self.hosted and self.paced else (None, 0)
         while self.woken:
             node = self.woken.popleft()
             if node in self.records:
+                if ran is not None and ran(node, since):
+                    self.wake_next(node)
+                    continue
                 self.geometry.frozen.discard(node)
                 self.graph.invalidate_node(node)
         for definition in self.renderers:
