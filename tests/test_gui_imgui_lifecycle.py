@@ -139,15 +139,15 @@ def test_fused_view_scope_matches_the_separate_calls():
 
             fused.begin_view(128, 64, 10, 20, b'view-label')
             content()
-            width, height, live, buffers, *drawn = fused.end_view(True)
-            assert (width, height) == expected_size == tuple(drawn) and live == expected_live is False
+            width, height, live, buffers = fused.end_view(True)
+            assert (width, height) == expected_size and live == expected_live is False
             # An idle view ends with its measurement and reports its buffers.
             assert buffers is not None and _draw_bytes(buffers) == expected == _draw_bytes(fused.buffers())
 
             # Asked to stay open, the capture still answers item queries until end().
             fused.begin_view(128, 64, 10, 20, b'view-label')
             content()
-            width, height, live, buffers, *_ = fused.end_view(False)
+            width, height, live, buffers = fused.end_view(False)
             assert buffers is None and (width, height) == expected_size
             assert fused.active_widget is False
             fused.end()

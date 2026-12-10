@@ -23,9 +23,9 @@ class Base:
 
     def __init__(self, identity):
         self.told = []
-        self.blocks = []        # what each style block pushed gives, None for a pop
+        self.seats = {}
 
-    def restyle(self, rule, tint=None, portal=False, base=None, radius=None, outline=None, given=()):
+    def restyle(self, rule, tint=None, portal=False, base=None, radius=None, outline=None):
         told = (rule, tint, portal)
         if base is not None or radius is not None:
             told += (base,)
@@ -34,19 +34,12 @@ class Base:
         if outline is not None:
             told += (('outline', outline),)
         self.told.append(told)
-        self.given = given
-
-    def push(self, given):
-        self.blocks.append(given)
-
-    def pop(self):
-        self.blocks.append(None)
 
     def begin_view(self, width, height, x, y, label):
         pass
 
     def end_view(self, end_if_idle):
-        return 1.0, 1.0, False, (), 1.0, 1.0
+        return 1.0, 1.0, False, ()
 
     def rules(self, rule, radius=None, *outline):
         self.told.append(('now', rule, radius, *outline))
@@ -57,6 +50,11 @@ class Base:
     def remargin(self, margin=None, scrolls=False):
         self.told.append(('margin', margin))
         self.scrolls = scrolls
+
+    scrolled = None     # how far its layout is scrolled, when it was told
+
+    def rescroll(self, x, y):
+        self.scrolled = x, y
 
     def margins(self, margin=None):
         self.told.append(('margins', margin))
@@ -82,6 +80,9 @@ class Base:
     def paint(self, colour, wide, tall):
         self.painted = colour, wide, tall
         return self.inset
+
+    def seat(self, child, x, y):
+        return self.seats.get(child.node, 0)
 
     def close(self):
         pass
@@ -255,6 +256,18 @@ def test_a_tint_is_the_one_its_run_styled_as_bright_and_wide_as_the_rule_made_it
     owner.captures[1].tint = (0.3, 1.4, -0.1)
     assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.3, 1.4, -0.1, 1.0)
     assert levels.tint((0.2, 0.2, 0.2, 0.5)) == (0.2, 0.2, 0.2, 0.5)
+
+
+def test_views_inside_are_seated_when_the_fills_changed(rules):
+    owner, levels = surface({1: 0, 2: 1, 3: 1, 4: 1})
+    parent = owner.captures[1]
+    parent.seats = {2: 1, 3: 2}
+    parent.end_view(True)
+    assert owner.woken == [] and owner.later == []                     # the same fills as last time
+    parent.moved = True
+    parent.end_view(True)
+    assert owner.woken == [2]                                          # styled on another level: runs now
+    assert owner.later == [3]                                          # ran in this frame already: runs in the next
 
 
 def test_an_edited_rule_runs_every_view_again(rules):
@@ -785,8 +798,7 @@ def test_a_view_is_told_when_the_push_around_its_call_comes_or_goes(rules, monke
         for _ in range(3):
             frame()
         numpy.testing.assert_allclose(shown(), light(0.2), atol=0.02)
-        # The block is a level that steps what it gives, and the chip steps once more on it.
-        for lifted[0], grey in ((True, 0.4), (False, 0.2)):
+        for lifted[0], grey in ((True, 0.3), (False, 0.2)):
             cache.invalidate(card)
             frame()
             frame()
@@ -889,7 +901,7 @@ def test_a_margin_is_a_number_four_sides_or_a_rule():
             style(margin=wrong)
     with pytest.raises(TypeError, match='parent, delta'):
         style(margin=lambda width: 1.0)
-    picks = lambda parent, kind, depth: parent + 4.0 if 'background' in kind and depth < 2 else None
+    picks = lambda parent, kind, depth: parent + 4.0 if kind == 'box' and depth < 2 else None
     assert relative_style.named(picks) == ('parent', 'kind', 'depth')      # which elements take it is the rule's to say
     assert style(margin=picks).margin is relative_style.kept(picks)
 
@@ -1021,6 +1033,33 @@ def test_a_view_that_scrolls_is_told_so_with_its_margin(rules):
     assert not owner.captures[1].scrolls and owner.captures[2].scrolls      # its containers have room past its height
 
 
+def test_a_view_that_scrolls_says_how_far_as_each_run_begins(rules):
+    """Its children are laid out where they scroll and its fills painted where they are drawn:
+    the binding finds which fill a child is on that far apart."""
+    owner, levels = surface({1: 0, 2: 1}, scrolling={2})
+    rules['app:view1'] = row(margin=FOUR)
+    at = {2: (0.0, 60.0)}
+    owner.graph.state = lambda node: SimpleNamespace(scroll_offset=at[node])
+    for node in (1, 2):
+        owner.captures[node].begin_view(10, 10, 0, 0, b'')
+    assert owner.captures[1].scrolled is None and owner.captures[2].scrolled == (0.0, 60.0)
+    at[2] = (0.0, 120.0)
+    owner.captures[2].begin_view(10, 10, 0, 0, b'')
+    assert owner.captures[2].scrolled == (0.0, 120.0)       # the margin is the one it was told: still said
+
+    del rules['app:view1']                                  # no margin: nothing of its is moved
+    owner, levels = surface({1: 0}, scrolling={1})
+    owner.graph.state = None
+    owner.captures[1].begin_view(10, 10, 0, 0, b'')
+    assert owner.captures[1].scrolled is None
+
+
+# --- fonts -------------------------------------------------------------------
+def fonts_told(scope, since=0):
+    """What a stand-in was told of fonts, from its entry `since` on."""
+    return [entry for entry in scope.told[since:] if entry[0] in ('font', 'fonts', 'open', 'close')]
+
+
 def test_a_font_is_a_number_or_a_rule():
     assert style(font=16).font == 16.0 and style(weight=700).weight == 700.0
     rule = lambda parent, delta: parent + delta - 1
@@ -1035,12 +1074,6 @@ def test_a_font_is_a_number_or_a_rule():
             style(weight=wrong)
     with pytest.raises(TypeError, match='parent, delta'):
         style(font=lambda size: size)
-
-
-# --- fonts -------------------------------------------------------------------
-def fonts_told(scope, since=0):
-    """What a stand-in was told of fonts, from its entry `since` on."""
-    return [entry for entry in scope.told[since:] if entry[0] in ('font', 'fonts', 'open', 'close')]
 
 
 def test_a_run_is_told_its_font_and_the_view_around(rules):
@@ -1130,44 +1163,17 @@ def test_a_font_rule_that_answers_anew_runs_the_views_drawn_with_it(rules):
 # --- fonts, the real path ----------------------------------------------------
 # `panel` holds a `leaf` as written, one in a block with a rule and one in a block with a number
 # and a weight; each `leaf` pushes the 24 point font, 6 over the UI font (18). The tests style
-# `panel` and read the size every part's text is drawn at (SEEN). What a body sees (WRITTEN, the
-# font ImGui has; WIDE, one line measured) is the same under any style.
-SEEN, WRITTEN, RAN, NODES, HOSTS = {}, {}, [], {}, []
+# `panel` and read the size every part drew with.
+SEEN, RAN, NODES, HOSTS = {}, [], {}, []
+# One line's size at each place SEEN has: a font that stands in for a size not baked yet lays it
+# out as the real font will (`test_a_new_size_is_drawn_at_its_own_size_in_the_frame_that_asks`).
 WIDE, LINE = {}, 'Quick brown fox 0123456789 iiiiiiii WWWW'
-
-
-def font_drawn():
-    """The file, size and weight text is drawn at here, read off a nearly transparent 'H' drawn where the
-    cursor stands: its place on the atlas names the baked font, and its height the scale (a font
-    standing in for a size not baked yet draws the letters of a baked one, scaled)."""
-    import ctypes
-    import meltygui_imgui as imgui
-    from meltygui.core.melty import Melty
-    from meltygui.core.styling.fonts import _spec
-    draw = imgui.get_window_draw_list()
-    first = draw.vtx_buffer_size
-    x, y = imgui.get_cursor_screen_pos()
-    draw.add_text(x, y, imgui.get_color_u32_rgba(1, 1, 1, 0.01), 'H')
-    assert draw.vtx_buffer_size == first + 4, 'the probe was not drawn'
-    vertex = lambda at: [ctypes.c_float.from_address(draw.vtx_buffer_data + (first + at) * 20 + 4 * i).value
-                         for i in range(4)]
-    (_, top, u, v), (_, bottom, _, _) = vertex(0), vertex(2)
-    for font, handle in Melty.font_mgr._handles.items():
-        glyph = handle and not _spec(font).merge and handle.glyph(ord('H'))     # (icons merged into a font share its handle)
-        if glyph and (glyph[5], glyph[6]) == (u, v):
-            spec = _spec(font)
-            return Path(spec.path).stem, round(spec.size * (bottom - top) / (glyph[4] - glyph[2]) * 2.0) / 2.0, spec.weight
-    raise AssertionError('drawn with a font the manager has not baked')
 
 
 def saw(part):
     import meltygui_imgui as imgui
-    WRITTEN[part] = imgui.get_font_size()
+    SEEN[part] = imgui.get_font_size()
     WIDE[part] = tuple(imgui.calc_text_size(LINE))
-    _, SEEN[part], WEIGHT[part] = font_drawn()
-
-
-WEIGHT = {}
 
 
 def leaf_body(input_value=''):
@@ -1220,9 +1226,7 @@ ONE_SMALLER = {'panel': 17, 'a': 16, 'a pushed': 21, 'block': 19, 'b': 21, 'b pu
 @pytest.fixture
 def typeface(monkeypatch):
     """Melty's fonts on the GL test context, the UI font baked; `typeface(view, **arguments)` is
-    a host whose `step()` is a frame of the app: the fonts asked for are baked, then the views run.
-    Fonts step at each view as well as at each style (StyleFlags), so a rule above a view is a step
-    at every view inside it; the first frame tells the binding."""
+    a host whose `step()` is a frame of the app: the fonts asked for are baked, then the views run."""
     import meltygui_imgui as imgui
     from conftest import _ensure_gl_context
     from editor_host import Host
@@ -1239,10 +1243,7 @@ def typeface(monkeypatch):
     impl.refresh_font_texture()
     manager.booting = False                 # the app's first frame is on screen: new sizes bake beside the frames
     monkeypatch.setattr(Melty, 'font_mgr', manager)
-    for name in ('font', 'weight', 'face', 'level'):
-        monkeypatch.setattr(relative_style.StyleFlags, name, ('view', 'style'))
-    monkeypatch.setattr(relative_style, 'TOLD', [None])
-    SEEN.clear(), WRITTEN.clear(), WEIGHT.clear(), NODES.clear(), WIDE.clear()
+    SEEN.clear(), NODES.clear(), WIDE.clear()
     del RAN[:]
 
     def make(view, booting=False, **arguments):
@@ -1290,24 +1291,6 @@ def typeface(monkeypatch):
 def panel_name():
     from meltygui.core.rendering.gui_prototype import _renderer_name
     return _renderer_name(PANEL.__gui_definition__[0])
-
-
-def image(host, node):
-    """The size a view is drawn at, its image's: its text at its styled font and what holds it
-    resized by the reflow. Its rectangle (`graph.rect`) is the size it was written at."""
-    _, wide, tall = host.cache.gpu.image(node)
-    return wide, tall
-
-
-def advance(size, text, weight=400):
-    """How wide `text` is at `size` in the UI face, baked: what a reflow draws it."""
-    from meltygui.core.melty import Melty
-    from meltygui.core.styling.fonts import _spec
-    for font, handle in Melty.font_mgr._handles.items():
-        spec = _spec(font)
-        if handle and not spec.merge and spec.size == size and spec.weight == weight and 'DejaVuSans.' in spec.path:
-            return sum(handle.glyph(ord(letter))[0] for letter in text)
-    raise AssertionError(f'{size} is not baked')
 
 
 def test_a_font_rule_a_block_and_a_number_reach_the_text(rules, typeface):
@@ -1433,9 +1416,8 @@ def test_sizes_no_view_asks_for_leave_the_atlas(rules, typeface, monkeypatch):
 
 @pytest.mark.parametrize('size', [10, 18, 32])
 def test_text_buttons_and_value_rows_are_as_large_as_their_font(rules, typeface, size):
-    """A wrapping view is drawn as large as its text at the font it is drawn with, and the common
-    views' rows follow that font's line: nothing is clipped at 10 or at 32. Their bodies measure
-    the font as written."""
+    """A wrapping view is as large as its text at the font it is drawn with, and the common
+    views lay their rows out from that font's line: nothing is clipped at 10 or at 32."""
     import meltygui_imgui as imgui
     from meltygui.core.rendering.gui_prototype import gui
     from meltygui.view.common import dict_view, value_view
@@ -1465,10 +1447,10 @@ def test_text_buttons_and_value_rows_are_as_large_as_their_font(rules, typeface,
         body = view.__gui_definition__[0]
         (node,) = [node for node, record in host.cache.records.items()
                    if record[2] is body and tuple(host.cache.graph.rect(node)[:2]) == (left, top)]
-        return image(host, node)[1]
+        return host.cache.graph.rect(node)[3]
 
-    assert measured['word'].y == 18.0
-    assert image(host, NODES['word']) == (math.ceil(advance(size, 'A wrapping line')), size)
+    assert measured['word'].y == size
+    assert tuple(host.cache.graph.rect(NODES['word'])[2:]) == pytest.approx((measured['word'].x, size), abs=1.0)
     line = size + 2.0 * value_view.LEAD
     assert tall(draw_float, 10.0, 60.0) == tall(draw_str, 10.0, 110.0) == tall(draw_button, 10.0, 160.0) == line
     assert tall(draw_collection, 200.0, 10.0) >= 2.0 * (line + 2.0 * dict_view.GAP)
@@ -1628,8 +1610,7 @@ def test_a_view_has_the_font_around_it_alone_and_runs_when_that_font_is_another(
 
 def test_a_dict_under_a_rule_that_grows_each_view_has_rows_as_high_as_its_values(rules, typeface):
     """Each view 8 larger than the view around it: the dict draws its keys with its own font and
-    its values are views of their own, 8 larger again. A row is drawn as high as the larger of the
-    two, a branch's row as high as its key; the dict lays its rows out as written."""
+    its values are views of their own, 8 larger again. A row is as high as the larger of the two."""
     from meltygui.core.rendering.gui_prototype import gui
     from meltygui.view.common import dict_view, value_view
     from meltygui.view.common.dict_view import draw_collection
@@ -1648,18 +1629,12 @@ def test_a_dict_under_a_rule_that_grows_each_view_has_rows_as_high_as_its_values
         (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
         return host.cache.graph.rect(node)
 
-    def drawn(view):
-        body = view.__gui_definition__[0]
-        (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
-        return image(host, node)
-
     # The cell is 26, the dict 34 and a value 42: its line and the room above and below it.
     value = 42.0 + 2.0 * value_view.LEAD
-    assert drawn(draw_str)[1] == drawn(draw_float)[1] == value
-    assert rect(draw_float)[1] - rect(draw_str)[1] == 18.0 + 2.0 * value_view.LEAD + 2.0 * dict_view.GAP   # as written
-    # Written, a row is 26. A row with a value grows by the value (46 for 22), the branch's row by
-    # its key (34 for 18): none is cut.
-    assert drawn(draw_collection)[1] == 3 * (value + 2.0 * dict_view.GAP) + 26.0 + (34.0 - 18.0)
+    name, rate, whole = rect(draw_str), rect(draw_float), rect(draw_collection)
+    assert name[3] == rate[3] == value
+    assert rate[1] - name[1] == value + 2.0 * dict_view.GAP          # one row under the other
+    assert whole[3] == 4 * (value + 2.0 * dict_view.GAP)            # four rows, none cut
 
 
 def test_a_size_or_weight_out_of_range_is_the_nearest_in_range_written_or_answered(rules, typeface):
@@ -1798,20 +1773,33 @@ def test_input_and_an_edited_rule_in_one_frame_run_no_body_twice(rules, typeface
 # file that no weight of the stops below picks for DejaVu Sans.
 THIN = str(Path(relative_style.__file__).parents[2] / 'resources' / 'dejavu' / 'DejaVuSans-ExtraLight.ttf')
 FACES, SIZES, WEIGHTS = (THIN, 'DejaVu Sans', 'JetBrains Mono'), (32, 22, 16, 13), (700, 600, 400)
-DRAWN = {}
+PROBE, DRAWN, RULER = 'Mill 10', {}, {}
 
 
 def look(part):
-    """What `part` is drawn with (`font_drawn`), and the size its body sees (WRITTEN)."""
+    """What `part` is drawn with: the size in force, and how wide it draws PROBE (`drawn`)."""
     import meltygui_imgui as imgui
-    WRITTEN[part] = imgui.get_font_size()
-    stem, SEEN[part], _ = font_drawn()
-    DRAWN[part] = stem, SEEN[part]
+    SEEN[part] = imgui.get_font_size()
+    DRAWN[part] = (imgui.get_font_size(), imgui.calc_text_size(PROBE).x)
+
+
+def rule_fonts():
+    """In a root under no style: PROBE in every font of the atlas."""
+    import meltygui_imgui as imgui
+    from meltygui.core.melty import Melty
+    from meltygui.core.styling.fonts import FontSpec
+    RULER.clear()
+    for font, handle in Melty.font_mgr._handles.items():
+        spec = font if isinstance(font, FontSpec) else font.value
+        if handle is not None and not spec.merge:
+            imgui.push_font(handle)
+            RULER[Path(spec.path).stem, spec.size] = (imgui.get_font_size(), imgui.calc_text_size(PROBE).x)
+            imgui.pop_font()
 
 
 def drawn(part):
-    """The font `part` is drawn with, {(file, size)}."""
-    return {DRAWN[part]}
+    """The fonts `part` may be drawn with, {(file, size)}: the weights of a mono face are equally wide."""
+    return {font for font, measure in RULER.items() if measure == DRAWN[part]}
 
 
 def known(*names):
@@ -1894,6 +1882,7 @@ def stops(**more):
 
 
 def chain():
+    rule_fonts()
     TOP(name='top', left=10.0, top=10.0)
 
 
@@ -1961,6 +1950,7 @@ def test_a_level_rule_is_the_step_of_the_views_inside_and_follows_a_live_value(r
     known(*FACES)
 
     def app():
+        rule_fonts()
         TOP(step[0], name='top', left=10.0, top=10.0)           # the view under the rule holds the value it reads
 
     rules[named(TOP)] = stops(level=lambda parent: parent + step[0])
@@ -1998,6 +1988,7 @@ def test_a_view_runs_again_when_the_place_or_the_family_around_it_is_another_and
             word('inside', name='inside')
 
     def app():
+        rule_fonts()
         holder(f'{at[0]} {face[0]}', name='holder', left=10.0, top=10.0)       # a value that is the same until one of them moves
 
     rules[named(holder)] = row(font=(32.0, 22.0, 16.0, 13.0))
@@ -2082,16 +2073,14 @@ def test_stops_above_an_immediate_root_are_its_text_and_the_views_called_there_s
     # (No ruler here: a font pushed in this root is styled too. A text of the same family and size is as wide.)
     assert (SEEN['root'], SEEN['deep4'], SEEN['root block']) == (32, 22, 22)
     assert DRAWN['root'] == DRAWN['deep4 header'] != DRAWN['deep4'] == DRAWN['root block']
-    # The rule again from the block: the third stop, drawn in the mono face; its body measures as written.
-    assert SEEN['under'] == 16 and DRAWN['under'][0] == MONO and not mono['under']
+    assert SEEN['under'] == 16 and mono['under']                # the rule again from the block: the third stop
     assert host.step() == []
 
 
 @pytest.mark.parametrize('at', [1, 2, 3, 4])
 def test_rows_and_controls_follow_the_line_of_the_face_at_each_stop(rules, typeface, at):
-    """The stops of the example with a display face and the mono face: a wrapping view is drawn as
-    large as its text and the common views as tall as their line, at 32, 22, 16 and 13. Their
-    bodies measure the font as written."""
+    """The stops of the example with a display face and the mono face: a wrapping view is as
+    large as its text and the common views as tall as their line, at 32, 22, 16 and 13."""
     import meltygui_imgui as imgui
     from meltygui.core.rendering.gui_prototype import gui
     from meltygui.core.styling import fonts
@@ -2128,10 +2117,10 @@ def test_rows_and_controls_follow_the_line_of_the_face_at_each_stop(rules, typef
         body = view.__gui_definition__[0]
         (node,) = [node for node, record in host.cache.records.items()
                    if record[2] is body and tuple(host.cache.graph.rect(node)[:2]) == (left, top)]
-        return image(host, node)[1]
+        return host.cache.graph.rect(node)[3]
 
-    assert measured['size'] == measured['word'].y == 18.0
-    assert image(host, NODES['word'])[1] == size
+    assert measured['size'] == size and measured['word'].y == size
+    assert tuple(host.cache.graph.rect(NODES['word'])[2:]) == pytest.approx((measured['word'].x, size), abs=1.0)
     line = size + 2.0 * value_view.LEAD
     assert tall(draw_float, 10.0, 60.0) == tall(draw_str, 10.0, 110.0) == tall(draw_button, 10.0, 160.0) == line
     # A dict's rows are the views one stop on: as tall as the line of that stop.

@@ -157,7 +157,7 @@ def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, can
     pressed = event.left_mouse_down()
     hot = event.is_hovered()
     picked, value = options(input_value, name='options', popup=pressed, choices=choices, label=label,
-                            left=0.0, top=height + GAP, width=width, height=len(choices) * row())
+                            left=0.0, top=height + GAP, width=width, height=len(choices) * row(1))
     table = look(TINT)
     fill = table.field
     if hot:

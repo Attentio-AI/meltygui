@@ -495,7 +495,7 @@ class RetainedGui:
         levels = self.levels
         telling = levels.telling
         # The binding's number for the font in force where a view is called (0 with a binding that has none).
-        font_here = getattr(self.imgui, 'style_level', None) or int
+        font_here = getattr(self.imgui, 'style_font', None) or int
 
         @wraps(func)
         def wrapper(input_value=ABSENT, /, *more, **kwargs):
@@ -846,14 +846,7 @@ class RetainedGui:
                     imgui.set_cursor_screen_pos((x, y))
                     if not flags & 4:
                         self._draw_image(imgui.get_window_draw_list(),node,x,y,w,h)
-                        self.child_dummy(w, h)
-                    else:
-                        # A parent that scrolls composes the image; its reflow is told the size it is drawn at.
-                        _, tw, th = (self.gpu and self.gpu.image(node)) or (None, w, h)
-                        if abs(tw - math.ceil(w)) >= 1 or abs(th - math.ceil(h)) >= 1:
-                            self.child_dummy(w, h, tw, th)
-                        else:
-                            self.child_dummy(w, h)
+                    self.child_dummy(w, h)
                 elif self.auto_layout and not parent and not portal:
                     imgui.set_cursor_screen_pos((x, y))
                     imgui.dummy(w, h)
@@ -1225,18 +1218,10 @@ class RetainedGui:
                     return self.flush()
         # A legitimate deep chain may need one upward layout wave per level.
         limit = max(64, len(self.records) * 2 + 1)
-        pointer = self.imgui_input
         for _ in range(limit):
             dirty = [node for node in self.graph.dirty_nodes() if node not in self.geometry.frozen]
             if not dirty:
                 break
-            # The view the pointer acts on runs first, the others top down: what its run changes (a
-            # branch that opens grows the views around it) reaches them before they run, so a view
-            # it left (its focus, its hover) runs once, not once for that and again for the size.
-            acted = pointer.grab if pointer.grab is not None else pointer.mouse_owner
-            if acted is not None and acted != dirty[0] and acted in dirty:
-                dirty.remove(acted)
-                dirty.insert(0, acted)
             for node in dirty:
                 if self.graph.dirty(node):
                     try:
@@ -1490,8 +1475,11 @@ class RetainedGui:
     def _draw_image(self,dl,node,x,y,w,h):
         texture,tw,th=self.gpu.image(node)
         left,top,right,bottom=(math.floor(v+.5) for v in (x,y,x+w,y+h))
-        # One call, no level or mark of the view drawing it: the child styled its own.
-        dl.add_child_image(texture,left,top,right,bottom,left,top,left+tw,top+th)
+        dl.push_clip_rect(left,top,right,bottom,True)
+        try:
+            dl.add_image(texture,(left,top),(left+tw,top+th),(0,1),(1,0))
+        finally:
+            dl.pop_clip_rect()
 
     def _image(self, dl, node, origin):
         x, y, w, h = self.graph.rect(node)

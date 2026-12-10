@@ -375,7 +375,7 @@ def test_a_child_a_cascade_draws_in_the_viewport_is_in_sight():
 
 def test_a_box_in_a_view_that_scrolls_keeps_its_child_when_scrolled(gl_context):
     """The body paints a box where it is drawn and its child is laid out where it scrolls: under
-    a margin the box holds the child at any scroll (meltygui-imgui: the margin cascade, child_dummy)."""
+    a margin the box holds the child at any scroll (meltygui-imgui: rescroll, child_dummy)."""
     from meltygui import imgui
     from meltygui.core.styling import relative_style
     cache = RetainedGui()

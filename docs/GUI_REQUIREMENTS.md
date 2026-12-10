@@ -2406,6 +2406,11 @@ working example.
     backgrounds don't wrap their contents properly. That should be solvable." Seen there: a nested
     dict's box kept its written height while margins pushed its rows below it, and a button's
     frame was inset by its margin while its label spilled past it.
+  - The first build of version 7 is set aside (2026-12-10): after testing it, "too many bugs for
+    me to write down quickly". "Put the agents changes on a branch and get me back to a stable
+    commit." Its commits (meltygui 51eb2f68 and 19f770ae, meltygui-imgui 96b2124 and 5681bf5)
+    are kept on the branch `style-levels-v7` in both repositories and undone on the working
+    branches: the code is as it was before it. The design's answers above still stand.
 - **Outline width is the next relative property** (2026-12-09). "We need a way to control the
   outline width in the new meltygui relative style system. Should fit into the existing
   framework cleanly." He asked for the interface first, written against
