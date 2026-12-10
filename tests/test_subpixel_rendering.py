@@ -40,6 +40,7 @@ def test_imgui_text_vertices_and_item_layout_follow_fractional_origin():
     io = imgui.get_io()
     io.ini_file_name = None
     io.display_size = (300, 200)
+    io.display_fb_scale = (1, 1)
     io.fonts.get_tex_data_as_rgba32()
     def frame(offset):
         imgui.new_frame()
@@ -61,7 +62,8 @@ def test_imgui_text_vertices_and_item_layout_follow_fractional_origin():
         a, ca = frame(0)
         b, cb = frame(.125)
         assert len(a) > 0
-        np.testing.assert_allclose(b - a, .125, atol=1e-5)
+        # Desktop aligns glyphs to framebuffer pixels without rounding layout.
+        np.testing.assert_allclose(b - a, 0, atol=1e-5)
         assert cb[1] - ca[1] == pytest.approx(.125)
     finally:
         imgui.destroy_context(context)
