@@ -937,6 +937,14 @@ rust is finally fast enough"). Current numbers:
   silently have an hdr convention." (12-10)
 - **No runs without cause**: a hosted app that is idle does not invalidate.
   (11-13)
+- **A hosted app draws with its own fonts.** The fonts it adds to its atlas
+  are baked into the host's (`FontManager.file`), its first one is its
+  default, and its rows are then the size they are standalone. Until a font
+  is baked its text is the font's around it. (12-10)
+- **Its modules are plain modules** (`module_of`): `imgui.text` in a draw
+  loop reads at 5 ns, as unhosted; a module class with a `__getattr__` read
+  at 44 ns. Measured on entry-points (uncapped, three columns): 0.13 ms a
+  frame. (12-10)
 
 ## 13. Frame pacing
 

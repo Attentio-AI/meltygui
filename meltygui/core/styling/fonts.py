@@ -1092,6 +1092,22 @@ class FontManager:
                 fonts.append((handle, family, spec.size, spec.weight))
         binding.set_style_fonts(fonts, self.sized, _KIN)
 
+    def file(self, path, size, ranges=None, merges=()):
+        """A font file at `size` pixels of the window, whatever the UI scale, with its glyph `ranges`
+        (pairs then 0; None: the UI's own) and `merges` ((path, size, ranges) each, folded into it):
+        a font an app brings itself (gui_module.Fonts). Returns what `handle` takes for it."""
+        scale = self.scale or 1.0
+        base = FontSpec(str(path), size / scale, glyph_ranges=ranges)
+        if base not in self._variant_groups:
+            self._variant_groups[base] = (base,) + tuple(
+                FontSpec(str(other), tall / scale, merge=True, glyph_ranges=codes) for other, tall, codes in merges)
+        return base
+
+    def handle(self, font):
+        """The handle to push for a font of `file`, or None while it is not baked: asked for here, it
+        bakes beside the frames like any size (`_get`), and the text is the font's around it until then."""
+        return self._get(font)
+
     def sized(self, family, size, weight):
         """The font of `family` (`tell`) at `size` points and `weight`, as the binding asks for
         one a style rule answered: the nearest half point and native face (`styled_font`).
