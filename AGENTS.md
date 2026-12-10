@@ -93,6 +93,8 @@ menus, and status messages. Separate details with spacing, parentheses, or clear
 - A window's starting place and size is `initial={'left':, 'top':, 'width':, 'height':}`
   (applied once; user geometry persists). A passed `left=` / `top=` / `width=` / `height=`
   applies on every frame it is passed and pins the window: never size a window with them.
+  Child windows and popups are movable and resizable by default: a popup starts from `initial=` too
+  and passes `movable=True, resizable=True` (the framework makes a popup fixed without them).
   `@gui` raises on `window_pos`. `@os_window` needs no arguments: the title is the function's name and
   the user's size is kept. `name=`, `app_id=` and a first-launch `width=` / `height=` are options, rarely wanted.
 - Make resource ownership/cleanup explicit. GL stays on the render thread;
@@ -131,7 +133,7 @@ The global "New features" rules apply. In this project they mean:
 - **Degenerate values.** The view draws without crashing when called with no value (state injection), an empty
   value such as `()` or `{}`, and a view whose saved `draw_state` predates the change. Removing a parameter
   such as `melty_window=True` returns the view to its default.
-- **Window input.** Left drag on empty space moves the window, right drag resizes, the context menu opens on
+- **Window input.** Left drag on empty space moves the window (a child window or popup too), right drag resizes, the context menu opens on
   right mouse up only when there was no drag, and hover does not flicker during a resize.
 - **Idle and double render.** With no input the view does not invalidate, and no view body runs twice in a
   frame (the red double render mark must not show, also during window resize).
