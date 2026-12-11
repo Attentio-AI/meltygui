@@ -2599,6 +2599,12 @@ working example.
     is called with `key=` (the keys from the top), not `name=`. So a path has to follow the
     values a thing is drawn within, whether or not each has a view, with the key a value is
     drawn under as its name (as `default_for(value, key)` already routes by it). Not decided.
+  - A path is a selector by view and by type (2026-12-11): "thinking of the path as a selector,
+    I think it makes sense for it to allow for selection by view and by type. I'd like to be able
+    to say apply this style to dogs inside dicts inside lists, and apply this other style to
+    buttons rendered from draw_tab_bar." So `(list, dict, Dog)` and `(draw_tab_bar, draw_button)`:
+    a path is read outermost first, its last entry is the thing styled, each entry is a view or
+    a type (or a name or a `Shaped`), and anything may lie between two entries.
 
 ## 19. Procedural textures
 
