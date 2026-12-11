@@ -2542,6 +2542,15 @@ working example.
   one system that I can use to implement shadows, inset shadows, glow, transparent blur,
   nonlinear effects like apples liquid glass, lighting effects." Design proposed the same day
   (`@effect`, `style(effect=)`), not yet approved or built.
+- **The effect design is redone, interface first** (2026-12-11). A review of that design found its
+  plumbing aimed at the host renderers, while `@gui` shapes are drawn by the Rust raster
+  (`native/gui_prototype/src/texture.rs`), and its interface held traps (`reach`, two meanings of
+  `parent`, a stack order that erased a shadow). He asked: "Please redesign it again. Start with
+  the interface code, if I can't remember how to use it off the top of my head it won't get used.
+  Then design the plumbing." Second design proposed the same day, not yet approved or built:
+  `effect('glsl body', name=value, ...)` as a plain call (no decorator), used as
+  `style(effect=...)`; an effect is inside its shape, and one given `reach=` is drawn under the
+  shape that far out; drawn by the Rust raster in the pass that holds what is behind the shape.
 
 ## 19. Procedural textures
 
