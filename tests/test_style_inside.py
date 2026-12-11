@@ -1,6 +1,6 @@
 """What a style holds for the things drawn inside it: the table of `style(inside=...)`, whose
-paths pick a thing by what it is and what it is in, and `style(view=...)`, which swaps the view
-that draws it. The design of 2026-12-11 (docs/GUI_REQUIREMENTS.md, section 18), written down
+paths pick a thing by what it is and what it is in, and `style(view=...)`, which swaps the
+function that draws it: a view, or a plain function. The design of 2026-12-11 (docs/GUI_REQUIREMENTS.md, section 18), written down
 before it is built: a case marked `design` fails until then (strict: one that passes says so,
 and its mark comes off). The cases without the mark draw the same views under no table, which is
 what the design must leave as it is. On a reserved desktop:
@@ -103,12 +103,46 @@ def group(input_value=None, tag=''):
 
 
 def show(value, tag):
-    """`value` by the view that draws it here. No view of its own, so no step of a path."""
+    """`value` by the view that draws it here. A plain function: a step of a path only for a row
+    that names it."""
     if isinstance(value, Animal):
         return pet(value, key=tag)
     if isinstance(value, (dict, list)):
         return group(value, key=tag, tag=tag)
     return mark(value, key=tag, tag=tag)
+
+
+@gui(width=None, height=None)
+def badge(input_value=None, tag='', width=0.0, height=0.0):
+    """Another leaf: what a row may draw a value with in place of `mark`."""
+    tag = tag or str(input_value)
+    seen('badge', tag)
+    imgui.text(tag)
+    return False, input_value
+
+
+def strip(titles):
+    """A plain function that draws: no decorator, so no view and no state of its own."""
+    for title in titles:
+        chip(title)
+
+
+def chip(title):
+    button(title, key=title, tag=f'{title} chip')
+
+
+def dot(title):
+    """What a row may run in place of `chip`."""
+    button(title, key=title, tag=f'{title} dot')
+
+
+HELD = [chip]                                    # a reference to `chip`, taken as the module loads
+
+
+def held(titles):
+    """As `strip`, calling `chip` through that reference."""
+    for title in titles:
+        HELD[0](title)
 
 
 @gui(width=None, height=None)
@@ -798,14 +832,50 @@ def test_draw_any_under_no_table_draws_no_card(typeface):
 
 
 @design
-def test_a_swapped_value_of_a_collection_is_a_view_in_it(typeface, leaves):
-    """A Dog inside a dict is rows of the collection until a row gives it a view: then the card
-    draws it, and its own name and age are no rows. The Cat and the Dog in the list are."""
-    settled(typeface, collection({(dict, Dog): swap(card)}))
-    # (The card draws its puppy as a pet: a Dog under that dict too, so a card as well.)
-    assert {tag for tag, view in DREW.items() if view == 'card'} == {'card rex.name', 'card pip.name'}
-    assert not {'rex.name', 'rex.age'} & set(base.SEEN)
-    assert leaf('name', 'tom', 'lone') | leaf('age', 'tom', 'lone') <= set(base.SEEN)
+def test_a_row_swaps_the_view_a_collection_calls_for_a_value_and_no_more(typeface, leaves):
+    """The collection calls a view for each leaf: a row swaps it as it does any call. A Dog
+    nested in it is rows of the collection, for which it calls nothing: no row swaps that."""
+    settled(typeface, collection({(dict, Dog, Tag): swap(badge), (dict, Dog): swap(card)}))
+    assert {tag for tag, view in DREW.items() if view == 'badge'} == leaf('name', 'rex', 'pip') | leaf('age', 'rex', 'pip')
+    assert {DREW[tag] for tag in leaf('name', 'tom', 'lone') | leaf('age', 'tom', 'lone')} == {'mark'}
+    assert not any(view == 'card' for view in DREW.values())
+
+
+def plainly():
+    """A body of plain functions: two chips in a strip, one through a held reference, one alone."""
+    strip(['a', 'b'])
+    held(['c'])
+    chip('d')
+
+
+def test_plain_functions_under_no_table_draw_as_written(typeface):
+    host = settled(typeface, bodied(plainly))
+    assert set(base.SEEN) == {'yard', 'a chip', 'b chip', 'c chip', 'd chip'} and fonts() == {}
+    assert host.step() == []
+
+
+@design
+def test_a_row_swaps_a_plain_function_where_its_path_is_met(typeface):
+    """No decorator on any of them: the call stack is the path. The chip called through a
+    reference taken long before is the same function, and the one outside a strip is not swapped."""
+    def body():
+        with style(inside={(strip, chip): swap(dot), (held, chip): swap(dot)}):
+            plainly()
+    host = settled(typeface, bodied(body))
+    assert set(base.SEEN) == {'yard', 'a dot', 'b dot', 'c dot', 'd chip'}
+    assert host.step() == []
+
+
+@design
+@pytest.mark.parametrize('path', [strip, (strip, button), (strip, chip), (strip, chip, button)])
+def test_a_plain_function_is_a_thing_a_row_names_and_a_step_of_a_path(typeface, path):
+    """A row for a plain function is for all that is drawn while it runs; in a path it is a step
+    like a view. The chips of the strip are large, the two outside it are not."""
+    def body():
+        with style(inside={path: BIG}):
+            plainly()
+    settled(typeface, bodied(body))
+    assert fonts() == at(22, {'a chip', 'b chip'})
 
 
 @design
@@ -833,9 +903,13 @@ def test_a_replacement_calls_the_view_it_replaced_by_saying_so_in_its_own_table(
 
 
 @design
-def test_a_view_that_is_no_gui_view_is_refused_where_the_style_is_written():
+def test_what_cannot_be_run_or_named_is_refused_where_the_style_is_written():
+    """A replacement is anything that can be called. A path names views and plain functions:
+    one written in C has no code to swap, and says so."""
+    with pytest.raises(TypeError, match='5'):
+        style(view=5)
     with pytest.raises(TypeError, match='len'):
-        style(view=len)
+        style(inside={len: SMALL})
 
 
 @design
