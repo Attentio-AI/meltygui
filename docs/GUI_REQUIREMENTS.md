@@ -2567,6 +2567,21 @@ working example.
   conditions. Is there anything we could do with this that we can't do now?" Answered in chat
   (a style that says what the levels inside it get: one level only, sequences by depth,
   branching on what a level sits on). Nothing decided.
+- **A style picks things by what they are, never by where they are** (2026-12-11). On a rule
+  that names `depth`: "I dislike having to think about depth. Conceptually having to know where
+  I am in the hierarchy makes it harder for me to reason about." His case: a widget that draws a
+  popover colour picker, styled without the style knowing how deep it is. Asked whether a rule
+  should be told the `kind` or the `view` of what opens: "probably both." Then the wider aim:
+  "branching on view, input data type, name, and data shape." "When you have a birds eye view
+  of the ui you'd really like to be able to point at a button and change its color, font size,
+  etc. Any time you do this there's ambiguity to the scope. do you want to change the color of
+  all buttons, this button anywhere it's parent function is invoked. or in the case of draw any,
+  maybe you want to change how floats are rendered when you pass it class Dog and not when you
+  pass it class Cat. In a perfect world this styling system is expressive enough to handle all
+  these different branches without having to reference global positions like depth. We also
+  need styles to be easy to write and easy and self explanatory to read. I'm still thinking
+  this through." Discussed in chat (rows keyed by a path of what a thing is and what it is
+  inside, with the keys `is_default_for` already takes plus the view). Nothing decided.
 
 ## 19. Procedural textures
 
