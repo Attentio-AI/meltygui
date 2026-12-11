@@ -2582,6 +2582,11 @@ working example.
   need styles to be easy to write and easy and self explanatory to read. I'm still thinking
   this through." Discussed in chat (rows keyed by a path of what a thing is and what it is
   inside, with the keys `is_default_for` already takes plus the view). Nothing decided.
+  On how the table of an inner style combines with the one around it: "conceptually I like
+  style(inside=lambda parent: return parent[:] + {...} as a way of combining styles. feels very
+  similar to how other attributes work." So, as a leaning and not yet a decision: `inside` is
+  relative like the rest, a rule of `parent` (the table in force around it) answers the table,
+  and a plain dict is the table as written.
 
 ## 19. Procedural textures
 
