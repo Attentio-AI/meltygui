@@ -2535,6 +2535,21 @@ working example.
     runs in its place: the style engine, the binding, the raster and `@gui` are as they are,
     since a block around a call is something they already draw. Not measured: what such a
     block costs for each call it is written around.
+    Decided (2026-12-11): "Ok lets go with that. I'm ready to move on to implementation."
+    The cases follow it: a plain function is a thing a row names and a step of a path, a
+    replacement is anything that can be called, a function written in C is refused as a key,
+    and a value nested in a collection has no swap while the views it calls for its leaves do.
+- **Two prototypes are built against the cases, apart from each other** (2026-12-11). "Please
+  launch a fable 5.2 sub agent, and task it with prototyping against the tests we wrote. Put
+  the work on a separate worktree. As an experiment I'd like to have a separate astra 6.2
+  subagent build its own implementation against your tests. Please launch that in its own chat
+  through hub. The fable sub agent is our main implementation, you should work with that one
+  closely. Let astra do its own thing on its own worktree. The second implementation will be
+  interesting to compare to and could will help harden the tests". The main one is in
+  `~/Desktop/meltygui-style-fable` (branch `style-prototype-fable`), the second in
+  `~/Desktop/meltygui-style-astra` (branch `style-prototype-astra`), each with a worktree of the
+  binding beside it (`~/Desktop/meltygui-imgui-style-fable`, `-astra`, the same branch names).
+  Neither is the working branch's code until he says so.
   - A path is a selector by view and by type (2026-12-11): "thinking of the path as a selector,
     I think it makes sense for it to allow for selection by view and by type. I'd like to be able
     to say apply this style to dogs inside dicts inside lists, and apply this other style to
