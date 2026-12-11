@@ -945,6 +945,14 @@ rust is finally fast enough"). Current numbers:
   loop reads at 5 ns, as unhosted; a module class with a `__getattr__` read
   at 44 ns. Measured on entry-points (uncapped, three columns): 0.13 ms a
   frame. (12-10)
+- **A window the app begins is a region of the view** (`Imgui.begin`), where
+  and as large as the app set it, so a list that fills the rest of it ends
+  with it and scrolls. It has the window's padding, fill, rounding and
+  border; a height of 0 fits what is in it. The app's OS window size is the
+  room the view is laid out in: a view that wraps (`height=None`) hands it
+  what its parent has, not the 8192 px its capture may grow to. Before, the
+  app drew straight into the capture and the Tasks list of a hosted
+  entry-points could not be scrolled. (12-11)
 
 ## 13. Frame pacing
 

@@ -42,7 +42,10 @@ How the module becomes lifecycle code (`split`):
 - Windowing is imported from shims (`SHIMS`): GLFW, the ImGui context / frame /
   backend calls, GL clears, signal and atexit handlers, `sys.argv` and argparse
   (the app's command line is empty, not the host's). The app
-  sees the view as its window: its size, pointer and focus. Where a windowing
+  sees the view as its OS window: its size, pointer and focus. An ImGui window
+  it begins is a region of the view, where and as large as it set it
+  (`Imgui.begin`); the size it reads for its OS window is the room the view is
+  laid out in, so a view that wraps hands it what its parent has. Where a windowing
   call is plainly one of those that do nothing hosted (swap_buffers, render,
   new_frame, glClear...), it is compiled away (`Quiet`) and costs nothing.
 - What belongs to the host stays the host's: writes to io are dropped, fonts
@@ -84,7 +87,9 @@ function's decoration (tint, scroll, events) and `settings=` are dropped and
 its injected state objects are not saved with the session, an app that needs
 command line arguments has none, classes of the main file pickle under the
 module's hosted name (not '__main__'), style variables
-(rounding, padding) and the app's own fonts are not applied, and in-place
+(rounding, padding) set on the style object are not applied, a window the app begins has no
+title bar and is not moved, resized or collapsed, one begun inside another is
+clipped by it, a window width of 0 is not fitted to its content, and in-place
 edits of a mutable first parameter are not reported as changed. A window function
 that is a legacy `@render_func` is a Melty window pinned over the view (`legacy_frame`): it draws above the host's own views.
 """
@@ -110,11 +115,7 @@ from meltygui.core.rendering.gui_prototype import gui
 # Lever: the calls an app waits for events with; the first never blocks, the others do.
 WAIT_CALLS = ('poll_events', 'wait_events', 'wait_events_timeout')
 # Lever: the host owns these; a hosted module's calls to them do nothing.
-# The view is the module's window: its begin / end and window placement are dropped too.
-IMGUI_HOST_CALLS = ('create_context', 'destroy_context', 'set_current_context', 'end_frame', 'render',
-                    'end', 'set_next_window_position', 'set_next_window_size')
-# As a statement, begin's answer is unused: it is dropped with them when the app is compiled.
-IMGUI_STATEMENTS = frozenset((*IMGUI_HOST_CALLS, 'begin'))
+IMGUI_HOST_CALLS = ('create_context', 'destroy_context', 'set_current_context', 'end_frame', 'render')
 GL_HOST_CALLS = ('glClear', 'glClearColor', 'glViewport')
 BACKEND_HOST_CALLS = ('process_inputs', 'render', 'refresh_font_texture', 'shutdown')
 # What @gui itself hands a view's **kwargs: never routed to a module global of the same name.
@@ -272,7 +273,7 @@ class Quiet(ast.NodeTransformer):
                 self.marks[-1] = True
             self.frames += 1
             return ast.copy_location(ast.Assign([ast.Name(DRAWN, ast.Store())], ast.Constant(True)), node)
-        if (kind == 'imgui' and name in IMGUI_STATEMENTS or kind == 'gl' and name in GL_HOST_CALLS
+        if (kind == 'imgui' and name in IMGUI_HOST_CALLS or kind == 'gl' and name in GL_HOST_CALLS
                 or kind == 'glfw' and name not in GLFW_LIVE and not name.endswith('_callback')):
             return ast.copy_location(ast.Pass(), node)
         return self.generic_visit(node)
@@ -780,8 +781,8 @@ class Shared(Shim):
 
 
 class Imgui(Shared):
-    """ImGui for a hosted app: the context, frame and window belong to the host (IMGUI_HOST_CALLS)."""
-    begin = staticmethod(lambda *args, **kwargs: (True, True))
+    """ImGui for a hosted app: the context and frame belong to the host (IMGUI_HOST_CALLS), and a
+    window of its own is a region of the view (`begin`)."""
     get_draw_data = Frame
     # The HDR convention of hosted apps: a colour is extended sRGB floats (above 1 brighter than SDR white,
     # below 0 outside sRGB), packed here where it enters ImGui. An app with an encoding of its own for its
@@ -911,6 +912,88 @@ class Imgui(Shared):
     def end_child(self):
         self._app.children -= 1
         self._real.end_child()
+
+    # A window of the app's is a region of the view, where and as large as the app set it: a list that
+    # fills the rest of it ends with it and scrolls, and what is below its edge is clipped and not drawn.
+    # Lever: what a window has that a child region lacks is handed on in `region` (padding, fill, rounding,
+    # border). Not handed on: a title bar, moving, resizing and collapsing, and a window begun inside
+    # another is clipped by it.
+    # Regions stack in the order they are begun. A window that stays behind when focused
+    # (WINDOW_NO_BRING_TO_FRONT_ON_FOCUS, `back`) is begun, as it was in its last frame, ahead of the first
+    # other window of the run; the app's own begin of it then goes on in that region.
+    def set_next_window_position(self, x, y, condition=1, pivot_x=0.0, pivot_y=0.0):
+        self.__dict__['_place'] = x, y, pivot_x, pivot_y
+
+    def set_next_window_size(self, width, height, condition=1):
+        self.__dict__['_size'] = width, height
+
+    def region(self, label, x, y, width, height, flags, padding, rounding, fill, border):
+        real = self._real
+        corner = self.__dict__['_corner']
+        real.set_cursor_screen_pos((corner[0] + x, corner[1] + y))
+        real.push_style_var(real.STYLE_WINDOW_PADDING, padding)
+        real.push_style_var(real.STYLE_CHILD_ROUNDING, rounding)
+        real.push_style_color(real.COLOR_CHILD_BACKGROUND, *fill)
+        try:
+            return self.begin_child(label, width, height, border, flags | real.WINDOW_ALWAYS_USE_WINDOW_PADDING)
+        finally:
+            real.pop_style_color()
+            real.pop_style_var(2)
+
+    def begin(self, label, closable=False, flags=0):
+        real, own = self._real, self.__dict__
+        if self._app.state is None:     # outside a run of the view (the app's setup): there is no frame to draw in
+            return True, True
+        frame = self._app.runs
+        if own.get('_frame') != frame:
+            # The first window of this run of the view. opened: the windows begun and not ended; begun: this run's
+            # labels; back: {label: its `region` arguments} of the windows that stay behind.
+            begun, back = own.setdefault('_begun', set()), own.setdefault('_back', {})
+            if not back.keys() <= begun:    # one the app did not draw in its last run
+                own['_back'] = {name: held for name, held in back.items() if name in begun}
+            begun.clear()
+            own['_frame'], own['_opened'], own['_corner'] = frame, [], real.get_window_position()
+        opened, begun, back, fitted = own['_opened'], own['_begun'], own['_back'], own.setdefault('_fitted', {})
+        x, y, pivot_x, pivot_y = own.pop('_place', None) or (0.0, 0.0, 0.0, 0.0)
+        room = self._app.extent()
+        # No size set, or a width of 0: the rest of the view from its corner. A height of 0: as tall as
+        # what was in it in its last frame (`end`), and nothing of it in its first.
+        width, height = own.pop('_size', None) or (0.0, room[1] - y)
+        width, fits = max(width or room[0] - x, 1.0), not height
+        if fits:
+            height = fitted.get(label, 1.0)
+            flags |= real.WINDOW_NO_SCROLLBAR | real.WINDOW_NO_SCROLL_WITH_MOUSE
+        height = max(height, 1.0)
+        if pivot_x or pivot_y:
+            x, y = x - pivot_x * width, y - pivot_y * height
+        style = real.get_style()
+        padding = style.window_padding
+        held = (label, x, y, width, height, flags, (padding.x, padding.y), style.window_rounding,
+                tuple(real.get_style_color_vec_4(real.COLOR_WINDOW_BACKGROUND)), style.window_border_size > 0)
+        cursor = real.get_cursor_screen_pos()
+        if flags & real.WINDOW_NO_BRING_TO_FRONT_ON_FOCUS:
+            back[label] = held
+        elif back and not opened:
+            for name, behind in back.items():
+                if name not in begun:
+                    begun.add(name)
+                    self.region(*behind)
+                    self.end_child()
+        begun.add(label)
+        opened.append((label, cursor, padding.y if fits else None))
+        return self.region(*held), True
+
+    def end(self):
+        real = self._real
+        own = self.__dict__
+        opened = own.get('_opened')
+        if not opened or own['_frame'] != self._app.runs:   # nothing open: a begin during setup, or one an earlier run left
+            return
+        label, cursor, padding = opened.pop()
+        if padding is not None:     # the cursor is one item spacing below the last item
+            self.__dict__['_fitted'][label] = real.get_cursor_pos()[1] - real.get_style().item_spacing.y + padding
+        self.end_child()
+        real.set_cursor_screen_pos(cursor)
 
     # The host packs colours its own way (hdr_color.py); an app's ordinary sRGB floats are
     # translated where they enter ImGui. Lever: a colour call missing here reads too opaque.
@@ -1345,21 +1428,26 @@ class App:
         # wake: thread safe, from the app's threads and timers: `probe` then decides whether the view runs.
         # show: thread safe, the view runs (a background load ended); again: the next frame, from its own draw.
         # wait: seconds asked by an event wait that went through its shim, until `step` takes it.
-        # state: the hosting view's draw_state, where the app's window size is read (extent).
+        # state: the hosting view's draw_state; room: the height its body was called with (extent).
         self.namespace = self.error = self.wake = self.show = self.again = self.wait = self.timer = self.state = None
+        self.room = None
         # ready: loaded without error and with something to draw. follow: its polls ask for the next frame.
         # held: `probe` left a loop where it begins a frame, for the view run it asked for.
         self.loaded = self.ready = self.closing = self.follow = self.held = False
         self.children = 0       # child windows the app has open
+        self.runs = 0           # its draws so far: a window's bookkeeping starts afresh with each (Imgui.begin)
         self.top = None         # its foreground draw list (Top), once it asked for one
         # origin: the view's corner in the host window (a legacy root is pinned there, `draw_legacy`);
         # shows: a popup or tooltip showed in this run (Imgui.begin_popup).
         self.origin, self.shows = nowhere, False
 
     def extent(self):
-        """The view's size, as the app's window size."""
+        """The app's window size: the room the view's body is laid out in. For a view that wraps that is
+        what its parent has for it, not its own size, which is the app's content's."""
         state = self.state
-        return (1, 1) if state is None else (max(int(state.width), 1), max(int(state.height), 1))
+        if state is None:
+            return 1, 1
+        return max(int(state.width), 1), max(int(self.room or state.height), 1)
 
     def fail(self):
         self.error, self.ready = traceback.format_exc(), False
@@ -1478,6 +1566,7 @@ class App:
                 imgui.push_font(font)
             try:
                 self.held = False
+                self.runs += 1
                 wait = self.step()
                 # Setup, or an idle iteration, drew nothing and the view needs a frame: the app
                 # is told its window wants a redraw, as GLFW would, and runs once more.
@@ -1648,6 +1737,7 @@ def gui_module(path, *, background=True, live=None, **decoration):
                 namespace[first] = input_value
             before = namespace.get(first)
             app.state = draw_state
+            app.room = values.get('height')
             try:
                 app.run(draw_state, cache, values)
             except Exception:

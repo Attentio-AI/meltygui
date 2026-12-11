@@ -550,6 +550,82 @@ while True:
         del sys.modules['gui_module_popup_sink']
 
 
+@pytest.mark.parametrize('height', [200, None])
+def test_a_hosted_apps_window_is_a_region_where_and_as_large_as_it_asked(cache, tmp_path, height):
+    """`imgui.begin` is a region of the view at the place and size the app set for it, not the view's
+    capture (which may grow to 8192 px): a list filling the rest of the window ends at the window's
+    bottom and scrolls, and a second window sits where the app put it. A window that stays behind
+    (WINDOW_NO_BRING_TO_FRONT_ON_FOCUS) is under one the app began before it."""
+    import sys
+    import types
+    from test_gui_imgui_widgets import frame
+    sink = sys.modules['gui_module_window_sink'] = types.SimpleNamespace(rows=[], panel=[], tall=[], front=[])
+    path = tmp_path / 'windows.py'
+    path.write_text('''
+import glfw, imgui
+import gui_module_window_sink as sink
+while True:
+    glfw.wait_events()
+    imgui.new_frame()
+    width, height = imgui.get_io().display_size
+    imgui.set_next_window_position(200, 120)
+    imgui.set_next_window_size(60, 40)
+    imgui.begin("front", False, imgui.WINDOW_NO_DECORATION)
+    sink.front.append(imgui.is_window_hovered())
+    imgui.end()
+    imgui.set_next_window_position(0, 0)
+    imgui.set_next_window_size(width, height)
+    imgui.push_style_var(imgui.STYLE_WINDOW_PADDING, (0, 0))
+    imgui.begin("main", False, imgui.WINDOW_NO_DECORATION | imgui.WINDOW_NO_BRING_TO_FRONT_ON_FOCUS)
+    imgui.pop_style_var()
+    corner = imgui.get_window_position()
+    imgui.text("head")
+    imgui.begin_child("rows", 0, 0)
+    for at in range(100):
+        imgui.text(f"row {at}")
+    sink.rows.append((imgui.get_window_height(), imgui.get_scroll_max_y(), imgui.get_scroll_y()))
+    imgui.end_child()
+    imgui.end()
+    imgui.set_next_window_position(40, 30)
+    imgui.set_next_window_size(100, 50)
+    imgui.begin("panel", False, imgui.WINDOW_NO_DECORATION)
+    at, size = imgui.get_window_position(), imgui.get_window_size()
+    sink.panel.append((at.x - corner.x, at.y - corner.y, size.x, size.y))
+    imgui.end()
+    imgui.set_next_window_position(150, 100, imgui.ALWAYS, 1, 1)
+    imgui.set_next_window_size(60, 0)
+    imgui.begin("tall", False, imgui.WINDOW_NO_DECORATION)
+    imgui.dummy(10, 33)
+    at, size = imgui.get_window_position(), imgui.get_window_size()
+    sink.tall.append((at.x - corner.x + size.x, at.y - corner.y + size.y, size.x, size.y))
+    imgui.end()
+''')
+    func, options = gui_module(path, background=False).__gui_definition__
+    hosted = cache.gui(func, **{name: value for name, value in options.items() if name not in ('use_cache', 'live')})
+
+    @cache.gui(width=500, height=300)
+    def root():
+        hosted(name='windows', left=20, top=10, width=300, height=height)
+
+    try:
+        root()
+        frame(cache, (60, 150))
+        tall, reach, at = sink.rows[-1]
+        room = height or 290        # a view that wraps has what its parent has below it
+        assert room - 30 < tall < room and reach > 1000 and at == 0      # the list ends with the window, and has a range
+        frame(cache, (60, 150), wheel=-2)
+        frame(cache, (60, 150))
+        assert sink.rows[-1][2] > 0                                # the wheel over it scrolls it
+        assert sink.panel[-1] == (40, 30, 100, 50)
+        right, bottom, wide, tall = sink.tall[-1]
+        assert (right, bottom, wide) == (150, 100, 60) and 33 < tall < 60      # pivoted on its corner, as tall as its content
+        frame(cache, (240, 150))
+        frame(cache, (240, 150))
+        assert sink.front[-1]                                      # begun before the window behind it, and over it
+    finally:
+        del sys.modules['gui_module_window_sink']
+
+
 def test_a_hosted_renderer_has_the_shader_it_would_have_standalone(cache, tmp_path):
     """An app's renderer may go on from the base class's setup with GL calls of its own (entry-points
     checks the link and reads attribute locations): its program is real, compiled from its own shaders,
