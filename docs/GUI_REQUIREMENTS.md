@@ -2559,6 +2559,14 @@ working example.
   rewrites those floats and the surface replays its pass, and a frame in which an answer changed
   asks for the next one. `reach` is left out: it sizes the quad, so a changed `reach` runs the
   view again.
+  To that proposal, the automatic next frame included: "That sounds good." Not built: he
+  wanted to look at one more addition first.
+- **A style as a relative attribute, explored only** (2026-12-11). "What would it look like if
+  style was an attribute like corner radius? with style(style=lambda parent : return lambda ..."
+  "having style vary by depth could be useful for branching styles based on different
+  conditions. Is there anything we could do with this that we can't do now?" Answered in chat
+  (a style that says what the levels inside it get: one level only, sequences by depth,
+  branching on what a level sits on). Nothing decided.
 
 ## 19. Procedural textures
 
