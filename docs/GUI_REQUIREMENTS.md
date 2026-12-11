@@ -2557,6 +2557,21 @@ working example.
   is attached anew. Asked whether to accept that or to drop the state: "let's add the state
   change to @gui, keep post swap". So the state of a `@gui` view is kept across a swap and
   back, and `@gui` holds what that takes.
+- **The cases were hardened against both prototypes** (2026-12-11). Once both passed all 126,
+  71 cases were added to the two files (197 now) from the second prototype's notes, the demos
+  in `~/Desktop/cleanslate` and what each builder had to choose for itself; a case that states
+  a decision was kept whichever prototype failed it, and nothing undecided was pinned. What
+  the two do differently where this section says nothing, open until he says:
+  - whether a plain function a row names is also a thing by the type of its first argument and
+    by `object` (the main prototype: by itself only);
+  - what names a view that is passed no value (`object` only, or the type of its default too);
+  - a `Shaped` against its exact class, and a view against a class, when two rows are as long;
+  - whether a swapped thing has the size of the view swapped in or of the view the code called;
+  - which arguments a plain callable swapped in for a view is passed;
+  - what `parent` is for a rule of `reach`, and whether a value's rule restarts at a view;
+  - whether a value may be named as a name a body is given (`color`, `time`);
+  - what `blur` counts in `behind(p, blur)`: pixels, or a level of detail;
+  - a ground's reach when each view is rastered alone.
   - A path is a selector by view and by type (2026-12-11): "thinking of the path as a selector,
     I think it makes sense for it to allow for selection by view and by type. I'd like to be able
     to say apply this style to dogs inside dicts inside lists, and apply this other style to
