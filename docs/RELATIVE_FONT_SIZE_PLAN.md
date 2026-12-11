@@ -2,7 +2,7 @@
 
 2026-12-10. A plan, not built. Starts from the stable code: meltygui `prototype/more-textures`
 after e1840db5, meltygui-imgui `main` after 81be188 (binding 2.0.20). The set-aside v7 build is on
-`style-levels-v7` and is not used.
+`archive/style-levels-v7` and is not used.
 
 ## Goal
 
