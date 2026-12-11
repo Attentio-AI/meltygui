@@ -2590,6 +2590,15 @@ working example.
   With `parent | {...}` as the merge, one table in force at a time (the longer path wins, then
   the later row) and no second kind of lambda: "Okay I like the interface." He asked for example
   uses to get a feel for the patterns, written in chat. Not built.
+  - `object` is the key that matches anything (2026-12-11): "object works for me." So "this,
+    but not what is inside it" is a row `object: style(...)` in the table of the thing's style.
+  - A value inside a dict drawn by `draw_any` (2026-12-11): "one pattern i've bumped into a lot
+    with draw any is trying to change the look of an object inside a dict. maybe that's just
+    (dict, Dog, \"name\") as the path ?" Found on reading `dict_view.py`: `draw_collection` is one
+    view for the whole tree, a nested Dog is rows of it and no view of its own, and a value view
+    is called with `key=` (the keys from the top), not `name=`. So a path has to follow the
+    values a thing is drawn within, whether or not each has a view, with the key a value is
+    drawn under as its name (as `default_for(value, key)` already routes by it). Not decided.
 
 ## 19. Procedural textures
 
