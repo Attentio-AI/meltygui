@@ -2681,6 +2681,35 @@ working example.
     each compiles today under stand-ins for the names a body is given, and has a case of what
     it is to draw. Glass on a window or popup of its own has no case yet: the build keeps what
     `behind` reads as something it is handed, so that the scene can be handed to it later.
+- **What `effect=lambda parent: ...` is to mean, if it is ever built** (2026-12-11). On `base`
+  as the other property that is for the view under it alone: "You're right about base." Told
+  that an effect's values take rules and the property itself does not: "That sounds good. with
+  style(effect=lambda parent: parent + [GLOW]) for this to make sense we would need an
+  arithmetic for combing different effects. Not out of the realm of possibility. Lets document
+  what effect=lambda parent should mean if we ever want to implement it." Not built and in no
+  test case: until it is, `effect=` takes an effect, a string or a list. The meaning:
+  - It is relative as every property is. A plain value (an effect, a string, a list, `[]` for
+    none) is the effects as written and takes the place of those around it; a rule answers them
+    from `parent`.
+  - `parent` is the effects the thing would have without this style: for a block in a body,
+    those of the block around it or of the view's own style; for a view, those of the block its
+    call stands in. An effect is not handed on, so it is empty for a view that nothing gives
+    one. `delta` is empty: no code writes an effect.
+  - It is asked where a style comes into force (a block opens, a view under it begins), once for
+    each `parent`, and again when something it reads outside itself changed, as a rule of
+    `inside` is. Each distinct answer is one program.
+  - The arithmetic it needs, proposed in chat and not yet his: `parent` is a value that takes
+    it, as a colour's `parent` takes `+` with a tuple.
+    - `a + b`: both, `b` after `a`. This is the list the cases already pin: the effects inside
+      the shape run in that order, each on what the last returned, and one with `reach` is
+      under the shape wherever it stands. `parent + [GLOW]` and `parent + GLOW` are the same.
+    - `a - b`: `a` without `b`. An effect is the same one when its body is, whatever its values.
+    - `a * amount`: `a` at that strength, 0 for none and 1 as written: inside the shape
+      `mix(color, result, amount)`, under it `result * amount`. The amount is a value like any
+      other (a number or a rule) and so moves no program: `A * (1 - t) + B * t` fades from one
+      to the other.
+  - Open: what `parent` is for a row of a table when a shorter row gives an effect as well, and
+    whether `+` should ever mean the sum of two results and not one after the other.
   Not built.
 
 ## 19. Procedural textures
