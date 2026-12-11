@@ -316,7 +316,7 @@ def test_the_kennel_under_no_table_is_as_written(typeface):
 def test_tabs_under_no_table_are_tabs_and_keep_their_count(typeface):
     def body():
         tabs(TITLES, name='tabs')
-        tab('solo', name='solo')
+        tab('solo', name='other', key='solo')           # a call may have a name and a key
     host = settled(typeface, bodied(body))
     assert {DREW[f'tab {title}'] for title in ('one', 'two', 'solo')} == {'tab'}
     assert set(base.SEEN) == {'yard', 'tabs', 'tab one', 'tab two', 'tab solo', 'one label', 'two label', 'solo label'}
@@ -476,6 +476,41 @@ def test_the_longer_path_wins_whichever_is_written_first(typeface, order):
 
 @design
 @pytest.mark.parametrize('order', [0, 1])
+@pytest.mark.parametrize('longer', ['types', 'views'])
+def test_a_name_wins_over_a_type_and_over_a_view_however_long_their_path(typeface, order, longer):
+    """As `draw_any` picks a view: the name a thing is drawn under comes first. The row that ends
+    in the name 'age' has every age, though the other row names them with a longer path."""
+    rows = [((list, Dog, float) if longer == 'types' else (group, pet, mark), BIG), ('age', SMALL)]
+    settled(typeface, kennel(dict(rows[::-1] if order else rows)))
+    rest = set() if longer == 'types' else leaf('name', *PETS)
+    assert fonts() == {**at(13, leaf('age', *PETS)), **at(22, rest)}
+
+
+@design
+def test_of_two_rows_that_end_in_a_name_the_longer_path_wins(typeface):
+    settled(typeface, kennel({(Dog, 'age'): BIG, 'age': SMALL}))
+    assert fonts() == {**at(22, leaf('age', *DOGS)), 'tom.age': 13}
+
+
+@design
+def test_a_key_that_is_a_string_is_the_name_of_what_is_called_with_it(typeface):
+    """The kennel calls its things with `key=`: the puppy under 'pip', a plain value under its place."""
+    settled(typeface, kennel({'pip': BIG, 'root/3/tint': SMALL}))
+    assert fonts() == {**at(22, whole('pip')), 'root/3/tint': 13}
+
+
+@design
+def test_the_tab_of_a_title_is_named_by_its_key(typeface):
+    """And a name given to the call is its name, whatever key it has as well."""
+    def body():
+        with style(inside={(tabs, 'one'): BIG, 'solo': BIG, 'other': SMALL}):
+            tabs(TITLES, name='tabs')                    # each called as tab(title, key=title)
+            tab('solo', name='other', key='solo')
+    settled(typeface, bodied(body))
+    assert fonts() == {**at(22, {'tab one', 'one label'}), **at(13, {'tab solo', 'solo label'})}
+
+@design
+@pytest.mark.parametrize('order', [0, 1])
 def test_of_two_paths_as_long_the_later_row_wins(typeface, order):
     """Both rows name the age of a Dog that is in a dict. Only the Dog row names lone's, only the
     dict row the Cat's."""
@@ -601,12 +636,14 @@ def test_a_path_is_met_under_the_style_that_holds_it_not_above_it(typeface):
 def test_a_row_handed_on_by_a_rule_has_met_what_it_met_where_it_was_written(typeface):
     """The row (Dog, float) is written around a view that draws a Dog, whose body adds a row of its
     own with a rule. The row handed on has met that Dog already: adding a row loses none."""
-    DEN[0] = lambda parent: parent | {str: SMALL}
+    DEN[0] = lambda parent: parent | {(Dog, 'age'): SMALL}
 
     def app():
         with style(inside={(Dog, float): BIG}):
             den(MAX, name='den', left=10.0, top=10.0)
     settled(typeface, app)
+    # (The row the body adds is written under that Dog and so has not met it: were it to, its
+    # name would win and the age be 13. Were the handed on row to start anew, the age would be 18.)
     assert fonts() == {'max.age': 22}
 
 @design

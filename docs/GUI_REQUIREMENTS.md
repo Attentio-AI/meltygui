@@ -2639,8 +2639,8 @@ working example.
   - A rule of an effect's value is asked at the outermost level with the value as written.
   - The effect cases follow the second effect design, which he has answered only in part
     (`effect(...)` as a plain call, premultiplied results, `reach`, the eight names of a body).
-  Left open by the cases: a name against a type in paths of the same length, a table above
-  the very view one of its rows names, and `kind` in a path.
+  Left open by the cases: a table above the very view one of its rows names, and `kind` in a
+  path. (A name against a type was open here and is answered below.)
   - Added after the review below: a row handed on by a rule (`parent | {...}`) has met what
     it met where it was written, so adding a row inside a Dog's view loses no row that began
     with that Dog.
@@ -2660,6 +2660,27 @@ working example.
   interface: an effect not handed on to the views inside (`object:` says everything); a name
   winning over a type before the length of the path; a `key=` that is a string counting as a
   name; a number for `radius`; one line said when a plain dict replaces rows around it.
+- **His answers to the four points of the review and the plan** (2026-12-11):
+  - An effect is not handed on to the views inside, and `object:` in a table says everything:
+    "That's fine though may revisit it. I generally don't like random rules, no other attribute
+    behaves like that why should effect. Ergonomically I understand not wanting the default to
+    be a rare use-case". (One other property is for the view under it alone: `base`.) Read as:
+    an effect is for the fills a body paints in its block and for the view it is given to or
+    called under, never for the views that view calls.
+  - "Name wins over type": a row whose path ends in a name wins over one that ends in a type,
+    whatever the lengths of their paths, as `draw_any` picks a view by name first. The cases
+    take a path that ends in a view the same way.
+  - A `key=` that is a string counts as the name: "that's fine". A `name=` given to the call is
+    its name.
+  - Glass, on whether it comes in the first build: "We should write the effects first actually.
+    They're meant to be small and easy to write, so writing a glass effect should be trivial.
+    The implementation supporting everything it needs to render the effect is another matter.
+    I'm ok if the first version doesn't render it correctly, but glass as an effect should be
+    top of mind as one of the potential use cases as we implement." The effects are written
+    first, as `LOOKS` in `tests/test_style_effect.py` (shadow, inset, glow, glass, liquid, lit):
+    each compiles today under stand-ins for the names a body is given, and has a case of what
+    it is to draw. Glass on a window or popup of its own has no case yet: the build keeps what
+    `behind` reads as something it is handed, so that the scene can be handed to it later.
   Not built.
 
 ## 19. Procedural textures
