@@ -2551,6 +2551,14 @@ working example.
   `effect('glsl body', name=value, ...)` as a plain call (no decorator), used as
   `style(effect=...)`; an effect is inside its shape, and one given `reach=` is drawn under the
   shape that far out; drawn by the Rust raster in the pass that holds what is behind the shape.
+- **A lambda on an effect value is cheap enough to animate with** (2026-12-11). Told that a
+  changed answer would run the views drawn with it again, as every style rule does: "I do want
+  it to be cheap enough to use for animations." So a changed answer of an effect's value must not
+  run a view body. Proposed the same day, not yet approved or built: each value given as a rule
+  remembers the row it is written in and the row its `parent` came from; a changed answer
+  rewrites those floats and the surface replays its pass, and a frame in which an answer changed
+  asks for the next one. `reach` is left out: it sizes the quad, so a changed `reach` runs the
+  view again.
 
 ## 19. Procedural textures
 
