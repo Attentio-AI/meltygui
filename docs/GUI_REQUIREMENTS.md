@@ -2605,6 +2605,16 @@ working example.
     buttons rendered from draw_tab_bar." So `(list, dict, Dog)` and `(draw_tab_bar, draw_button)`:
     a path is read outermost first, its last entry is the thing styled, each entry is a view or
     a type (or a name or a `Shaped`), and anything may lie between two entries.
+  - "Ok I feel pretty good about this design so far." (2026-12-11; `draw_tab_bar` was a made up
+    example, not the legacy view.)
+- **A style can swap the view that draws a thing** (2026-12-11). "I'd like the ability to swap
+  out views for other views. @gui was designed to make swapping out a view possible. any @gui
+  function can be swapped for another and they usually work ( There's maybe some type mismatch
+  friction but that's workable and I have a plan for that so ignore that part assume all @gui
+  functions are interchangeable)." His sketch: `MOD_TAB = style(view=my_custom_tab_view)`, used
+  as `with style(inside={(draw_tabs, draw_tab): MOD_TAB})`, "maybe something like this?"
+  Discussed in chat (a `view=` property, the scoped form of `is_default_for`; a replacement that
+  calls the view it replaced; which state the replacement keeps). Nothing decided.
 
 ## 19. Procedural textures
 
