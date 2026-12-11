@@ -2613,8 +2613,17 @@ working example.
   friction but that's workable and I have a plan for that so ignore that part assume all @gui
   functions are interchangeable)." His sketch: `MOD_TAB = style(view=my_custom_tab_view)`, used
   as `with style(inside={(draw_tabs, draw_tab): MOD_TAB})`, "maybe something like this?"
-  Discussed in chat (a `view=` property, the scoped form of `is_default_for`; a replacement that
-  calls the view it replaced; which state the replacement keeps). Nothing decided.
+  His answers to the three points raised (2026-12-11):
+  - The state is kept across a swap: "the state should be maintained".
+  - A swapped node is the view that draws it, and the style keeps no record of the view the code
+    called: "I would say no. the style system is meant to be local. plops down anywhere in the
+    view graph and does its thing looking at adjacent nodes. Having the style system track the
+    history of nodes makes the whole thing feel way more convoluted". So a row written for the
+    replaced view's parts does not match inside the replacement.
+  - A replacement that calls the view it replaced is swapped again, with no rule against it:
+    "this really isn't any different than a function calling itself. It's up to the writer of
+    the function to have a termination case. Recursive styles should be allowed."
+  Not built.
 
 ## 19. Procedural textures
 
