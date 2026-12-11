@@ -29,6 +29,98 @@ DARK, GREY, MID, PALE, WHITE = ((grey, grey, grey, 1.0) for grey in (0.1, 0.2, 0
 RED = 'return vec4(1.0, 0.0, 0.0, 1.0);'
 GREEN = 'return vec4(0.0, 1.0, 0.0, 1.0);'
 TONE = 'return vec4(level, 0.0, 0.0, 1.0);'
+KEEP = 'return color;'
+SHADE = 'return vec4(color.rgb * 0.5, color.a);'
+HALF, WARM = 'return color * 0.5;', 'return color + vec4(0.25, 0.0, 0.0, 0.0);'
+BRIGHT = 'return vec4(4.0, 0.0, 0.0, 1.0);'
+PLACE = 'return vec4(p / size, 0.0, 1.0);'
+CELL = 'return vec4(p.x / size.x, p.y / size.y, size.x / 32.0, 1.0);'
+EDGE = 'return vec4(step(shape(p), -5.0), step(shape(p), 0.0), 0.0, 1.0);'
+OUTWARD = 'return vec4(normal(p) * 0.5 + 0.5, 0.0, 1.0);'
+BEHIND, BLURRED = 'return behind(p);', 'return behind(p, blur);'
+PAIR = 'return vec4(level, pair, 1.0);'
+SUM = 'return vec4(rgb, 1.0) + vec4(rgba.rgb, 0.0) * rgba.a;'
+CLOCK = 'return vec4(fract(time), 0.0, 0.0, 1.0);'
+POINTER = 'return vec4(step(distance(p, mouse), 4.0), 0.0, 0.0, 1.0);'
+BROKEN = 'return colour;'                           # no such name
+# Every body above with the values it names: `compiled` checks that each is one a body can be.
+CHECKED = ((RED, {}), (GREEN, {}), (TONE, {'level': 0.0}), (KEEP, {}), (SHADE, {}), (HALF, {}), (WARM, {}), (BRIGHT, {}),
+           (PLACE, {}), (CELL, {}), (EDGE, {}), (OUTWARD, {}), (BEHIND, {}), (BLURRED, {'blur': 8.0}),
+           (PAIR, {'level': 0.25, 'pair': (0.5, 0.75)}), (SUM, {'rgb': (0.1, 0.2, 0.3), 'rgba': (0.3, 0.2, 0.1, 1.0)}),
+           (CLOCK, {}), (POINTER, {}))
+
+# The effects the design is for, as an app writes them: the body, then its values. Written before
+# the system that draws them (2026-12-11: "We should write the effects first"); glass is the one
+# to keep in mind while it is built. To try another, add it here: it is compiled as it stands.
+LOOKS = {
+    'shadow': ('''
+        float a = 1.0 - smoothstep(-blur, blur, shape(p - offset));
+        return vec4(0.0, 0.0, 0.0, strength * a);
+    ''', dict(offset=(0.0, 4.0), blur=12.0, strength=0.35, reach=24)),
+    'inset': ('''
+        float a = strength * smoothstep(-blur, 0.0, shape(p - offset));
+        return vec4(color.rgb * (1.0 - a), color.a);
+    ''', dict(offset=(0.0, 2.0), blur=6.0, strength=0.5)),
+    'glow': ('return vec4(tint * exp(-max(shape(p), 0.0) / radius), 0.0);',
+             dict(tint=(1.0, 0.6, 0.2), radius=8.0, reach=32)),
+    'glass': ('return mix(behind(p, blur), color, frost);', dict(blur=16.0, frost=0.3)),
+    'liquid': ('''
+        float rim = smoothstep(-bevel, 0.0, shape(p));                  // 0 in the middle, 1 at the edge
+        vec4 back = behind(p + normal(p) * rim * rim * bend, blur);     // the rim bends what is past the edge
+        float shine = pow(max(dot(normal(p), vec2(-0.7, -0.7)), 0.0), 4.0) * rim;
+        return back + vec4(vec3(shine), 0.0);
+    ''', dict(bevel=14.0, bend=12.0, blur=2.0)),
+    'lit': ('''
+        float rim = smoothstep(-bevel, 0.0, shape(p));
+        vec3 n = normalize(vec3(normal(p) * rim, 1.0 - rim));           // a rounded edge: the surface normal
+        float shine = pow(max(dot(reflect(-normalize(light), n), vec3(0.0, 0.0, 1.0)), 0.0), gloss);
+        return color + vec4(vec3(shine), 0.0);
+    ''', dict(light=(-0.5, -0.7, 0.5), bevel=4.0, gloss=12.0)),
+}
+# What a body is given, as GLSL: stand-ins with the names and types of the design, so that a body
+# can be compiled before anything draws it. The real ones are the system's to write.
+GIVEN = '''
+uniform vec2 size; uniform vec2 mouse; uniform float time; uniform sampler2D backdrop;
+in vec2 P; in vec4 Color; out vec4 Out;
+float shape(vec2 q) { vec2 d = abs(q - size * 0.5) - size * 0.5; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
+vec2 normal(vec2 q) { vec2 e = vec2(0.5, 0.0);
+    return normalize(vec2(shape(q + e.xy) - shape(q - e.xy), shape(q + e.yx) - shape(q - e.yx)) + 1e-6); }
+vec4 behind(vec2 q) { return texture(backdrop, q / size); }
+vec4 behind(vec2 q, float blur) { return textureLod(backdrop, q / size, log2(max(blur, 1.0))); }
+'''
+
+
+def compiled(body, values):
+    """What the driver says of `body` as the body of `vec4 (vec2 p, vec4 color)` under GIVEN and
+    its values, each a uniform of its name ('' when it compiles). `reach` is no value of a body."""
+    from OpenGL import GL as gl
+    kinds = ('float', 'float', 'vec2', 'vec3', 'vec4')
+    uniforms = ''.join(f'uniform {kinds[len(value) if isinstance(value, tuple) else 1]} {name};\n'
+                       for name, value in values.items() if name != 'reach')
+    source = (f'#version 330 core\n{GIVEN}{uniforms}vec4 body(vec2 p, vec4 color) {{{body}\n}}\n'
+              'void main() { Out = body(P, Color); }\n')
+    shader = gl.glCreateShader(gl.GL_FRAGMENT_SHADER)
+    try:
+        gl.glShaderSource(shader, source)
+        gl.glCompileShader(shader)
+        if gl.glGetShaderiv(shader, gl.GL_COMPILE_STATUS):
+            return ''
+        log = gl.glGetShaderInfoLog(shader)
+        return (log.decode() if isinstance(log, bytes) else str(log)) or 'it does not compile'
+    finally:
+        gl.glDeleteShader(shader)
+
+
+def written(name):
+    """One of LOOKS as an effect."""
+    body, values = LOOKS[name]
+    return effect(body, **values)
+
+
+def seam(draw_list):
+    """A dark half and a pale half that meet at x 60: what a panel over them has behind it."""
+    draw_list.add_rect_filled(0, 0, 60, 80, GREY)
+    draw_list.add_rect_filled(60, 0, 120, 80, PALE)
 
 
 def effect(body, **values):
@@ -164,6 +256,18 @@ def test_the_busy_layout_as_written_is_the_same_picture_each_time_it_is_drawn(st
     numpy.testing.assert_allclose(stage.again(), first, atol=0.004)
 
 
+@pytest.mark.parametrize('name', sorted(LOOKS))
+def test_the_effects_the_design_is_for_are_bodies_that_compile(name):
+    _ensure_gl_context()
+    assert compiled(*LOOKS[name]) == ''
+
+
+def test_the_bodies_of_these_cases_compile_and_the_broken_one_does_not():
+    _ensure_gl_context()
+    for body, values in CHECKED:
+        assert compiled(body, values) == '', body
+    assert 'colour' in compiled(BROKEN, {})
+
 # --- What an effect is ----------------------------------------------------------------------------
 
 @design
@@ -216,16 +320,23 @@ def test_an_effect_that_returns_the_colour_changes_no_pixel(stage):
     marks on it, the text and the view on it are all where and what they were."""
     look, paint = busy(stage)
     plain = stage.show(paint)
-    look[0] = 'return color;'
+    look[0] = KEEP
     numpy.testing.assert_allclose(stage.again(), plain, atol=0.004)
     assert stage.frame() == [] and stage.asked == 0
 
 
 @design
-def test_an_effect_is_for_every_level_under_it_and_for_nothing_else(stage):
-    """A fill and the fill of a view called there are levels. A thin fill and a see-through one
-    are marks, drawn as written. `effect=[]` is none from there in."""
-    chip = stage.view('chip', lambda draw_list: draw_list.add_rect_filled(2, 2, 28, 18, GREY), 30, 20)
+def test_an_effect_is_for_the_levels_of_what_it_is_given_to_and_is_not_handed_on(stage):
+    """In a block: the fills the body paints there, and the view called there as under a `@style`
+    of its own, which is its fills. Not the view that one calls: an effect is not handed on, as
+    a `base` is not. A thin fill and a see-through one are marks, drawn as written, and
+    `effect=[]` is none from there in."""
+    dot = stage.view('dot', lambda draw_list: draw_list.add_rect_filled(1, 1, 9, 9, GREY), 10, 10)
+
+    def chipped(draw_list):
+        draw_list.add_rect_filled(2, 2, 28, 18, GREY)
+        dot(left=10, top=5)
+    chip = stage.view('chip', chipped, 30, 20)
 
     def paint(draw_list):
         with style(effect=RED):
@@ -239,8 +350,28 @@ def test_an_effect_is_for_every_level_under_it_and_for_nothing_else(stage):
     close(image[50, 40], (1.0, 0.0, 0.0))               # the level
     close(image[50, 15], (1.0, 1.0, 1.0))               # the thin fill on it
     close(image[22, 34], (1.0, 0.5, 0.5), atol=0.03)    # half white over the red
-    close(image[20, 75], (1.0, 0.0, 0.0))               # the view's fill
+    close(image[20, 64], (1.0, 0.0, 0.0))               # the fill of the view called in the block
+    close(image[20, 75], light(0.2))                    # the fill of the view that one calls: as written
     close(image[55, 85], light(0.2))                    # under no effect
+
+
+@design
+def test_object_in_a_table_gives_an_effect_to_everything_inside(stage):
+    """What `effect=` alone does not: the row for `object` names every view under the style."""
+    dot = stage.view('dot', lambda draw_list: draw_list.add_rect_filled(1, 1, 9, 9, GREY), 10, 10)
+
+    def chipped(draw_list):
+        draw_list.add_rect_filled(2, 2, 28, 18, GREY)
+        dot(left=10, top=5)
+    chip = stage.view('chip', chipped, 30, 20)
+    everything = {object: style(effect=RED)}
+
+    def paint(draw_list):
+        with style(inside=everything):
+            chip(left=60, top=10)
+    image = stage.show(paint)
+    close(image[20, 64], (1.0, 0.0, 0.0))
+    close(image[20, 75], (1.0, 0.0, 0.0))
 
 
 @design
@@ -261,7 +392,7 @@ def test_an_effect_with_reach_is_drawn_under_the_shape_that_far_out(stage, share
 
 @design
 def test_a_list_puts_reach_under_the_shape_wherever_it_stands(stage):
-    shade, halo = 'return vec4(color.rgb * 0.5, color.a);', effect(GREEN, reach=8)
+    shade, halo = SHADE, effect(GREEN, reach=8)
     look = [[shade, halo]]
 
     def paint(draw_list):
@@ -278,7 +409,7 @@ def test_a_list_puts_reach_under_the_shape_wherever_it_stands(stage):
 def test_effects_inside_the_shape_run_in_their_order_each_on_what_the_last_returned(stage):
     """Premultiplied: `color * 0.5` is half see-through, and a colour with no alpha adds light.
     Halved then warmed keeps all of the red that was added, warmed then halved half of it."""
-    half, warm = 'return color * 0.5;', 'return color + vec4(0.25, 0.0, 0.0, 0.0);'
+    half, warm = HALF, WARM
     look = [[half, warm]]
 
     def paint(draw_list):
@@ -294,17 +425,110 @@ def test_effects_inside_the_shape_run_in_their_order_each_on_what_the_last_retur
 @design
 def test_an_effect_draws_brighter_than_white(stage):
     def paint(draw_list):
-        with style(effect='return vec4(4.0, 0.0, 0.0, 1.0);'):
+        with style(effect=BRIGHT):
             draw_list.add_rect_filled(20, 20, 100, 60, GREY)
     numpy.testing.assert_allclose(stage.show(paint)[40, 60, 0], 4.0, rtol=0.02)
 
+
+# --- The effects the design is for ----------------------------------------------------------------
+
+@design
+def test_shadow_darkens_the_ground_under_the_shape_and_more_below_it(stage):
+    shadow = written('shadow')
+
+    def paint(draw_list):
+        with style(effect=shadow):
+            draw_list.add_rect_filled(40, 30, 80, 50, GREY)
+    image = stage.show(paint, tint=PALE)
+    ground = light(0.8)[0]
+    close(image[40, 60], light(0.2))                    # the shape, over its shadow
+    below, above = image[53, 60, 0], image[26, 60, 0]   # as far below it as above: it falls downward
+    assert below < above - 0.03 and above < ground - 0.005
+    close(image[77, 60], light(0.8))                    # 27 px below: past its reach
+
+
+@design
+def test_inset_darkens_the_fill_inside_its_top_edge(stage):
+    inset = written('inset')
+
+    def paint(draw_list):
+        with style(effect=inset):
+            draw_list.add_rect_filled(20, 20, 100, 60, PALE)
+    image = stage.show(paint)
+    fill = light(0.8)[0]
+    top, centre, bottom = image[21, 60, 0], image[40, 60, 0], image[58, 60, 0]
+    assert top == pytest.approx(0.5 * fill, abs=0.03) and centre == pytest.approx(fill, abs=0.02)
+    assert top < bottom < centre
+
+
+@design
+def test_glow_adds_its_light_around_the_shape_and_none_past_its_reach(stage):
+    glow = written('glow')
+
+    def paint(draw_list):
+        with style(effect=glow):
+            draw_list.add_rect_filled(50, 30, 70, 50, GREY)
+    image = stage.show(paint)
+    near = image[40, 46]                                # 3.5 px left of the shape
+    assert near[0] > 0.5 and near[0] > near[1] > near[2]        # its tint, strongest in red
+    close(image[40, 60], light(0.2))                    # the shape, over it
+    close(image[40, 10], light(0.1))                    # 40 px left: past its reach
+
+
+@design
+def test_glass_shows_what_is_behind_it_blurred_under_its_own_colour(stage):
+    """The use to keep in mind. A panel over the seam: seven parts of what is behind it, blurred,
+    to three of its own colour. (On a window or a popup of its own the first build may not show
+    what is behind it: that is not this case.)"""
+    glass = written('glass')
+
+    def paint(draw_list):
+        seam(draw_list)
+        with style(effect=glass):
+            draw_list.add_rect_filled(20, 20, 100, 60, MID)
+    image = stage.show(paint)
+    dark, pale, fill = light(0.2)[0], light(0.8)[0], light(0.5)[0]
+    left, middle, right = image[40, 25, 0], image[40, 60, 0], image[40, 95, 0]
+    assert left == pytest.approx(0.7 * dark + 0.3 * fill, abs=0.04)
+    assert right == pytest.approx(0.7 * pale + 0.3 * fill, abs=0.04)
+    assert left < middle < right
+
+
+@design
+def test_liquid_bends_what_is_behind_its_rim_and_shines_where_it_faces_the_light(stage):
+    """A panel whose left edge is 4 px right of the seam: its rim bends what is behind it by up
+    to 12 px, so the left rim shows the dark half from across the seam, lit."""
+    liquid = written('liquid')
+
+    def paint(draw_list):
+        seam(draw_list)
+        with style(effect=liquid):
+            draw_list.add_rect_filled(64, 20, 104, 60, MID)
+    image = stage.show(paint)
+    dark, pale = light(0.2)[0], light(0.8)[0]
+    close(image[40, 84], light(0.8), atol=0.03)         # 20 px in, past the bevel: what is behind it
+    assert dark + 0.1 < image[40, 64, 0] < pale - 0.1   # the left rim: the dark half, and its shine
+    assert pale - 0.1 < image[40, 103, 0] < pale + 0.05         # the right rim faces away: pale, no shine
+
+
+@design
+def test_lit_shines_at_the_edge_that_faces_the_light(stage):
+    lit = written('lit')
+
+    def paint(draw_list):
+        with style(effect=lit):
+            draw_list.add_rect_filled(20, 20, 100, 60, GREY)
+    image = stage.show(paint)
+    top, centre, bottom = image[20:24, 60, 0].max(), image[40, 60, 0], image[56:60, 60, 0].max()
+    assert centre == pytest.approx(light(0.2)[0], abs=0.02)
+    assert top > centre + 0.05 and bottom < top - 0.05
 
 # --- The names a body is given --------------------------------------------------------------------
 
 @design
 def test_p_is_pixels_from_the_top_left_of_the_shape_and_size_its_size(stage):
     def paint(draw_list):
-        with style(effect='return vec4(p / size, 0.0, 1.0);'):
+        with style(effect=PLACE):
             draw_list.add_rect_filled(10, 10, 110, 60, GREY)
     image = stage.show(paint)
     close(image[35, 35], (0.255, 0.51, 0.0))            # 25.5 px in, of 100 by 50
@@ -317,7 +541,7 @@ def test_every_shape_has_its_own_place_and_size(stage):
     cells = [(4 + 20 * column, 4 + 20 * row, 6 + column, 6 + row) for row in range(6) for column in range(12)]
 
     def paint(draw_list):
-        with style(effect='return vec4(p.x / size.x, p.y / size.y, size.x / 32.0, 1.0);'):
+        with style(effect=CELL):
             for x, y, wide, tall in cells:
                 draw_list.add_rect_filled(x, y, x + wide, y + tall, GREY)
     image = stage.show(paint, width=248, height=128)
@@ -328,7 +552,7 @@ def test_every_shape_has_its_own_place_and_size(stage):
 @design
 def test_shape_is_the_distance_to_the_edge_in_pixels_negative_inside(stage):
     def paint(draw_list):
-        with style(effect='return vec4(step(shape(p), -5.0), step(shape(p), 0.0), 0.0, 1.0);'):
+        with style(effect=EDGE):
             draw_list.add_rect_filled(20, 20, 100, 60, GREY)
     image = stage.show(paint)
     close(image[40, 23], (0.0, 1.0, 0.0))               # 3.5 px inside: inside, and not yet 5
@@ -338,7 +562,7 @@ def test_shape_is_the_distance_to_the_edge_in_pixels_negative_inside(stage):
 @design
 def test_normal_is_the_direction_out_of_the_shape(stage):
     def paint(draw_list):
-        with style(effect='return vec4(normal(p) * 0.5 + 0.5, 0.0, 1.0);'):
+        with style(effect=OUTWARD):
             draw_list.add_rect_filled(20, 20, 100, 60, GREY)
     image = stage.show(paint)
     close(image[40, 22], (0.0, 0.5, 0.0), atol=0.1)     # at the left edge: left
@@ -349,11 +573,10 @@ def test_normal_is_the_direction_out_of_the_shape(stage):
 def test_behind_is_what_is_already_drawn_there_and_a_blur_of_it(stage):
     """A panel over a dark half and a pale half: `behind(p)` shows them as if it were not there,
     `behind(p, 8.0)` blends them at the seam and leaves them 35 px from it."""
-    look = ['return behind(p);']
+    look = [BEHIND]
 
     def paint(draw_list):
-        draw_list.add_rect_filled(0, 0, 60, 80, GREY)
-        draw_list.add_rect_filled(60, 0, 120, 80, PALE)
+        seam(draw_list)
         with style(effect=look[0]):
             draw_list.add_rect_filled(20, 20, 100, 60, MID)
     dark, pale = light(0.2)[0], light(0.8)[0]
@@ -361,7 +584,7 @@ def test_behind_is_what_is_already_drawn_there_and_a_blur_of_it(stage):
     close(image[40, 30], light(0.2))
     close(image[40, 90], light(0.8))
     assert abs(image[40, 59, 0] - dark) < 0.02 and abs(image[40, 60, 0] - pale) < 0.02        # the seam, sharp
-    look[0] = effect('return behind(p, blur);', blur=8.0)
+    look[0] = effect(BLURRED, blur=8.0)
     image = stage.again()
     for x in (59, 60):
         assert dark + 0.05 < image[40, x, 0] < pale - 0.05
@@ -375,8 +598,8 @@ def test_behind_is_what_is_already_drawn_there_and_a_blur_of_it(stage):
 def test_a_keyword_is_a_value_of_that_name_and_its_type_is_how_it_is_written(stage):
     """A number is a float, a tuple of two, three or four a vec2, a vec3 or a vec4. Calling the
     effect gives the same one with other values."""
-    one = effect('return vec4(level, pair, 1.0);', level=0.25, pair=(0.5, 0.75))
-    two = effect('return vec4(rgb, 1.0) + vec4(rgba.rgb, 0.0) * rgba.a;', rgb=(0.1, 0.2, 0.3), rgba=(0.3, 0.2, 0.1, 1.0))
+    one = effect(PAIR, level=0.25, pair=(0.5, 0.75))
+    two = effect(SUM, rgb=(0.1, 0.2, 0.3), rgba=(0.3, 0.2, 0.1, 1.0))
     three = one(level=0.75)
 
     def paint(draw_list):
@@ -511,7 +734,7 @@ def test_a_new_reach_runs_the_view_since_it_sizes_what_is_drawn(stage):
 @design
 def test_an_effect_that_names_time_keeps_the_frames_coming_and_runs_no_body(stage):
     def paint(draw_list):
-        with style(effect='return vec4(fract(time), 0.0, 0.0, 1.0);'):
+        with style(effect=CLOCK):
             draw_list.add_rect_filled(20, 20, 100, 60, GREY)
     stage.show(paint)
     for _ in range(3):
@@ -521,7 +744,7 @@ def test_an_effect_that_names_time_keeps_the_frames_coming_and_runs_no_body(stag
 @design
 def test_mouse_is_the_pointer_in_the_pixels_of_p_and_moving_it_runs_no_body(stage):
     def paint(draw_list):
-        with style(effect='return vec4(step(distance(p, mouse), 4.0), 0.0, 0.0, 1.0);'):
+        with style(effect=POINTER):
             draw_list.add_rect_filled(20, 20, 100, 60, GREY)
     stage.show(paint)
     point(stage, 50.0, 40.0)                            # 30 px into the shape, 20 px down
@@ -535,7 +758,7 @@ def test_mouse_is_the_pointer_in_the_pixels_of_p_and_moving_it_runs_no_body(stag
 @design
 def test_a_body_that_does_not_compile_draws_the_fill_as_written_and_says_so_once(stage, capsys):
     def paint(draw_list):
-        with style(effect='return colour;'):                # no such name
+        with style(effect=BROKEN):
             draw_list.add_rect_filled(20, 20, 100, 60, GREY)
     close(stage.show(paint)[40, 60], light(0.2))
     said = capsys.readouterr()
