@@ -2503,6 +2503,19 @@ working example.
     takes, which a row's `view=` sets for the calls it names, so the styles pass an argument
     and know nothing of how a view is run. With it a value nested in a collection has no swap,
     since the collection makes no call for it; the values it does call views for have one.
+  - The swap for any function, with no `@gui` (2026-12-11, his question, not decided): "I'm not
+    sure. What if we tried to make it work generically? Lets say there's no @gui, we are
+    styling a pure imgui python app. Is there any way we could call a function and remap that
+    functions internal calls? Immediate mode gui is re purposing the call stack as a view
+    graph. Mutating that graph as a way of styling the view feels fair game to me". Tried the
+    same day in a scratch script (Python 3.12.3, not kept): a function a row names has its code
+    swapped in place for a dispatcher that keeps the original, as a hotswap swaps code; the
+    dispatcher keeps the stack of the named functions that are running, which is the path, and
+    runs the replacement where a row matches. Plain functions with no decorator: the tabs
+    inside `draw_tabs` were swapped and the one outside was not, through a reference taken
+    before as well, and with a closure. A call of a named function went from 31 ns to 188 ns
+    with no row matching; a function no row names costs nothing. A C function (an `imgui`
+    call itself) has no code to swap. State is not kept by it: that stays `@gui`'s.
   - A path is a selector by view and by type (2026-12-11): "thinking of the path as a selector,
     I think it makes sense for it to allow for selection by view and by type. I'd like to be able
     to say apply this style to dogs inside dicts inside lists, and apply this other style to
