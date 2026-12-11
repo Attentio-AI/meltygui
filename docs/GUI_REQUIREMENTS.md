@@ -2495,6 +2495,14 @@ working example.
     then only keys its rows by a tuple and knows nothing more. Open with it: a value that a
     row of a table gives a view of its own inside a collection, which the collection finds by
     asking `default_for` and not the styles.
+  - The swap belongs to `@gui`, not to `default_for` (2026-12-11, his thought, not yet
+    decided): "default for doesn't feel right to me. I think the way to do the function
+    override for @gui to handle it. draw_something(view=draw_something_else) could be a feature
+    of @gui and it knows to invoke the override instead of its usual wrapped function. I don't
+    know though what do you think". Answered in chat, for it: a keyword every `@gui` call
+    takes, which a row's `view=` sets for the calls it names, so the styles pass an argument
+    and know nothing of how a view is run. With it a value nested in a collection has no swap,
+    since the collection makes no call for it; the values it does call views for have one.
   - A path is a selector by view and by type (2026-12-11): "thinking of the path as a selector,
     I think it makes sense for it to allow for selection by view and by type. I'd like to be able
     to say apply this style to dogs inside dicts inside lists, and apply this other style to
