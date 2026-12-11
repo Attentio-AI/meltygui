@@ -2516,6 +2516,14 @@ working example.
     before as well, and with a closure. A call of a named function went from 31 ns to 188 ns
     with no row matching; a function no row names costs nothing. A C function (an `imgui`
     call itself) has no code to swap. State is not kept by it: that stays `@gui`'s.
+    To the trial: "I like this, feels right to me. Flexible, doesn't add complexity to @gui."
+    So a row that names a function swaps that function's code for a dispatcher, whatever the
+    function is, and `@gui` gets no keyword for it. Where the 157 ns went, measured the same
+    day (best of five, one function, this machine): passing the arguments on as `*args,
+    **kwargs` is most of it and grows with the keywords (54 ns for one argument, 135 ns for a
+    value and three keywords), the stack of running functions is 20 ns, the look through the
+    rows 45 ns. A dispatcher written for the function's own signature passes nothing on
+    repacked: 20 to 25 ns for the call, 40 to 45 ns with the stack, the same with keywords.
   - A path is a selector by view and by type (2026-12-11): "thinking of the path as a selector,
     I think it makes sense for it to allow for selection by view and by type. I'd like to be able
     to say apply this style to dogs inside dicts inside lists, and apply this other style to
