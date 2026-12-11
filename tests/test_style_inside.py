@@ -30,6 +30,7 @@ PLAIN = 18.0                                    # the UI font of the test host: 
 SMALL, BIG = style(font=13.0), style(font=22.0)
 BOLD = style(weight=700.0)
 DREW, SPAN, COUNT, BUMP, DEN = {}, {}, {}, set(), [None]
+SHADE, DYE = {}, set()
 
 
 @dataclasses.dataclass
@@ -139,6 +140,56 @@ def dot(title):
 HELD = [chip]                                    # a reference to `chip`, taken as the module loads
 
 
+def closed(word):
+    """A plain function made in another: a closure, which holds `word`."""
+    def chip_of(title):
+        button(title, key=title, tag=f'{title} {word}')
+    return chip_of
+
+
+PIN = closed('pin')
+PINNED = [PIN]                                   # a reference to that closure, taken as the module loads
+
+
+def pins(titles):
+    """As `strip`, calling the closure through that reference."""
+    for title in titles:
+        PINNED[0](title)
+
+
+class Stamp:
+    """An object that can be called, and one whose method can: what a row may run in place of `chip`."""
+
+    def __init__(self, word):
+        self.word = word
+
+    def __call__(self, title):
+        button(title, key=title, tag=f'{title} {self.word}')
+
+    def press(self, title):
+        button(title, key=title, tag=f'{title} {self.word} pressed')
+
+
+def faulty(title):
+    """A replacement that fails."""
+    raise ZeroDivisionError(title)
+
+
+def worded(word, title):
+    button(title, key=title, tag=f'{title} {word}')
+
+
+def flat(value, tag):
+    """What a row may run in place of `show`: a leaf for any value, which says its type."""
+    return mark(type(value).__name__, key=tag, tag=tag)
+
+
+# What a row may run in place of `chip` besides a function: each with the word its buttons say.
+RUNS = {'an object': (Stamp('stamp'), 'stamp'), 'a method': (Stamp('stamp').press, 'stamp pressed'),
+        'a partial': (functools.partial(worded, 'partial'), 'partial'),
+        'a lambda': (lambda title: worded('lambda', title), 'lambda')}
+
+
 def held(titles):
     """As `strip`, calling `chip` through that reference."""
     for title in titles:
@@ -187,6 +238,18 @@ def fancy_tab(input_value: str = '', count=0, shade=0, draw_state=None):
     """Another view of a tab: the same `count`, a parameter `tab` has not, and a button more."""
     counted('fancy_tab', input_value, count, draw_state)
     button('x', name='close', tag=f'{input_value} close')
+    button(input_value, name='label', tag=f'{input_value} label')
+
+
+@gui(width=None, height=None)
+def shaded_tab(input_value: str = '', shade=0, count=0, draw_state=None):
+    """A third view of a tab, its parameters in another order: the `count` that `tab` holds, and a
+    `shade` that only this view has, one more when the case asks (`DYE`)."""
+    counted('shaded_tab', input_value, count, draw_state)
+    SHADE[input_value] = shade
+    if input_value in DYE:
+        DYE.discard(input_value)
+        draw_state.shade = shade + 1
     button(input_value, name='label', tag=f'{input_value} label')
 
 
@@ -293,9 +356,25 @@ def settled(typeface, app):
     return host
 
 
+def oddly():
+    """A body of what the kennel has not: a view passed no value, and lists told apart by their shape."""
+    mark(name='empty', tag='empty')
+    group([[1.0, 2.0], [1.0, 2.0, 3.0], [1, 2]], name='lists', tag='lists')
+
+
+ODD = {'yard', 'empty', 'lists', 'lists/0', 'lists/1', 'lists/2', 'lists/0/0', 'lists/0/1', 'lists/1/0', 'lists/1/1',
+       'lists/1/2', 'lists/2/0', 'lists/2/1'}
+
+
+def live(host, tag):
+    """The view that said `tag` is still in the tree. (`SEEN` and `DREW` keep what a view said
+    last, also after it is gone: a case that says a view went away asks this.)"""
+    return base.NODES[tag] in host.cache.records
+
+
 @pytest.fixture(autouse=True)
 def probes():
-    DREW.clear(), SPAN.clear(), COUNT.clear(), BUMP.clear()
+    DREW.clear(), SPAN.clear(), COUNT.clear(), BUMP.clear(), SHADE.clear(), DYE.clear()
     DEN[0], DEPTH[0], WRAP[0] = None, 0, 'the same key'
     swap.cache_clear()
     yield
@@ -320,10 +399,20 @@ def litter():
     return [{'rex': made(Dog, 'rex', puppies=[made(Dog, 'pip')]), 'tom': made(Cat, 'tom')}, made(Dog, 'lone')]
 
 
-def collection(table=None):
-    """The app that draws `litter()` with `draw_any`, every branch open."""
+def crate():
+    """A dict whose keys are not all names: one with the separator a collection joins keys with, a
+    number, a tuple, and under 'x' a dict that holds 'y': the tuple ('x', 'y') is a key of the first
+    dict, and the way to 'inner' in the second."""
+    return {'a/b': Tag('slash'), 7: Tag('seven'), ('x', 'y'): Tag('pair'), 'x': {'y': Tag('inner')}}
+
+
+CRATE = {'slash', 'seven', 'pair', 'inner'}
+
+
+def collection(table=None, value=None):
+    """The app that draws `litter()` (or `value`) with `draw_any`, every branch open."""
     from meltygui.core.rendering.gui_any import draw_any
-    value = litter()
+    value = litter() if value is None else value
 
     def app():
         if table is None:
@@ -359,9 +448,10 @@ def test_tabs_under_no_table_are_tabs_and_keep_their_count(typeface):
     assert COUNT == {'one': 1, 'two': 0, 'solo': 0}
 
 
-def count(host, title):
-    """Have the tab `title` hold one more, then run it again so that COUNT says what it holds."""
-    BUMP.add(title)
+def count(host, title, asked=BUMP):
+    """Have the tab `title` hold one more, then run it again so that COUNT says what it holds.
+    `asked=DYE`: one more of its shade."""
+    asked.add(title)
     for _ in range(2):
         host.cache.graph.invalidate_node(base.NODES[f'tab {title}'])
         host.settle()
@@ -372,6 +462,40 @@ def test_a_collection_under_no_table_draws_its_leaves_as_written(typeface, leave
     assert {tag: base.SEEN.get(tag) for tag in LEAVES} == at(PLAIN, LEAVES)
     assert not any(view == 'card' for view in DREW.values())
     assert host.step() == []
+
+
+def test_an_app_that_styles_no_view_draws_the_kennel_as_written(typeface, rules):
+    """`rules` leaves a style above a view in every case. An app may have none: its first style
+    is then a block, which is another way in."""
+    rules.clear()
+    host = settled(typeface, kennel())
+    assert set(base.SEEN) == GROUPS | VALUES | whole(*PETS) and fonts() == {}
+    assert host.step() == []
+
+
+def test_a_view_passed_no_value_and_lists_under_no_table_are_as_written(typeface):
+    host = settled(typeface, bodied(oddly))
+    assert set(base.SEEN) == ODD and fonts() == {}
+    assert host.step() == []
+
+
+def test_a_crate_under_no_table_draws_its_leaves_as_written(typeface, leaves):
+    host = settled(typeface, collection(value=crate()))
+    assert {tag: base.SEEN.get(tag) for tag in CRATE} == at(PLAIN, CRATE)
+    assert host.step() == []
+
+
+def test_a_shaded_tab_under_no_table_keeps_its_count_and_its_shade(typeface):
+    host = settled(typeface, bodied(lambda: shaded_tab('one', key='one')))
+    count(host, 'one'), count(host, 'one', DYE), count(host, 'one')
+    assert (DREW['tab one'], COUNT, SHADE) == ('shaded_tab', {'one': 2}, {'one': 1})
+
+
+def test_two_windows_under_no_table_each_draw_their_own(typeface):
+    one = settled(typeface, bodied(lambda: strip(['a'])))
+    two = settled(typeface, bodied(lambda: strip(['z'])))
+    assert set(base.SEEN) == {'yard', 'a chip', 'z chip'} and fonts() == {}
+    assert one.step() == [] and two.step() == []
 
 
 # --- Paths: a thing is picked by what it is and what it is in -------------------------------------
@@ -469,6 +593,80 @@ def test_object_in_a_path_is_any_one_thing(typeface):
     """What is in a pet, whatever it is: its leaves and its puppy, not the pet."""
     settled(typeface, kennel({(pet, object): BIG}))
     assert fonts() == at(22, leaf('name', *PETS) | leaf('age', *PETS) | {'pip'})
+
+
+@design
+@pytest.mark.parametrize('key', [object, mark, 'empty'], ids=['object', 'its view', 'its name'])
+def test_a_view_passed_no_value_is_a_thing_that_object_its_view_and_its_name_pick(typeface, key):
+    def body():
+        with style(inside={key: BIG}):
+            oddly()
+    settled(typeface, bodied(body))
+    assert base.SEEN['empty'] == 22
+
+
+@design
+def test_a_shape_in_a_path_is_a_step_like_a_type(typeface):
+    """The floats in a list of two floats: not those in the list of three, nor the ints in a list of two."""
+    def body():
+        with style(inside={(Shaped(list, (2,), float), float): BIG}):
+            oddly()
+    settled(typeface, bodied(body))
+    assert fonts() == at(22, {'lists/0/0', 'lists/0/1'})
+
+
+@design
+@pytest.mark.parametrize('more, small', [({}, ()), ({(list, dict, Dog, float): SMALL}, ('rex', 'pip', 'bo'))],
+                         ids=['alone', 'beside a longer path'])
+def test_a_name_before_the_end_of_a_path_is_a_step_and_no_more(typeface, more, small):
+    """What is in the thing called 'root/0/rex': its age and its puppy's. Only a row that ends in a
+    name comes before a longer path: this one ends in a type, so the longer row has the ages it names."""
+    settled(typeface, kennel({('root/0/rex', float): BIG, **more}))
+    assert fonts() == {**at(22, leaf('age', 'rex', 'pip')), **at(13, leaf('age', *small))}
+
+
+@design
+def test_a_rule_in_a_row_is_asked_with_what_is_around_the_thing_it_names(typeface):
+    """A row is a style written around each call it names. The age of a Dog is 2 larger than the
+    font that Dog draws it in, whichever Dog its path was met with: pip's age is in rex too, and
+    is 2 larger than pip, which is large."""
+    settled(typeface, kennel({'pip': BIG, (Dog, 'age'): style(font=lambda parent: parent + 2.0)}))
+    assert fonts() == {**at(20, leaf('age', 'rex', 'lone', 'bo')), **at(22, {'pip', 'pip.name'}), 'pip.age': 24}
+
+
+@design
+def test_a_table_in_an_app_that_styles_no_view_is_met_as_in_any_other(typeface, rules):
+    """No style above any view (`rules` leaves one in every other case): a path, a view swapped
+    and a plain function swapped, in an app whose first style is this block."""
+    rules.clear()
+
+    def body():
+        with style(inside={(tabs, tab): swap(fancy_tab), (strip, chip): swap(dot), (Cat, float): SMALL}):
+            tabs(TITLES, name='tabs')
+            strip(['a'])
+            pet(TOM, key='tom')
+            pet(LONE, key='lone')
+    host = settled(typeface, bodied(body))
+    assert (DREW['tab one'], DREW['tab two']) == ('fancy_tab', 'fancy_tab') and 'a dot' in base.SEEN
+    assert fonts() == {'tom.age': 13}
+    assert host.step() == []
+
+@design
+def test_a_view_that_runs_alone_is_under_the_table_it_was_called_under(typeface):
+    """The body that holds the table does not run again. The pet does, and what it calls is named
+    by the rows as before: its age, a str now, is the row's for a str in a Dog."""
+    dog = Dog('ace', 1.0)
+
+    def body():
+        with style(inside={(Dog, float): SMALL, (Dog, str): BIG}):
+            pet(dog, key='ace', width=300.0, height=120.0)      # a size of its own: the body around it has no cause to run
+    host = settled(typeface, bodied(body))
+    assert fonts() == {'ace.age': 13, 'ace.name': 22}
+    dog.age = 'old'
+    host.cache.graph.invalidate_node(base.NODES['ace'])
+    assert host.step() == ['ace', 'ace.age']
+    host.settle()
+    assert fonts() == {'ace.age': 22, 'ace.name': 22}
 
 
 # --- Which row wins -------------------------------------------------------------------------------
@@ -578,6 +776,19 @@ def test_rows_that_name_one_thing_give_it_each_property_by_itself(typeface):
     assert SPAN['tom.age'] > SPAN['root/3/yes']
 
 
+@design
+def test_the_view_of_a_thing_is_a_property_like_any_other(typeface):
+    """The shorter row gives the view and the longer one the font. Of two rows that give a view
+    the one that ends in a name wins: the tab called 'two' is drawn by the view the code called."""
+    def body():
+        with style(inside={tab: swap(fancy_tab), (tabs, tab): BIG, (tabs, 'two'): swap(tab)}):
+            tabs(TITLES, name='tabs')
+            tab('solo', name='solo')
+    settled(typeface, bodied(body))
+    assert (DREW['tab one'], DREW['tab two'], DREW['tab solo']) == ('fancy_tab', 'tab', 'fancy_tab')
+    assert fonts() == at(22, {'tab one', 'one close', 'one label', 'tab two', 'two label'})
+
+
 # --- Tables: as written, or a rule of the table around it -----------------------------------------
 
 @design
@@ -651,6 +862,25 @@ def test_a_dict_in_the_style_of_a_row_is_the_whole_table_in_that_thing(typeface)
 
 
 @design
+def test_object_in_the_table_of_a_row_is_that_thing_and_not_what_is_in_it(typeface):
+    """"This, but not what is inside it": the row's own table names whatever is in a Dog, and puts
+    it back. The puppy is in a Dog, where that table is the whole table."""
+    settled(typeface, kennel({Dog: style(font=22.0, inside={object: style(font=PLAIN)})}))
+    assert fonts() == at(22, {'rex', 'lone', 'bo'})
+
+
+@design
+@pytest.mark.parametrize('table, names', [({float: SMALL}, ()), (lambda parent: parent | {float: SMALL}, PETS)],
+                         ids=['a dict', 'a rule'])
+def test_a_table_above_a_view_is_as_written_or_a_rule_of_the_table_around_its_call(typeface, table, names):
+    """Above `pet`, under a table that makes every name large: a dict is the whole table in a
+    pet, a rule adds its row to the one the pet is called under."""
+    style(inside=table)(pet)
+    settled(typeface, kennel({str: BIG}))
+    assert fonts() == {**at(13, leaf('age', *PETS)), **at(22, leaf('name', *names))}
+
+
+@design
 def test_a_table_above_a_view_is_for_what_every_one_of_them_draws(typeface):
     style(inside={float: SMALL})(pet)
     settled(typeface, kennel())
@@ -694,6 +924,30 @@ def test_a_table_written_in_a_body_comes_to_rest(typeface):
     assert host.step() == ['yard']                      # its body ran: the same rows, so nothing in it does
 
 
+# Rows that hold a table of their own, each built anew when asked for.
+FRESH = {
+    'a table': lambda: {Dog: style(inside={float: style(font=13.0)})},
+    'a rule': lambda: {Dog: style(inside=lambda parent: parent | {float: style(font=13.0)})},
+    'a rule that holds a style made for it': lambda: {Dog: style(inside=(
+        lambda small: lambda parent: parent | {float: small})(style(font=13.0)))},
+}
+
+
+@design
+@pytest.mark.parametrize('held', sorted(FRESH))
+def test_a_table_whose_rows_hold_tables_built_anew_comes_to_rest(typeface, held):
+    """As the case above, one table further in: the row of a Dog is a new style each time, with a
+    new table, a new rule, or a new rule around a new style."""
+    def body():
+        with style(inside=lambda parent: parent | FRESH[held]()):
+            pet(REX, key='rex')
+    host = settled(typeface, bodied(body))
+    assert fonts() == at(13, leaf('age', 'rex', 'pip'))
+    assert host.step() == [] and host.step() == []
+    host.cache.graph.invalidate_node(base.NODES['yard'])
+    assert host.step() == ['yard']
+
+
 @design
 def test_a_row_that_comes_and_goes_with_a_setting_is_followed(typeface):
     look = [False]
@@ -713,7 +967,7 @@ def test_a_row_that_comes_and_goes_with_a_setting_is_followed(typeface):
 
 
 @design
-@pytest.mark.parametrize('key, named', [(5, '5'), ((Dog, 5), '5'), (3.5, r'3\.5'), ((Dog, ()), r'Dog')])
+@pytest.mark.parametrize('key, named', [(5, '5'), ((Dog, 5), '5'), (3.5, r'3\.5'), ((Dog, ()), r'Dog'), ((), r' \(\)')])
 def test_a_key_that_is_no_path_is_refused_where_the_style_is_written(key, named):
     with pytest.raises(TypeError, match=named):
         style(inside={key: SMALL})
@@ -723,6 +977,12 @@ def test_a_key_that_is_no_path_is_refused_where_the_style_is_written(key, named)
 def test_a_row_that_is_no_style_is_refused_where_the_style_is_written():
     with pytest.raises(TypeError, match='13'):
         style(inside={float: 13})
+
+
+@design
+def test_what_is_no_table_and_no_rule_of_one_is_refused_where_the_style_is_written():
+    with pytest.raises(TypeError, match='table'):
+        style(inside=5)
 
 
 # --- A collection: the values a thing is in count, each with or without a view of its own ---------
@@ -745,6 +1005,19 @@ def test_the_key_a_value_is_drawn_under_is_its_name(typeface, leaves):
 def test_a_value_in_a_value_of_its_kind_in_a_collection(typeface, leaves):
     settled(typeface, collection({(Dog, Dog, Tag): BIG}))
     assert fonts() == at(22, {'pip.name', 'pip.age'})
+
+
+@design
+@pytest.mark.parametrize('table, drawn', [
+    ({'a/b': BIG, 'a': BIG, 'b': BIG, ('x', 'y'): SMALL}, {'slash': 22, 'inner': 13}),
+    ({(dict, dict, Tag): SMALL}, {'inner': 13}),
+], ids=['names', 'types'])
+def test_a_key_of_a_collection_is_one_name_and_a_key_that_is_a_tuple_is_no_way_in(typeface, leaves, table, drawn):
+    """'a/b' is the name of one value, whatever a collection joins keys with. ('x', 'y') in a
+    table is what is called 'y' in what is called 'x': the value two dicts down, not the one whose
+    key in the first dict is that tuple, which is in one dict and has no name."""
+    settled(typeface, collection(table, crate()))
+    assert fonts() == drawn
 
 
 # --- A style swaps the view that draws a thing ----------------------------------------------------
@@ -807,6 +1080,61 @@ def test_the_state_of_a_thing_is_kept_when_its_view_is_swapped_and_swapped_back(
 
 
 @design
+def test_a_swapped_thing_is_named_by_the_rows_of_the_view_that_draws_it(typeface):
+    """The row for `fancy_tab` names the tabs that are swapped for one, and no tab that is not."""
+    def body():
+        with style(inside={(tabs, tab): swap(fancy_tab), fancy_tab: BIG}):
+            tabs(TITLES, name='tabs')
+            tab('solo', name='solo')
+    settled(typeface, bodied(body))
+    assert fonts() == at(22, {'tab one', 'one close', 'one label', 'tab two', 'two close', 'two label'})
+
+
+@design
+def test_a_swap_that_comes_and_goes_draws_the_one_view_each_time_and_drops_the_other(typeface):
+    """Three times there and back. What the other view drew is gone from the tree each time: the
+    probes keep what a view said last, so the tree is asked."""
+    fancy = [False]
+
+    def body():
+        with style(inside=lambda parent: parent | ({(tabs, tab): swap(fancy_tab)} if fancy[0] else {})):
+            tabs(TITLES, name='tabs')
+    host = settled(typeface, bodied(body))
+    for _ in range(3):
+        for fancy[0] in (True, False):
+            DREW.clear()
+            host.settle()
+            assert (DREW['tab one'], DREW['tab two']) == ('fancy_tab' if fancy[0] else 'tab',) * 2
+            assert (live(host, 'one close'), live(host, 'two close')) == (fancy[0], fancy[0])
+            assert live(host, 'one label') and host.step() == []
+
+
+@design
+def test_a_field_only_the_other_view_has_is_kept_while_the_first_draws_the_thing(typeface):
+    """`shaded_tab` takes `count` in another place than `tab` and holds a `shade` of its own. There,
+    back and there again: it reads the count `tab` wrote, and the shade it wrote before `tab` drew
+    the thing. The tab beside it holds its own throughout."""
+    shaded = [False]
+
+    def body():
+        with style(inside=lambda parent: parent | ({(tabs, tab): swap(shaded_tab)} if shaded[0] else {})):
+            tabs(TITLES, name='tabs')
+    host = settled(typeface, bodied(body))
+    count(host, 'one')
+    shaded[0] = True
+    host.settle()
+    count(host, 'one', DYE), count(host, 'one')
+    assert (DREW['tab one'], COUNT, SHADE) == ('shaded_tab', {'one': 2, 'two': 0}, {'one': 1, 'two': 0})
+    shaded[0] = False
+    host.settle()
+    count(host, 'two')
+    assert (DREW['tab one'], COUNT) == ('tab', {'one': 2, 'two': 1})
+    shaded[0] = True
+    host.settle()
+    assert (DREW['tab one'], COUNT, SHADE) == ('shaded_tab', {'one': 2, 'two': 1}, {'one': 1, 'two': 0})
+
+
+@design
 def test_a_type_row_is_the_view_draw_any_picks_under_it(typeface):
     """`is_default_for` with a scope: in the block a Dog is a card, the Cat beside it and the Dog
     after the block are drawn as `draw_any` draws them everywhere."""
@@ -819,6 +1147,25 @@ def test_a_type_row_is_the_view_draw_any_picks_under_it(typeface):
         draw_any(LONE, name='after', width=200.0, height=90.0)
     settled(typeface, bodied(body))
     assert {tag for tag, view in DREW.items() if view == 'card'} == {'card max'}
+
+
+@design
+def test_a_type_row_that_comes_and_goes_swaps_the_view_draw_any_picks_each_time(typeface):
+    """The view `draw_any` picks for a Dog scrolls and a card does not: one for the other, twice
+    there and back. A card calls a view for the puppy, which is gone from the tree with the card."""
+    from meltygui.core.rendering.gui_any import draw_any
+    carded = [False]
+
+    def body():
+        with style(inside=lambda parent: parent | ({Dog: swap(card)} if carded[0] else {})):
+            draw_any(REX, name='in', width=200.0, height=90.0)
+    host = settled(typeface, bodied(body))
+    for _ in range(2):
+        for carded[0] in (True, False):
+            DREW.clear()
+            host.settle()
+            assert ('card rex' in DREW, 'card pip' in DREW) == (carded[0], carded[0])
+            assert live(host, 'card pip') == carded[0] and host.step() == []
 
 
 def test_draw_any_under_no_table_draws_no_card(typeface):
@@ -854,6 +1201,92 @@ def test_plain_functions_under_no_table_draw_as_written(typeface):
     assert host.step() == []
 
 
+def pinned():
+    """As `plainly`, of the closure: two in `pins`, through the reference taken before, and one alone."""
+    pins(['a', 'b'])
+    PIN('c')
+
+
+def test_a_closure_under_no_table_draws_as_written(typeface):
+    host = settled(typeface, bodied(pinned))
+    assert set(base.SEEN) == {'yard', 'a pin', 'b pin', 'c pin'} and fonts() == {}
+    assert host.step() == []
+
+
+def test_plain_functions_in_a_block_are_drawn_with_its_face_and_weight(typeface):
+    """What a row for a plain function is to be: a block written around its call."""
+    def body():
+        with style(face='JetBrains Mono'):
+            strip(['a', 'b'])
+        with style(weight=700.0):
+            held(['c'])
+        chip('d')
+    settled(typeface, bodied(body))
+    assert SPAN['a chip'] == SPAN['b chip'] != SPAN['d chip'] and SPAN['c chip'] > SPAN['d chip'] and fonts() == {}
+
+
+@design
+def test_a_row_for_a_plain_function_gives_what_a_block_around_its_call_does(typeface):
+    """Any property of a block: a face for the strip, a weight for the chip that `held` calls."""
+    def body():
+        with style(inside={strip: style(face='JetBrains Mono'), (held, chip): style(weight=700.0)}):
+            plainly()
+    host = settled(typeface, bodied(body))
+    assert SPAN['a chip'] == SPAN['b chip'] != SPAN['d chip'] and SPAN['c chip'] > SPAN['d chip'] and fonts() == {}
+    assert host.step() == []
+
+
+@design
+@pytest.mark.parametrize('row, seen, large', [
+    (lambda: swap(closed('other')), {'yard', 'a other', 'b other', 'c pin'}, set()),
+    (lambda: BIG, {'yard', 'a pin', 'b pin', 'c pin'}, {'a pin', 'b pin'}),
+], ids=['swapped', 'styled'])
+def test_a_closure_is_a_function_a_row_names_through_a_reference_taken_before(typeface, row, seen, large):
+    """A function made in another, which holds a value of it, called through a reference taken as
+    the module loaded: a step of a path, swapped for another closure or styled, and as written
+    where its path is not met."""
+    def body():
+        with style(inside={(pins, PIN): row()}):
+            pinned()
+    host = settled(typeface, bodied(body))
+    assert set(base.SEEN) == seen and fonts() == at(22, large)
+    assert host.step() == []
+
+
+@design
+@pytest.mark.parametrize('how', sorted(RUNS))
+def test_a_replacement_is_anything_that_can_be_called(typeface, how):
+    run, word = RUNS[how]
+
+    def body():
+        with style(inside={(strip, chip): style(view=run)}):
+            plainly()
+    host = settled(typeface, bodied(body))
+    assert set(base.SEEN) == {'yard', f'a {word}', f'b {word}', 'c chip', 'd chip'}
+    assert host.step() == []
+
+
+@design
+def test_a_table_is_for_what_is_drawn_under_it_and_not_for_another_window(typeface):
+    """Two windows drawn in turn. The function a row of the first names is swapped and styled
+    there, and is as written in the second, which has no table."""
+    def styled():
+        with style(inside={(strip, chip): swap(dot), strip: BIG}):
+            strip(['a'])
+    one = settled(typeface, bodied(styled))
+    first = base.NODES['yard']
+    two = settled(typeface, bodied(lambda: strip(['z'])))
+    second = base.NODES['yard']
+    for _ in range(2):
+        for host, node in ((one, first), (two, second)):
+            base.HOSTS[-1] = host                       # (`seen` asks the last host which view is running)
+            host.cache.graph.invalidate_node(node)
+            assert 'yard' in host.step()
+            host.settle()
+    base.HOSTS[-2:] = [one, two]
+    assert set(base.SEEN) == {'yard', 'a dot', 'z chip'} and fonts() == {'a dot': 22}
+
+
 @design
 def test_a_row_swaps_a_plain_function_where_its_path_is_met(typeface):
     """No decorator on any of them: the call stack is the path. The chip called through a
@@ -864,6 +1297,29 @@ def test_a_row_swaps_a_plain_function_where_its_path_is_met(typeface):
     host = settled(typeface, bodied(body))
     assert set(base.SEEN) == {'yard', 'a dot', 'b dot', 'c dot', 'd chip'}
     assert host.step() == []
+
+
+@design
+def test_a_plain_function_called_in_a_view_is_swapped_when_that_view_runs_alone(typeface):
+    """`show` is what a `group` calls for each item: in a group that draws a dict it is swapped
+    for a leaf, so no pet is drawn for rex. When that group runs again, and nothing around it
+    does, its calls of `show` are swapped as before."""
+    host = settled(typeface, kennel({(dict, show): swap(flat)}))
+    leaves = {'root/0/rex', 'root/0/tom', 'root/2/deep'} | VALUES
+    assert set(base.SEEN) == {'root', 'root/0', 'root/2', 'root/3'} | leaves | whole('lone')
+    assert {DREW[tag] for tag in leaves} == {'mark'}
+    base.SEEN.clear()
+    host.cache.graph.invalidate_node(base.NODES['root/0'])
+    assert host.step() == ['root/0'] and host.step() == []
+
+
+@design
+def test_the_row_of_a_plain_function_holds_a_table_for_what_is_drawn_while_it_runs(typeface):
+    def body():
+        with style(inside={strip: style(inside=lambda parent: parent | {button: BIG})}):
+            plainly()
+    settled(typeface, bodied(body))
+    assert fonts() == at(22, {'a chip', 'b chip'})
 
 
 @design
@@ -913,8 +1369,22 @@ def test_what_cannot_be_run_or_named_is_refused_where_the_style_is_written():
 
 
 @design
+def test_an_error_in_a_replacement_is_that_error_and_the_function_is_as_written_after_it(typeface):
+    """As an error in any function. Under no table afterwards the function a row named is itself."""
+    def body():
+        with style(inside={(strip, chip): swap(faulty)}):
+            plainly()
+    with pytest.raises(ZeroDivisionError, match='a'):
+        typeface(bodied(body))
+    base.SEEN.clear()
+    settled(typeface, bodied(plainly))
+    assert set(base.SEEN) == {'yard', 'a chip', 'b chip', 'c chip', 'd chip'} and fonts() == {}
+
+
+@design
 def test_a_swap_with_no_end_is_a_recursion_error_like_a_function_that_calls_itself(typeface):
-    """Kept last: what an endless run leaves behind is the next case's to find."""
+    """Kept last: what an endless run leaves behind is the next case's to find. The error is the
+    replacement's own, raised from many runs of it, and a window opened after it draws its tabs."""
     def body():
         with style(inside={(tabs, tab): swap(endless_tab)}):
             tabs(TITLES, name='tabs')
@@ -925,3 +1395,7 @@ def test_a_swap_with_no_end_is_a_recursion_error_like_a_function_that_calls_itse
             typeface(bodied(body))
     finally:
         sys.setrecursionlimit(limit)
+    assert DEPTH[0] > 20
+    DREW.clear()
+    settled(typeface, bodied(lambda: tabs(TITLES, name='tabs')))
+    assert (DREW['tab one'], DREW['tab two']) == ('tab', 'tab')

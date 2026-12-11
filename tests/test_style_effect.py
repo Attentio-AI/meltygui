@@ -42,12 +42,15 @@ PAIR = 'return vec4(level, pair, 1.0);'
 SUM = 'return vec4(rgb, 1.0) + vec4(rgba.rgb, 0.0) * rgba.a;'
 CLOCK = 'return vec4(fract(time), 0.0, 0.0, 1.0);'
 POINTER = 'return vec4(step(distance(p, mouse), 4.0), 0.0, 0.0, 1.0);'
+DIM, LIFT = 'return color * level;', 'return color + vec4(level, 0.0);'         # `level`: a float in one, a vec3 in the other
+RING = 'return vec4(step(p.x, 0.0), step(shape(p), 4.0), step(p.y, 0.0), 1.0);'
+SPIN = 'return vec4(fract(time * 997.0), fract(time * 131.0), fract(time * 37.0), 1.0);'
 BROKEN = 'return colour;'                           # no such name
 # Every body above with the values it names: `compiled` checks that each is one a body can be.
 CHECKED = ((RED, {}), (GREEN, {}), (TONE, {'level': 0.0}), (KEEP, {}), (SHADE, {}), (HALF, {}), (WARM, {}), (BRIGHT, {}),
            (PLACE, {}), (CELL, {}), (EDGE, {}), (OUTWARD, {}), (BEHIND, {}), (BLURRED, {'blur': 8.0}),
            (PAIR, {'level': 0.25, 'pair': (0.5, 0.75)}), (SUM, {'rgb': (0.1, 0.2, 0.3), 'rgba': (0.3, 0.2, 0.1, 1.0)}),
-           (CLOCK, {}), (POINTER, {}))
+           (CLOCK, {}), (POINTER, {}), (DIM, {'level': 0.5}), (LIFT, {'level': (0.25, 0.0, 0.125)}), (RING, {}), (SPIN, {}))
 
 # The effects the design is for, as an app writes them: the body, then its values. Written before
 # the system that draws them (2026-12-11: "We should write the effects first"); glass is the one
@@ -140,6 +143,7 @@ class Stage:
 
     def __init__(self, cache):
         self.cache, self.nodes, self.sizes, self.runs, self.asked, self.root = cache, {}, {}, [], 0, None
+        self.bodies = {}
         cache.request_frame = self.ask
 
     def ask(self):
@@ -151,9 +155,17 @@ class Stage:
             self.runs.append(name)
             paint(imgui.get_window_draw_list())
         body.__name__ = body.__qualname__ = name            # a view is known by its name: one each
-        self.sizes[name] = (width, height)
+        self.sizes[name], self.bodies[name] = (width, height), body
         # `listen=()`: a view that only paints, so the pointer over it runs no body.
         return self.cache.gui(width=width, height=height, listen=(), **({} if tint is None else {'tint': tint}))(body)
+
+    def above(self, name, **properties):
+        """`@style(**properties)` above the view `name`. (The decorator reads a public view's
+        definition, which a surface's own view has not: it is handed the body in one.)"""
+        def view():
+            pass
+        view.__gui__, view.__gui_definition__ = True, (self.bodies[name], {})
+        style(**properties)(view)
 
     def show(self, paint, width=120, height=80, tint=DARK, frames=4):
         self.root = self.view('root', paint, width, height, tint)
@@ -171,9 +183,11 @@ class Stage:
         self.cache.flush()
         return list(self.runs)
 
-    def again(self, frames=3):
-        """The root's body runs anew (the case changed what it reads), then the frames after it."""
-        self.cache.invalidate_id(self.nodes['root'])
+    def again(self, *views, frames=3):
+        """The root's body runs anew (the case changed what it reads), with the bodies of `views`,
+        then the frames after it."""
+        for name in ('root', *views):
+            self.cache.invalidate_id(self.nodes[name])
         for _ in range(frames):
             self.frame()
         return self.image()
@@ -210,16 +224,17 @@ def under(look):
     return contextlib.nullcontext() if look is None else style(effect=look)
 
 
-def busy(stage):
+def busy(stage, **more):
     """A layout with one of everything a style tells apart: a rounded level, a level on it, its
     outline, a thin fill, a see-through fill, text, and a tinted view with a fill of its own, all
-    under a colour rule and a corner rule. `look[0]` is the effect around it, or None."""
+    under a colour rule and a corner rule (and `more`, as a margin). `look[0]` is the effect
+    around it, or None."""
     look = [None]
     chip = stage.view('chip', lambda draw_list: draw_list.add_rect_filled(4, 4, 26, 16, MID, 3.0), 30, 20,
                       tint=(0.3, 0.3, 0.3, 1.0))
 
     def paint(draw_list):
-        with style(background=lambda parent, delta: parent + delta + 0.05, radius=lambda parent: parent + 2.0):
+        with style(background=lambda parent, delta: parent + delta + 0.05, radius=lambda parent: parent + 2.0, **more):
             with under(look[0]):
                 draw_list.add_rect_filled(8, 8, 112, 72, GREY, 6.0)
                 draw_list.add_rect_filled(16, 16, 60, 64, (0.3, 0.3, 0.3, 1.0), 4.0)
@@ -229,6 +244,54 @@ def busy(stage):
                 draw_list.add_text(66, 12, WHITE, 'Text')
                 chip(left=70, top=40)
     return look, paint
+
+
+def three(look=lambda at: None):
+    """Three fills side by side for a root 260 wide, each under `look(at)`, far enough apart for a reach of 32."""
+    def paint(draw_list):
+        for at in range(3):
+            with under(look(at)):
+                draw_list.add_rect_filled(20 + 90 * at, 30, 40 + 90 * at, 50, GREY)
+    return paint
+
+
+def nest(stage, tint=None, above=None, around=None, table=None):
+    """A root's paint: a fill of its own, and `chip`, a view of 30 by 20 at (60, 10) with a fill
+    and a view of its own on it, `dot`. `tint` is the chip's; `above` an effect above it, `around`
+    one around its call, `table(chip, dot)` a table around the root's fill and that call."""
+    dot = stage.view('dot', lambda draw_list: draw_list.add_rect_filled(1, 1, 9, 9, GREY), 10, 10)
+
+    def chipped(draw_list):
+        draw_list.add_rect_filled(2, 2, 12, 18, GREY)
+        dot(left=16, top=5)
+    chip = stage.view('chip', chipped, 30, 20, tint)
+    if above is not None:
+        stage.above('chip', effect=above)
+
+    def paint(draw_list):
+        with contextlib.nullcontext() if table is None else style(inside=table(chip, dot)):
+            draw_list.add_rect_filled(10, 40, 50, 70, GREY)
+            with under(around):
+                chip(left=60, top=10)
+    return paint
+
+
+# Where `nest` is read: the root's fill, the chip's ground, its fill, and the fill of the view on it.
+OWN, GROUND, FILL, DOT = (55, 30), (12, 74), (20, 66), (20, 81)
+
+
+def grounded(stage, look=None, where='around its call'):
+    """A root's paint: `chip`, a view of 30 by 20 at (45, 30) that paints its own ground, a fill
+    over all of it, with `look` around its call or around that fill in its body."""
+    def filled(draw_list):
+        with under(look if where == 'in its body' else None):
+            draw_list.add_rect_filled(0, 0, 30, 20, GREY)
+    chip = stage.view('chip', filled, 30, 20)
+
+    def paint(draw_list):
+        with under(look if where == 'around its call' else None):
+            chip(left=45, top=30)
+    return paint
 
 
 # --- As written: what the design leaves alone -----------------------------------------------------
@@ -254,6 +317,44 @@ def test_the_busy_layout_as_written_is_the_same_picture_each_time_it_is_drawn(st
     first = stage.show(paint)
     assert len(numpy.unique(first.reshape(-1, 4), axis=0)) > 8      # levels, marks, text: not one flat fill
     numpy.testing.assert_allclose(stage.again(), first, atol=0.004)
+
+
+def test_the_busy_layout_under_a_margin_is_moved_and_the_same_each_time_its_bodies_run(stage):
+    """A margin moves and sizes the fills after the body painted them: the outer one begins 3 px
+    further in. (The picture to compare with is of a frame in which the view on it ran with the
+    root: under a margin the fill of that view is another colour in the first frame of all,
+    with or without an effect.)"""
+    look, paint = busy(stage, margin=3.0)
+    stage.show(paint)
+    first = stage.again('chip')
+    close(first[9, 60], light(0.1))                     # where the fill is painted: the root's tint
+    close(first[12, 60], light(0.25))                   # the fill, styled
+    numpy.testing.assert_allclose(stage.again('chip'), first, atol=0.004)
+    numpy.testing.assert_allclose(stage.again(), first, atol=0.004)
+
+
+def test_a_root_with_no_tint_is_see_through_where_nothing_is_painted(stage):
+    image = stage.show(three(), width=260, tint=None)
+    numpy.testing.assert_allclose(image[40, 5], 0.0, atol=0.004)        # no colour and no alpha
+    for at in range(3):
+        numpy.testing.assert_allclose(image[40, 30 + 90 * at], [*light(0.2), 1.0], atol=0.02)
+
+
+@pytest.mark.parametrize('tint', [None, MID])
+def test_a_view_on_a_view_on_the_root_as_written(stage, tint):
+    image = stage.show(nest(stage, tint))
+    close(image[OWN], light(0.2))
+    close(image[GROUND], light(0.1 if tint is None else 0.5))
+    close(image[FILL], light(0.2))
+    close(image[DOT], light(0.2))
+    assert stage.frame() == [] and stage.asked == 0
+
+
+def test_a_view_that_paints_its_own_ground_as_written(stage):
+    image = stage.show(grounded(stage))
+    close(image[40, 60], light(0.2))
+    for y, x in ((40, 41), (26, 60), (40, 30)):         # around it: the root's tint
+        close(image[y, x], light(0.1))
 
 
 @pytest.mark.parametrize('name', sorted(LOOKS))
@@ -290,6 +391,7 @@ def test_an_effect_is_a_string_an_effect_or_a_list_of_them(stage, form):
     (lambda: effect(RED, blur=1.0)(spread=2.0), 'spread'),              # a name it was not written with
     (lambda: effect(RED, blur=1.0)(blur=(1.0, 2.0)), 'blur'),           # another shape than it was written with
     (lambda: style(effect=5), '5'),
+    (lambda: style(effect=lambda parent: parent), 'lambda'),            # no rule yet: an effect, a string or a list
 ])
 def test_what_is_no_effect_or_no_value_of_one_is_refused_where_it_is_written(make, named):
     with pytest.raises(TypeError, match=named):
@@ -323,6 +425,78 @@ def test_an_effect_that_returns_the_colour_changes_no_pixel(stage):
     look[0] = KEEP
     numpy.testing.assert_allclose(stage.again(), plain, atol=0.004)
     assert stage.frame() == [] and stage.asked == 0
+
+
+@design
+@pytest.mark.parametrize('margin', [None, 3.0])
+def test_keeping_the_colour_before_or_after_another_body_is_that_body_alone(stage, margin):
+    """The case above would pass on a body that did not compile, its fills left as written. Here
+    the same body stands in a list with one that halves the colour: the picture is the one of
+    that body alone, which is not the one as written. Under a margin too, which moves and sizes
+    the fills after the body painted them."""
+    look, paint = busy(stage, **({} if margin is None else {'margin': margin}))
+    plain = stage.show(paint)
+    if margin is not None:
+        plain = stage.again('chip')                     # (see the margin as written, above)
+    look[0] = [SHADE]
+    shaded = stage.again('chip')
+    assert abs(shaded - plain).max() > 0.01
+    for look[0] in ([KEEP, SHADE], [SHADE, KEEP], [KEEP, KEEP, SHADE]):
+        numpy.testing.assert_allclose(stage.again('chip'), shaded, atol=0.004)
+    look[0] = KEEP
+    numpy.testing.assert_allclose(stage.again('chip'), plain, atol=0.004)
+
+
+@design
+def test_an_effect_in_an_app_that_styles_no_view_is_drawn_as_in_any_other(stage, rules):
+    """No style above any view (`rules` leaves one in every other case): the first style is this block."""
+    rules.clear()
+    halo = effect(GREEN, reach=8)
+
+    def paint(draw_list):
+        with style(effect=[RED, halo]):
+            draw_list.add_rect_filled(40, 30, 80, 50, GREY)
+    image = stage.show(paint)
+    close(image[40, 60], (1.0, 0.0, 0.0))
+    close(image[40, 35], (0.0, 1.0, 0.0))
+    close(image[40, 28], light(0.1))
+    assert stage.frame() == [] and stage.asked == 0
+
+
+@design
+def test_an_effect_in_a_block_takes_the_place_of_the_one_around_it(stage):
+    """As any property written as a plain value: the fill in the inner block has that block's
+    effect alone, on its own colour."""
+    def paint(draw_list):
+        with style(effect=RED):
+            draw_list.add_rect_filled(10, 10, 110, 70, GREY)
+            with style(effect=SHADE):
+                draw_list.add_rect_filled(30, 20, 90, 60, PALE)
+    image = stage.show(paint)
+    close(image[15, 15], (1.0, 0.0, 0.0))
+    close(image[40, 60], numpy.array(light(0.8)) * 0.5)
+
+
+@design
+@pytest.mark.parametrize('given', ['above', 'around'])
+def test_an_effect_above_a_view_or_around_its_call_is_for_its_ground_and_its_fills(stage, given):
+    """The view's tint is a level like the fill it paints. The fill the caller paints beside it
+    and the view it calls are as written."""
+    image = stage.show(nest(stage, MID, **{given: RED}))
+    close(image[GROUND], (1.0, 0.0, 0.0))
+    close(image[FILL], (1.0, 0.0, 0.0))
+    close(image[DOT], light(0.2))
+    close(image[OWN], light(0.2))
+
+
+@design
+@pytest.mark.parametrize('path, red', [('chip', FILL), ('dot in chip', DOT)])
+def test_a_row_gives_an_effect_to_the_view_it_names_and_to_no_other(stage, path, red):
+    """A row is a style around the call it names: its effect is for that view, not for the fill
+    the body with the table paints, the view around the one it names or the view that one calls."""
+    image = stage.show(nest(stage, table=lambda chip, dot: {(chip if path == 'chip' else (chip, dot)): style(effect=RED)}))
+    for at in (OWN, FILL, DOT):
+        close(image[at], (1.0, 0.0, 0.0) if at == red else light(0.2))
 
 
 @design
@@ -388,6 +562,37 @@ def test_an_effect_with_reach_is_drawn_under_the_shape_that_far_out(stage, share
     close(image[25, 60], (0.0, 1.0, 0.0))               # 5 px above it
     close(image[40, 28], light(0.1))                    # 12 px left: past its reach
     close(image[18, 60], light(0.1))
+
+
+@design
+def test_under_the_shape_p_and_shape_go_on_past_its_edge(stage):
+    """Left of the shape `p.x` is less than 0 and above it `p.y`; `shape` is how far out."""
+    ring = effect(RING, reach=8)
+
+    def paint(draw_list):
+        with style(effect=ring):
+            draw_list.add_rect_filled(40, 30, 80, 50, GREY)
+    image = stage.show(paint)
+    close(image[40, 37], (1.0, 1.0, 0.0))               # 2.5 px left of it
+    close(image[40, 33], (1.0, 0.0, 0.0))               # 6.5 px left: more than 4 out
+    close(image[27, 60], (0.0, 1.0, 1.0))               # 2.5 px above it
+    close(image[40, 82], (0.0, 1.0, 0.0))               # 2.5 px right of it
+
+
+@design
+def test_what_an_effect_returns_under_a_shape_is_the_pixel_on_a_root_with_no_tint(stage):
+    """Nothing is behind these shapes: a colour is itself, a shadow is its alpha over nothing,
+    and the light of a glow, which has no alpha, is there all the same."""
+    looks = effect(GREEN, reach=8), written('glow'), written('shadow')
+    image = stage.show(three(lambda at: looks[at]), width=260, tint=None)
+    for at in range(3):
+        numpy.testing.assert_allclose(image[40, 30 + 90 * at], [*light(0.2), 1.0], atol=0.02)      # the shape, over its effect
+    numpy.testing.assert_allclose(image[40, 15], (0.0, 1.0, 0.0, 1.0), atol=0.02)                  # 5 px left of the first
+    near = image[40, 106]                               # 3.5 px left of the second
+    assert near[0] > 0.5 and near[0] > near[1] > near[2] and near[3] < 0.02
+    below = image[53, 210]                              # 3.5 px below the third
+    assert below[3] > 0.1 and below[:3].max() < 0.02
+    numpy.testing.assert_allclose(image[40, 65], 0.0, atol=0.004)       # between two of them: past the reach of both
 
 
 @design
@@ -560,6 +765,16 @@ def test_shape_is_the_distance_to_the_edge_in_pixels_negative_inside(stage):
 
 
 @design
+def test_shape_follows_the_round_corners_of_the_fill(stage):
+    def paint(draw_list):
+        with style(effect=EDGE):
+            draw_list.add_rect_filled(20, 20, 100, 60, GREY, 12.0)
+    image = stage.show(paint)
+    close(image[25, 25], (0.0, 1.0, 0.0))               # 5.5 px from two edges, 2.8 px inside the corner's arc
+    close(image[40, 30], (1.0, 1.0, 0.0))               # 10.5 px inside
+
+
+@design
 def test_normal_is_the_direction_out_of_the_shape(stage):
     def paint(draw_list):
         with style(effect=OUTWARD):
@@ -592,6 +807,23 @@ def test_behind_is_what_is_already_drawn_there_and_a_blur_of_it(stage):
     close(image[40, 95], light(0.8), atol=0.03)
 
 
+@design
+def test_behind_in_a_view_is_what_the_views_around_it_drew_there(stage):
+    """A view over the seam its caller painted, in the pass that holds both: glass on a panel
+    that is a view of its own."""
+    def glassy(draw_list):
+        with style(effect=BEHIND):
+            draw_list.add_rect_filled(0, 0, 80, 40, MID)
+    pane = stage.view('pane', glassy, 80, 40)
+
+    def paint(draw_list):
+        seam(draw_list)
+        pane(left=20, top=20)
+    image = stage.show(paint)
+    close(image[40, 30], light(0.2))
+    close(image[40, 90], light(0.8))
+
+
 # --- Values ---------------------------------------------------------------------------------------
 
 @design
@@ -613,6 +845,18 @@ def test_a_keyword_is_a_value_of_that_name_and_its_type_is_how_it_is_written(sta
 
 
 @design
+def test_two_effects_of_a_list_each_have_their_own_value_of_a_name_they_share(stage):
+    """`level` is a float in the first, which halves the colour, and a vec3 in the second, which adds it."""
+    look = [effect(DIM, level=0.5), effect(LIFT, level=(0.25, 0.0, 0.125))]
+
+    def paint(draw_list):
+        with style(effect=look):
+            draw_list.add_rect_filled(20, 20, 100, 60, GREY)
+    through = 0.5 * light(0.2)[0] + 0.5 * light(0.1)[0]
+    close(stage.show(paint)[40, 60], (through + 0.25, through, through + 0.125), atol=0.01)
+
+
+@design
 def test_a_rule_of_a_value_is_asked_with_that_value_on_the_level_around_it(stage):
     """Three fills, one on the other: each has half the level of the one it is on."""
     look = effect(TONE, level=0.8)(level=lambda parent: parent * 0.5)
@@ -626,6 +870,23 @@ def test_a_rule_of_a_value_is_asked_with_that_value_on_the_level_around_it(stage
     outer, middle, inner = image[15, 15, 0], image[25, 35, 0], image[40, 60, 0]
     assert outer == pytest.approx(0.4, abs=0.02)        # the value as written is the one around the outermost
     assert middle == pytest.approx(outer * 0.5, abs=0.02) and inner == pytest.approx(middle * 0.5, abs=0.02)
+
+
+@design
+def test_the_level_around_a_fill_is_the_one_it_lies_on_not_the_one_drawn_before_it(stage):
+    """Two fills side by side on a third, and one on nothing: both of the pair have half the level
+    of the fill under them, and the last the level of the first."""
+    look = effect(TONE, level=0.8)(level=lambda parent: parent * 0.5)
+
+    def paint(draw_list):
+        with style(effect=look):
+            draw_list.add_rect_filled(5, 10, 75, 70, GREY)
+            draw_list.add_rect_filled(10, 20, 35, 60, GREY)
+            draw_list.add_rect_filled(45, 20, 70, 60, GREY)
+            draw_list.add_rect_filled(85, 10, 115, 70, GREY)
+    image = stage.show(paint)
+    levels = [image[15, 40, 0], image[40, 20, 0], image[40, 60, 0], image[40, 100, 0]]
+    assert levels == pytest.approx([0.4, 0.2, 0.2, 0.4], abs=0.02)
 
 
 @design
@@ -660,6 +921,41 @@ def test_the_rows_of_views_in_one_pass_are_each_their_own(stage):
 
 
 @design
+def test_a_value_that_moves_in_one_view_leaves_the_rows_of_the_views_beside_it(stage):
+    """Four views in one pass, each fill at the level of a setting of its own. One setting moves:
+    that fill follows with no body run and the others are as they were. Then that view runs
+    alone, with a level as written: again the others keep theirs."""
+    live = [0.2, 0.4, 0.6, 0.8]
+    tone = effect(TONE, level=0.0)
+
+    def reads(at):
+        return lambda: live[at]
+    looks = [tone(level=reads(at)) for at in range(4)]
+
+    def painter(at):
+        def paint(draw_list):
+            with style(effect=looks[at]):
+                draw_list.add_rect_filled(2, 2, 18, 18, GREY)
+        return paint
+    chips = [stage.view(f'chip{at}', painter(at), 20, 20) for at in range(4)]
+
+    def paint(draw_list):
+        for at, chip in enumerate(chips):
+            chip(left=10 + 25 * at, top=30)
+
+    def check(image):
+        assert [image[40, 20 + 25 * at, 0] for at in range(4)] == pytest.approx(live, abs=0.02)
+    check(stage.show(paint))
+    live[2] = 1.0
+    assert stage.frame() == []
+    check(stage.image())
+    looks[2], live[2] = tone(level=0.1), 0.1
+    stage.cache.invalidate_id(stage.nodes['chip2'])
+    assert stage.frame() == ['chip2']
+    check(stage.image())
+
+
+@design
 def test_the_ground_of_a_view_reaches_past_the_rectangle_of_that_view(stage):
     """A tinted view called under an effect with reach: its tint is a level, and what is under
     it is drawn in the view around it, not cut at the view's own edge."""
@@ -670,6 +966,18 @@ def test_the_ground_of_a_view_reaches_past_the_rectangle_of_that_view(stage):
         with style(effect=halo):
             chip(left=45, top=30)
     image = stage.show(paint)
+    close(image[40, 60], light(0.2))                    # the view's own ground
+    close(image[40, 41], (0.0, 1.0, 0.0))               # 4 px left of the view
+    close(image[26, 60], (0.0, 1.0, 0.0))               # 4 px above it
+    close(image[40, 30], light(0.1))                    # 15 px left: past its reach
+
+
+@design
+@pytest.mark.parametrize('where', ['around its call', 'in its body'])
+def test_a_fill_that_is_the_ground_of_its_view_reaches_past_the_rectangle_of_that_view(stage, where):
+    """A view that paints its own ground, a fill over all of it, in place of a tint: what is
+    under that fill is drawn in the view around it too."""
+    image = stage.show(grounded(stage, effect(GREEN, reach=8), where))
     close(image[40, 60], light(0.2))                    # the view's own ground
     close(image[40, 41], (0.0, 1.0, 0.0))               # 4 px left of the view
     close(image[26, 60], (0.0, 1.0, 0.0))               # 4 px above it
@@ -732,6 +1040,27 @@ def test_a_new_reach_runs_the_view_since_it_sizes_what_is_drawn(stage):
 
 
 @design
+def test_a_new_reach_under_the_ground_of_a_view_is_drawn_and_no_body_runs_twice(stage):
+    """The reach under a view's tint is drawn in the view around it: whichever of the two runs
+    for the new size, the picture follows it."""
+    wide = [8.0]
+    halo = effect(GREEN, reach=8)(reach=lambda: wide[0])
+    chip = stage.view('chip', lambda draw_list: None, 30, 20, tint=GREY)
+
+    def paint(draw_list):
+        with style(effect=halo):
+            chip(left=45, top=30)
+    close(stage.show(paint)[40, 33], light(0.1))        # 12 px left of the view: past 8
+    wide[0] = 16.0
+    ran = stage.frame() + stage.frame() + stage.frame()
+    assert ran and ran.count('root') <= 1 and ran.count('chip') <= 1
+    image = stage.image()
+    close(image[40, 33], (0.0, 1.0, 0.0))
+    close(image[40, 60], light(0.2))
+    assert stage.frame() == [] and stage.asked == 0
+
+
+@design
 def test_an_effect_that_names_time_keeps_the_frames_coming_and_runs_no_body(stage):
     def paint(draw_list):
         with style(effect=CLOCK):
@@ -739,6 +1068,20 @@ def test_an_effect_that_names_time_keeps_the_frames_coming_and_runs_no_body(stag
     stage.show(paint)
     for _ in range(3):
         assert stage.frame() == [] and stage.asked > 0
+
+
+@design
+def test_time_is_another_from_frame_to_frame_and_no_body_runs(stage):
+    """Three rates with no common beat: of three frames, two that follow each other differ."""
+    def paint(draw_list):
+        with style(effect=SPIN):
+            draw_list.add_rect_filled(20, 20, 100, 60, GREY)
+    stage.show(paint)
+    seen = []
+    for _ in range(3):
+        assert stage.frame() == []
+        seen.append(stage.image()[40, 60, :3].copy())
+    assert any(abs(one - other).max() > 0.02 for one, other in zip(seen, seen[1:]))
 
 
 @design
@@ -751,6 +1094,18 @@ def test_mouse_is_the_pointer_in_the_pixels_of_p_and_moving_it_runs_no_body(stag
     assert stage.frame() == []
     image = stage.image()
     assert image[40, 50, 0] == pytest.approx(1.0, abs=0.02) and image[40, 80, 0] == pytest.approx(0.0, abs=0.02)
+
+
+@design
+def test_an_effect_that_names_mouse_asks_for_nothing_while_the_pointer_rests(stage):
+    def paint(draw_list):
+        with style(effect=POINTER):
+            draw_list.add_rect_filled(20, 20, 100, 60, GREY)
+    stage.show(paint)
+    point(stage, 50.0, 40.0)
+    assert stage.frame() == []                          # the frame that follows the pointer
+    assert stage.frame() == [] and stage.asked == 0
+    assert stage.image()[40, 50, 0] == pytest.approx(1.0, abs=0.02)
 
 
 # --- A body that does not compile -----------------------------------------------------------------
@@ -766,3 +1121,58 @@ def test_a_body_that_does_not_compile_draws_the_fill_as_written_and_says_so_once
     stage.frame(), stage.frame()
     said = capsys.readouterr()
     assert 'colour' not in said.out + said.err
+
+
+@design
+def test_a_body_that_does_not_compile_says_so_once_for_all_its_fills_views_and_runs(stage, capsys):
+    """The same body as a string and as an effect, on two fills and on a view called under it: it
+    says so, and says nothing when the root's body runs again and they are all painted anew."""
+    chip = stage.view('chip', lambda draw_list: draw_list.add_rect_filled(2, 2, 28, 18, GREY), 30, 20)
+    again = effect(BROKEN)
+
+    def paint(draw_list):
+        with style(effect=BROKEN):
+            draw_list.add_rect_filled(10, 10, 50, 70, GREY)
+            chip(left=60, top=10)
+        with style(effect=again):
+            draw_list.add_rect_filled(60, 40, 110, 70, GREY)
+    image = stage.show(paint)
+    for y, x in ((40, 30), (20, 75), (55, 85)):
+        close(image[y, x], light(0.2))
+    said = capsys.readouterr()
+    assert 'colour' in said.out + said.err
+    stage.again()
+    said = capsys.readouterr()
+    assert 'colour' not in said.out + said.err
+
+
+# --- A swap ---------------------------------------------------------------------------------------
+
+def swapping(stage, swapped):
+    """A root's paint: `chip`, a view on a grey tint with a white fill on its left, called at
+    (45, 30); `swapped`: under a row that swaps it for `pill`, on a mid tint, its fill on the right."""
+    chip = stage.view('chip', lambda draw_list: draw_list.add_rect_filled(2, 2, 12, 18, WHITE), 30, 20, GREY)
+    pill = stage.view('pill', lambda draw_list: draw_list.add_rect_filled(18, 2, 28, 18, WHITE), 30, 20, MID)
+
+    def paint(draw_list):
+        with style(inside={chip: style(view=pill)}) if swapped else contextlib.nullcontext():
+            chip(left=45, top=30)
+    return paint
+
+
+def test_a_view_on_its_tint_as_written(stage):
+    image = stage.show(swapping(stage, False))
+    close(image[40, 52], light(1.0))                    # its fill
+    close(image[40, 60], light(0.2))                    # its tint
+    close(image[40, 68], light(0.2))
+
+
+@design
+def test_a_view_swapped_in_is_drawn_on_its_own_tint(stage):
+    """A swapped thing is the view that draws it: the tint above that view is its ground."""
+    image = stage.show(swapping(stage, True))
+    close(image[40, 52], light(0.5))                    # where the fill of the view the code called would be
+    close(image[40, 60], light(0.5))
+    close(image[40, 68], light(1.0))                    # its own fill
+    assert 'pill' in stage.nodes and 'chip' not in stage.nodes
+    assert stage.frame() == [] and stage.asked == 0
