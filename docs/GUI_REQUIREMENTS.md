@@ -2550,6 +2550,13 @@ working example.
   `~/Desktop/meltygui-style-astra` (branch `style-prototype-astra`), each with a worktree of the
   binding beside it (`~/Desktop/meltygui-imgui-style-fable`, `-astra`, the same branch names).
   Neither is the working branch's code until he says so.
+- **`@gui` takes the change that keeps state across a swap** (2026-12-11). The main prototype
+  found no way to keep a `@gui` view's state across a swap without touching `@gui`: about 40
+  lines of Python in the retained wrapper (`retained_gui_prototype.py`), where the view
+  swapped in is bound under the identity of the view the code called and the node's function
+  is attached anew. Asked whether to accept that or to drop the state: "let's add the state
+  change to @gui, keep post swap". So the state of a `@gui` view is kept across a swap and
+  back, and `@gui` holds what that takes.
   - A path is a selector by view and by type (2026-12-11): "thinking of the path as a selector,
     I think it makes sense for it to allow for selection by view and by type. I'd like to be able
     to say apply this style to dogs inside dicts inside lists, and apply this other style to
