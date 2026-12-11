@@ -2623,6 +2623,24 @@ working example.
   - A replacement that calls the view it replaced is swapped again, with no rule against it:
     "this really isn't any different than a function calling itself. It's up to the writer of
     the function to have a termination case. Recursive styles should be allowed."
+- **The design is written down as test cases** (2026-12-11). "Okay I think that covers it. While
+  this is all still fresh let's encode the design in test cases. Come up with views and style
+  layouts that will stress test any implementation." Written the same day:
+  `tests/test_style_inside.py` (the table, its paths, which row wins, the collection, the view
+  swap) and `tests/test_style_effect.py` (effects). A case marked `design` is a strict xfail
+  until the design is built; the unmarked ones draw the same layouts under no table and no
+  effect. What the cases had to settle that he has not said, his to overrule:
+  - Rows that name one thing give it each property by itself: the longest path that gives a
+    property wins it, then the nearer class over its base, then the later row.
+  - A path is met only by what is drawn under the style that holds its table: a table given in
+    the body of a view that draws a Dog does not count that Dog.
+  - Each entry of a path is another thing: a view that draws a Dog is not a Dog in that view.
+  - A swap with no end is a `RecursionError`.
+  - A rule of an effect's value is asked at the outermost level with the value as written.
+  - The effect cases follow the second effect design, which he has answered only in part
+    (`effect(...)` as a plain call, premultiplied results, `reach`, the eight names of a body).
+  Left open by the cases: a name against a type in paths of the same length, a table above
+  the very view one of its rows names, and `kind` in a path.
   Not built.
 
 ## 19. Procedural textures
