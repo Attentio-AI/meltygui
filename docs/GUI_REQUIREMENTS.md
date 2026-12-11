@@ -2641,6 +2641,25 @@ working example.
     (`effect(...)` as a plain call, premultiplied results, `reach`, the eight names of a body).
   Left open by the cases: a name against a type in paths of the same length, a table above
   the very view one of its rows names, and `kind` in a path.
+  - Added after the review below: a row handed on by a rule (`parent | {...}`) has met what
+    it met where it was written, so adding a row inside a Dog's view loses no row that began
+    with that Dog.
+- **Styles are to cost as near nothing as can be** (2026-12-11). Asking for the plan to build
+  it: "We want a little overhead as possible, the faster styles run the better. Closer we get
+  to zero overhead the less we have to think about when to use the styling system and the more
+  use cases it unlocks." "think carefully about what parts to do in rust, what is best built
+  into our imgui patch in c++ and what goes in python." Plan proposed the same day, not yet
+  approved: the table, its matching and the view swap in Python, off the path of an unchanged
+  call (the style state a call was declared under is one number the native declaration
+  compares); the fill hook, the rows and the values that move in the binding; programs, the
+  backdrop and the replay in the Rust raster.
+- **The interface was reviewed as a developer would meet it** (2026-12-11). "Can you task a
+  fable subagent to review our interface? Have it look at it as a developer trying to use
+  melty to build ui, and think about the user experience of reading styles and editing
+  styles." Its findings were given in chat; none is decided. The ones that would change the
+  interface: an effect not handed on to the views inside (`object:` says everything); a name
+  winning over a type before the length of the path; a `key=` that is a string counting as a
+  name; a number for `radius`; one line said when a plain dict replaces rows around it.
   Not built.
 
 ## 19. Procedural textures
