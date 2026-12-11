@@ -2587,6 +2587,9 @@ working example.
   similar to how other attributes work." So, as a leaning and not yet a decision: `inside` is
   relative like the rest, a rule of `parent` (the table in force around it) answers the table,
   and a plain dict is the table as written.
+  With `parent | {...}` as the merge, one table in force at a time (the longer path wins, then
+  the later row) and no second kind of lambda: "Okay I like the interface." He asked for example
+  uses to get a feel for the patterns, written in chat. Not built.
 
 ## 19. Procedural textures
 
