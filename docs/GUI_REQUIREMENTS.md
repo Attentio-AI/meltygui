@@ -2572,6 +2572,16 @@ working example.
   - whether a value may be named as a name a body is given (`color`, `time`);
   - what `blur` counts in `behind(p, blur)`: pixels, or a level of detail;
   - a ground's reach when each view is rastered alone.
+- **Two pieces of the second prototype go into the main one** (2026-12-11). After a comparison
+  of the two builds (the main one layered, with matching that costs the same for 200 rows as
+  for none; the second a third of its size, hooked into `@gui`'s wrapper, with matching that
+  grows with the rows: 2.6 ms against 36.5 ms for 512 views under 200 rows), asked whether to
+  bring the second's collection key and its margin handling into the main one: "Yeah go for
+  it". So: a collection keys its rows by the string identity it always had, which also carries
+  the keys themselves (`KeyPath` in `core/rendering/keyed.py`), in place of a tuple that gave
+  every saved row a new identity; and the margin pass finds the fill an effect belongs to by
+  its level, not by its bounds. For these two the main prototype's agent was shown the
+  second's code; the rest stays built apart.
   - A path is a selector by view and by type (2026-12-11): "thinking of the path as a selector,
     I think it makes sense for it to allow for selection by view and by type. I'd like to be able
     to say apply this style to dogs inside dicts inside lists, and apply this other style to
