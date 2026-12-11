@@ -2339,7 +2339,13 @@ working example.
   seamlessly": `@save(to_code=True) class Flags: some_options = [1,2,3]`, a list edited in
   place or in the source and seen by what reads it. Filed as bug e2f5981de65d.
 - **`draw_any` knows nothing of the styling system** (2026-12-09). "draw any should have no
-  knowledge of the styling system."
+  knowledge of the styling system." Confirmed, and said what it is for (2026-12-11): "draw any
+  should have no knowledge of the styling system is a good rule I think. The rule is meant to
+  ensure views don't need to have knowledge of the styling system. Its more that the styling
+  system should work on views that no nothing about the styling system." So the test of a
+  styling feature is a view written with no thought of it: what the styles need they take
+  from what any view does anyway (the views it calls, with their values, names and keys, and
+  what it draws), never from something a view does for their sake.
 - **Views do not anticipate the styling system** (2026-12-09). "it's not the job of the views to
   anticipate what the styling system might do. Views are simple and they draw how they want
   to draw using imgui. Its the styling systems job to change the look and feel while breaking
@@ -2480,9 +2486,15 @@ working example.
     drawn under as its name (as `default_for(value, key)` already routes by it). Not decided.
     Found on 2026-12-11 while archiving the level design: the way first proposed for it, the
     collection telling the styles what each of its rows is, goes against "draw any should have
-    no knowledge of the styling system" (2026-12-09, above). Open: how a path follows those
-    values with the collection drawing as it does, for instance from the keys it already calls
-    its values with.
+    no knowledge of the styling system" (2026-12-09, above), which he confirmed the same day.
+    Proposed in its place, not yet his: a key that is a tuple is a path, as the keys a
+    collection already gives its rows are in all but form (a string of the keys from the
+    top). The styles look the entries before the last up in the value of the view that makes
+    the call (`keyed`, as any value is read by keys), and where they lead to the value passed,
+    the values on the way are things it is in; the last entry is its name. The collection
+    then only keys its rows by a tuple and knows nothing more. Open with it: a value that a
+    row of a table gives a view of its own inside a collection, which the collection finds by
+    asking `default_for` and not the styles.
   - A path is a selector by view and by type (2026-12-11): "thinking of the path as a selector,
     I think it makes sense for it to allow for selection by view and by type. I'd like to be able
     to say apply this style to dogs inside dicts inside lists, and apply this other style to
