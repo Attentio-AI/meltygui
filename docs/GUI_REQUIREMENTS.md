@@ -2524,6 +2524,17 @@ working example.
     value and three keywords), the stack of running functions is 20 ns, the look through the
     rows 45 ns. A dispatcher written for the function's own signature passes nothing on
     repacked: 20 to 25 ns for the call, 40 to 45 ns with the stack, the same with keywords.
+    "Oh ns not µs, not too worried about that then."
+  - How it is kept apart from the styles (2026-12-11, asked: "how much complexity does this
+    add to the styling system? Is there a way to build it where its not entangled and doesn't
+    make maintenance of styles harder?"). Proposed, not yet his: three parts that each know
+    one thing. The dispatchers know functions and nothing of styles (beside the hotswap, in
+    `core/runtime`). The matcher knows tables and paths and nothing of how a call is seen (in
+    `core/styling`, plain logic with no window). Between them, a row that names a call is a
+    `with style(...):` the system writes around that call, and a `view=` is the function it
+    runs in its place: the style engine, the binding, the raster and `@gui` are as they are,
+    since a block around a call is something they already draw. Not measured: what such a
+    block costs for each call it is written around.
   - A path is a selector by view and by type (2026-12-11): "thinking of the path as a selector,
     I think it makes sense for it to allow for selection by view and by type. I'd like to be able
     to say apply this style to dogs inside dicts inside lists, and apply this other style to
