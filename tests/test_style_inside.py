@@ -598,6 +598,18 @@ def test_a_path_is_met_under_the_style_that_holds_it_not_above_it(typeface):
 
 
 @design
+def test_a_row_handed_on_by_a_rule_has_met_what_it_met_where_it_was_written(typeface):
+    """The row (Dog, float) is written around a view that draws a Dog, whose body adds a row of its
+    own with a rule. The row handed on has met that Dog already: adding a row loses none."""
+    DEN[0] = lambda parent: parent | {str: SMALL}
+
+    def app():
+        with style(inside={(Dog, float): BIG}):
+            den(MAX, name='den', left=10.0, top=10.0)
+    settled(typeface, app)
+    assert fonts() == {'max.age': 22}
+
+@design
 def test_a_table_written_in_a_body_comes_to_rest(typeface):
     """A rule that builds its rows anew each time it is asked answers the same table: the views
     drawn with it do not run again."""
