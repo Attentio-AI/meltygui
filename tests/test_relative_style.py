@@ -1652,6 +1652,40 @@ def test_a_view_has_the_font_around_it_alone_and_runs_when_that_font_is_another(
     assert host.step() == []
 
 
+@pytest.mark.parametrize('step', [-2, 0, 10])
+def test_editor_grid_matches_painted_tokens_and_gutter(rules, typeface, step):
+    """One editor lays out the columns. Its pane, cached text blocks and gutter must
+    all paint with that same advance, including after the block redraws on its own."""
+    import ctypes
+    from meltygui.editor import syntax
+    from meltygui.state.editor_state import EditorState
+    from meltygui.view.common.editor_view import draw_editor
+
+    syntax.tools()
+    state = EditorState()
+    text = 'MMMM + MMMM'
+    rules[named(draw_editor)] = row(font=lambda parent, delta: parent + delta + step)
+    host = typeface(lambda: draw_editor(text, state=state, name='code', left=0., top=0.,
+                                        width=700., height=240., first_line=11, widgets=False))
+    host.settle()
+    ed = state.editor
+    block, = [node for node, record in host.cache.records.items() if record[2].__name__ == 'block']
+
+    def check():
+        draw = host.cache.captures[block].draw_list
+        # The first nine quads are MMMM+MMMM, then the gutter fill and the two digits.
+        assert draw.vtx_buffer_size >= 12 * 4
+        xs = [ctypes.c_float.from_address(draw.vtx_buffer_data + i * 80).value for i in range(12)]
+        assert xs[1] - xs[0] == pytest.approx(ed.cw, abs=0.51)
+        assert xs[7] - xs[0] == pytest.approx(ed.x(0, 9) - ed.x(0, 0), abs=0.51)
+        assert xs[11] - xs[10] == pytest.approx(ed.cw, abs=0.51)
+
+    check()
+    host.cache.graph.invalidate_node(block)
+    host.step()
+    check()
+
+
 def test_fill_fonts_step_inside_one_view_and_come_to_rest(rules, typeface, monkeypatch):
     import meltygui_imgui as imgui
     from meltygui.core.rendering.gui_prototype import gui

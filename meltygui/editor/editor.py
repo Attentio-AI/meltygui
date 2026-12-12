@@ -209,6 +209,7 @@ class Editor:
         self.scroll_x = 0.
         self.focused = False
         # Geometry in pixels, measured by the view under the code font.
+        self.grid_font = None      # family, size and weight, valid across atlas rebuilds
         self.cw, self.lh, self.gutter = 8., 18., 0.
         # Decorations: set name -> `Marks` (None: nothing), in paint order.
         self.marks = dict.fromkeys(ORDER)
