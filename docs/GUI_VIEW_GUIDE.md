@@ -668,6 +668,9 @@ here). The mechanism is `ImGuiInput.process` and `finish` in
 
 ## 10. Drawing
 
+For complete examples of relative properties, selectors, view swaps and shader
+effects, see [Styling MeltyGUI views](GUI_STYLING.md).
+
 ```python
 FACE = (0.20, 0.24, 0.30)                                            # r, g, b[, a]: a colour is floats
 TEXT = (0.92, 0.94, 0.96)

@@ -1,0 +1,249 @@
+# Styling MeltyGUI views
+
+**Draft for app authors | 12 December 2026**
+
+Start with the smallest change that expresses your intent. Use a property to change a look, `inside` to pick calls, `view` to replace a renderer, and `effect` to change how a fill is painted. A view can keep drawing and editing its value the same way under all four.
+
+This guide covers the Rust `@gui` runtime. See [setup](DEVELOPMENT.md#setup) and the [view guide](GUI_VIEW_GUIDE.md) for the host and input model. Effects require the matching native renderer and a `meltygui-imgui` build with `STYLE_EFFECT` (2.0.21 in this checkout). Each numbered example is a complete file. Save them separately and run each with the project's Python, for example `.venv/bin/python camera.py`.
+
+| I want to… | Start with |
+| --- | --- |
+| Restyle a view I already use | [The camera inspector](#1-style-an-editable-dictionary) |
+| Understand which row wins | [Overlapping selectors](#resolve-overlapping-selectors) |
+| Substitute a renderer in one place | [The counter](#2-swap-a-view-while-keeping-its-state) |
+| Write a shader or sample the backdrop | [Two lenses](#3-paint-two-overlapping-glass-lenses) |
+| Understand a stale value or unexpected redraw | [Live edits](#when-a-live-edit-appears) |
+
+## 1. Style an editable dictionary
+
+Save as `camera.py`. Drag **Aperture**, toggle **Tracking**, then collapse and reopen **Camera**. Notice which text gets heavier, which numbers use a different face, and which corners change.
+
+```python
+from meltygui import gui, os_window, save, style
+from meltygui.rust import draw_any, draw_bool, draw_collection
+
+
+@save
+class Shot:
+    data = {
+        'Scene': 'Blue hour',
+        'Camera': {
+            'Aperture': 2.8,
+            'Focus': {'Tracking': True, 'Distance': 4.25}
+        },
+        'Grade': {'Exposure': 0.65}
+    }
+
+
+CAMERA = style(inside={
+    draw_collection: style(radius=lambda: 10.0, outline=0.0),
+    'Scene': style(weight=700),
+    ('Camera', float): style(face='JetBrains Mono', weight=700),
+    draw_bool: style(radius=lambda: 12.0)
+})
+
+
+@style(background=lambda parent, delta: (parent + delta + 0.035).clip(0.0, 1.0))
+@gui
+def inspector(input_value: dict):
+    return draw_any(input_value, name='shot', expand=3)
+
+
+@os_window(name='Camera', width=460, height=310)
+def app():
+    with CAMERA:
+        inspector(Shot.data)
+```
+
+`@save` keeps the edits in `Shot.pkl` beside the script. The caller owns the data. The inspector passes through the real `(changed, value)` result, including edits made several levels down. To compare with the default, remove the `with CAMERA` block and the `@style` decorator, keeping the call to `inspector`.
+
+### Follow a call from the dictionary to the screen
+
+**Calls.** `draw_any` chooses a default view for its value. For this dictionary it calls `draw_collection`. That view paints the branch boxes and keys and calls a separate editor for each leaf. A style on `'Scene'` reaches the value “Blue hour”. The key label “Scene” is text the collection draws itself.
+
+**Shapes.** Several boxes can be drawn by one view. A colour or radius rule can see the fill beneath a box. An `inside` selector sees calls and the collection keys leading to those calls. For example, `('Camera', float)` reaches both Aperture and Distance, even with Focus in between. It leaves Exposure alone.
+
+| If you want to change… | Target |
+| --- | --- |
+| The dictionary's boxes, including branch boxes | `draw_collection` |
+| Every boolean editor | `draw_bool` |
+| A value under the key Distance | `'Distance'` |
+| Floats inside a particular branch | `('Camera', float)` |
+| Only one branch's container or renderer | Give that branch a real view call in the composing view. A flattened branch has no call to replace. |
+
+### Choose a scope
+
+| Form | Where it applies |
+| --- | --- |
+| `@style(...)` above `@gui` or `@os_window` | Every use of that definition. An `inside` table starts inside the decorated view. |
+| `with style(...):` | Drawing and view calls in the block. Put the block around the call you want to select. |
+| `style(inside={selector: style(...)})` | Calls that match while this table is in force. Each property has its own winner. |
+| `look.push()` and `look.pop()` | The same scope when a block is awkward. Pop in reverse order, using `try/finally`. |
+
+Ordinary rules such as `background` and `radius` continue inside child views until overridden, one property at a time. A new radius can coexist with an outer colour rule. **`base` and `effect` are local.** A block gives an effect to the fills it draws and the views it calls directly. Those views' own children need their own match. For example, to give every view under a block a dimming effect, use `style(inside={object: style(effect='return color * 0.8;')})`. That selector does not intercept individual draw-list primitives.
+
+### Write relative rules
+
+A rule requests inputs by parameter name. Use `lambda parent, delta: ...` when you need both or `lambda: ...` for a constant. For a fill, `parent` is the styled value beneath it and `delta` is the difference between the two original values. A child written at 0.25 on a parent written at 0.20 has a delta of 0.05. If the parent becomes 0.30, `parent + delta` gives 0.35. Adding another 0.03 at each level compounds as the nesting deepens.
+
+| Property | Example | Details |
+| --- | --- | --- |
+| `base` | `base=(0.09, 0.12, 0.18)` | Sets a view's starting colour. A block gives this to directly called views. |
+| `background` | `background=lambda parent, delta: parent + delta` | The rule receives RGB together. Arithmetic and `.clip()` work channel by channel. Opaque rectangle fills and tints form levels. Thin fills such as carets are marks. Text, lines and translucent marks follow the change in the fill beneath them. |
+| `radius` | `radius=lambda: (12, 12, 0, 0)` | Return pixels in clockwise order from top left, or one number for all corners. A constant still needs a callable, e.g. `radius=lambda: 8`. |
+| `outline` | `outline=lambda parent, delta: parent + delta + 0.5` | Changes existing rectangular outlines. A number sets the width in pixels. Zero removes the stroke. |
+| `margin` | `margin=(6, 0, 2, 0)` | Left, top, right, bottom. A single number applies to all sides. A rule answers **one side at a time**. |
+| `font`, `weight`, `face` | `font=18, weight=700, face='DejaVu Sans'` | Point size, weight from 100 to 900, family or file. A fixed size sets the starting size. `font=lambda parent: parent + 2` grows at each view. |
+| `level` | `font=[24, 18, 15], level=0` | Lists of font sizes, weights or families are stops. Views step down from the first and hold at the last. A fractional level blends sizes and weights and picks the nearer face. |
+
+For a selective margin, try `margin=lambda kind: 4.0 if kind == 'box' else None`. The available kinds are `view` (including ImGui widgets), `box` (a containing fill), `rect` and `line`. A margin rule can also ask for `parent` and `depth`. `None` skips that element. Returning zero creates a margin level with zero space.
+
+Colour rules use extended Rec. 2020 channels with an sRGB transfer curve. Shader calculations use **linear** colour. A 0.5 in one is not the same brightness as a 0.5 in the other.
+
+### Resolve overlapping selectors
+
+A selector can be a view function, a plain Python function, a type, a nonempty string or a `Shaped` pattern from `meltygui.rust`. For example, `Shaped(tuple, (3,), float)` selects three-element tuples of float kind. A tuple of selectors is a path, outermost first. The last step names the target. Steps can have other calls between them.
+
+- A nonempty `name=` takes priority over a string `key=`. A collection supplies the actual keys of the path to a leaf. A literal slash in a key is just a slash.
+- Type matching includes subclasses. `object` matches views generally, including those called without a value. A plain function participates when the table names the function itself.
+- Resolve **each property separately**. First prefer a path ending in a name, then a longer path, then a more specific final match, then the later row. The current [matcher](../meltygui/core/styling/style_table.py) ranks a matching shape above an exact type, and a view ties an exact type at this step. Prefer unambiguous rows if those ties matter.
+
+For example, add `'Distance': style(weight=400)` to the camera table. Distance keeps the path's mono face but takes the name's weight. Aperture keeps both properties of the path.
+
+A literal `inside={...}` **replaces** the surrounding table. `inside={}` clears its rows for that scope. To keep earlier rows, use `inside=lambda parent: parent | {'Distance': style(weight=400)}`. The rule receives the surrounding table as a read-only mapping. Returning an existing row unchanged preserves how much of its path matched outside the block. A new row starts matching here. Clearing a table does not undo properties already applied to a surrounding view.
+
+## 2. Swap a view while keeping its state
+
+Save as `counter.py`. Press the counter twice, switch to Compact, press again and switch back. The count should read three. The state belongs to the original call's identity. Both renderers declare a field called `count`.
+
+```python
+from meltygui import gui, imgui, os_window, save, style
+
+
+@save
+class Options:
+    compact = False
+
+
+@gui(height=None)
+def counter(input_value: str, count=0, draw_state=None):
+    if imgui.button(input_value):
+        draw_state.count = count + 1
+    imgui.same_line()
+    imgui.text(str(draw_state.count))
+
+
+@gui(height=None)
+def compact_counter(input_value: str, count=0, draw_state=None):
+    if imgui.button('+'):
+        draw_state.count = count + 1
+    imgui.same_line()
+    imgui.text(str(draw_state.count))
+
+
+COMPACT = {counter: style(view=compact_counter)}
+SWITCH = style(inside=lambda parent: parent | COMPACT if Options.compact else parent)
+
+
+@os_window(name='Counter', width=320, height=180)
+def app():
+    _, Options.compact = imgui.checkbox('Compact', Options.compact)
+    with SWITCH:
+        counter('Shots', name='shots')
+```
+
+Use `view=` on a matching row. Keep the call's `name` or `key` stable, accept its arguments, and keep shared state fields compatible. A renderer editing the input must return the same kind of `(changed, value)` as its predecessor. This example changes only the counter's local state.
+
+Once swapped, the replacement is the ancestor that later selector steps see. A replacement that calls the original can match the swap again. Supply a termination condition or narrow the inner table. This is particularly useful for recursive data.
+
+A row can also name a plain Python function. References taken before the block still see the swap. A plain call forwards its positional and keyword arguments as written to the replacement. The replacement can be any compatible callable. A C function such as an ImGui binding cannot be the selector for a function swap. Plain functions have no retained view state to preserve.
+
+## 3. Paint two overlapping glass lenses
+
+Save as `lenses.py`. The coloured stripes give the lenses something to sample. Drag the slider and compare a stripe outside the lenses, under one, then under both.
+
+```python
+from meltygui import effect, imgui, os_window, save, style
+
+
+@save
+class Glass:
+    zoom = 1.5
+
+
+LENS = effect("""
+    vec2 center = 0.5 * size;
+    vec2 sampleAt = center + (p - center) / zoom;
+    float rim = smoothstep(-8.0, 0.0, shape(p));
+    vec4 back = behind(sampleAt - normal(p) * rim * 5.0);
+    return back + vec4(vec3(0.3 * rim), 0.0);
+""", zoom=1.5)
+
+SHADOW = effect("""
+    float d = shape(p - vec2(0.0, 4.0));
+    float a = 0.4 * (1.0 - smoothstep(-3.0, 12.0, d));
+    return vec4(0.0, 0.0, 0.0, a * smoothstep(-1.0, 0.0, shape(p)));
+""", reach=18.0)
+
+LOOK = style(effect=[SHADOW, LENS(zoom=lambda: Glass.zoom)])
+STRIPES = ((0.12, 0.22, 0.36), (0.05, 0.65, 0.70), (1.0, 0.55, 0.19))
+
+
+@os_window(name='Lenses', width=540, height=340)
+def app(width=None, height=None):
+    _, Glass.zoom = imgui.slider_float('Zoom', Glass.zoom, 1.0, 2.0)
+    draw = imgui.get_window_draw_list()
+    for i in range(int(width / 24) + 1):
+        draw.add_rect_filled(i * 24, 44, (i + 1) * 24, height, STRIPES[i % 3])
+    with LOOK:
+        draw.add_rect_filled(45, 78, 351, 248, (0.5, 0.6, 0.7), 48)
+        draw.add_rect_filled(172, 108, 466, 276, (0.5, 0.6, 0.7), 80)
+```
+
+**Two fills and a list do different jobs.** Each lens samples the pixels already painted in its pass. The second can magnify the first. Away from their rims, two 1.5× lenses give 2.25× where both sampling paths pass through glass. In this example a stripe is 24 pixels wide. At the default zoom, look for widths of about 36 pixels under one lens and 54 under both. At an edge the shape, sampling position and order all matter.
+
+A list on **one** fill runs its interior effects in order, passing the previous result as `color`. Two stages that both ignore `color` and sample `behind` will read the same backdrop. Effects with `reach` draw underneath the fill first, wherever they appear in the list. In this example the shadow fades out at the inside edge so the glass does not keep magnifying a darkened interior.
+
+### What a fragment can read
+
+Write the body of a GLSL function returning a linear, premultiplied `vec4`. For an ordinary translucent colour, multiply its RGB by its alpha before returning it. Melty supplies the function and uniforms. `return color;` is the identity. For half opacity use `return color * 0.5;` to scale RGB and alpha together. A nonzero RGB contribution with zero alpha adds light.
+
+| Name | Meaning |
+| --- | --- |
+| `p`, `size` | Pixel position from the top left of this fill and its dimensions, both `vec2`. |
+| `color` | Styled fill colour, or the previous interior stage's result. |
+| `shape(q)`, `normal(q)` | Signed distance in pixels, negative inside, and the outward direction at a local point. Both follow the rounded corners. |
+| `behind(q)`, `behind(q, blur)` | Earlier pixels in this render pass, optionally blurred over a radius in pixels. |
+| `mouse`, `time` | Pointer in the same coordinates as `p`, and elapsed seconds. An active `time` uniform keeps frames coming. |
+
+Declare parameters with initial numbers or tuples of two to four numbers. Those fix their GLSL types. Calling the resulting effect creates a variant. For instance, `LENS(zoom=2.0)` gives a fixed zoom and `LENS(zoom=lambda: Glass.zoom)` follows a setting. Put rules on the variant. Avoid GLSL keywords and names supplied by Melty. Each stage has its own parameter names.
+
+For a relative value, `LENS(zoom=lambda parent: 1.0 + (parent - 1.0) * 0.5)` halves the extra zoom at each nested fill under the same effect set in one view. With the example's declaration, the outer fill receives 1.5 and returns 1.25. A contained fill receives 1.25 and returns 1.125. An underlay's `reach` rule receives its declared reach.
+
+`reach` is a geometry setting in pixels. Declare it on the original effect to draw an underlay. Budget room for both blur and offset. An ordinary fill's shadow is clipped to its view. A view's ground can cast into its parent's clip. A list replaces the current effects, and `effect=[]` clears them. The [proposal for a callable `effect=`](GUI_REQUIREMENTS.md#18-styling) is still open. The current API takes a GLSL body, an effect or a list.
+
+To adapt the camera example, paint a patterned backdrop before calling the inspector and add `effect='return mix(behind(p, 8.0), color, 0.3);'` to the `draw_collection` row. Keep a separate style for the editors. Magnifying a box's background leaves the text drawn later crisp. To magnify the text too, draw a lens over the finished inspector in the same pass.
+
+## When a live edit appears
+
+| What changed | When the runtime sees it |
+| --- | --- |
+| A value read by an ordinary colour, margin or font rule | When the rule comes into force again, for example on a block push or view run. An unrelated global write does not schedule that run. |
+| A block's `inside` rule | An active block's table is checked as frames arrive. A changed answer schedules the owning body. A decorator's table rule is checked as its view begins. |
+| An effect parameter | The surface checks live values on frames. A changed value can replay the graphics without running the view body. A changed `reach` reruns the view to rebuild geometry. |
+| Pointer or clock | Linked shaders that use `mouse` react to pointer changes. An active `time` keeps animating. A comment containing the word “time” has no effect. |
+
+A check on an incoming frame cannot wake an idle application by itself. Keep settings in the model, propagate edits through the normal view return, and use the [invalidation and wake APIs](GUI_VIEW_GUIDE.md#9-what-runs-a-view) for changes from outside the drawing code. Avoid generating shader source from slider values. Reuse one body and vary its parameters.
+
+## Troubleshooting
+
+| Symptom | First check |
+| --- | --- |
+| A rule hits the wrong thing | Identify the function actually called, its value type and its name. Check for a nearer block with a literal `inside` table. |
+| A style vanishes at a child | Check whether it is `base` or `effect`. Match the child explicitly. |
+| A lens looks clear or blank | Draw a strong pattern first, in the same pass. A separately rasterized root, popup or floating window cannot sample its surroundings in another pass. |
+| An effect looks exactly like the unstyled fill | Read the shader diagnostic on stderr. A failed program falls back to the original fill. Try a solid colour such as `return vec4(1.0, 0.0, 0.0, 1.0);` to verify the target. |
+| Text becomes hard to read | Check the edited values, branch labels, dim counts and selection over the brightest backdrop. Keep a darker area under text and use less distortion on small fields. |
+| A nested field clips | Check the row height and the field's font first. A value view with a larger local font can exceed the collection's row. |
+
+For more examples see the [selector cases](../tests/test_style_inside.py), [effect cases](../tests/test_style_effect.py) and [interface review](GUI_STYLING_REVIEW.md). In a sibling Tile View checkout, `style_any_demos.py` compares twelve treatments of one editable dictionary. `style_glass_demos.py` and `style_effect_demos.py` let you drag individual panes.
