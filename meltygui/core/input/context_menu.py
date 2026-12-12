@@ -153,7 +153,7 @@ def show(cache, node):
         return
     from meltygui.view.common.context_menu_view import draw_context_menu, extent
     if menu.fresh:
-        # Measured where it is declared: with the font in force there (`style(font=...)`).
+        # Measured where it is declared: with the font in force there (`style(font_size=...)`).
         menu.width, menu.height = extent(menu.sections)
     _, _, state = draw_context_menu(menu.sections, name='context menu', popup=menu.fresh, return_extras=True,
                                     left=menu.left, top=menu.top, width=menu.width, height=menu.height)

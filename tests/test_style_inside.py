@@ -23,7 +23,7 @@ from meltygui.core.rendering.shaped import Shaped
 from meltygui.core.styling.relative_style import style
 
 PLAIN = 18.0                                    # the UI font of the test host: what no row names is drawn at
-SMALL, BIG = style(font=13.0), style(font=22.0)
+SMALL, BIG = style(font_size=13.0), style(font_size=22.0)
 BOLD = style(weight=700.0)
 DREW, SPAN, COUNT, BUMP, DEN = {}, {}, {}, set(), [None]
 SHADE, DYE = {}, set()
@@ -608,7 +608,7 @@ def test_a_rule_in_a_row_is_asked_with_what_is_around_the_thing_it_names(typefac
     """A row is a style written around each call it names. The age of a Dog is 2 larger than the
     font that Dog draws it in, whichever Dog its path was met with: pip's age is in rex too, and
     is 2 larger than pip, which is large."""
-    settled(typeface, kennel({'pip': BIG, (Dog, 'age'): style(font=lambda parent: parent + 2.0)}))
+    settled(typeface, kennel({'pip': BIG, (Dog, 'age'): style(font_size=lambda parent: parent + 2.0)}))
     assert fonts() == {**at(20, leaf('age', 'rex', 'lone', 'bo')), **at(22, {'pip', 'pip.name'}), 'pip.age': 24}
 
 
@@ -823,7 +823,7 @@ def test_a_dict_in_the_style_of_a_row_is_the_whole_table_in_that_thing(typeface)
 def test_object_in_the_table_of_a_row_is_that_thing_and_not_what_is_in_it(typeface):
     """"This, but not what is inside it": the row's own table names whatever is in a Dog, and puts
     it back. The puppy is in a Dog, where that table is the whole table."""
-    settled(typeface, kennel({Dog: style(font=22.0, inside={object: style(font=PLAIN)})}))
+    settled(typeface, kennel({Dog: style(font_size=22.0, inside={object: style(font_size=PLAIN)})}))
     assert fonts() == at(22, {'rex', 'lone', 'bo'})
 
 
@@ -868,7 +868,7 @@ def test_a_table_written_in_a_body_comes_to_rest(typeface):
     """A rule that builds its rows anew each time it is asked answers the same table: the views
     drawn with it do not run again."""
     def body():
-        with style(inside=lambda parent: parent | {float: style(font=13.0), (Dog, str): style(font=22.0)}):
+        with style(inside=lambda parent: parent | {float: style(font_size=13.0), (Dog, str): style(font_size=22.0)}):
             pet(REX, key='rex')
     host = settled(typeface, bodied(body))
     assert fonts() == {**at(13, leaf('age', 'rex', 'pip')), **at(22, leaf('name', 'rex', 'pip'))}
@@ -879,10 +879,10 @@ def test_a_table_written_in_a_body_comes_to_rest(typeface):
 
 # Rows that hold a table of their own, each built anew when asked for.
 FRESH = {
-    'a table': lambda: {Dog: style(inside={float: style(font=13.0)})},
-    'a rule': lambda: {Dog: style(inside=lambda parent: parent | {float: style(font=13.0)})},
+    'a table': lambda: {Dog: style(inside={float: style(font_size=13.0)})},
+    'a rule': lambda: {Dog: style(inside=lambda parent: parent | {float: style(font_size=13.0)})},
     'a rule that holds a style made for it': lambda: {Dog: style(inside=(
-        lambda small: lambda parent: parent | {float: small})(style(font=13.0)))},
+        lambda small: lambda parent: parent | {float: small})(style(font_size=13.0)))},
 }
 
 
@@ -979,7 +979,7 @@ def test_a_row_swaps_the_view_of_what_it_names_and_of_nothing_else(typeface):
 
 def test_a_row_swaps_the_view_and_styles_it_in_one(typeface):
     def body():
-        with style(inside={(tabs, tab): style(view=fancy_tab, font=22.0)}):
+        with style(inside={(tabs, tab): style(view=fancy_tab, font_size=22.0)}):
             tabs(TITLES, name='tabs')
     settled(typeface, bodied(body))
     assert DREW['tab one'] == 'fancy_tab'
@@ -1150,7 +1150,7 @@ def test_a_closure_under_no_table_draws_as_written(typeface):
 def test_plain_functions_in_a_block_are_drawn_with_its_face_and_weight(typeface):
     """What a row for a plain function is to be: a block written around its call."""
     def body():
-        with style(face='JetBrains Mono'):
+        with style(font='JetBrains Mono'):
             strip(['a', 'b'])
         with style(weight=700.0):
             held(['c'])
@@ -1162,7 +1162,7 @@ def test_plain_functions_in_a_block_are_drawn_with_its_face_and_weight(typeface)
 def test_a_row_for_a_plain_function_gives_what_a_block_around_its_call_does(typeface):
     """Any property of a block: a face for the strip, a weight for the chip that `held` calls."""
     def body():
-        with style(inside={strip: style(face='JetBrains Mono'), (held, chip): style(weight=700.0)}):
+        with style(inside={strip: style(font='JetBrains Mono'), (held, chip): style(weight=700.0)}):
             plainly()
     host = settled(typeface, bodied(body))
     assert SPAN['a chip'] == SPAN['b chip'] != SPAN['d chip'] and SPAN['c chip'] > SPAN['d chip'] and fonts() == {}

@@ -113,11 +113,11 @@ def surface(parents, portals=(), scrolling=()):
     return owner, levels
 
 
-def row(background=None, radius=None, base=None, margin=None, font=None, weight=None, face=None, level=None,
+def row(background=None, radius=None, base=None, margin=None, font_size=None, weight=None, font=None, level=None,
         outline=None):
     """What a `@style` writes for its view."""
-    return {'background': background, 'radius': radius, 'outline': outline, 'margin': margin, 'font': font,
-            'weight': weight, 'face': face, 'level': level, 'base': base}
+    return {'background': background, 'radius': radius, 'outline': outline, 'margin': margin, 'font_size': font_size,
+            'weight': weight, 'font': font, 'level': level, 'base': base}
 
 
 @pytest.fixture(autouse=True)
@@ -1060,20 +1060,20 @@ def fonts_told(scope, since=0):
     return [entry for entry in scope.told[since:] if entry[0] in ('font', 'fonts', 'open', 'close')]
 
 
-def test_a_font_is_a_number_or_a_rule():
-    assert style(font=16).font == 16.0 and style(weight=700).weight == 700.0
+def test_a_font_size_is_a_number_or_a_rule():
+    assert style(font_size=16).font_size == 16.0 and style(weight=700).weight == 700.0
     rule = lambda parent, delta: parent + delta - 1
-    assert style(font=rule).font is relative_style.kept(rule)
+    assert style(font_size=rule).font_size is relative_style.kept(rule)
     assert style(weight=lambda parent: parent + 100).weight(400) == 500
     # A number out of range is taken, and held to the range where it is drawn, as a rule's answer is.
-    assert style(font=0).font == 0.0 and style(font=-4).font == -4.0 and style(weight=1e20).weight == 1e20
+    assert style(font_size=0).font_size == 0.0 and style(font_size=-4).font_size == -4.0 and style(weight=1e20).weight == 1e20
     for wrong in ('16', ('16',), (), True, float('nan')):
         with pytest.raises(TypeError):
-            style(font=wrong)
+            style(font_size=wrong)
         with pytest.raises(TypeError):
             style(weight=wrong)
     with pytest.raises(TypeError, match='parent, delta'):
-        style(font=lambda size: size)
+        style(font_size=lambda size: size)
 
 
 def test_a_run_is_told_its_font_and_the_view_around(rules):
@@ -1082,7 +1082,7 @@ def test_a_run_is_told_its_font_and_the_view_around(rules):
     offset. Each is told as its run begins, with the view it is called in."""
     owner, levels = surface({1: 0, 2: 1, 3: 0, 4: 3, 5: 0})
     rule = relative_style.kept(lambda parent, delta: parent + delta - 1)
-    rules['app:view1'], rules['app:view3'] = row(font=rule), row(font=16.0, weight=700.0)
+    rules['app:view1'], rules['app:view3'] = row(font_size=rule), row(font_size=16.0, weight=700.0)
     for node in (1, 2, 3, 4, 5):
         owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
     assert fonts_told(owner.captures[1]) == [('font', rule, None, True, None)]
@@ -1094,7 +1094,7 @@ def test_a_run_is_told_its_font_and_the_view_around(rules):
     assert len(fonts_told(owner.captures[2])) == 2                          # a rule's code can be replaced in place
     # Pushed outside any view, no run opens the number: it is the size of the views called there.
     owner, levels = surface({6: 0, 7: 6})
-    with style(font=20):
+    with style(font_size=20):
         assert levels.tell(6, 0)
         for node in (6, 7):
             owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
@@ -1104,7 +1104,7 @@ def test_a_run_is_told_its_font_and_the_view_around(rules):
 
 def test_removing_a_font_tells_the_view_it_is_as_written_again(rules):
     owner, levels = surface({1: 0, 2: 1})
-    rules['app:view1'] = row(font=16.0)
+    rules['app:view1'] = row(font_size=16.0)
     for node in (1, 2):
         owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
     rules['app:view1'] = row()
@@ -1123,14 +1123,14 @@ def test_removing_a_font_tells_the_view_it_is_as_written_again(rules):
 def test_a_pushed_font_is_a_block_of_the_run_and_the_font_of_the_views_called_in_it(rules):
     owner, levels = surface({1: 0, 2: 1})
     scope = owner.captures[1]
-    rules['app:view1'] = row(font=16.0)
+    rules['app:view1'] = row(font_size=16.0)
     scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
     owner.stack.append(1)
     larger = relative_style.kept(lambda parent: parent + 2)
     told = len(scope.told)
-    with style(font=larger):
+    with style(font_size=larger):
         assert fonts_told(scope, told) == [('fonts', larger, None, True), ('open', True, False)]
-        assert levels.tell(2, 1) and levels.rule(2, 'app:view2', 'font') is larger
+        assert levels.tell(2, 1) and levels.rule(2, 'app:view2', 'font_size') is larger
         told = len(scope.told)
         with style(weight=700):                                             # the size of the block around it holds
             assert fonts_told(scope, told) == [('fonts', larger, 700.0, True), ('open', False, True)]
@@ -1144,7 +1144,7 @@ def test_a_pushed_font_is_a_block_of_the_run_and_the_font_of_the_views_called_in
     scope = owner.captures[9]
     scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
     owner.stack.append(9)
-    with style(font=20):
+    with style(font_size=20):
         assert fonts_told(scope) == [('fonts', 20.0, None, True), ('open', True, False)]
     assert fonts_told(scope)[2:] == [('close',), ('fonts', None, None, False)] and not owner.later
 
@@ -1199,11 +1199,11 @@ def panel_body(input_value=18.0):
     saw('panel')
     imgui.text('panel')
     LEAF('a', name='a')
-    with style(font=lambda parent: parent + 2):
+    with style(font_size=lambda parent: parent + 2):
         saw('block')
         imgui.text('Header')
         LEAF('b', name='b')
-    with style(font=12, weight=700):
+    with style(font_size=12, weight=700):
         saw('number')
         imgui.button('a button')
         LEAF('c', name='c')
@@ -1321,7 +1321,7 @@ while True:
     view = gui_module(path, background=False, live=True, height=None)
 
     def app():
-        with style(font=50):
+        with style(font_size=50):
             saw('hello')
             imgui.text('Hello')
             view(name='app', observe=saw)
@@ -1342,7 +1342,7 @@ def test_a_font_rule_a_block_and_a_number_reach_the_text(rules, typeface):
     it, a pushed font keeping its offset), a block with a rule, a block with a number and a
     weight, and the font the code pushes. A size that is not baked is drawn in the frame after
     its bake, no body runs twice in a frame, and then the app is idle."""
-    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 1)
+    rules[panel_name()] = row(font_size=lambda parent, delta: parent + delta - 1)
     host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
     assert host.settle() <= 4
     assert SEEN == ONE_SMALLER
@@ -1363,7 +1363,7 @@ def test_a_view_is_drawn_as_written_again_when_its_font_is_removed(rules, typefa
     host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
     host.settle()
     assert SEEN == AS_WRITTEN                                    # no style above it: the blocks alone
-    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 1)
+    rules[panel_name()] = row(font_size=lambda parent, delta: parent + delta - 1)
     relative_style.EDITS[0] += 1
     host.settle()
     assert SEEN == ONE_SMALLER
@@ -1379,7 +1379,7 @@ def test_a_font_rule_that_reads_a_live_value_follows_it(rules, typeface):
     """A slider that drives a font: the rule reads the value, and the view that holds it runs
     when the value changes. Each new size is one bake, then the app is idle again."""
     size = [14.0]
-    rules[panel_name()] = row(font=lambda parent: size[0])
+    rules[panel_name()] = row(font_size=lambda parent: size[0])
     host = typeface(lambda: PANEL(size[0], name='panel', left=10.0, top=10.0))
     host.settle()
     assert (SEEN['panel'], SEEN['a'], SEEN['a pushed'], SEEN['block']) == (14, 14, 14, 16)
@@ -1399,11 +1399,11 @@ def test_a_new_size_is_drawn_at_its_own_size_in_the_frame_that_asks(rules, typef
     size, laid out as the real font lays it out (the nearest baked font of the face stands in for
     it, scaled), and bakes nothing. The real fonts come from a bake beside the frames: the same
     sizes and the same widths, so nothing moves when they arrive."""
-    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 1)
+    rules[panel_name()] = row(font_size=lambda parent, delta: parent + delta - 1)
     host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
     host.settle()
     assert SEEN == ONE_SMALLER
-    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 2)
+    rules[panel_name()] = row(font_size=lambda parent, delta: parent + delta - 2)
     relative_style.EDITS[0] += 1
     SEEN.clear(), WIDE.clear()
     bakes = host.fonts.bakes
@@ -1420,12 +1420,12 @@ def test_the_frames_after_a_new_size_do_not_wait_for_its_bake(rules, typeface, m
     its text at its own size, and the first frame after it ends takes it."""
     import threading
     from meltygui.core.styling import fonts
-    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 1)
+    rules[panel_name()] = row(font_size=lambda parent, delta: parent + delta - 1)
     host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
     host.settle()
     gate, run = threading.Event(), fonts.Bake._run
     monkeypatch.setattr(fonts.Bake, '_run', lambda self: (gate.wait(30), run(self)))
-    rules[panel_name()] = row(font=lambda parent, delta: parent + delta - 3)
+    rules[panel_name()] = row(font_size=lambda parent, delta: parent + delta - 3)
     relative_style.EDITS[0] += 1
     bakes = host.fonts.bakes
     host.frame()
@@ -1450,7 +1450,7 @@ def test_sizes_no_view_asks_for_leave_the_atlas(rules, typeface, monkeypatch):
     host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
     alive = []
     for smaller in range(1, 13):
-        rules[panel_name()] = row(font=eval(f'lambda parent, delta: parent + delta - {smaller}'))
+        rules[panel_name()] = row(font_size=eval(f'lambda parent, delta: parent + delta - {smaller}'))
         relative_style.EDITS[0] += 1
         host.settle()
         alive.append(sum(isinstance(font, FontSpec) and not font.merge for font in host.fonts._loaded))
@@ -1477,7 +1477,7 @@ def test_text_buttons_and_value_rows_are_as_large_as_their_font(rules, typeface,
         imgui.text('A wrapping line')
 
     def app():
-        with style(font=size):
+        with style(font_size=size):
             word(name='word', left=10.0, top=10.0)
             draw_float(1.5, name='float', left=10.0, top=60.0, width=120.0)
             draw_str('text', name='str', left=10.0, top=110.0, width=120.0)
@@ -1516,7 +1516,7 @@ def test_a_font_in_an_immediate_root_is_the_font_of_its_text_and_of_the_views_ca
         saw('root')
         imgui.text('root')
         LEAF('b', name='b', left=10.0, top=40.0)
-        with style(font=32):
+        with style(font_size=32):
             saw('root block')
             imgui.text('in the block')
             LEAF('a', name='a', left=10.0, top=120.0)
@@ -1528,7 +1528,7 @@ def test_a_font_in_an_immediate_root_is_the_font_of_its_text_and_of_the_views_ca
     assert host.step() == []
     # The root is no view: its row is found by the name the surface keeps.
     host.cache.imgui_input.root = 'the root'
-    rules['the root'] = row(font=26)
+    rules['the root'] = row(font_size=26)
     relative_style.EDITS[0] += 1
     assert host.settle() <= 4
     assert SEEN == {'root': 26, 'b': 26, 'b pushed': 32, 'root block': 32, 'a': 32, 'a pushed': 38, 'root after': 26}
@@ -1552,7 +1552,7 @@ def test_a_bake_and_a_new_value_in_one_frame_run_no_body_twice(rules, typeface):
     """A slider dragged on: the frame that bakes the last size also brings the next value. The
     views drawn with the old atlas run once, with what their caller gives them in that frame."""
     size = [14.0]
-    rules[panel_name()] = row(font=lambda parent: size[0])
+    rules[panel_name()] = row(font_size=lambda parent: size[0])
     host = typeface(lambda: PANEL(size[0], name='panel', left=10.0, top=10.0))
     host.settle()
     size[0] = 15.0
@@ -1569,7 +1569,7 @@ def test_a_bake_runs_a_view_with_the_views_inside_it(rules, typeface):
     another value in that frame runs with that value and with the views inside it, which are as
     large as their new font before it lays them out."""
     count = [0]
-    rules[panel_name()] = row(font=20)
+    rules[panel_name()] = row(font_size=20)
     host = typeface(lambda: PANEL(count[0], name='panel', left=10.0, top=10.0))
     host.step()
     assert host.fonts._baking is not None                          # 20 bakes beside the frames
@@ -1625,8 +1625,8 @@ def test_a_view_has_the_font_around_it_alone_and_runs_when_that_font_is_another(
         outer(size[0], name='outer', left=10.0, top=10.0)
         pusher(face[0], name='pusher', left=10.0, top=200.0)
 
-    rules[named(outer)] = row(font=lambda: size[0])
-    rules[named(inner)] = row(font=lambda parent: parent + 3)
+    rules[named(outer)] = row(font_size=lambda: size[0])
+    rules[named(inner)] = row(font_size=lambda parent: parent + 3)
     host = typeface(app)
     host.settle()
     assert (SEEN['outer'], SEEN['inner'], SEEN['before'], SEEN['under']) == (14, 17, 18, 24)
@@ -1664,7 +1664,7 @@ def test_editor_grid_matches_painted_tokens_and_gutter(rules, typeface, step):
     syntax.tools()
     state = EditorState()
     text = 'MMMM + MMMM'
-    rules[named(draw_editor)] = row(font=lambda parent, delta: parent + delta + step)
+    rules[named(draw_editor)] = row(font_size=lambda parent, delta: parent + delta + step)
     host = typeface(lambda: draw_editor(text, state=state, name='code', left=0., top=0.,
                                         width=700., height=240., first_line=11, widgets=False))
     host.settle()
@@ -1704,7 +1704,7 @@ def test_fill_fonts_step_inside_one_view_and_come_to_rest(rules, typeface, monke
     def boxes(input_value=None):
         runs.append(True)
         pen = imgui.get_window_draw_list()
-        with style(font=lambda parent: parent + 1, weight=lambda parent: parent + 100):
+        with style(font_size=lambda parent: parent + 1, weight=lambda parent: parent + 100):
             for i in range(4):
                 y = 40 * i
                 pen.add_rect_filled(0., y, 240., 180., (0., 0., 0.))
@@ -1731,7 +1731,7 @@ def test_a_dict_under_a_rule_that_grows_each_view_has_rows_as_high_as_its_values
     def cell(input_value=None):
         draw_collection(input_value, name='dict', width=420.0, height=None, expand=4)
 
-    rules[named(cell)] = row(font=lambda parent: parent + 8)
+    rules[named(cell)] = row(font_size=lambda parent: parent + 8)
     host = typeface(lambda: cell({'Nested': {'Name': 'ygjp', 'Rate': 1.25}, 'Ready': True}, name='cell', left=10.0, top=10.0))
     host.settle()
 
@@ -1752,13 +1752,13 @@ def test_a_size_or_weight_out_of_range_is_the_nearest_in_range_written_or_answer
     """Written as a number or answered by a rule, a size is held to 4 to 96 points: 0 and a
     negative size are 4, not an error for the one and 4 for the other."""
     for font in (0, -5, lambda: -5, lambda: 0):
-        style(font=font, weight=-5)(PANEL)
+        style(font_size=font, weight=-5)(PANEL)
         host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
         host.settle()
         assert SEEN['panel'] == 4, font
         host.close()
         HOSTS.remove(host)
-    style(font=1e20)(PANEL)
+    style(font_size=1e20)(PANEL)
     host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
     host.settle()
     assert SEEN['panel'] == 96
@@ -1799,10 +1799,10 @@ def _hover():
 HOVER = _hover()
 # One rule of each property, as written and as a source edit rewrites it: each says when it is asked.
 EDITED = {
-    'font': (lambda parent: ASKED.append('old') or 24.0, lambda parent: ASKED.append('new') or 28.0),
+    'font_size': (lambda parent: ASKED.append('old') or 24.0, lambda parent: ASKED.append('new') or 28.0),
     'weight': (lambda parent: ASKED.append('old') or 400.0, lambda parent: ASKED.append('new') or 700.0),
     # A family rule goes through `faced`; a place needs stops around the view, written above the root.
-    'face': (relative_style.faced(lambda parent, delta: ASKED.append('old') or 'JetBrains Mono'),
+    'font': (relative_style.faced(lambda parent, delta: ASKED.append('old') or 'JetBrains Mono'),
              relative_style.faced(lambda parent, delta: ASKED.append('new') or 'DejaVu Sans')),
     'level': (lambda parent: ASKED.append('old') or 0.0, lambda parent: ASKED.append('new') or 1.0),
     'background': (lambda parent, delta: ASKED.append('old') or parent + delta + 0.1,
@@ -1824,9 +1824,9 @@ def test_input_and_an_edited_rule_in_one_frame_run_no_body_twice(rules, typeface
     written, edited = EDITED[kind]
     name = named(HOVER)
     rules[name] = row(**{kind: written})
-    rules[panel_name()] = row(font=28)                          # 28 is baked: the edit asks for no new size
+    rules[panel_name()] = row(font_size=28)                          # 28 is baked: the edit asks for no new size
     if kind == 'level':
-        rules['the root'] = row(font=(24.0, 28.0))
+        rules['the root'] = row(font_size=(24.0, 28.0))
     del WHERE[:], ASKED[:]
 
     def app():
@@ -1860,7 +1860,7 @@ def test_input_and_an_edited_rule_in_one_frame_run_no_body_twice(rules, typeface
         assert host.step(position=(-100.0, -100.0)) == ['hover'] and WHERE == ['input']  # the pointer leaves, then the edit
         ran = host.step()                                       # the rule as edited: every view once
         assert sorted(ran) == ['a', 'b', 'c', 'hover', 'panel'] and 'new' in ASKED
-        if kind in ('font', 'level'):
+        if kind in ('font_size', 'level'):
             assert SEEN['hover'] == 28
         assert host.settle() <= 2
         # An edit that lands before the frame begins, and input in that frame: the view runs once,
@@ -1871,7 +1871,7 @@ def test_input_and_an_edited_rule_in_one_frame_run_no_body_twice(rules, typeface
         hover_body.__code__ = body
         ran = host.step(position=(30.0, 22.0))
         assert sorted(ran) == ['a', 'b', 'c', 'hover', 'panel'] and WHERE == ['input'] and 'old' in ASKED
-        if kind in ('font', 'level'):
+        if kind in ('font_size', 'level'):
             assert SEEN['hover'] == 24
         assert host.settle() <= 2
     finally:
@@ -1989,7 +1989,7 @@ ON_THE_STOPS = {
 
 def stops(**more):
     """The row of a `@style` that writes the stops."""
-    return row(face=relative_style.faced(list(FACES)), font=tuple(map(float, SIZES)), weight=tuple(map(float, WEIGHTS)), **more)
+    return row(font=relative_style.faced(list(FACES)), font_size=tuple(map(float, SIZES)), weight=tuple(map(float, WEIGHTS)), **more)
 
 
 def chain():
@@ -2004,30 +2004,30 @@ def on_the_stops():
 
 def test_a_face_a_level_and_stops_are_read_where_the_style_is_written():
     from meltygui.core.styling import fonts
-    assert style(face='JetBrains Mono').face == fonts.family('JetBrains Mono') == fonts.family('jetbrains  mono')
-    assert style(face='DejaVu Sans').face == 0.0                # a shipped name is the family of the font the app ships
-    given = style(face=list(FACES), font=list(SIZES), weight=list(WEIGHTS))
-    assert given.font == (32.0, 22.0, 16.0, 13.0) and given.weight == (700.0, 600.0, 400.0)
-    assert given.face == (fonts.family(THIN), 0.0, fonts.family('JetBrains Mono')) and given.level is None
+    assert style(font='JetBrains Mono').font == fonts.family('JetBrains Mono') == fonts.family('jetbrains  mono')
+    assert style(font='DejaVu Sans').font == 0.0                # a shipped name is the family of the font the app ships
+    given = style(font=list(FACES), font_size=list(SIZES), weight=list(WEIGHTS))
+    assert given.font_size == (32.0, 22.0, 16.0, 13.0) and given.weight == (700.0, 600.0, 400.0)
+    assert given.font == (fonts.family(THIN), 0.0, fonts.family('JetBrains Mono')) and given.level is None
     assert style(level=0).level == 0.0 and style(level=1.5).level == 1.5
     rule = lambda parent: parent - 1
     assert style(level=rule).level is relative_style.kept(rule)
     # A face rule is given names and answers one: the binding asks it with family numbers.
     asked = []
-    face = style(face=lambda parent, delta: asked.append((parent, delta)) or 'JetBrains Mono').face
+    face = style(font=lambda parent, delta: asked.append((parent, delta)) or 'JetBrains Mono').font
     assert face(0.0, fonts.family('JetBrains Mono')) == fonts.family('JetBrains Mono')
     assert asked == [('DejaVu Sans', 'JetBrains Mono')]
-    assert style(face=lambda: None).face(0.0, 0.0) is None
+    assert style(font=lambda: None).font(0.0, 0.0) is None
     for wrong in (3, '', [], ['DejaVu Sans', 3], True):
         with pytest.raises(TypeError):
-            style(face=wrong)
+            style(font=wrong)
     for wrong in ([0, 1], '1', True, float('nan')):
         with pytest.raises(TypeError):
             style(level=wrong)
     with pytest.raises(TypeError):
-        style(face=lambda kind: 'DejaVu Sans')
+        style(font=lambda kind: 'DejaVu Sans')
     with pytest.raises(TypeError, match='name of a font'):
-        style(face=lambda: 3).face(0.0, 0.0)
+        style(font=lambda: 3).font(0.0, 0.0)
 
 
 def test_stops_written_once_put_each_view_inside_on_the_next_stop(rules, typeface):
@@ -2095,14 +2095,14 @@ def test_a_view_runs_again_when_the_place_or_the_family_around_it_is_another_and
         RAN.append('holder')
         NODES['holder'] = HOSTS[-1].cache.current
         word('beside', name='beside')
-        with style(level=at[0], face=face[0]):
+        with style(level=at[0], font=face[0]):
             word('inside', name='inside')
 
     def app():
         rule_fonts()
         holder(f'{at[0]} {face[0]}', name='holder', left=10.0, top=10.0)       # a value that is the same until one of them moves
 
-    rules[named(holder)] = row(font=(32.0, 22.0, 16.0, 13.0))
+    rules[named(holder)] = row(font_size=(32.0, 22.0, 16.0, 13.0))
     host = typeface(app)
     host.settle()
     assert (SEEN['beside'], SEEN['inside']) == (22, 16)         # one stop on from the view, and from the block at 1
@@ -2124,7 +2124,7 @@ def test_a_name_with_no_font_draws_with_the_family_around_it_and_says_so_once(ru
     nothing = 'No Such Font Of The Level Tests'
     was = fonts.family(nothing) - len(fonts._FAMILIES) < len(fonts._NAMED) and fonts._NAMED[fonts.family(nothing) - len(fonts._FAMILIES)].faces
     known(nothing)
-    rules[named(TOP)] = row(face=relative_style.faced([nothing, 'JetBrains Mono', nothing]), font=(20.0, 16.0, 14.0))
+    rules[named(TOP)] = row(font=relative_style.faced([nothing, 'JetBrains Mono', nothing]), font_size=(20.0, 16.0, 14.0))
     host = typeface(chain)
     assert host.settle() <= 5
     said = capsys.readouterr().out
@@ -2144,7 +2144,7 @@ def test_a_first_frame_that_draws_a_name_still_looked_up_is_not_shown(rules, typ
     gate, name = threading.Event(), f'A Font Looked Up Late {len(fonts._NAMED)}'
     monkeypatch.setattr(fonts, 'listed', lambda asked: gate.wait(5.0) and THIN)
     try:
-        rules[named(TOP)] = row(face=relative_style.faced(name), font=30.0)
+        rules[named(TOP)] = row(font=relative_style.faced(name), font_size=30.0)
         host = typeface(chain)
         host.step()
         assert host.fonts.waiting() and ('DejaVuSans', 18) in drawn('top')
@@ -2213,7 +2213,7 @@ def test_rows_and_controls_follow_the_line_of_the_face_at_each_stop(rules, typef
         imgui.text('A wrapping line')
 
     def app():
-        with style(face=faces, font=sizes, weight=[700, 700, 600, 400], level=at - 1):
+        with style(font=faces, font_size=sizes, weight=[700, 700, 600, 400], level=at - 1):
             word(name='word', left=10.0, top=10.0)
             draw_float(1.5, name='float', left=10.0, top=60.0, width=160.0)
             draw_str('text', name='str', left=10.0, top=110.0, width=160.0)
@@ -2262,7 +2262,7 @@ def test_a_view_the_input_ran_is_not_run_again_by_a_rule_that_answers_anew_in_th
         RAN.append('around')
         knob(name='knob')
 
-    rules[named(around)] = row(font=lambda: size[0])
+    rules[named(around)] = row(font_size=lambda: size[0])
     host = typeface(lambda: around(size[0], name='around', left=10.0, top=10.0))
     for size[0] in (24.0, 20.0):                                # both sizes are baked: the frames below bake nothing
         host.settle()
@@ -2297,7 +2297,7 @@ def test_a_view_the_input_ran_is_not_run_again_by_a_style_pushed_anew_around_its
         inside(name='inside')
 
     def root():
-        with style(font=[28, 24, 20, 16], level=place[0]):      # the views called here are one stop on
+        with style(font_size=[28, 24, 20, 16], level=place[0]):      # the views called here are one stop on
             target(name='target', left=10.0, top=10.0)
 
     host = typeface(root)

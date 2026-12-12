@@ -545,11 +545,11 @@ def test_rules_that_hold_styles_which_give_the_same_are_one_rule():
     style that gives the same is the same rule, so the table around it is the one it was. A
     style that gives something else makes another."""
     def made(size):
-        small = style(font=size)
+        small = style(font_size=size)
         return style(inside=lambda parent: parent | {float: small})
     assert made(13.0).inside is made(13.0).inside
     assert made(13.0).inside is not made(14.0).inside
-    held = lambda size: style(inside=lambda parent, small=style(font=size): parent | {float: small})    # as a default
+    held = lambda size: style(inside=lambda parent, small=style(font_size=size): parent | {float: small})    # as a default
     assert held(13.0).inside is held(13.0).inside and held(13.0).inside is not held(14.0).inside
     assert style(inside={base.SimpleNamespace: made(13.0)}).inside is style(inside={base.SimpleNamespace: made(13.0)}).inside
 
@@ -573,8 +573,8 @@ def test_a_closed_window_keeps_none_of_the_styles_its_views_were_drawn_under(typ
         lift = style(background=lambda parent, delta: parent + delta + 0.0078125, effect=effect(KEEP))
         inner = style(inside=lambda parent: parent | {float: lift})
         table = {cases.Dog: inner, str: cases.SMALL, (cases.tabs, cases.tab): cases.swap(cases.fancy_tab),
-                 (cases.fancy_tab, cases.button): style(font=lambda parent: parent + 3.0)}
-        rules_made.extend(id(rule) for rule in (lift.background, inner.inside, table[cases.fancy_tab, cases.button].font))
+                 (cases.fancy_tab, cases.button): style(font_size=lambda parent: parent + 3.0)}
+        rules_made.extend(id(rule) for rule in (lift.background, inner.inside, table[cases.fancy_tab, cases.button].font_size))
 
         def body():
             with style(inside=table):

@@ -194,12 +194,12 @@ def test_edited_function_used_only_as_a_replacement():
 
 def test_independent_modules_keep_their_own_rule_globals():
     def module(size):
-        namespace = {'small': style(font=size)}
+        namespace = {'small': style(font_size=size)}
         exec('def pick(parent): return {float: small}', namespace)
         return style(inside=namespace['pick'])
     first, second = module(13.0), module(22.0)
-    assert first.inside({})[float].font == 13.0
-    assert second.inside({})[float].font == 22.0
+    assert first.inside({})[float].font_size == 13.0
+    assert second.inside({})[float].font_size == 22.0
 
 
 def test_shape_changes_in_place(typeface):
@@ -238,7 +238,7 @@ def test_shape_swap_after_parent_only_redraw(typeface):
 
 def test_named_row_rechecks_its_font_rule(typeface):
     size = [13.0]
-    block = style(inside={float: style(font=lambda: size[0])})
+    block = style(inside={float: style(font_size=lambda: size[0])})
 
     def body():
         with block:
@@ -341,7 +341,7 @@ def test_the_rows_that_name_a_view_open_no_block_in_the_body_that_calls_it(typef
 
 def test_a_rule_in_a_row_is_asked_once_for_the_thing_as_above_its_view(typeface):
     """The Cat's view is 2 larger than the view around it, and each view in it 2 larger again."""
-    host = typeface(cases.kennel({cases.Cat: style(font=lambda parent: parent + 2)}))
+    host = typeface(cases.kennel({cases.Cat: style(font_size=lambda parent: parent + 2)}))
     host.settle()
     assert cases.fonts() == {'tom': 20, 'tom.name': 22, 'tom.age': 22}
 

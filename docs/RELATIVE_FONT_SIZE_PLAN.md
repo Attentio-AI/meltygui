@@ -11,13 +11,13 @@ after e1840db5, meltygui-imgui `main` after 81be188 (binding 2.0.20). The set-as
 
 ## Goal
 
-`style(font=...)` works the way `radius` works today, and nothing else changes:
+`style(font_size=...)` works the way `radius` works today, and nothing else changes:
 
 - An opaque fill is a level, as it is for colour and corners (`Style::add`, found by containment
   with `Style::under`). No new kind of level.
 - A level's font size is what the rule makes of the size of the level it is drawn on (`parent`,
   as styled) and its own offset from it as written (`delta`):
-  `font=lambda parent, delta: parent + delta - 1` makes each fill 1 point smaller than the one
+  `font_size=lambda parent, delta: parent + delta - 1` makes each fill 1 point smaller than the one
   it sits on, compounding level by level as `radius` does.
 - Text keeps its written offset from the level it is drawn on, as text colour does: text written
   at the level's size draws at the level's styled size, a pushed font 6 points larger draws 6
@@ -44,12 +44,12 @@ property added to the same level system, about 130 binding lines and 70 Python l
 1. **Tests first** (they fail on the stable code):
    - binding, `tests/test_relative_style.py`: a fill under `parent + delta - 2` draws its text 2
      points smaller and a fill inside it 4; text after the fill, outside it, is as written; a
-     pushed font keeps its offset; `font=16` makes every level 16; item positions, `CalcTextSize`
+     pushed font keeps its offset; `font_size=16` makes every level 16; item positions, `CalcTextSize`
      and the cursor are the same with and without the rule; a size not baked draws with a
      stand-in and is asked for.
    - meltygui, `tests/test_relative_style.py`: a child view in its parent's box draws at that
      box's size, and runs again when the parent's rule changes it; no body runs twice in a frame;
-     nothing runs when idle; a `font` rule in `@style`, in a block and in a push reaches the binding.
+     nothing runs when idle; a `font_size` rule in `@style`, in a block and in a push reaches the binding.
 2. **Binding** (meltygui-imgui 2.0.21):
    - `relative_style.h`: `size` and `sized` on `Level` (line 74); a font rule on `Style` beside
      `round` (`told`); asked in `Style::add` (line 332) as `round` is; level 0 takes them from
@@ -61,9 +61,9 @@ property added to the same level system, about 130 binding lines and 70 Python l
    - `retained_capture.h`, `seat` (line 412): a child under a font rule is seated again when the
      size of the level under it changed.
    - `core.pyx`: `restyle` (line 4935) and `rules` (line 4984) take `font`; `core.pyi`.
-3. **meltygui** (`relative_style.py`): a `font` number or rule is told with `restyle` and `rules`
+3. **meltygui** (`relative_style.py`): a `font_size` number or rule is told with `restyle` and `rules`
    beside `radius` (lines 700 to 710, 1003), and no longer with `refont`. `refont` and the
-   binding's `FontRun` stay for `weight`, `face`, `level` and the `font` lists. `pyproject.toml`
+   binding's `FontRun` stay for `weight`, `font`, `level` and the `font_size` lists. `pyproject.toml`
    pins the binding.
 4. **Docs**: the font paragraphs of the `relative_style.py` docstring, `GUI_PROTOTYPE.md`, the font
    example in `GUI_VIEW_GUIDE.md`, the binding's README, and his decisions below in
@@ -73,14 +73,14 @@ property added to the same level system, about 130 binding lines and 70 Python l
 
 Each has a recommendation; the plan assumes it.
 
-1. **A block.** `with style(font=...)` acts on the fills opened inside it, as a radius block does;
+1. **A block.** `with style(font_size=...)` acts on the fills opened inside it, as a radius block does;
    text drawn in the block on no new fill keeps its size. Today a font block resizes its own text.
    Recommended: as radius.
 2. **A view's tint.** It is a level for colour but not for corners (the raster paints it sharp).
    Recommended: a level for font size, so each tinted view (value views, buttons) steps.
-3. **The rest of the font.** `weight`, `face`, `level` and the `font` lists keep the stable
+3. **The rest of the font.** `weight`, `font`, `level` and the `font_size` lists keep the stable
    behaviour (they step per view, at layout). Recommended: leave them for a later step.
-4. **A number.** `font=16` is the size of every level under the style, as a number radius is every
+4. **A number.** `font_size=16` is the size of every level under the style, as a number radius is every
    rectangle's. Today it is the size of the view it is written above. Recommended: as radius.
 5. **Where larger text grows from.** Its written top left, as ImGui draws any size. Recommended:
    top left; the lever is the `AddText` hook.

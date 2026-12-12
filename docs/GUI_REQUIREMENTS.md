@@ -916,7 +916,8 @@ rust is finally fast enough"). Current numbers:
 
 ## 12. Module views (`gui_module`)
 
-- **2026-12-12** A surrounding `style(font=50)` applies to a hosted app after its own fonts
+- **2026-12-12** In `style(font="JetBrains Mono", font_size=18, weight=600)`, `font` selects a family or file and `font_size` sets points. Both accept rules and lists.
+- **2026-12-12** A surrounding `style(font_size=50)` applies to a hosted app after its own fonts
   load. Its default and explicit font pushes keep their authored offsets.
 
 - **Why**: a fresh small project is easier to write and read, and "the python
@@ -2048,8 +2049,8 @@ working example.
     whole atlas again (a code view opened later in an app whose first frame had none: before,
     that font was always there); a `FontSpec` that is no size of a `Font` member is not kept.
 - **A font is relative to the font around it** (2026-12-07). To the interface of the plan
-  (`style(font=16)`, `style(font=lambda parent, delta: parent + delta - 1)`,
-  `with style(font=lambda parent: parent + 2):`, `style(weight=...)` the same way; `parent` the size
+  (`style(font_size=16)`, `style(font_size=lambda parent, delta: parent + delta - 1)`,
+  `with style(font_size=lambda parent: parent + 2):`, `style(weight=...)` the same way; `parent` the size
   in force around it as styled, `delta` how much larger the code wrote this font; asked where a
   font comes into force: a view beginning, a style block opening, `imgui.push_font`; a number is
   the size and pushed fonts keep their offset): "Lets get the interface built and everything
@@ -2160,20 +2161,20 @@ working example.
   the values once and [have] full control over the look of the text using the styles." To the
   interface below: "Yeah i'm good with that. let's try it with the level system".
   - **Decided.** You write the stops once, and text sits at a place on them that moves with
-    depth ([the guide](GUI_VIEW_GUIDE.md#10-drawing), `style(face=, level=)`):
-    `@style(face=['Playfair', 'DejaVu Sans', 'JetBrains Mono'], font=[32, 22, 16, 13],
+    depth ([the guide](GUI_VIEW_GUIDE.md#10-drawing), `style(font=, level=)`):
+    `@style(font=['Playfair', 'DejaVu Sans', 'JetBrains Mono'], font_size=[32, 22, 16, 13],
     weight=[700, 600, 400])` above the app, heading end first, and no font code in the views.
-    - A list is the stops. `face`, `font` and `weight` each take a list as well as what they
+    - A list is the stops. `font`, `font_size` and `weight` each take a list as well as what they
       took; the lists can differ in length, a shorter one holds its last value. A property
       given as a number or a rule stays independent of the level.
-    - `level` is the place on the stops, relative like `font`: a number is the place, a rule
+    - `level` is the place on the stops, relative like `font_size`: a number is the place, a rule
       moves from the place around it (`lambda parent: parent - 1` is one stop toward the
       heading). Without it each view steps one stop. Depth is the view nesting: a view
       beginning steps; a block or a `push_font` without `level=` keeps the place. Place 0 is
       where the stops are written: the decorated view's own text, or a block's own text.
     - Between stops size and weight blend linearly (the weight then draws with the nearest
       native face); the typeface switches at the midpoint. The place is held within the stops.
-    - `face` alone works without stops: a name, or a rule that sees the family around it.
+    - `font` alone works without stops: a name, or a rule that sees the family around it.
     - A name is looked up in the shipped fonts first, then as a file path, then in the
       system's fonts, and baked on first use, with nothing to register at startup.
   - **Built** in `meltygui-imgui` 2.0.19 (`FontRules`, `FontRun::entered`, `font_stop` in
@@ -2188,8 +2189,8 @@ working example.
     - A name that resolves to nothing draws with the family around it and says so once
       (`FontManager: no font named ...`), without ending the app. A file that is no font is
       such a name, as is a face whose file goes or is replaced while the app runs.
-    - A number `level` or a name `face` is the text of the view or block it is written for;
-      the views inside step on from it, or keep the family around them (as a number `font`).
+    - A number `level` or a name `font` is the text of the view or block it is written for;
+      the views inside step on from it, or keep the family around them (as a number `font_size`).
       Stops and rules are inherited by the views inside.
     - A `level` rule written beside the stops moves the views inside, not the view that writes
       them: that view's own text is at 0.
@@ -2222,7 +2223,7 @@ working example.
       up is not shown.
     - A list of one value is valid stops. An empty list is a `TypeError`.
     - A rule that reads a live value follows it when the view holding the rule runs (as for
-      `font`): pass the value to that view.
+      `font_size`): pass the value to that view.
   - **Numbers** (agent desktop, native Wayland, OpenGL, 3840x2160; mean ms).
     - Redraw (`tests/benchmark_gui_redraw.py --trees 5:4,2:512 --hot --frames 600`, one
       session, two runs each): 512 views 4.15 and 4.15 before, 4.08 and 4.15 after; 341 views
@@ -2315,10 +2316,10 @@ working example.
   asks for that the atlas has not got holds that frame for a bake of one size of it, as every new
   font held it before.
 - **Size and weight follow nested fills** (2026-12-12). Lukas approved the existing
-  `style(font=..., weight=...)` interface. A number sets a value, a rule adjusts
+  `style(font_size=..., weight=...)` interface. A number sets a value, a rule adjusts
   `parent` with an optional written `delta`, and lists step together and hold their last
   entries. Opaque rectangles inside a view count, including nested dictionary boxes.
-  Keep bare text working in a block such as `with style(font=24, weight=700)`, along
+  Keep bare text working in a block such as `with style(font_size=24, weight=700)`, along
   with decorators and `inside` selectors. Keep the fast path for ordinary drawing.
   The first stage changes glyphs within fills. Growing boxes and moving later rows
   remain separate work under the layout requirements below.
