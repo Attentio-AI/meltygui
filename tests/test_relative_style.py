@@ -145,7 +145,7 @@ def test_style_writes_a_row_by_view_name():
     assert relative_style.STYLES[f'{view.__module__}:{view.__qualname__}'] == row(rule)
     assert relative_style.EDITS[0] == before + 1
     with pytest.raises(TypeError):
-        style(background=0.5)
+        style(background=(0.5, 0.8))
     with pytest.raises(TypeError):
         style(radius=4.0)
     with pytest.raises(TypeError):
@@ -224,6 +224,17 @@ def test_each_property_is_found_by_itself(rules):
     assert owner.captures[2].told[-1] == (relative_style.written, None, False, None, outer)
 
 
+def test_grey_background_matches_opaque_rgb():
+    for grey in (0, 0.5, 1, 1.25):
+        rule = style(background=grey).background
+        assert rule is style(background=(grey, grey, grey)).background
+        assert rule(None, None, 0) == (grey, grey, grey, 1.0)
+    assert style(background=[0, 1], level=0.5).background(None, None, 0) == (0.5, 0.5, 0.5, 1.0)
+    for invalid in (False, (0.5, 0.8), [(0.5, 0.8)]):
+        with pytest.raises(TypeError):
+            style(background=invalid)
+
+
 def test_background_stops_mix_rules_and_tuples():
     import meltygui_imgui as imgui
     parent = imgui.StyleValue((0.4, 0.0, 0.0, 0.5))
@@ -249,7 +260,7 @@ def test_a_starting_colour_propagates_through_children(rules):
     view.__gui__ = True
     view.__gui_definition__ = (view, {})
     view.__module__, view.__qualname__ = 'app', 'view1'
-    look = style(background=(0.9, 0.9, 0.9))
+    look = style(background=0.9)
     look(view)
     owner, levels = surface({1: 0, 2: 1})
     for node in owner.captures:

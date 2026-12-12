@@ -1685,6 +1685,8 @@ working example.
   child's original colour minus the parent's original colour. If a black
   rectangle is styled red and contains another originally black rectangle,
   the inner rule receives that red as `parent` and zero as `delta`.
+- **Greyscale backgrounds** (2026-12-12). `style(background=0.5)` means opaque
+  grey, equivalent to `background=(0.5, 0.5, 0.5)`. Two-component tuples stay invalid.
 - **One background colour** (2026-12-12). Lukas wants to simplify `base` and
   `background` into one property. The theming lab uses both a starting colour
   and a rule for the fills inside. Use `background=[colour, rule]` for both.
