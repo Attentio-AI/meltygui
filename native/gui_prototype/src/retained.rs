@@ -60,12 +60,14 @@ pub(crate) fn same_argument(a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyRes
         return Ok(true);
     }
     if !a.get_type().is(&b.get_type()) {
-        return Ok(false);
+        // A text that carries more (a subclass of str: core/rendering/keyed.py, KeyPath) is the text it
+        // is: a view is remembered under the plain one, and called again with one that says the same.
+        return Ok(a.is_instance_of::<PyString>() && b.is_instance_of::<PyString>() && a.eq(b)?);
     }
     if a.is_exact_instance_of::<PyInt>()
         || a.is_exact_instance_of::<PyFloat>()
         || a.is_exact_instance_of::<PyBool>()
-        || a.is_exact_instance_of::<PyString>()
+        || a.is_instance_of::<PyString>()
     {
         return a.eq(b);
     }
@@ -517,6 +519,10 @@ impl RetainedGraph {
                 cache.children(*node, children.into_iter()
                     .map(|(child,x,y,w,h)| (child, x as f32, y as f32, w as f32, h as f32)).collect());
             } else {
+                // A view that scrolled until now has no rows from here on (another view draws its
+                // identity, or a call gave it `scroll=`): the raster would replay the ones it kept,
+                // which went with the view that held them.
+                cache.unscrolled(*node);
                 for (child,x,y,w,h) in placements {
                     if backgrounds.contains(child)? {
                         cache.place_child(*node, child, (x as f32, y as f32, w as f32, h as f32),
