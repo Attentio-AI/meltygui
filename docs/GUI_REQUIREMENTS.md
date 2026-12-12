@@ -1673,6 +1673,9 @@ working example.
   to set the tone and everything else to be referenced to it." So the
   offset is not to be split into lightness and chroma, and text is not to be
   given its hue back.
+- **One background colour** (2026-12-12). Lukas wants to simplify `base` and
+  `background` into one property. The theming lab uses both a starting colour
+  and a rule for the fills inside. The spelling and inheritance are still open.
 - **Corner radius is the next relative property** (2026-12-01): "we have
   two properties we can override, text color and background color. The next
   one that comes to mind and feels analogous is corner radius. Basically the
@@ -1964,6 +1967,11 @@ working example.
     3.64 and 3.65 ms after, with raw drawing, which the binding's styles are
     no part of, as much slower in the same runs (0.33 to 0.34 ms).
   - Not done: rows a view places at coordinates take no margin of their own.
+- **Four sides together for margin rules** (2026-12-12). Lukas liked giving
+  `parent` the same arithmetic as colour and radius, in left, top, right, bottom
+  order. For example, `margin=lambda parent: parent + (4, 0, 0, 0)` adds four
+  pixels on the left. Keep scalar and four-side results, `kind`, `depth` and
+  the distinction between zero and None. The implementation still asks per side.
 - **A pushed style takes a `base`, at any depth** (2026-12-03). "Base
   shouldn't raise, it should work at any depth. That's how we will have
   different styles embedded within one another." `with style(base=...)`
