@@ -925,13 +925,17 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
 
 @is_default_for(Shaped(tuple, (3,), float))
 @gui(cursor=mouse_cursor.HAND, height=None)
-def draw_color(input_value: tuple, selector=HDR, headroom=PEAK, hardware_max=None, sdr_white_max=None, width=0.0,
-               height=0.0, canvas=None, event=None):
+def draw_color(input_value: tuple, selector=HDR, headroom=PEAK, hardware_max=None, sdr_white_max=None, editable=True,
+               width=0.0, height=0.0, canvas=None, event=None):
     """A chip of the colour; a press opens the picker under it. Returns (True, colour) in every
     run the picker changed it. The chip is drawn from what the picker returned."""
     height = high(height, canvas)
-    pressed = event.left_mouse_down()
     color = whole(input_value)
+    event.reach(0.0, 0.0, width if editable else 0.0, height)
+    if not editable:
+        chip(imgui.get_window_draw_list(), 0.0, 0.0, width, height, color, look(TINT).outline)
+        return False, input_value
+    pressed = event.left_mouse_down()
     across, down = extent(len(color), headroom, selector)
     changed, value = draw_color_picker(input_value, name='picker', popup=pressed, selector=selector,
                                        headroom=headroom, hardware_max=hardware_max, sdr_white_max=sdr_white_max,

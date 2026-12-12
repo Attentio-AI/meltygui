@@ -447,7 +447,8 @@ and anything with `keys`, `__getitem__` and `__len__` (a mapping proxy, `UserDic
 h5py group, a DataFrame), a list, a tuple and a deque by index, a dataclass and a named tuple by
 their fields, a `SimpleNamespace` and a `DictConversion` by their attributes. A type's `Keyed` is
 four functions (`keys`, `get`, `put`, `count`) and is all `draw_collection` knows of it; without a
-`put` (a tuple, a mapping proxy, a frozen dataclass) its values are read only. Another type is one
+`put` (a mapping proxy, a frozen dataclass) its values are read only. Plain tuples are rebuilt
+on edit up to the nearest writable parent or returned to the caller. Another type is one
 registration, by type or by name:
 
 ```python

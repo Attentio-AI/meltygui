@@ -738,15 +738,15 @@ class StyleParams:
     style = mod.StyleParams
     nested = style.Nested
     tree = meltygui.Source(style).tree
-    tree['margin'][0] = 103
+    tree['margin'] = (103, *tree['margin'][1:])
     assert style.margin == (103, 18, 8, 13)
-    tree['margin'][3] = 1
-    tree['background'][1] = 0.625
+    tree['margin'] = (*tree['margin'][:3], 1)
+    tree['background'] = (0.3555, 0.625, 0.16)
     tree['Nested']['other'] = 77
-    tree['Nested']['pair'][1] = 10
+    tree['Nested']['pair'] = (1, 10)
     assert style.margin == (103, 18, 8, 1) and style.background == (0.3555, 0.625, 0.16)
     assert style.Nested is nested and nested.other == 77 and nested.pair == (1, 10)
-    tree['options'][0]['edges'][1] = 9
+    tree['options'][0]['edges'] = (tree['options'][0]['edges'][0], 9)
     tree['options'][1]['tags'][0] = 7
     assert style.options == [{'edges': (4, 9)}, {'tags': {7, 5}}]
     tree['outline'] = Code('font_size +')
