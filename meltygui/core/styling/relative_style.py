@@ -2,7 +2,7 @@
 
     from meltygui import os_window, style
 
-    @style(background=lambda parent, delta: parent + delta + 0.03, base=(0.10, 0.12, 0.16),
+    @style(background=[(0.10, 0.12, 0.16), lambda parent, delta: parent + delta + 0.03],
            radius=lambda parent, delta: parent + delta + 2.0)
     @os_window
     def app():
@@ -15,11 +15,11 @@ widgets alike.
 
 - An opaque filled rectangle is a level, and so is a view's `tint`. Its colour is
   `background(parent, delta)`: `parent` is the colour of the level it is drawn on, as styled, and
-  `delta` its own offset from that level as the code wrote it, each `(r, g, b)`. `parent + delta`
+  `delta` its own offset from that level as the code wrote it, each `(r, g, b, a)`. `parent + delta`
   draws the app as written.
 - `parent` and `delta` do arithmetic channel by channel, with a number, a bare tuple or each other
   (the binding's `StyleValue`): `parent + delta + 0.03`, `(parent + delta) * (1.0, 0.9, 0.8)`.
-  `abs(delta)` and `.clip(low, high)` are per channel too. A rule answers three channels (a
+  `abs(delta)` and `.clip(low, high)` are per channel too. A rule answers RGB or RGBA (a
   `StyleValue`, a tuple or a list; None in it leaves that channel as written), a number for all,
   or None for the colour as written.
 - Everything else (text, outlines, lines, see-through fills) keeps its written offset from the
@@ -27,8 +27,7 @@ widgets alike.
 - A view sits on the fill of its parent that holds it; a popup or a floating window where the view
   that declares it sits; a root view on the window's background, which no rule moves. A view is
   drawn over all its parent draws, so its parent seats it as the parent's run ends (`Levels.settle`).
-- `base` is the one colour that is not relative: the view below `@style` is painted with it, in
-  place of what it sits on, and everything follows by its offset. A Melty colour, `(r, g, b)`.
+- A background tuple sets the first fill. A list steps through colours and rules on nested fills.
 - `radius(parent, delta)` is the same for corners: a rectangle's corners are four radii (top left,
   top right, bottom right, bottom left, in pixels) and the rule is asked once for the four, with
   the corners of the level it is drawn on and their own offsets from them as written:
@@ -66,7 +65,7 @@ widgets alike.
   A fill steps from the one beneath it at draw time without changing layout.
   `font_size=lambda parent, delta: parent + delta - 1` makes nested boxes one point smaller.
   `with style(font_size=lambda parent: parent + 2):` makes the text of a block 2 larger than the
-  text around it. A number is the size, as `base` is the colour: `font_size=16` is the size of the
+  text around it. A number is the size, as a tuple is a colour: `font_size=16` is the size of the
   view under the style (of the block it opens), and inside it a pushed font, and a view called
   there, keeps its written offset. The family stays as written, and its merged icons scale along.
 - `weight` is the same for the weight of text, 100 to 900: `weight=lambda parent, delta: parent +
@@ -112,9 +111,7 @@ A style can also hold for a part of a view's body, pushed and popped by hand:
   body, and for the views called there as a `@style` above them would be. Each property by itself,
   as above. It is no level: the fills drawn before it stay what things sit on.
 - Pushes nest and are popped last first. One still on when the body ends, ends with it.
-- A pushed `base` is for the views called there, each painted with it as under a `@style` of
-  its own, at any depth: a style with a base inside a style with another is how looks nest. The
-  shapes of the body itself have no rectangle to paint and stay on the fills they are drawn on.
+
 - A rule's answers are kept, and rules with the same code and the same captured values are one
   rule (`kept`; a captured style counts by what it gives, `alike`), which is what makes a lambda
   written in the body as cheap as a named one. A rule
@@ -167,7 +164,7 @@ A style can hold a table for the things drawn under it, and a row can swap what 
     with style(effect=effect('return vec4(color.rgb * 0.5, color.a);')):     # or the body alone, or a list
 
 - An effect is for the levels a body paints in its block (and for a view's own `tint`), and for
-  the view it is given to or called under: not for the views that view calls, as `base`. `[]` is
+  the view it is given to or called under: not for the views that view calls. `[]` is
   none from there in; `style(inside={object: style(effect=...)})` is everything inside.
 
 Where things are, and how to change them:
@@ -241,7 +238,7 @@ Where things are, and how to change them:
   (`faced`, fonts.py: `family`, `lookup`, `_SHIPPED`), a face rule is asked through `facing`,
   and the place a style gives its own text is `place`.
 - Left as written: images, and what an immediate root (`use_cache=False`) draws itself. Such a
-  root is no view, so it can give its views a rule but not a `base`. A view under no `font_size` or
+  root is no view, so it can give its views a rule. A view under no `font_size` or
   `weight` keeps ImGui's font, as before: run alone it is drawn with the default one, not with
   one its caller pushed around it.
 """
@@ -255,11 +252,11 @@ from meltygui.core.styling import effect as effects, style_calls
 from meltygui.core.styling.style_table import EMPTY
 
 # What a style can give, each found by itself (`Levels.rule`): a rule, or the value `style` reads
-# it as (`base` a colour, `margin` four sides, `outline` a width, `font_size` and `weight` a number or
+# it as (`margin` four sides, `outline` a width, `font_size` and `weight` a number or
 # stops, `font` a family number or stops of them, `level` a number). One more is its name here,
 # its keyword and check in `style`, and where the binding is told it (`recorder`).
-PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level', 'base')
-# The three that take stops.
+PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level')
+# The font properties that take stops.
 STOPPED = ('font_size', 'weight', 'font')
 # All a style gives the things under it: those, and what is no rule of a shape or a font (`over`, `joined`).
 GIVEN = PROPERTIES + ('inside', 'effect')
@@ -331,6 +328,68 @@ def sides(margin):
 
 def number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+
+
+def colour(value):
+    if isinstance(value, tuple) and len(value) in (3, 4) and all(number(c) for c in value):
+        return value if len(value) == 4 else (*value, 1.0)
+    raise TypeError('style(background=...) takes an RGB or RGBA tuple, a rule, or a list of these')
+
+
+def channels(rule):
+    """Adapt a stop once, preserving the argument order of an ordinary rule."""
+    if not callable(rule):
+        return colour(rule)
+    rule = kept(rule)
+    names = named(rule)
+    if names is None:
+        from inspect import signature, Parameter
+        names = tuple(p.name for p in signature(rule).parameters.values() if p.default is Parameter.empty)
+    if names == ('parent', 'delta'):
+        return rule
+    if any(name not in ('parent', 'delta') for name in names):
+        raise TypeError('a background stop takes parent and delta')
+    return kept(lambda parent, delta: rule(*[parent if name == 'parent' else delta for name in names]))
+
+
+def colours(value, level):
+    if value is None:
+        return None
+    if callable(value):
+        named(value)
+        return kept(value)
+    if not isinstance(value, list):
+        start = colour(value)
+        return kept(lambda parent, delta, depth: start if not depth else parent + delta)
+    if not value:
+        raise TypeError('background needs at least one colour or rule')
+    stops = tuple(channels(stop) for stop in value)
+    step = channels(level) if callable(level) else None
+
+    def palette(parent, delta, depth):
+        last = len(stops) - 1
+        if step is None:
+            at = min(last, max(0, (level or 0) + depth))
+        else:
+            at = 0
+            for _ in range(int(depth)):
+                at = min(last, max(0, step(at, 0)))
+        index = int(at)
+        lower = stops[index]
+        low = lower(parent, delta) if callable(lower) else lower
+        if at == index:
+            return low
+        upper = stops[index + 1]
+        high = upper(parent, delta) if callable(upper) else upper
+        def rgba(answer):
+            if answer is None:
+                return parent + delta
+            if number(answer):
+                return (answer, answer, answer, 1.0)
+            return colour(tuple(answer))
+        return tuple(a + (b - a) * (at - index) for a, b in zip(rgba(low), rgba(high)))
+
+    return kept(palette)
 
 
 def stroke(outline):
@@ -510,9 +569,9 @@ class style:
     view and every view inside it, or around a part of a body (`with style(...):`, or `push()`
     and `pop()`) for what is drawn there and the views called there.
     `background(parent, delta)` returns a fill's colour: `parent` is the colour of the fill it is
-    drawn on, `delta` its own offset from it as the code wrote it, each `(r, g, b)` with arithmetic
-    per channel (`parent + delta + 0.03`, `(parent + delta) * (1.0, 0.9, 0.8)`). It answers three
-    channels or a number for all.
+    drawn on, `delta` its own offset from it as the code wrote it, each `(r, g, b, a)` with arithmetic
+    per channel (`parent + delta + 0.03`, `(parent + delta) * (1.0, 0.9, 0.8)`). It answers RGB,
+    RGBA or a number for RGB. Scalar and RGB arithmetic preserve alpha.
     `radius(parent, delta)` returns a fill's four corner radii the same way, in pixels.
     `outline(parent, delta)` returns an outline's width in pixels: `parent` the width of the
     outline of the fill it is drawn on, `delta` its own as written less that one's, each a number.
@@ -534,8 +593,7 @@ class style:
     A list for `font_size`, `weight` or `font` is its stops, heading end first. Text sits at a place
     on them: 0 where the stops are written, one stop further in each nested view or fill, held at the
     last. `level` is that place: a number, or a rule of the place around it (`parent`).
-    `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on:
-    above a view only.
+    A background tuple starts a colour. A list selects RGB, RGBA or rules by fill level.
     `inside` is a table for the things drawn under the style, `{path: style}`: a path names a
     thing by what it is and what it is in (a view or any Python function, a type, a name, a
     `Shaped`, or a tuple of them, outermost first). A dict is the table as written; a rule is
@@ -543,23 +601,15 @@ class style:
     `view` is what draws a thing in place of the function the code called: in a row of a table."""
     __slots__ = PROPERTIES + ('inside', 'effect', 'view', 'same', 'rules', 'drawn', 'given', 'gives')
 
-    def __init__(self, *, background=None, base=None, radius=None, outline=None, margin=None, font_size=None,
+    def __init__(self, *, background=None, radius=None, outline=None, margin=None, font_size=None,
                  weight=None, font=None, level=None, inside=None, effect=None, view=None):
-        for name, rule in (('background', background), ('radius', radius)):
-            if rule is not None and not callable(rule):
-                raise TypeError(f'style({name}=...) takes a function of the arguments it names (parent, delta)')
-            if rule is not None:
-                named(rule)
-        if base is not None and len(base) != 3:
-            # 4 channels is fine, just igore alpha -- todo: update docs
-            if len(base) == 4:
-                base = base[:3]
-            else:
-                raise TypeError('style(base=...) takes a colour, (r, g, b)')
-        self.background = background if background is None else kept(background)
+        self.background = colours(background, level)
+        if radius is not None:
+            if not callable(radius):
+                raise TypeError('style(radius=...) takes a function of the arguments it names (parent, delta)')
+            named(radius)
         self.radius = radius if radius is None else kept(radius)
         self.outline = stroke(outline)
-        self.base = base
         self.margin = sides(margin)
         self.font_size = scalar('font_size', font_size)
         self.weight = scalar('weight', weight)
@@ -821,7 +871,6 @@ def recorder(base):
         scrolling = False   # it scrolls under that margin: says how far as each run begins (`rescroll`)
         spaced = False      # a pushed margin is on in the run that is drawing (`Levels.tell_run`)
         flowing = False     # the graph was told its drawing moved what it laid out (`cascaded`)
-        ground = None       # the base its own @style gives it
         own = ()            # the rules its own @style gives: asked again as each run begins (`recheck`)
         edits = -1          # EDITS when those were found
         seated = False      # its parent has seated it (Levels.seat)
@@ -856,8 +905,6 @@ def recorder(base):
                     raise RuntimeError('style(margin=...) needs meltygui-imgui 2.0.14: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
                 row = STYLES.get(self.name) or NOTHING
-                # Its own, or the one pushed where it is called: a base is for the view under it alone.
-                self.ground = row['base'] or (levels.pushed.get(self.node) or NOTHING)['base']
                 self.own = tuple(rule for rule in row.values() if callable(rule))
                 # A number is the size of the view it is written above, and of a view called under
                 # it outside any view (no run opens it there): the views inside keep the font around
@@ -900,9 +947,8 @@ def recorder(base):
                     raise RuntimeError('style(effect=...) needs meltygui-imgui 2.0.21: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
                 if self.rule is None and (self.radius is not None or self.outline is not None or self.look is not None
-                                          or self.node in levels.blocks and self.node not in levels.spacing
-                                          or levels.rule(self.node, self.name, 'base') is not None):
-                    # Under a `radius`, an `outline` or a `base` alone, colours are relative too, and drawn as written.
+                                          or self.node in levels.blocks and self.node not in levels.spacing):
+                    # Under a `radius` or an `outline` alone, colours are relative too, and drawn as written.
                     # So is a view whose body pushes a style: the fills before the push are its levels.
                     self.rule = written
                 self.inside = around = levels.around(self.node)
@@ -978,11 +1024,11 @@ def recorder(base):
                 self.looks_run = None
             self.looking = look
             if self.outline is not None:
-                self.restyle(self.rule, tint, self.portal, self.ground, self.radius, self.outline)
+                self.restyle(self.rule, tint, self.portal, None, self.radius, self.outline)
             elif self.radius is None:
-                self.restyle(self.rule, tint, self.portal, self.ground)
+                self.restyle(self.rule, tint, self.portal, None)
             else:
-                self.restyle(self.rule, tint, self.portal, self.ground, self.radius)
+                self.restyle(self.rule, tint, self.portal, None, self.radius)
             base.begin_view(self, width, height, x, y, label)
 
         def end(self):
@@ -1640,7 +1686,7 @@ class Levels:
         scope = owner.captures.get(owner.stack[-1])
         styled = scope.tint if scope.__class__ is self.kind else None
         if not (styled is None or len(background) > 3 and background[3] < 1.0):
-            background = (styled[0], styled[1], styled[2], 1.0)
+            background = styled
         if scope.__class__ is self.kind and background[3] > 0.0:
             # A view that keeps a margin clear inside its rectangle paints its tint itself, inside
             # it: the raster would paint the whole rectangle.

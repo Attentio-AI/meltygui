@@ -113,11 +113,11 @@ def surface(parents, portals=(), scrolling=()):
     return owner, levels
 
 
-def row(background=None, radius=None, base=None, margin=None, font_size=None, weight=None, font=None, level=None,
+def row(background=None, radius=None, margin=None, font_size=None, weight=None, font=None, level=None,
         outline=None):
     """What a `@style` writes for its view."""
     return {'background': background, 'radius': radius, 'outline': outline, 'margin': margin, 'font_size': font_size,
-            'weight': weight, 'font': font, 'level': level, 'base': base}
+            'weight': weight, 'font': font, 'level': level}
 
 
 @pytest.fixture(autouse=True)
@@ -224,20 +224,40 @@ def test_each_property_is_found_by_itself(rules):
     assert owner.captures[2].told[-1] == (relative_style.written, None, False, None, outer)
 
 
-def test_a_base_is_told_to_the_view_it_was_given_to(rules):
+def test_background_stops_mix_rules_and_tuples():
+    import meltygui_imgui as imgui
+    parent = imgui.StyleValue((0.4, 0.0, 0.0, 0.5))
+    delta = imgui.StyleValue((0.0,) * 4)
+    red = (0.5, 0, 0, 0.5)
+    fixed = style(background=red).background
+    assert fixed(parent, delta, 0) == red
+    assert fixed(parent, delta, 1) == parent
+    assert fixed is style(background=red).background
+    ramp = style(background=[red, lambda parent: parent * (1, 1, 1, 0), (0, 0, 1)],
+                 level=lambda parent: parent + 0.5).background
+    assert ramp(parent, delta, 1) == pytest.approx((0.45, 0, 0, 0.25))
+    assert ramp(parent, delta, 2) == pytest.approx((0.4, 0, 0, 0))
+    assert ramp(parent, delta, 5) == (0, 0, 1, 1)
+    for invalid in ([], (1, 2), (1, 2, 3, 4, 5), [red, 'blue']):
+        with pytest.raises(TypeError):
+            style(background=invalid)
+
+
+def test_a_starting_colour_propagates_through_children(rules):
     def view():
         pass
     view.__gui__ = True
     view.__gui_definition__ = (view, {})
     view.__module__, view.__qualname__ = 'app', 'view1'
-    style(base=(0.9, 0.9, 0.9))(view)
+    look = style(background=(0.9, 0.9, 0.9))
+    look(view)
     owner, levels = surface({1: 0, 2: 1})
     for node in owner.captures:
         owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[1].told == [(relative_style.written, None, False, (0.9, 0.9, 0.9))]
-    assert owner.captures[2].told == [(relative_style.written, None, False)]      # the views inside follow it
+    assert owner.captures[1].told == [(look.background, None, False)]
+    assert owner.captures[2].told == [(look.background, None, False)]      # the views inside follow it
     with pytest.raises(TypeError):
-        style(base=0.5)
+        style(background=(1, 2))
 
 
 def test_an_immediate_root_gives_its_rule_to_every_view(rules):
@@ -253,7 +273,7 @@ def test_a_tint_is_the_one_its_run_styled_as_bright_and_wide_as_the_rule_made_it
     owner, levels = surface({1: 0})
     owner.stack.append(1)
     assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.2, 0.2, 0.2, 1.0)
-    owner.captures[1].tint = (0.3, 1.4, -0.1)
+    owner.captures[1].tint = (0.3, 1.4, -0.1, 1.0)
     assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.3, 1.4, -0.1, 1.0)
     assert levels.tint((0.2, 0.2, 0.2, 0.5)) == (0.2, 0.2, 0.2, 0.5)
 
@@ -375,46 +395,46 @@ def test_a_view_called_under_a_pushed_style_has_it_until_it_is_called_without(ru
     assert owner.captures[3].told[-1] == (own, None, False)
 
 
-def test_a_pushed_base_is_for_the_views_called_under_it_at_any_depth(rules):
+def test_a_pushed_colour_is_for_the_views_called_under_it_at_any_depth(rules):
     owner, levels = surface({1: 0, 2: 1, 3: 2, 4: 3})
     own = lambda parent, delta: parent
     paper, ink = (0.9, 0.9, 0.8), (0.1, 0.1, 0.2)
-    rules['app:view1'] = row(own, base=(0.5, 0.5, 0.5))
+    rules['app:view1'] = row(own)
     for node in (1, 2, 3, 4):
         owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
     owner.stack.append(1)
-    with style(base=paper):
+    with style(background=paper):
         assert levels.tell(2, 1) and owner.woken == [2, 3, 4]       # it and the views inside it run again
-        assert not levels.tell(2, 1)                                # the same base in the next run: nothing new
+        assert not levels.tell(2, 1)                                # the same colour in the next run: nothing new
         owner.captures[2].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        assert owner.captures[2].told[-1] == (own, None, False, paper)
+        assert owner.captures[2].told[-1] == (style(background=paper).background, None, False)
         owner.stack.append(2)
         owner.captures[3].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        assert owner.captures[3].told[-1] == (own, None, False)     # the views inside follow it: no base of their own
-        with style(base=ink):                                       # a base in a view under a base
+        assert owner.captures[3].told[-1] == (style(background=paper).background, None, False)
+        with style(background=ink):                                       # a colour in a view under a colour
             assert levels.tell(3, 2)
             owner.captures[3].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-            assert owner.captures[3].told[-1] == (own, None, False, ink)
-            with style(background=own):                             # a push over it gives no base: the one under it holds
+            assert owner.captures[3].told[-1] == (style(background=ink).background, None, False)
+            with style(background=own):                             # the nested rule overrides the colour
                 assert levels.tell(4, 2)
                 owner.captures[4].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-                assert owner.captures[4].told[-1] == (own, None, False, ink)
+                assert owner.captures[4].told[-1] == (own, None, False)
         owner.stack.pop()
     owner.woken.clear()
-    with style(base=ink):                                           # another base where it is called: told anew
+    with style(background=ink):                                           # another colour where it is called: told anew
         assert levels.tell(2, 1) and 2 in owner.woken
     assert levels.tell(2, 1) and 2 not in levels.pushed             # called outside a block again
     owner.captures[2].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
     assert owner.captures[2].told[-1] == (own, None, False)
 
 
-def test_a_base_pushed_outside_a_view_is_for_the_views_called_there(rules):
+def test_a_colour_pushed_outside_a_view_is_for_the_views_called_there(rules):
     owner, levels = surface({1: 0})
     paper = (0.9, 0.9, 0.8)
-    with style(base=paper):                                         # the body of an immediate root: no view runs
+    with style(background=paper):                                         # the body of an immediate root: no view runs
         assert levels.tell(1, 0)
     owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[1].told[-1] == (relative_style.written, None, False, paper)
+    assert owner.captures[1].told[-1] == (style(background=paper).background, None, False)
 
 
 def test_a_style_pushed_outside_a_view_is_for_the_views_called_there(rules):
@@ -458,6 +478,44 @@ def pixels(cache, node, width, height):
 def light(grey):
     from meltygui import hdr_color
     return [hdr_color.srgb_to_linear(grey)] * 3
+
+
+def test_background_stops_cross_view_boundaries(rules, monkeypatch):
+    import meltygui_imgui as imgui
+    from conftest import _ensure_gl_context
+    from meltygui.core.rendering.gui_prototype import _renderer_name
+    from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+    from meltygui.core.runtime.toggles import Toggles
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
+    _ensure_gl_context()
+    cache, nodes = RetainedGui(calibration=False), {}
+    cache.melty_colors()
+
+    @cache.gui(width=20, height=20)
+    def chip():
+        nodes['chip'] = cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0, 0, 0))
+
+    @cache.gui(width=120, height=40, tint=(0, 0, 0, 1))
+    def card():
+        nodes['card'] = cache.current
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(40, 0, 120, 40, (0, 0, 0))
+        chip(left=90, top=10)
+
+    look = style(background=[(0.5, 0, 0, 0.5), (0.4, 0, 0, 0),
+                             lambda parent: (parent.r, parent.g, parent.b, parent.a + 0.25)])
+    rules[_renderer_name(card)] = row(look.background)
+    try:
+        card()
+        panel = pixels(cache, nodes['card'], 120, 40)
+        assert panel[20, 30, 3] == pytest.approx(0.5, abs=0.01)
+        assert panel[20, 70, 3] == pytest.approx(0.5, abs=0.01)
+        red, green, blue, alpha = pixels(cache, nodes['chip'], 20, 20)[10, 10]
+        assert alpha == pytest.approx(0.25, abs=0.01)
+        assert red > green and red > blue
+    finally:
+        cache.close()
 
 
 def test_styled_views_reach_the_raster(rules, monkeypatch):
@@ -957,7 +1015,7 @@ def test_an_inset_view_has_the_binding_paint_its_tint(rules):
     scope.inset = True
     assert levels.tint((0.2, 0.2, 0.2, 0.5)) == (0.0, 0.0, 0.0, 0.0)
     assert scope.painted == ((0.2, 0.2, 0.2, 0.5), True, False)             # as wide as its content
-    scope.tint = (0.3, 1.4, -0.1)
+    scope.tint = (0.3, 1.4, -0.1, 1.0)
     owner.invocations[1] = (None, {'width': 100.0, 'height': None, 'wrap_height': 8192.0})
     assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.0, 0.0, 0.0, 0.0)
     assert scope.painted == ((0.3, 1.4, -0.1, 1.0), False, True)            # as the run styled it
