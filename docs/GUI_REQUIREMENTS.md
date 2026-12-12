@@ -2552,6 +2552,14 @@ working example.
 - **The reviewed style implementation goes into MeltyGUI** (2026-12-11). Lukas asked to merge
   the Codex worktree, built from Fable's prototype, together with its ImGui binding. This brings
   `style(inside=...)`, `style(view=...)`, `style(effect=...)` and `meltygui.effect` into `@gui`.
+- **A function a row names costs what its own call costs, nearly** (2026-12-12). The merge had
+  every plain function a row names pack its call, so that a replacement could be handed it as
+  the caller wrote it: 317 ns a call with no table in force, against 54 ns in the prototype and
+  35 ns as written. "lets go ahead and fix the regression". Now only a function some row swaps
+  packs its call; one that is only named keeps its own parameters and tests the table in force
+  itself (`core/runtime/dispatch.py`: `written`, `scope`). Measured with a value and three
+  keywords: 34 ns as written, 63 ns named, 287 ns swapped. A replacement still receives
+  exactly what the caller wrote.
 - **`@gui` takes the change that keeps state across a swap** (2026-12-11). The main prototype
   found no way to keep a `@gui` view's state across a swap without touching `@gui`: about 40
   lines of Python in the retained wrapper (`retained_gui_prototype.py`), where the view

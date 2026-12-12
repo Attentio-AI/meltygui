@@ -73,6 +73,106 @@ def test_plain_swap_preserves_the_call():
     assert title() == ('custom', 3)
 
 
+def test_a_function_rows_name_and_none_swaps_keeps_its_own_parameters():
+    """Its dispatcher passes the call on as it was bound, with nothing packed again. Only a
+    function a row swaps is handed the call as the caller wrote it, from the table that swaps it on."""
+    from meltygui.core.runtime import dispatch
+
+    def step(value, name=None, left=0.0):
+        return leaf(value)
+
+    def leaf(value, size=3):
+        return value, size
+
+    def other(*args, **kwargs):
+        return args, kwargs
+
+    with style(inside={(step, leaf): style()}):
+        assert step(1) == (1, 3)
+    for function in (step, leaf):
+        assert not function.__code__.co_flags & (dispatch.VARARGS | dispatch.VARKEYWORDS)
+    with style(inside={(step, leaf): style(view=other)}):
+        assert step(1) == ((1,), {})                # as written: `size` was not passed
+    assert leaf.__code__.co_flags & dispatch.VARARGS and not step.__code__.co_flags & dispatch.VARARGS
+    assert step(1) == (1, 3) and leaf(2, size=5) == (2, 5)
+
+
+def as_written(*args, **kwargs):
+    return args, kwargs
+
+
+def test_a_function_swapped_after_it_was_named_shows_the_defaults_it_has_now():
+    """Named first, its defaults assigned, then swapped: inspection follows the function as it is."""
+    import inspect
+
+    def leaf(value='old', *, size=3):
+        return value, size
+
+    with style(inside={leaf: style()}):
+        assert leaf() == ('old', 3)
+    leaf.__defaults__, leaf.__kwdefaults__ = ('new',), {'size': 8}
+    assert leaf() == ('new', 8)
+    expected = inspect.signature(leaf)
+    with style(inside={leaf: style(view=as_written)}):
+        assert inspect.signature(leaf) == expected
+        assert leaf() == ((), {})
+
+
+def test_undoing_an_edit_made_before_a_swap_keeps_the_signature():
+    import inspect
+    from meltygui.core.definition_hotswap import patch_function
+
+    def leaf(value='old'):
+        return value
+
+    def edited(value='new', *, extra=3):
+        return value, extra
+
+    expected = inspect.signature(leaf)
+    with style(inside={leaf: style()}):
+        assert leaf() == 'old'
+    undo = patch_function(leaf, edited)
+    swap = style(inside={leaf: style(view=as_written)})
+    with swap:
+        assert leaf(value='x') == ((), {'value': 'x'})
+    undo()
+    assert inspect.signature(leaf) == expected
+    with swap:
+        assert leaf(value='x') == ((), {'value': 'x'})
+
+
+def test_a_function_whose_parameters_cannot_be_written_out_is_named_all_the_same():
+    """The code of a generator expression (a parameter called `.0`), one that captures a name the
+    dispatcher uses, and a parameter that is a keyword: each runs with the defaults it has now and
+    shows its own signature."""
+    import inspect
+    import types
+
+    def inner(maker):
+        return next(item for item in maker.__code__.co_consts if isinstance(item, types.CodeType))
+
+    code = inner(lambda: (x for x in ()))
+    first = types.FunctionType(code, globals(), argdefs=(iter((1,)),))
+    expected = inspect.signature(first)
+    with style(inside={first: style()}):
+        assert list(first()) == [1]
+    first.__defaults__ = (iter((2,)),)
+    assert list(first()) == [2]
+    assert tuple(inspect.signature(first).parameters) == tuple(expected.parameters)
+
+    args = 5
+    captured = types.FunctionType(inner(lambda: (x + args for x in ())), globals(), closure=(types.CellType(5),))
+    with style(inside={captured: style()}):
+        assert list(captured(iter((1,)))) == [6]
+
+    for name in ('class', '__debug__', '\u212a'):        # a keyword, a name no parameter may have, one the compiler respells
+        def odd(value):
+            return value
+        odd.__code__ = odd.__code__.replace(co_varnames=(name,))
+        with style(inside={odd: style()}):
+            assert odd(**{name: 3}) == 3
+
+
 def test_edited_function_used_only_as_a_replacement():
     from meltygui.core.definition_hotswap import patch_function
 
