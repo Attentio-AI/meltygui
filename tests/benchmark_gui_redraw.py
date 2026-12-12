@@ -10,7 +10,9 @@ config/state/cache directories:
 
 A tree is depth:fanout; 5:4 is 341 views, 4:8 is 585, 2:512 is one parent with
 512 children. --mounts N times fresh mounts; --hot adds unchanged frames and a
-root-only redraw (gui_parent). Heights must stay whole pixels (512 divided by fanout per level),
+root-only redraw (gui_parent). --tables adds each of those under a `style(inside=...)` block
+(`TABLES`): run it apart from the plain timing, since a table that names things by type instruments
+every view of the process. Heights must stay whole pixels (512 divided by fanout per level),
 otherwise raw and retained snapping differ. CPU submission time only; GPU
 completion is outside the timer. See docs/GUI_REDRAW_FAST_PATHS.md.
 """
@@ -24,6 +26,35 @@ from statistics import mean, median
 from time import perf_counter_ns
 
 
+def tables():
+    """What `--tables` draws the tree under, by name: a style for a block around the root call.
+    block: the empty table, which is what any style costs (the views record with the style engine).
+    rows200: 200 rows by name, type and path that name nothing here: every view call is looked up.
+    matched: a path every view is an entry of, so each call is given a row that holds only a table.
+    matched_look: a row for every view with a colour rule that draws it as written.
+    matched_block: a row for every view whose table is a rule: a block is still written around each call."""
+    from benchmark_gui_overhead import Node
+    from meltygui.core.styling.relative_style import style
+    look = style(background=lambda parent, delta: parent + delta)
+    kinds = [type(f'Kind{at}', (), {}) for at in range(50)]
+    nothing = {**{f'none {at}': look for at in range(100)}, **{kind: look for kind in kinds},
+               **{(kinds[at], f'none {at}', Node): look for at in range(50)}}
+    return {'block': style(inside={}), 'rows200': style(inside=nothing),
+            'matched': style(inside={(Node, Node, kinds[0]): look}), 'matched_look': style(inside={Node: look}),
+            'matched_block': style(inside={Node: style(inside=lambda parent: parent)})}
+
+
+def under(scene, block):
+    """Have `scene` draw its root inside `block`."""
+    view = scene.view
+
+    def root(*values, **arguments):
+        with block:
+            return view(*values, **arguments)
+    root.__gui_definition__ = view.__gui_definition__      # (Scene invalidates its views by this)
+    scene.view = root
+
+
 def measure(tree_spec, args, graphics, surface):
     from benchmark_gui_overhead import Scene, tree
     from profile_gui_overhead import mount
@@ -31,6 +62,8 @@ def measure(tree_spec, args, graphics, surface):
     # gui_parent: only the root re-executes; its descendants are declared again
     # but stay cached (for 2:N, one parent over N unchanged children).
     variants = ['raw', 'gui_redraw'] + (['gui_parent', 'gui_hot'] if args.hot else [])
+    blocks = tables() if args.tables else {}
+    variants += [f'{label}+{name}' for name in blocks for label in variants[1:]]
     scenes, samples, mounts = {}, {}, []
     reference = expected = None
     try:
@@ -44,17 +77,35 @@ def measure(tree_spec, args, graphics, surface):
             mounts.append((perf_counter_ns() - start) / 1e6)
             scene.close()
         for label in variants:
-            scene = Scene(tree(depth, fanout, False), 'gui_hot' if label == 'gui_parent' else label, 0, True)
+            kind, _, table = label.partition('+')
+            scene = Scene(tree(depth, fanout, False), 'gui_hot' if kind == 'gui_parent' else kind, 0, True)
             scenes[label] = scene
+            if table:
+                under(scene, blocks[table])
             if scene.host:
                 scene.host.cache.calibration.directory = args.output.parent / (args.output.stem + '-calibration') / label
                 scene.host.solve_native(surface)
             mount(scene, graphics, False)
+            if table:
+                # The app's first style gives every view a recorder that takes one, in the frame after.
+                mount(scene, graphics, False)
             pixels = graphics.pixels()
             if reference is None:
                 reference, expected = pixels, (scene.count, scene.checksum)
             assert pixels == reference, ('mount pixels', label)
             samples[label] = []
+        for _ in range(2 if blocks else 0):
+            # A style pushed outside any view is every surface's (relative_style.py: LOOSE): the scenes
+            # mounted before it run once more, with recorders that take a style. So under --tables the
+            # plain variants are those of an app that has a style, with no table in force for them.
+            for scene in scenes.values():
+                graphics.begin()
+                if scene.host:
+                    scene.host.solve_native(surface)
+                    scene.host.cache.process_host_input()
+                scene.frame()
+                graphics.submit()
+                graphics.finish()
         views = expected[0]
         rng, order = random.Random(args.seed), list(variants)
         profiler = cProfile.Profile() if args.profile else None
@@ -63,14 +114,15 @@ def measure(tree_spec, args, graphics, surface):
             for label in order:
                 scene = scenes[label]
                 graphics.begin()
-                profiled = profiler is not None and label == 'gui_redraw' and frame >= args.warm
+                kind = label.partition('+')[0]
+                profiled = profiler is not None and label == args.profile and frame >= args.warm
                 if profiled:
                     profiler.enable()
                 start = perf_counter_ns()
                 if scene.host:
                     scene.host.solve_native(surface)
                     scene.host.cache.process_host_input()
-                    if label == 'gui_parent':
+                    if kind == 'gui_parent':
                         scene.host.cache.invalidate_id(next(iter(scene.host.cache.root_ids)))
                 scene.frame()
                 graphics.submit()
@@ -78,10 +130,10 @@ def measure(tree_spec, args, graphics, surface):
                 if profiled:
                     profiler.disable()
                 graphics.finish()
-                if label == 'gui_hot':
-                    assert scene.count == 0
-                elif label == 'gui_parent':
-                    assert scene.count == 1
+                if kind == 'gui_hot':
+                    assert scene.count == 0, label
+                elif kind == 'gui_parent':
+                    assert scene.count == 1, label
                 else:
                     assert (scene.count, scene.checksum) == expected, label
                 if frame >= args.warm:
@@ -97,7 +149,7 @@ def measure(tree_spec, args, graphics, surface):
             row[label] = dict(mean_ms=mean(values) / 1000, median_ms=median(values) / 1000,
                               p95_ms=sorted(values)[int(.95 * (len(values) - 1))] / 1000,
                               us_per_view=mean(values) / views, samples_us=values)
-            print(f'{tree_spec:7} {label:11} views={views:5} mean={row[label]["mean_ms"]:7.3f} ms '
+            print(f'{tree_spec:7} {label:24} views={views:5} mean={row[label]["mean_ms"]:7.3f} ms '
                   f'median={row[label]["median_ms"]:7.3f} p95={row[label]["p95_ms"]:7.3f} '
                   f'per view={row[label]["us_per_view"]:6.2f} us', flush=True)
         if profiler is not None:
@@ -123,7 +175,9 @@ def main():
     parser.add_argument('--seed', type=int, default=1027)
     parser.add_argument('--hot', action='store_true', help='also time unchanged frames and a parent-only redraw')
     parser.add_argument('--mounts', type=int, default=0, help='fresh trees to mount and time before the frame loop')
-    parser.add_argument('--profile', action='store_true', help='cProfile the redraw variant; timings become inflated')
+    parser.add_argument('--tables', action='store_true', help='also time each @gui variant under a style(inside=...) block')
+    parser.add_argument('--profile', nargs='?', const='gui_redraw', default=None,
+                        help='cProfile one variant (gui_redraw, or a name as printed); timings become inflated')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     assert args.frames > 0 and args.warm >= 0
