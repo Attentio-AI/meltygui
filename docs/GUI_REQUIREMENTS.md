@@ -1679,8 +1679,12 @@ working example.
   given its hue back.
 - **Original rectangles determine style levels** (2026-12-12). Decide whether a
   rectangle establishes a level before applying its style. Changing its styled
-  opacity must leave the hierarchy intact. What `parent` means for a translucent
-  background is still open.
+  opacity must leave the hierarchy intact.
+- **Background rules receive the styled parent** (2026-12-12). `parent` is the
+  enclosing rectangle's resolved colour before compositing. `delta` is the
+  child's original colour minus the parent's original colour. If a black
+  rectangle is styled red and contains another originally black rectangle,
+  the inner rule receives that red as `parent` and zero as `delta`.
 - **One background colour** (2026-12-12). Lukas wants to simplify `base` and
   `background` into one property. The theming lab uses both a starting colour
   and a rule for the fills inside. The spelling and inheritance are still open.
