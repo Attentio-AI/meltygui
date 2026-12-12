@@ -1293,6 +1293,50 @@ def panel_name():
     return _renderer_name(PANEL.__gui_definition__[0])
 
 
+def test_hosted_fonts_keep_the_block_size_and_push_offsets_after_baking(rules, typeface, tmp_path):
+    import meltygui_imgui as imgui
+    from meltygui import gui_module
+    from meltygui.core.styling.fonts import Font
+
+    rules.clear()
+    path = tmp_path / 'hosted.py'
+    path.write_text(f"""
+import glfw, imgui
+observe = None
+fonts = imgui.get_io().fonts
+text = fonts.add_font_from_file_ttf({Font.DEJAVU_SANS_18.value.path!r}, 18)
+fonts.add_font_from_file_ttf({Font.FONTAWESOME_14.value.path!r}, 14, imgui.core.FontConfig(merge_mode=True),
+                             imgui.core.GlyphRanges([0xf000, 0xf010, 0]))
+small = fonts.add_font_from_file_ttf({Font.JETBRAINS_MONO_19.value.path!r}, 14)
+while True:
+    glfw.poll_events()
+    imgui.new_frame()
+    observe('default')
+    imgui.text('module')
+    imgui.push_font(small)
+    observe('small')
+    imgui.text('small')
+    imgui.pop_font()
+""")
+    view = gui_module(path, background=False, live=True, height=None)
+
+    def app():
+        with style(font=50):
+            saw('hello')
+            imgui.text('Hello')
+            view(name='app', observe=saw)
+        saw('after')
+
+    host = typeface(app)
+    host.step()
+    host.settle()
+    SEEN.clear()
+    host.step()
+    assert SEEN == {'hello': 50, 'default': 50, 'small': 46, 'after': 18}
+    assert any(base.size == 50 and len(group) == 2 and group[1].size == 14 * 50 / 18
+               for base, group in host.fonts._variant_groups.items())
+
+
 def test_a_font_rule_a_block_and_a_number_reach_the_text(rules, typeface):
     """All four forms in one app: a rule above a view (each view 1 smaller than the view around
     it, a pushed font keeping its offset), a block with a rule, a block with a number and a

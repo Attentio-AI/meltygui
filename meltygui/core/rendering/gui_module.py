@@ -48,8 +48,8 @@ How the module becomes lifecycle code (`split`):
   laid out in, so a view that wraps hands it what its parent has. Where a windowing
   call is plainly one of those that do nothing hosted (swap_buffers, render,
   new_frame, glClear...), it is compiled away (`Quiet`) and costs nothing.
-- What belongs to the host stays the host's: writes to io are dropped, fonts
-  are stand-ins (text uses the host's font), style colors are recorded and
+- What belongs to the host stays the host's: writes to io are dropped, the
+  host bakes the app's fonts with relative styles, style colors are recorded and
   pushed around each draw, a backend's frame methods do nothing. The foreground
   draw list is the view's top layer (`Top`), not the host window's.
 - A popup or a tooltip is a window ImGui owns, over every view and not held to
