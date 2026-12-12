@@ -693,6 +693,36 @@ def test_a_default_edited_while_the_app_ran_is_not_overwritten(tmp_path, monkeyp
     assert line(path, 'height') == 'height: int = 820'
 
 
+def test_source_tree_updates_the_live_class_and_checkpoint_default(tmp_path, monkeypatch, capsys):
+    from meltygui.model.source_file_model import flush
+
+    mod, path = module(tmp_path, monkeypatch)
+    look = mod.Look
+    tree = meltygui.Source(look).tree
+    look.height = 88
+    tree['width'] = 18
+    assert look.width == 18
+    tree['width'] = 19
+    tree['Editor']['tab'] = 8
+    assert mod.Look is look and (look.width, look.height, look.Editor.tab) == (19, 88, 8)
+    flush()
+    assert 'width = 19' in path.read_text()
+    look.width = 20
+    assert app_save.write()
+    assert 'width = 20' in path.read_text() and 'height: int = 88' in path.read_text()
+    assert not capsys.readouterr().err
+
+
+def test_source_tree_of_a_private_copy_does_not_change_the_class(tmp_path, monkeypatch):
+    mod, path = module(tmp_path, monkeypatch)
+    copy = meltygui.Source(LOOK, str(path))
+    try:
+        copy.tree['Look']['width'] = 7
+        assert mod.Look.width == 1232
+    finally:
+        copy.close()
+
+
 def test_a_default_a_hotswap_brought_in_is_the_new_start(tmp_path, monkeypatch, capsys):
     found, path = module(tmp_path, monkeypatch)
     Look = found.Look

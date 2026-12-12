@@ -1687,7 +1687,10 @@ working example.
   the inner rule receives that red as `parent` and zero as `delta`.
 - **One background colour** (2026-12-12). Lukas wants to simplify `base` and
   `background` into one property. The theming lab uses both a starting colour
-  and a rule for the fills inside. The spelling and inheritance are still open.
+  and a rule for the fills inside. Use `background=[colour, rule]` for both.
+  RGB defaults to opaque. RGBA carries opacity through the original fill hierarchy.
+  A tuple sets the first fill and nested fills retain their written offsets. A list
+  steps through colours and rules, blending fractional stops and repeating the last.
 - **Corner radius is the next relative property** (2026-12-01): "we have
   two properties we can override, text color and background color. The next
   one that comes to mind and feels analogous is corner radius. Basically the
@@ -2361,6 +2364,9 @@ working example.
   as an alternative to editing code in a text editor. It's inherently unsafe and meant to be."
   Writing into site-packages from a wheel "is intended behavior for now"; "to_code will
   eventually be smart enough to open pr's against meltygui on github but not yet."
+- **Source tree edits update live saved fields** (2026-12-12). Editing a literal field through
+  `draw_any(Source(StyleParams).tree)` updates the same `@save(to_code=True)` class before
+  the following `with style(...)` reads it, without reloading the module.
 - **What a `@save` class holds is not compared deeply** (2026-12-09). "for now tuples are fine,
   direct comparison of object ids is fine as well ... what's not fine is a deep recursive loop
   over large objects for comparison purposes". Long term "I want this pattern to work

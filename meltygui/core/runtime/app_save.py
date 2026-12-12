@@ -326,10 +326,28 @@ def defaults(value, start, names):
             and spelled(getattr(value, name)) != spelled(getattr(start, name))]
 
 
+def _tree_edit(path, keys, name, value):
+    """A file tree wrote a literal. Make it the live value and the next checkpoint's baseline."""
+    if not isinstance(name, str) or _embedded_app_state.get() is not None:
+        return
+    for kept in _kept.values():
+        if not isinstance(kept, Coded) or kept.realpath != path:
+            continue
+        for owner, field, label in kept.fields:
+            if field == name and tuple(owner.__qualname__.split('.')) == keys:
+                try:
+                    literal = spelled(value)
+                except TypeError:
+                    return         # code in progress has no literal value yet
+                setattr(owner, name, value)
+                kept.held[label] = literal
+                break
+
+
 class Coded:
     """A class kept in its own source: its file, and the literal each field had when the file
     last agreed with it (at launch, and after every write)."""
-    __slots__ = ('cls', 'fields', 'path', 'held')
+    __slots__ = ('cls', 'fields', 'path', 'realpath', 'held')
 
     def __init__(self, cls):
         self.cls = cls
@@ -337,6 +355,7 @@ class Coded:
         self.path = module_file(cls)
         if self.path is None or '<locals>' in cls.__qualname__:
             raise TypeError(f'@save(to_code=True) needs a class at the top of a file: {cls.__qualname__}')
+        self.realpath = os.path.realpath(self.path)
         self.held = {label: spelled(getattr(owner, name)) for owner, name, label in self.fields}
 
     def again(self, cls):
