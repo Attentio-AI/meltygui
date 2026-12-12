@@ -181,6 +181,9 @@ Where things are, and how to change them:
 import sys
 import weakref
 
+from . import inside as selectors
+from . import effects
+
 from meltygui.core.rendering.gui_prototype import _renderer_name
 
 # What a style can give, each found by itself (`Levels.rule`): a rule, or the value `style` reads
@@ -438,11 +441,20 @@ class style:
     on them: 0 where the stops are written, one stop further in each view inside, held at the
     last. `level` is that place: a number, or a rule of the place around it (`parent`).
     `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on:
-    above a view only."""
-    __slots__ = PROPERTIES
+    above a view only.
+    `inside` selects the calls made under the style. A tuple names an ordered path of ancestors
+    and a final selector. A rule receives the containing table and returns a new table.
+    `view` in a row replaces the matched call. `effect` applies fragment code to the fills of
+    this body and directly styled views. Use `effect(body, reach=pixels)` for an underlay."""
+    __slots__ = PROPERTIES + ('inside', 'view', 'effect')
 
     def __init__(self, *, background=None, base=None, radius=None, outline=None, margin=None, font=None,
-                 weight=None, face=None, level=None):
+                 weight=None, face=None, level=None, inside=None, view=None, effect=None):
+        self.effect = effects.collection(effect)
+        self.inside = inside if inside is None or callable(inside) else selectors.validate(inside)
+        if view is not None and not callable(view):
+            raise TypeError(f'invalid replacement {view!r}')
+        self.view = view
         for name, rule in (('background', background), ('radius', radius)):
             if rule is not None and not callable(rule):
                 raise TypeError(f'style({name}=...) takes a function of the arguments it names (parent, delta)')
@@ -464,10 +476,16 @@ class style:
         self.face = faced(face)
         self.level = scalar('level', level, False)
 
+    def properties(self):
+        return {k: getattr(self, k) for k in self.__slots__ if getattr(self, k) is not None}
+
     def __call__(self, view):
         if not getattr(view, '__gui__', False):
             raise TypeError('@style goes above @gui or @os_window')
-        STYLES[_renderer_name(view.__gui_definition__[0])] = {name: getattr(self, name) for name in PROPERTIES}
+        STYLES[_renderer_name(view.__gui_definition__[0])] = NOTHING | self.properties()
+        if self.inside is not None:
+            for levels in SURFACES:
+                levels.enable_tables()
         EDITS[0] += 1
         return view
 
@@ -483,6 +501,11 @@ class style:
         if len(LOOSE) >= DEEPEST:
             raise RuntimeError('style.push outside a view, with no pop: nothing ends it there')
         row = over(LOOSE[-1] if LOOSE else NOTHING, self)
+        if self.inside is not None:
+            rows = selectors.table(self.inside, selectors.context(None, 0))
+            row['table'], row['hooks'] = rows, selectors.hooks(rows)
+            for surface in SURFACES:
+                surface.enable_tables()
         LOOSE.append(row)
         OPEN[0] += 1
         late = False
@@ -514,6 +537,8 @@ class style:
             raise RuntimeError('style.pop: a style pushed after this one is still on')
         while True:
             ended = stack.pop()
+            if ended.get('hooks'):
+                ended['hooks'].close()
             OPEN[0] -= 1
             if ended.get('opened') and levels is None:
                 sys.modules['meltygui_imgui'].close_style_font()
@@ -561,6 +586,8 @@ def over(below, pushed):
     (`Levels.tell`), kept from run to run (`Levels.push`); `opened`: it is a font of its own in
     the run that pushed it (`Levels.push`), which ends with it."""
     row = {name: below[name] if getattr(pushed, name) is None else getattr(pushed, name) for name in PROPERTIES}
+    if pushed.effect is not None or 'effect' in below:
+        row['effect'] = pushed.effect if pushed.effect is not None else below['effect']
     row['key'] = tuple(row.values())
     row['by'], row['called'], row['opened'] = pushed, set(), False
     return row
@@ -614,8 +641,25 @@ def recorder(base):
         edits = -1          # EDITS when those were found
         seated = False      # its parent has seated it (Levels.seat)
 
+        call_hooks = None
+        own_effect = None
+        active_effect = None
+
+        def apply_effect(self, look):
+            self.active_effect = look
+            if look and self.levels.effects is None:
+                self.levels.effects = effects.Effects(self.levels.owner)
+            self.effects(self.emit if look else None)
+
+        def emit(self, index, parent, rect, corners):
+            return self.levels.effects.make(self.node, self.active_effect, index, parent, rect, corners)
+
         def begin_view(self, width, height, x, y, label):
             levels = self.levels
+            if levels.effects:
+                levels.effects.begin(self.node)
+            if levels.tables:
+                levels.tables.watches.pop(self.node, None)
             if self.node in levels.fresh:
                 levels.close(self.node, False)
             if levels.telling and self.node in levels.telling:
@@ -634,9 +678,12 @@ def recorder(base):
                     raise RuntimeError('style(margin=...) needs meltygui-imgui 2.0.14: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
                 row = STYLES.get(self.name) or NOTHING
+                if levels.tables and self.node in levels.tables.styles:
+                    row = row | levels.tables.styles[self.node]
                 # Its own, or the one pushed where it is called: a base is for the view under it alone.
+                self.own_effect = row.get('effect', (levels.pushed.get(self.node) or NOTHING).get('effect'))
                 self.ground = row['base'] or (levels.pushed.get(self.node) or NOTHING)['base']
-                self.own = tuple(rule for rule in row.values() if callable(rule))
+                self.own = tuple(row[k] for k in PROPERTIES if callable(row.get(k)))
                 # A number is the size of the view it is written above, and of a view called under
                 # it outside any view (no run opens it there): the views inside keep the font around
                 # them, as a pushed font keeps its offset.
@@ -662,7 +709,7 @@ def recorder(base):
                 # the text of that block there, and the view is one stop on.
                 self.place = place(row.get('font'), row.get('weight'), row.get('face'), row.get('level'))
                 self.rule = levels.rule(self.node, self.name, 'background')
-                if self.rule is None and (self.radius is not None or self.outline is not None
+                if self.rule is None and (self.own_effect or self.radius is not None or self.outline is not None
                                           or self.node in levels.blocks and self.node not in levels.spacing
                                           or levels.rule(self.node, self.name, 'base') is not None):
                     # Under a `radius`, an `outline` or a `base` alone, colours are relative too, and drawn as written.
@@ -708,11 +755,26 @@ def recorder(base):
                 self.restyle(self.rule, tint, self.portal, self.ground)
             else:
                 self.restyle(self.rule, tint, self.portal, self.ground, self.radius)
+            if self.own_effect or self.active_effect:
+                self.apply_effect(self.own_effect)
             base.begin_view(self, width, height, x, y, label)
+            if self.own_effect and tint is not None:
+                passes = levels.effects.make(self.node, self.own_effect, 1, 0, (0.0, 0.0, width, height),
+                                             (0.0,) * 4, ground=True)
+                levels.owner.gpu.effect_ground(self.node, passes)
+                levels.effects.grounds[self.node] = passes
+            self.call_hooks = selectors.hooks(levels.tables.children.get(self.node, ())) if levels.tables else None
 
         def end_view(self, end_if_idle):
+            if self.call_hooks:
+                self.call_hooks.close()
+                self.call_hooks = None
+            if self.active_effect:
+                self.apply_effect(None)
             ended = base.end_view(self, end_if_idle)
             levels = self.levels
+            if levels.effects and self.cascaded and hasattr(self, 'effect_rect'):
+                levels.effects.layout(self.node, self)
             if self.node in levels.fresh or self.node in levels.spans:
                 levels.close(self.node, True)
             if self.moved:
@@ -732,7 +794,7 @@ def recorder(base):
 class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
     __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'full', 'fresh', 'spans', 'held',
-                 'lettered', '__weakref__')
+                 'lettered', 'tables', 'effects', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
@@ -759,7 +821,16 @@ class Levels:
         # (`style_font`, read by RetainedGui's wrapper, with RetainedGui.atlas above it): a view
         # called under another one runs again (`letter`).
         self.lettered = {}
+        self.effects = None
+        self.tables = None
+        if any(row.get('inside') is not None for row in STYLES.values()):
+            self.enable_tables()
         SURFACES.add(self)
+
+    def enable_tables(self):
+        if self.tables is None:
+            self.tables = selectors.Tables(self)
+        return self.tables
 
     def capture(self, node):
         """The recorder of one view (RetainedGui._capture): the binding's own until an app has a
@@ -887,7 +958,9 @@ class Levels:
         pushed = self.pushed
         while True:
             # (`get`: a row written before this file was edited in a running app has fewer properties.)
-            rule = (STYLES.get(name) or NOTHING).get(kind)
+            rule = self.tables.styles.get(node, {}).get(kind) if self.tables else None
+            if rule is None:
+                rule = (STYLES.get(name) or NOTHING).get(kind)
             if rule is None and pushed:
                 rule = (pushed.get(node) or NOTHING).get(kind)
             if rule is not None:
@@ -912,6 +985,10 @@ class Levels:
                                '~/Desktop/meltygui-imgui into the environment that runs this app')
         stack = self.stacks.setdefault(node, [])
         row = over(stack[-1] if stack else NOTHING, pushed)
+        if pushed.inside is not None:
+            tables = self.enable_tables()
+            rows = tables.open(node, pushed.inside, selectors.context(self, node))
+            row['table'], row['hooks'] = rows, selectors.hooks(rows)
         stack.append(row)
         # The same push of the last run, by its place in the body: the views called under that one
         # are called under this one, and told here when its rules are other ones.
@@ -929,7 +1006,7 @@ class Levels:
                         called.discard(child)
         rows.append(row)
         OPEN[0] += 1
-        coloured = pushed.background is not None or pushed.radius is not None or pushed.outline is not None
+        coloured = pushed.background is not None or pushed.radius is not None or pushed.outline is not None or bool(pushed.effect)
         if scope.__class__ is not self.kind:
             # No view of this app has a recorder that takes a style: all get one (`refresh`).
             if not coloured and node not in self.blocks:
@@ -996,6 +1073,9 @@ class Levels:
         if scope.__class__ is self.kind:
             stack = self.stacks.get(node)
             row = stack[-1] if stack else NOTHING
+            look = row.get('effect', scope.own_effect)
+            if look != scope.active_effect:
+                scope.apply_effect(look)
             if scope.rule is not None:
                 # (`is None`, not `or`: an outline of 0 is one.)
                 outline = scope.outline if row['outline'] is None else row['outline']
@@ -1041,6 +1121,9 @@ class Levels:
         next frame, with all it calls told anew."""
         stack = self.stacks.pop(node, None)
         if stack:
+            for row in reversed(stack):
+                if row.get('hooks'):
+                    row['hooks'].close()
             OPEN[0] -= len(stack)
         rows = self.fresh.pop(node, ())
         if not ended:

@@ -53,7 +53,7 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.core.rendering.keyed import Keyed, keyed
+from meltygui.core.rendering.keyed import KeyPath, Keyed, keyed
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, look, row as field
 
 GAP = 2.                         # space above and below a row's value
@@ -355,7 +355,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.add_text(x + arrow, y + text_y, table.text, label)
         draw_list.pop_clip_rect()
         put = node.keyed.put
-        edited, value = view(value, key=name, left=split, top=row * line + GAP, width=wide, height=tall,
+        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row * line + GAP, width=wide, height=tall,
                              **({} if editable and put else LOCKED))
         if edited:
             put(node.value, key, value)

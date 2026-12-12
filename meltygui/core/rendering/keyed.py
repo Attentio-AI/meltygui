@@ -30,6 +30,14 @@ KEYED = {}         # type or type name -> Keyed: the registrations
 DERIVED = [FOUND]  # the caches made from KEYED, cleared by a registration: the router adds its routes
 
 
+class KeyPath(str):
+    """A stable text identity with its original Python keys, including non-string keys."""
+    def __new__(cls, text, parts):
+        obj = str.__new__(cls, text)
+        obj.parts = parts
+        return obj
+
+
 class Keyed:
     __slots__ = ('keys', 'get', 'put', 'count')
 

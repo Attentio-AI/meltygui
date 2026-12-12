@@ -1,7 +1,8 @@
 """Private @glfw_window adapter for the opt-in native @gui experiment."""
 from meltygui.core.input import context_menu
-from meltygui.core.rendering.gui_prototype import _bind_native, _new_native, _window, _renderer_name, ABSENT
+from meltygui.core.rendering.gui_prototype import _new_native, _window, _renderer_name, ABSENT
 from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+from meltygui.core.styling.inside import immediate
 
 
 class _GuiWindow:
@@ -33,7 +34,7 @@ class _GuiWindow:
             cached = options.pop('use_cache', True)
             options.pop('live', None)
             self.bindings[view] = (self.cache.gui(func, **options) if cached
-                                   else _bind_native(self.native, func, **options))
+                                   else immediate(self, func, options))
         return self.bindings[view](input_value, *more, **kwargs)
 
     def title_bar(self):

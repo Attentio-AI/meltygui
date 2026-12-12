@@ -21,6 +21,7 @@ from meltygui.core.rendering.gui_prototype import (
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
+from meltygui.core.rendering.keyed import KeyPath
 
 
 def _same(a, b):
@@ -426,6 +427,10 @@ class RetainedGui:
         the new atlas and rules, declares the views inside it anew and is left alone by the tree.
         A rule written later in a frame (an editor that saves in a body) is the next frame's: a
         view that ran before it would run a second time in this one."""
+        if self.levels.effects:
+            self.levels.effects.tick()
+        if self.levels.tables:
+            self.levels.tables.refresh()
         again = self.levels.refresh(True)
         from meltygui.core.melty import Melty
         fonts = Melty.font_mgr
@@ -490,8 +495,9 @@ class RetainedGui:
         # One native runtime and compiled parameter plan for every identity of
         # this definition; each identity only adds its own state. close()
         # empties it so the native objects are released on the owning thread.
+        variants = {}
         shared = []
-        self.shared_natives.append(shared)
+        self.shared_natives.extend((shared, variants))
         decoration_keyed, decoration_key = 'key' in decoration, decoration.get('key')
         decoration_name = decoration.get('name')
         # The views whose body pushes a style (`with style(...)`): the views they call are told it below.
@@ -518,8 +524,12 @@ class RetainedGui:
             # An executing owner already has an active identity scope.
             if not stack and self.frame_roots is None and not identities.active:
                 identities.begin_frame()
+            key_path = None
             if 'key' in kwargs:
                 keyed, key = True, kwargs['key']
+                if type(key) is KeyPath:
+                    key_path = key.parts
+                    key = kwargs['key'] = str(key)
             else:
                 keyed, key = decoration_keyed, decoration_key
             parent = stack[-1] if stack else 0
@@ -538,10 +548,13 @@ class RetainedGui:
             # A layout cell concerns the views its owner declares in it, and a binding the view
             # that is bound: every other declaration may finish natively.
             scope = geometry.cell_scope
-            outcome = declared.declare(parent, renderer_id, keyed, key, kwargs.get('name', decoration_name),
+            tables = levels.tables
+            raw_name = kwargs.get('name', decoration_name)
+            matching = tables and tables.applies(parent, func)
+            outcome = declared.declare(parent, renderer_id, keyed, key, raw_name,
                                        stamp,
                                        (scope is None or scope[0].owner != parent) and not (telling and parent in telling),
-                                       place is None,
+                                       place is None and not matching,
                                        not geometry.frozen, self.auto_layout, input_value, kwargs,
                                        geometry.bindings)
             kind = type(outcome)
@@ -754,6 +767,32 @@ class RetainedGui:
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
             pending, dirty = flags & 1, flags & 2
+            rendered = func
+            renderer = binding.renderer
+            if matching:
+                value = input_value
+                if value is ABSENT:
+                    default = parameters[first].default if first else ABSENT
+                    value = state.get(first, default) if first else default
+                    if value is ABSENT:
+                        value = relative_style.selectors.MISSING
+                props, rows = tables.lookup(parent, func, value, raw_name, key if key_path is None else key_path)
+                target = props.get('view')
+                if target is not None:
+                    rendered = relative_style.selectors.body(target)
+                    if rendered is not func:
+                        variant = variants.get(id(target))
+                        if variant is None:
+                            rendered = relative_style.selectors.renderer(target, rendered)
+                            options = getattr(target, '__gui_definition__', (None, {}))[1]
+                            variant = variants[id(target)] = target, rendered, _bind_native(binding.native, rendered, **options)
+                        _, rendered, renderer = variant
+                if tables.remember(node, parent, props, rows):
+                    graph.invalidate_node(node)
+                    dirty = True
+                    scope = self.captures.get(node)
+                    if scope is not None and hasattr(scope, 'edits'):
+                        scope.edits = -1
             if relative_style.OPEN[0] or self.levels.pushed:
                 # A style pushed around this call (`with style(...)`) is this view's from here on.
                 if self.levels.tell(node, parent): dirty = True
@@ -785,17 +824,23 @@ class RetainedGui:
                     invocations[node] = input_value, arguments
                     self.caller_keys[node] = caller_keys
                     self.executor.set_caller_keys(node, caller_keys)
-            if node not in self.records:
+            if node not in self.records or levels.tables and self.records[node][2] is not rendered:
+                scope = self.captures.get(node)
+                if scope is not None and hasattr(scope, 'name'):
+                    scope.name = _renderer_name(rendered)
+                    scope.edits = -1
                 self.uniques[node] = binding.unique
                 self.declarations[node] = binding
-                self.records[node] = binding.native, binding.renderer, func
+                self.records[node] = binding.native, renderer, rendered
                 self.states[node] = state
-                self.executor.attach(node, binding.call, func, binding.unique, state, caller_keys)
+                self.executor.attach(node, renderer.__gui_native__, rendered, binding.unique, state, caller_keys)
                 # `draw_state.<value>` reads what the caller passes from the node, never a copy.
-                graph.lend(node, state, first)
-                if listen is not None and 'event' not in parameters:
+                graph.lend(node, state, first if rendered is func else positional(rendered)[1])
+                if listen is not None and 'event' not in (parameters if rendered is func else inspect.signature(rendered).parameters):
                     # It only paints: nothing but its arguments runs it.
                     self.inputs[node] = QUIET
+                elif self.inputs.get(node) is QUIET:
+                    self.inputs.pop(node)
                 if cursor is not None:
                     self.cursors[node] = cursor
                 self.associate(func, node)
@@ -915,7 +960,7 @@ class RetainedGui:
 
     def _refresh(self, node):
         # A source edit: recompile the parameter plan before the body runs.
-        self.declarations[node].renderer.__gui_refresh__()
+        self.records[node][1].__gui_refresh__()
         # What the old body asked its Event about is forgotten: the new one asks again as it runs.
         event = self.inputs.get(node)
         if event is QUIET:
@@ -1021,6 +1066,14 @@ class RetainedGui:
             self.wake_next(node)
 
     def _abort_execution(self, node, events):
+        scope = self.captures.get(node)
+        if getattr(scope, 'call_hooks', None):
+            scope.call_hooks.close()
+            scope.call_hooks = None
+        if node in self.levels.stacks:
+            self.levels.close(node, False)
+        if self.levels.effects:
+            self.levels.effects.abort(node)
         self.geometry.abort(node)
         self.graph.abort(node)
         self.staged_regions.pop(node, None)
@@ -1134,6 +1187,8 @@ class RetainedGui:
                 if remaining > 0: self.scroll_tiles[owner] = remaining
                 else: self.scroll_tiles.pop(owner, None)
         self.capture_children.pop(node, None)
+        if self.levels.effects:
+            self.levels.effects.drop(node)
         if self.gpu: self.gpu.remove(node)
         self.imgui_input.retire(node)
         if node in self.captures:
@@ -1270,6 +1325,8 @@ class RetainedGui:
             self.fresh.discard(node)
             self.root_ids.discard(node)
             self.levels.lettered.pop(node, None)
+            if self.levels.tables:
+                self.levels.tables.retire(node)
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""
@@ -1484,6 +1541,9 @@ class RetainedGui:
     def _draw_image(self,dl,node,x,y,w,h):
         texture,tw,th=self.gpu.image(node)
         left,top,right,bottom=(math.floor(v+.5) for v in (x,y,x+w,y+h))
+        if self.levels.effects and self.gpu.effect_reaches(node):
+            dl.add_image(texture,(left,top),(left+tw,top+th),(0,1),(1,0))
+            return
         dl.push_clip_rect(left,top,right,bottom,True)
         try:
             dl.add_image(texture,(left,top),(left+tw,top+th),(0,1),(1,0))
