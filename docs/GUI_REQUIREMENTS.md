@@ -2549,7 +2549,9 @@ working example.
   `~/Desktop/meltygui-style-fable` (branch `style-prototype-fable`), the second in
   `~/Desktop/meltygui-style-astra` (branch `style-prototype-astra`), each with a worktree of the
   binding beside it (`~/Desktop/meltygui-imgui-style-fable`, `-astra`, the same branch names).
-  Neither is the working branch's code until he says so.
+- **The reviewed style implementation goes into MeltyGUI** (2026-12-11). Lukas asked to merge
+  the Codex worktree, built from Fable's prototype, together with its ImGui binding. This brings
+  `style(inside=...)`, `style(view=...)`, `style(effect=...)` and `meltygui.effect` into `@gui`.
 - **`@gui` takes the change that keeps state across a swap** (2026-12-11). The main prototype
   found no way to keep a `@gui` view's state across a swap without touching `@gui`: about 40
   lines of Python in the retained wrapper (`retained_gui_prototype.py`), where the view

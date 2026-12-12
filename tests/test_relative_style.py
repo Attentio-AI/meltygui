@@ -128,7 +128,7 @@ def rules():
     relative_style.STYLES['another app'] = dict(relative_style.NOTHING)
     yield relative_style.STYLES
     relative_style.SURFACES.clear()         # a stand-in left with a running view is no surface of the next test
-    del relative_style.LOOSE[:]
+    relative_style.LOOSE.set(())
     relative_style.OPEN[0] = 0
     relative_style.STYLES.clear()
     relative_style.STYLES.update(kept)
@@ -424,7 +424,7 @@ def test_a_style_pushed_outside_a_view_is_for_the_views_called_there(rules):
         assert levels.tell(1, 0)
     owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
     assert owner.captures[1].told[-1] == (lift, None, False)
-    assert not relative_style.LOOSE and relative_style.OPEN[0] == 0
+    assert not relative_style.LOOSE.get() and relative_style.OPEN[0] == 0
 
 
 def test_a_view_under_no_style_is_styled_from_the_run_after_its_first_push(rules):

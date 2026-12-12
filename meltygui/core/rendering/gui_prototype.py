@@ -3,6 +3,7 @@ from contextvars import ContextVar
 from functools import wraps
 import inspect
 import types
+import weakref
 from typing import Any, get_origin
 
 from meltygui.core.conversion.dict_conversion import DictConversion
@@ -35,6 +36,9 @@ UNBUILT = frozenset((object, Any, type, type(None), types.UnionType, inspect.Par
 AFTER = {}
 
 _window = ContextVar('prototype_gui_window', default=None)
+# Every view made: the public ones (`gui`) and the ones a surface makes (RetainedGui.gui). A table of
+# styles that names things by type has every view call seen (core/styling/style_calls.py: `watch`).
+VIEWS = weakref.WeakSet()
 
 
 def constructor(annotation):
@@ -220,6 +224,7 @@ def gui(func=None, *, glfw_window=False, **decoration):
 
     wrapper.__gui__ = True
     wrapper.__gui_definition__ = (func, decoration)
+    VIEWS.add(wrapper)
     return wrapper
 
 
