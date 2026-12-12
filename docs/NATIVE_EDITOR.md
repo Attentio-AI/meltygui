@@ -395,8 +395,9 @@ chip on the right and the text changes; type on the left and the rows follow
 once typing rests.
 
 - **What is in it.** The names a module, a class or a function assigns, with
-  the value: a number, a text, True / False, None; a `Branch` of the items of a
-  list, tuple, dict, set or call; `Code` (a `str`: the source text) for any
+  the value: a number, a text, True / False, None, or a Python tuple cached for that reading.
+  Assign a replacement tuple to edit it. A `Branch` holds the items of a
+  list, dict, set or call; `Code` (a `str`: the source text) for any
   other expression. A class is a `Branch` of its body, a function one of
   `parameters` (the default, or `EMPTY`) and `locals`, a block (`if##0`,
   `for x in y`) one of its body, an `if` holds its test as `##if`, a call

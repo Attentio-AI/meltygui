@@ -94,6 +94,18 @@ def test_the_tree_shows_the_code(show):
     assert keys(host) == ['GAIN', 'ON', 'NAME', 'COUNT', 'Knobs', 'level', 'label']
 
 
+def test_source_color_is_one_row_and_margin_items_edit_the_tuple(show):
+    host = show('background = (0.47, 0.26, 0.37)\nmargin = (10, 13, 16, 8)\n')
+    assert keys(host) == ['background', 'margin', 0, 1, 2, 3]
+    x, y = field(3)
+    host.frame((x, y), True)
+    host.frame((x + 20., y), True)
+    host.frame((x + 20., y), False)
+    landed(host)
+    assert host.source.tree['margin'] == (10, 18, 16, 8)
+    assert host.source.text.endswith('margin = (10, 18, 16, 8)\n')
+
+
 def test_an_edit_in_the_tree_is_in_the_text_and_the_editor_follows(show):
     host = show()
     session = next(iter(host.source.sessions))

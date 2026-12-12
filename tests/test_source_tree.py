@@ -58,6 +58,24 @@ def test_the_code_reads_as_keys_and_values(source):
             'locals': {'y': 'x * factor', 'if##0': {'##if': 'x > 1', 'z': [1, 2, 3]}, 'print()': {0: 'done', 'sep': ''}}}}}
 
 
+def test_tuple_values_dispatch_and_follow_source_edits(source):
+    from meltygui.core.rendering.gui_any import default_for
+    from meltygui.view.common.color_picker_view import draw_color
+
+    source.put("background = (0.47, 0.26, 0.37)\nother = ((), (1,), [2])\n")
+    tree = settled(source)
+    color = tree['background']
+    assert type(color) is tuple and tree['background'] is color
+    assert default_for(color, 'background') is draw_color
+    assert tree['other'][:2] == ((), (1,))
+    tree['other'][2][0] = 5
+    assert tree.plain()['other'] == ((), (1,), [5])
+    tree['background'] = (0.1, 0.2, 0.3)
+    assert tree['background'] == (0.1, 0.2, 0.3)
+    source.put(source.text.replace('0.2', '0.9'))
+    assert settled(source)['background'] == (0.1, 0.9, 0.3)
+
+
 def test_a_branch_is_read_like_a_mapping(source):
     tree = source.tree
     knobs = tree['Knobs']
@@ -184,7 +202,11 @@ def test_a_source_nobody_asked_the_tree_of_grows_none():
 
 def dump(branch):
     """The whole tree as nested lists, in order: what two readings of one text must agree on."""
-    return [(key, dump(item) if isinstance(item, Branch) else (type(item).__name__, item)) for key, item in branch.items()]
+    if type(branch) is tuple:
+        return tuple(map(dump, branch))
+    if isinstance(branch, Branch):
+        return [(key, dump(item)) for key, item in branch.items()]
+    return type(branch).__name__, branch
 
 
 def fresh(text):
@@ -287,6 +309,8 @@ def test_a_path_of_statements_is_their_site_key(source):
 
 def plain(value):
     """What the tree answers, as `ast.literal_eval` would give it: code that is a literal is evaluated."""
+    if type(value) is tuple:
+        return tuple(map(plain, value))
     if isinstance(value, Branch):
         if value.kind == 'call':
             return ast.literal_eval(value.text)         # (`set()`, the one call that is a literal)
@@ -312,7 +336,7 @@ def compare(body, branch, found):
         try:
             expected = ast.literal_eval(node.value)
         except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
-            assert isinstance(branch[target.id], (Code, Branch)), (target.id, branch[target.id])
+            assert isinstance(branch[target.id], (Code, Branch, tuple)), (target.id, branch[target.id])
             continue
         got = branch[target.id]
         assert plain(got) == expected and type(plain(got)) is type(expected), (target.id, got, expected)

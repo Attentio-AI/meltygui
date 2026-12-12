@@ -411,6 +411,7 @@ class Coded:
         try:
             top = source.tree
             tree = source.grown
+            tree.tuples = None     # Keep individual source spans for edits inside tuples.
             if tree.version != source.head:
                 tree.read()        # a long text is read on its thread: have it here, now
                 top = source.tree

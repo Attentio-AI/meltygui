@@ -321,14 +321,35 @@ def test_a_list_is_drawn_at_the_top_and_keeps_its_identity(show):
     assert data == [True, 'text', None] and host.result[1] is data
 
 
+def test_read_only_color_leaves_input_to_the_window(show):
+    host = collection(show, {'background': (0.47, 0.26, 0.37)}, editable=False)
+    assert not taken(host, *field(0))
+
+
+def test_tuple_returns_a_replacement_at_the_top(show):
+    original = (False, 4)
+    host = collection(show, original)
+    host.click(*field(0))
+    assert value(host) == (True, 4) and original == (False, 4)
+
+
+def test_tuple_edit_rebuilds_to_the_writable_parent(show):
+    original = ((False,), 3)
+    data = {'pair': original}
+    host = collection(show, data, expand=3)
+    host.click(*field(2))
+    assert data['pair'] == ((True,), 3) and original == ((False,), 3)
+    assert host.result[1] is data
+
+
 def test_what_cannot_be_written_is_read_only_and_a_dict_inside_it_is_not(show):
     import types
     inner = {'on': False}
     data = {'pair': (False, None, inner), 'proxy': types.MappingProxyType({'on': False})}
     host = collection(show, data, expand=3)                    # rows: pair, 0, 1, 2, on, proxy, on
     assert host.tree.rows.count == 7
-    assert not taken(host, 180., ROW * 1.5), "a tuple's value is the window's to be moved by"
+    assert not taken(host, 180., ROW * 6.5)
     for row in (1, 4, 6):
         host.click(*field(row))
-    assert data['pair'] == (False, None, {'on': True}) and data['pair'][2] is inner
+    assert data['pair'] == (True, None, {'on': True}) and data['pair'][2] is inner
     assert data['proxy']['on'] is False

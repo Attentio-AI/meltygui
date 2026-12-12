@@ -16,8 +16,8 @@ branch costs the same in a file of 100,000 lines as in one of 100.
 
 What is in it (the keys are the source site keys of `Source.sites`):
 
-    name = value          the value: a number, a text, True / False, None; a `Branch` of the items of a
-                          list, tuple, dict, set or call; `Code` (a str: the source text) for the rest
+    name = value          the value: a number, a text, True / False, None, a tuple; a `Branch` of the items of a
+                          list, dict, set or call; `Code` (a str: the source text) for the rest
     class Name:           a Branch of its body
     def name(a, b=1):     a Branch: 'parameters' (the default, or EMPTY) and 'locals' (its body)
     if / for / try ..     a Branch of its body ('if##0'); an `if` holds its test as '##if'
@@ -49,6 +49,7 @@ from meltygui.core.rendering.keyed import keyed_as
 from meltygui.model import _source_native
 
 KINDS = tuple(_source_native.TREE_KINDS)
+TUPLE = KINDS.index('tuple')
 LEAF = _source_native.TREE_LEAF            # kinds from here on are values, those below have entries
 CODE, BLANK = KINDS.index('code'), KINDS.index('empty')
 VALUE = KINDS.index('call')                # kinds from here on are a value's text, which a write replaces
@@ -283,7 +284,7 @@ class Branch:
         if tree.pending:
             write = tree.pending.get((self.path, key))
             # (A list or dict written is answered by its Branch: a write to an item of it has to reach the text.)
-            if write is not None and write[0].__class__ not in BRACKETS:
+            if write is not None and (write[0].__class__ not in BRACKETS or type(write[0]) is tuple):
                 return write[0]
         found = tree.source.native.tree_item(node, key) if node >= 0 else None
         if found is None:
@@ -295,6 +296,10 @@ class Branch:
             kid = self.kids.get(key)
             if kid is None:
                 kid = self.kids[key] = Branch(tree, self, key)
+            if kind == TUPLE and tree.tuples is not None:
+                if entry not in tree.tuples:
+                    tree.tuples[entry] = tuple(kid.values())
+                return tree.tuples[entry]
             return kid
         return value if kind < CODE else Code(value) if kind == CODE else EMPTY
 
@@ -358,13 +363,19 @@ class Branch:
     def plain(self):
         """A copy as plain values: a list, a tuple or a set for those, a dict for the rest."""
         kind = self.kind
-        items = [item.plain() if isinstance(item, Branch) else item for item in self.values()]
+        items = [_plain(item) for item in self.values()]
         if kind in ('list', 'tuple', 'set'):
             return {'list': list, 'tuple': tuple, 'set': list}[kind](items)
         return dict(zip(Keys(self), items))
 
     def __repr__(self):
         return f'<{self.kind or "gone"} {".".join(map(str, self.path)) or self.tree.source.path or "source"}: {len(self)} keys>'
+
+
+def _plain(item):
+    if type(item) is tuple:
+        return tuple(map(_plain, item))
+    return item.plain() if isinstance(item, Branch) else item
 
 
 # How `draw_collection` reads a branch: its keys stay in Rust and cross for the rows in view.
@@ -388,6 +399,7 @@ class Tree:
         self.writing = False       # a write of the tree's own is being spliced: it is read at once
         # (path, key) -> (value, the version it was written at, its offsets in that text): answered until that text is read.
         self.pending = {}
+        self.tuples = {}           # entry -> tuple for this reading, None for the source layout writer
         # The (path, key) last written as `Code`: answered as code from then on, whatever the text spells,
         # so a field being typed into stays a text field when what it holds happens to be a number.
         self.coded = set()
@@ -443,6 +455,8 @@ class Tree:
             return
         self.version = source.version
         self.stamp += 1
+        if self.tuples:
+            self.tuples.clear()
         if found[0] != self.shape:
             # Other keys: another object, so a retained view sees it. The values alone change in place.
             self.shape, self.top = found[0], Branch(self)

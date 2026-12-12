@@ -13,7 +13,8 @@ closes it and its entries follow, indented. Every other value is a leaf: the vie
 picks (core/rendering/gui_any.py: by the key's name, the value's shape, its type) in the right
 hand column. An edit is written into the dict it came from (`Keyed.put`), so the dicts keep their
 identity, and the view returns `(True, input_value)`. The values of a dict that cannot be written
-(a tuple, a mapping proxy, a frozen dataclass) are read only; a dict inside it is still edited.
+(a mapping proxy, a frozen dataclass) are read only. Plain tuples rebuild up to the first writable
+parent or return as the new top value.
 `draw_any(a_dict)` comes here.
 
 The pointer: this view asks about none of its buttons, so a left drag over a key, between the rows
@@ -98,14 +99,25 @@ class Node:
     and the rows it shows (`rows`, its own row excluded). `order` and `starts` are the open entries
     and the row each one stands at, for `entry`. `path` is its keys from the top, `name` the same as
     the prefix of its rows' view identities. `keyed` is how the dict is read and written."""
-    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth')
+    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'parent', 'writable')
 
-    def __init__(self, value, path, name):
+    def __init__(self, value, path, name, parent):
         self.keyed = keyed(value.__class__)
         if self.keyed is None:
             raise TypeError(f'draw_collection cannot read a {value.__class__.__name__} by keys: see keyed_as (core/rendering/keyed.py)')
         self.value, self.keys, self.open = value, self.keyed.keys(value), {}
         self.path, self.name, self.depth = path, name, len(path)
+        self.parent = parent if type(value) is tuple else None
+        self.writable = (parent is None or parent.writable) if type(value) is tuple else self.keyed.put is not None
+
+    def put(self, key, value):
+        node = self
+        while type(node.value) is tuple:
+            value = node.value = node.value[:key] + (value,) + node.value[key + 1:]
+            if node.parent is None:
+                return
+            key, node = node.path[-1], node.parent
+        node.keyed.put(node.value, key, value)
 
     def item(self, key):
         """The value under `key`, or MISSING when the key is gone."""
@@ -143,22 +155,22 @@ class Rows:
 
     count = property(lambda self: self.top.rows)
 
-    def grow(self, value, path, name):
+    def grow(self, value, path, name, parent=None):
         """The node of the open dict `value` at `path`, with the nodes of the dicts open below it."""
-        node = Node(value, path, name)
+        node = Node(value, path, name, parent)
         if len(path) + 1 < self.expand:
             # Its dicts are open by default: every one that was not flipped shut.
             for index, key in enumerate(node.keys):
                 item = node.item(key)
                 if item is not MISSING and nests(item, key) and path + (key,) not in self.flipped:
-                    node.open[index] = self.grow(item, path + (key,), named(name, key))
+                    node.open[index] = self.grow(item, path + (key,), named(name, key), node)
         else:
             for found in self.flipped:
                 if len(found) == len(path) + 1 and found[:-1] == path:
                     key = found[-1]
                     item = node.item(key)
                     if item is not MISSING and nests(item, key):
-                        node.open[node.keys.index(key)] = self.grow(item, found, named(name, key))
+                        node.open[node.keys.index(key)] = self.grow(item, found, named(name, key), node)
         node.measure()
         return node
 
@@ -166,16 +178,16 @@ class Rows:
         """Follow the dicts where they changed under the tree: returns the node to use for `node`."""
         value = node.value
         if node.keyed.count(value) != len(node.keys):
-            return self.grow(value, node.path, node.name)
+            return self.grow(value, node.path, node.name, node.parent)
         for index, child in list(node.open.items()):
             key = node.keys[index]
             item = node.item(key)
             if item is MISSING:
-                return self.grow(value, node.path, node.name)
+                return self.grow(value, node.path, node.name, node.parent)
             if item is child.value:
                 node.open[index] = self.check(child)
             elif nests(item, key):
-                node.open[index] = self.grow(item, child.path, child.name)
+                node.open[index] = self.grow(item, child.path, child.name, node)
             else:
                 del node.open[index]
         node.measure()
@@ -230,7 +242,7 @@ class Rows:
         if index in node.open:
             del node.open[index]
         else:
-            node.open[index] = self.grow(item, path, named(node.name, key))
+            node.open[index] = self.grow(item, path, named(node.name, key), node)
         self.settle(self.top)
         return self.flipped
 
@@ -354,12 +366,11 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.push_clip_rect(0., y, split - PAD, y + line, True)
         draw_list.add_text(x + arrow, y + text_y, table.text, label)
         draw_list.pop_clip_rect()
-        put = node.keyed.put
         # (The identity as it always was, with the keys that lead to the value: keyed.py, KeyPath.)
         edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row * line + GAP, width=wide, height=tall,
-                             **({} if editable and put else LOCKED))
-        if edited:
-            put(node.value, key, value)
+                             **({} if editable and node.writable else LOCKED))
+        if edited and editable and node.writable:
+            node.put(key, value)
             changed = True
     end(None, name='end', left=0., top=max(rows.count - 1, 0) * line, width=1., height=line)
     reach = rows.count * line - height
@@ -368,4 +379,5 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         size = max(height * height / (reach + height), 24.)
         at = (height - size) * min(top / reach, 1.)
         draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, table.outline, 3.)
-    return changed, input_value
+    rows.value = rows.top.value
+    return changed, rows.value
