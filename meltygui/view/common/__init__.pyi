@@ -6,6 +6,7 @@ from . import context_menu_view as context_menu_view
 from . import dict_view as dict_view
 from . import editor_view as editor_view
 from . import enum_view as enum_view
+from . import error_view as error_view
 from . import function_view as function_view
 from . import icon_picker_view as icon_picker_view
 from . import texture_view as texture_view

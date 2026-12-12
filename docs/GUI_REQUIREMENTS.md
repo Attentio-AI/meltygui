@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-12 (Lukas)  Render diagnostics in local `@gui` views with `melty_window=True` so showing and clearing errors leaves the layout unchanged.
+
 2026-12-12 (Lukas)  Across `@gui`, including styling, render errors where they occur and keep the program running. Keep rendering the rest of the view whenever possible. A bad style property leaves the surrounding style in effect for that property.
 
 What Lukas asked for and decided for the Rust `@gui` runtime, and the Melty
@@ -669,6 +671,9 @@ rust is finally fast enough"). Current numbers:
   and shapes, and `draw_any`, which is called like any view and routes by type,
   recursively. (11-12)
 - **Its own decorator**, so it is "less entangled with the core system". (11-12)
+- **Source tuples are Python tuples** (2026-12-12). Cache them per source reading so
+  `draw_any` can select the usual shaped views. Editing a tuple row replaces the tuple
+  in its parent, or returns the replacement to the caller at the top level.
 - **A tuple of three floats is a colour**: `draw_any` draws it with
   `draw_color` (the chip that opens the picker), by his
   `@is_default_for(Shaped(tuple, (3,), float))` on it: "I would expect the
@@ -1695,6 +1700,10 @@ working example.
   RGB defaults to opaque. RGBA carries opacity through the original fill hierarchy.
   A tuple sets the first fill and nested fills retain their written offsets. A list
   steps through colours and rules, blending fractional stops and repeating the last.
+- **Radius follows background** (2026-12-12). `style(radius=8)` sets all four
+  starting corners. A tuple gives them clockwise from top left. Nested fills
+  retain their written offsets. Lists mix numbers, tuples and rules, blend
+  fractional levels per corner and repeat the last entry.
 - **Corner radius is the next relative property** (2026-12-01): "we have
   two properties we can override, text color and background color. The next
   one that comes to mind and feels analogous is corner radius. Basically the

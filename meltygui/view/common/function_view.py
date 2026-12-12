@@ -7,31 +7,29 @@ starts at its default, else at what its annotation builds (`int` gives 0), else 
 button calls the function with them, in this view's run: it is for a call that returns at once,
 slow work belongs on a thread (docs/GUI_VIEW_GUIDE.md, section 11). The view returns
 `(True, function)` in the run of a call that succeeded and keeps what it returned as `result`;
-a call that raised shows its error under the button and prints the traceback.
+a call that raised shows its error in a floating window and prints the traceback.
 
 A class is a function that returns an instance: `draw_function(Clock)` builds a `Clock`. That
 is what a view shows in its own place for a parameter nobody passed whose type needs arguments
 (`asking` in core/rendering/gui_prototype.py).
 
-Levers: the sizes and the colour below; `label=` for another text on the button; pass
+Levers: the sizes below; `label=` for another text on the button; pass
 `arguments=` to keep the dict yourself.
 """
 import inspect
 import traceback
 from collections.abc import Callable
 
-import meltygui_imgui as imgui
 
 from meltygui.core.rendering.gui_any import draw_any
 from meltygui.core.rendering.gui_prototype import constructor, gui, needs_arguments
 from meltygui.view.common.button_view import draw_button
 from meltygui.view.common.dict_view import pitch
-from meltygui.view.common.value_view import PAD, row
+from meltygui.view.common.error_view import show_error
 
-GAP = 6.0                               # space between the parameters, the button and the error
+GAP = 6.0                               # space between the parameters and the button
 BUTTON = 160.0                          # the button's width, at most
 SHOWN = 8                               # parameters in view before the list scrolls
-ERROR = (1.0, 0.45, 0.40)     # the text of a call that raised
 
 
 def start(parameter):
@@ -82,7 +80,7 @@ def call(function, arguments):
 
 @gui(listen=(), height=None, no_save=('seen', 'result', 'error'))
 def draw_function(input_value: Callable, arguments: dict, label='', seen=None, result=None, error='', width=0.0,
-                  draw_state=None):
+                  draw_state=None, cache=None):
     """Returns (True, function) in the run its button called the function and it returned."""
     if not callable(input_value):
         return False, input_value
@@ -98,7 +96,6 @@ def draw_function(input_value: Callable, arguments: dict, label='', seen=None, r
         top += high + GAP
     name = getattr(input_value, '__name__', type(input_value).__name__)
     pressed, _ = draw_button(label or f'{name}()', name='call', left=0.0, top=top, width=min(width, BUTTON))
-    top += row(1)                                       # the button, a view of its own
     ran = False
     if pressed:
         try:
@@ -110,11 +107,5 @@ def draw_function(input_value: Callable, arguments: dict, label='', seen=None, r
             error = f'{type(failure).__name__}: {failure}'
         draw_state.error = error
     if error:
-        top += GAP
-        imgui.set_cursor_pos((0.0, top))
-        imgui.dummy(width, imgui.get_text_line_height())        # the error's line counts in the wrapped height
-        draw_list = imgui.get_window_draw_list()
-        draw_list.push_clip_rect(0.0, top, width, top + imgui.get_text_line_height(), True)
-        draw_list.add_text(PAD, top, ERROR, error.split(chr(10))[0])
-        draw_list.pop_clip_rect()
+        show_error(f'{name}  {error}', cache)
     return ran, input_value

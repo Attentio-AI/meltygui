@@ -1751,8 +1751,8 @@ def gui_module(path, *, background=True, live=None, **decoration):
         if not app.loaded:
             imgui.text(f'Loading {label}')
         elif app.error is not None:
-            imgui.text(f'{label} failed')
-            imgui.text(app.error)
+            from meltygui.view.common.error_view import show_error
+            show_error(f'{label} failed\n{app.error}', cache)
 
     if known is not None:
         _views[known] = view

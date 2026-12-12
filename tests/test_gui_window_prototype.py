@@ -135,6 +135,82 @@ def test_render_error_keeps_value_and_recovers(monkeypatch, gl_context, cached):
         window.close()
 
 
+def test_render_error_floats_without_moving_content():
+    from editor_host import Host
+    from meltygui import style
+    import meltygui_imgui as imgui
+
+    positions = []
+
+    @gui
+    def root(broken=False):
+        imgui.text('before')
+        with style(margin=-1 if broken else None):
+            positions.append(tuple(imgui.get_cursor_screen_pos()))
+            imgui.text('after')
+
+    host = Host(root, width=240, height=None)
+    try:
+        graph = host.cache.graph
+        rect = graph.rect(1)
+        host.frame(broken=True)
+        assert positions[-1] == positions[0]
+        assert graph.rect(1) == rect
+        error, = graph.windows()
+        assert graph.parent(error) == 1
+        assert 'style(margin=' in host.cache.invocations[error][0]
+        host.frame()
+        runs = host.cache.executor.runs
+        host.frame()
+        assert host.cache.executor.runs == runs
+        host.frame(broken=False)
+        assert not graph.windows() and graph.rect(1) == rect
+    finally:
+        host.close()
+
+
+def test_render_error_windows_leave_each_other_visible():
+    from editor_host import Host
+    from meltygui import style
+
+    @gui
+    def root():
+        style(margin=-1, outline=-2)
+
+    host = Host(root, width=240, height=120)
+    try:
+        cache = host.cache
+        first, second = cache.graph.windows()
+        x, y, w, h = cache.window_rect(first)
+        left, top, width, height = cache.window_rect(second)
+        assert left >= x + w or x >= left + width or top >= y + h or y >= top + height
+    finally:
+        host.close()
+
+
+def test_render_error_keeps_moved_margin_window_when_outline_fails():
+    from editor_host import Host
+    from meltygui import style
+
+    @gui
+    def root(outline=2):
+        style(margin=-1, outline=outline)
+
+    host = Host(root, width=240, height=120)
+    try:
+        cache = host.cache
+        margin, = cache.graph.windows()
+        moved = (60., 100., 320., 90.)
+        cache.graph.allocate(margin, moved)
+        host.frame()
+        host.frame(outline=-1)
+        assert 'style(margin=' in cache.invocations[margin][0]
+        assert cache.graph.rect(margin) == moved
+        assert len(cache.graph.windows()) == 2
+    finally:
+        host.close()
+
+
 def test_render_error_in_child_arguments_keeps_parent_running(monkeypatch, gl_context):
     from conftest import begin_frame, end_frame
     import meltygui_imgui as imgui
@@ -188,6 +264,37 @@ def test_render_error_outside_body(monkeypatch, gl_context):
         assert window.draw(surface, root, {'width': float('nan')}) == (False, None)
         assert len(messages) == 1 and 'width' in messages[0]
         assert _window.get() is None
+    finally:
+        imgui.end()
+        end_frame()
+        window.close()
+
+
+def test_render_error_before_root_is_presented(monkeypatch, gl_context):
+    from conftest import begin_frame, end_frame
+    import meltygui_imgui as imgui
+
+    window = _GuiWindow()
+    window.input_backend = SimpleNamespace(drag_mouse_pos=None)
+    surface = SimpleNamespace(request_frame=lambda: None)
+    shown = []
+
+    def fail(**kwargs):
+        raise ValueError('host input')
+
+    monkeypatch.setattr(window.cache, 'process_host_input', fail)
+    monkeypatch.setattr(window.cache, '_draw_image', lambda dl, node, *rect: shown.append(node))
+
+    @gui
+    def root():
+        pass
+
+    begin_frame()
+    imgui.begin('early error')
+    try:
+        assert window.draw(surface, root, {}) == (False, None)
+        error, = window.cache.graph.windows()
+        assert shown == [error]
     finally:
         imgui.end()
         end_frame()

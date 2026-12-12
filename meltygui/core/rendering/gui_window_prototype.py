@@ -4,15 +4,23 @@ from meltygui.core.rendering.gui_prototype import _bind_native, _new_native, _wi
 from meltygui.core.rendering.retained_gui_prototype import RetainedGui
 
 
-def _render_error(func, error):
+def _render_error(func, error, name=''):
     """Called by the native renderer while the failing view can still draw."""
     window = _window.get()
     if window is None or not window.cache.graphics:
         return False
-    import meltygui_imgui as imgui
     import traceback
+    from meltygui.view.common.error_view import show_error
     message = ''.join(traceback.format_exception_only(error)).strip()
-    imgui.text_wrapped(f'{func.__name__}  {message}')
+    if window.cache.reporting:
+        # Do not declare another error window if drawing the diagnostic itself failed.
+        traceback.print_exception(error)
+        return True
+    window.cache.reporting = True
+    try:
+        show_error(f'{func.__name__}  {message}', window.cache, name)
+    finally:
+        window.cache.reporting = False
     return True
 
 
