@@ -399,10 +399,16 @@ def _fills(value, level, convert):
             return low
         upper = stops[index + 1]
         high = upper(parent, delta) if callable(upper) else upper
+
         def components(answer):
             if answer is None:
                 return parent + delta
-            return convert(answer if number(answer) else tuple(answer))
+            if not number(answer):
+                answer = tuple(answer)
+                if None in answer:
+                    relative = parent + delta
+                    answer = tuple(relative[i] if c is None else c for i, c in enumerate(answer))
+            return convert(answer)
 
         return tuple(a + (b - a) * (at - index) for a, b in zip(components(low), components(high)))
 
