@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-12 (Lukas)  Across `@gui`, including styling, render errors where they occur and keep the program running. Keep rendering the rest of the view whenever possible. A bad style property leaves the surrounding style in effect for that property.
+
 What Lukas asked for and decided for the Rust `@gui` runtime, and the Melty
 principles restated for it. Compiled by Claude on 2026-11-13 from his Claude
 Code and Codex chats (2026-10-09 to 2026-11-13), the bug tracker, and

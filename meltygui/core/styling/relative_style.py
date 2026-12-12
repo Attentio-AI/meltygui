@@ -400,7 +400,7 @@ def stroke(outline):
         named(outline)
         return kept(outline)
     if not number(outline) or not 0.0 <= outline < float('inf'):
-        return 0.0
+        raise TypeError('style(outline=...) takes nonnegative finite pixels or a function of parent and delta')
     return float(outline)
 
 
@@ -564,6 +564,30 @@ def running():
     return None
 
 
+def _checked(check, *args):
+    """Drop only the bad property when there is a view to show the error in."""
+    try:
+        return check(*args)
+    except Exception as error:
+        from meltygui.core.rendering.gui_window_prototype import _render_error
+        if not _render_error(style, error):
+            raise
+        return None
+
+
+def _radius(rule):
+    if not callable(rule):
+        raise TypeError('style(radius=...) takes a function of the arguments it names (parent, delta)')
+    named(rule)
+    return kept(rule)
+
+
+def _view(view):
+    if not callable(view):
+        raise TypeError(f'style(view=...) takes what draws the thing: a view, or anything that can be called, not {view!r}')
+    return view
+
+
 class style:
     """Rules for what is drawn: above a view (`@style(...)` over `@gui` or `@os_window`) for that
     view and every view inside it, or around a part of a body (`with style(...):`, or `push()`
@@ -603,25 +627,18 @@ class style:
 
     def __init__(self, *, background=None, radius=None, outline=None, margin=None, font_size=None,
                  weight=None, font=None, level=None, inside=None, effect=None, view=None):
-        self.background = colours(background, level)
-        if radius is not None:
-            if not callable(radius):
-                raise TypeError('style(radius=...) takes a function of the arguments it names (parent, delta)')
-            named(radius)
-        self.radius = radius if radius is None else kept(radius)
-        self.outline = stroke(outline)
-        self.margin = sides(margin)
-        self.font_size = scalar('font_size', font_size)
-        self.weight = scalar('weight', weight)
-        self.font = faced(font)
-        self.level = scalar('level', level, False)
-        if view is not None and not callable(view):
-            raise TypeError(f'style(view=...) takes what draws the thing: a view, or anything that can be called, not {view!r}')
-        # A table as written (style_table.py: Table), or the rule that answers one from the table around it.
-        self.inside = inside if inside is None else kept(inside) if callable(inside) else style_calls.written(inside)
-        self.view = view
-        # The effects of its fills (effect.py: Look): one, the body of one, or a list; [] is none from there in.
-        self.effect = effects.looked(effect)
+        self.level = None if level is None else _checked(scalar, 'level', level, False)
+        self.background = None if background is None else _checked(colours, background, level if self.level is not None else None)
+        self.radius = None if radius is None else _checked(_radius, radius)
+        self.outline = None if outline is None else _checked(stroke, outline)
+        self.margin = None if margin is None else _checked(sides, margin)
+        self.font_size = None if font_size is None else _checked(scalar, 'font_size', font_size)
+        self.weight = None if weight is None else _checked(scalar, 'weight', weight)
+        self.font = None if font is None else _checked(faced, font)
+        # A table as written (style_table.py: Table), or a rule of the table around it.
+        self.inside = None if inside is None else _checked(kept if callable(inside) else style_calls.written, inside)
+        self.view = None if view is None else _checked(_view, view)
+        self.effect = None if effect is None else _checked(effects.looked, effect)
         self.same = None        # what tells it from another style as a row of a table (style_calls.py: `check`)
         self.told()
 

@@ -69,6 +69,8 @@ never library dependencies. Fix ownership, not just filenames; avoid catch-all m
 
 ## Render contract
 
+- Across `@gui`, show errors in the affected view and keep the app running. Recover at the failing operation when possible so the rest of the view keeps rendering and the user can correct the input in place.
+
 Never use the Unicode middle dot (U+00B7) in UI text, including labels, buttons,
 menus, and status messages. Separate details with spacing, parentheses, or clear wording.
 

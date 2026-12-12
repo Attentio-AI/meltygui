@@ -1097,7 +1097,16 @@ impl Renderer {
         let identities = self.runtime.borrow(py).identities.clone_ref(py);
         identities.borrow_mut(py).enter(unique);
         let body_start = Instant::now();
-        let result = self.func.bind(py).call((), Some(&clean)).map(Bound::unbind);
+        // Keep the capture open for the diagnostic. None follows the usual unchanged-value path.
+        let result = self.func.bind(py).call((), Some(&clean)).map(Bound::unbind).or_else(|error| {
+            if api.is_some() && error.is_instance_of::<pyo3::exceptions::PyException>(py) {
+                let host = py.import("meltygui.core.rendering.gui_window_prototype")?;
+                if host.call_method1("_render_error", (self.func.bind(py), error.value(py)))?.is_truthy()? {
+                    return Ok(py.None());
+                }
+            }
+            Err(error)
+        });
         identities.borrow_mut(py).leave(result.is_ok());
         let body_ns = body_start.elapsed().as_nanos() as u64;
         // (Popped apart from its use: the frame's value is let go of after the stack is free again.)

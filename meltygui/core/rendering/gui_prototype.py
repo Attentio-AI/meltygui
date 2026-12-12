@@ -213,14 +213,19 @@ def gui(func=None, *, glfw_window=False, **decoration):
         if window is None:
             raise RuntimeError('@gui must be called inside @os_window (or a @glfw_window hosted @gui root)')
         try:
-            # An already bound view dispatches straight to its binding.
-            bound = window.bindings[wrapper]
-        except KeyError:
-            # First use, or a closed window whose bindings were released.
-            return window.call(wrapper, input_value, kwargs, more)
-        if more:
-            return bound(input_value, *more, **kwargs)
-        return bound(input_value, **kwargs)
+            bound = window.bindings.get(wrapper)
+            if bound is None:
+                return window.call(wrapper, input_value, kwargs, more)
+            if more:
+                return bound(input_value, *more, **kwargs)
+            return bound(input_value, **kwargs)
+        except Exception as error:
+            # A bad declaration can fail before the child has a capture of its own.
+            from meltygui.core.rendering.gui_window_prototype import _render_error
+            if not _render_error(func, error):
+                raise
+            result = False, None if input_value is ABSENT else input_value
+            return (*result, None) if kwargs.get('return_extras') else result
 
     wrapper.__gui__ = True
     wrapper.__gui_definition__ = (func, decoration)
