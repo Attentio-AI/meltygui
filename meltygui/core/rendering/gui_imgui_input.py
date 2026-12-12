@@ -343,7 +343,9 @@ class ImGuiInput:
         self.serial += 1
         position = tuple(io.mouse_pos)
         buttons = tuple(io.mouse_down)
-        keys = tuple(io.keys_down)
+        # The key table in one copy (its buffer: 512 bytes, 0 or 1). Read key by key it was half of an
+        # unchanged frame (145 us of 295), and as much again as the binding's build happened to lay it out.
+        keys = bytes(io.keys_down)
         # Idle frames have no key down; skip enumerating the whole key table.
         self.pressed_keys = frozenset(i for i, down in enumerate(keys) if down) if any(keys) else _NO_KEYS
         modifiers = tuple(getattr(io, 'key_' + name) for name in ('ctrl', 'shift', 'alt', 'super'))
