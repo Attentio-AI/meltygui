@@ -30,6 +30,17 @@ KEYED = {}         # type or type name -> Keyed: the registrations
 DERIVED = [FOUND]  # the caches made from KEYED, cleared by a registration: the router adds its routes
 
 
+class KeyPath(str):
+    """The identity a collection gives the view of one of its items: the text it always was (a
+    str, which a saved state is found by), with `parts`, the keys from the top that lead to the
+    item, as the Python values they are. A view is declared under the text alone
+    (RetainedGui's wrapper takes the parts off); who wants the keys reads them before that."""
+    def __new__(cls, text, parts):
+        made = str.__new__(cls, text)
+        made.parts = parts
+        return made
+
+
 class Keyed:
     __slots__ = ('keys', 'get', 'put', 'count')
 
