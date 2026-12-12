@@ -104,8 +104,8 @@ def look(tint=None):
         dim=(.50, .53, .57))
 
 
-def font():
-    """Push the code font. Returns (pushed, character width, line height)."""
+def font(ed=None):
+    """Measure the code font once for the editor and its separately cached rows."""
     from meltygui.core.melty import Melty
     pushed = False
     if Melty.font_mgr is not None:
@@ -114,7 +114,20 @@ def font():
         if handle is not None:
             imgui.push_font(handle)
             pushed = True
-    return pushed, imgui.calc_text_size('0' * 32).x / 32, float(int(imgui.get_text_line_height() * LINE + .5))
+    key, cw = imgui.core._grid_font()
+    lh = float(int(imgui.get_text_line_height() * LINE + .5))
+    if ed is not None:
+        if ed.grid_font != key or ed.cw != cw or ed.lh != lh:
+            ed.grid_font, ed.cw, ed.lh = key, cw, lh
+            ed.touch()
+    return pushed, cw, lh
+
+
+def grid(ed):
+    """Paint with the exact face and advance used for columns, caret and hit testing."""
+    if ed.grid_font is not None and imgui.core._push_grid_font(ed.grid_font):
+        return True, ed.cw, ed.lh
+    return font()
 
 
 def palette():
@@ -467,7 +480,7 @@ def block(input_value, at=0, stamp=0, first=0, width=0., height=0., widgets=True
     if found is None or placed is None:
         # An edit merged this block away: the pane is about to stop declaring it.
         return False, ed
-    pushed, _, _ = font()
+    pushed, _, _ = grid(ed)
     try:
         sites, values, ed.spots[at] = paint(ed, found, placed[0], placed[1], width, numbers, scopes)
     finally:
@@ -513,7 +526,7 @@ def caret(input_value, shown=True, ghost='', color=0, faint=0, width=0., height=
     if shown:
         dl.add_rect_filled(0, 1, 2, height - 1, color)
     if ghost:
-        pushed, _, lh = font()
+        pushed, _, lh = grid(input_value)
         dl.add_text(2, (lh - lh / LINE) * .5, faint, ghost.split('\n')[0])
         if pushed:
             imgui.pop_font()
@@ -524,7 +537,7 @@ def trail(input_value, lines=(), shift=0., color=0, width=0., height=0.):
     """The lines of a ghost suggestion after its first, dim over the rows
     below the caret: the text starts `shift` pixels left of the view."""
     dl = imgui.get_window_draw_list()
-    pushed, _, lh = font()
+    pushed, _, lh = grid(input_value)
     for at, line in enumerate(lines):
         dl.add_text(-shift, at * lh + (lh - lh / LINE) * .5, color, line)
     if pushed:
@@ -562,11 +575,11 @@ def pane(input_value, stamp=0, width=0., height=0., widgets=True, numbers=True, 
     end(None, name='end', left=0., top=(ed.rows.count - 1) * lh, width=1., height=lh)
     # A ghost suggestion: its first line after the caret, the others over the rows below (Tab inserts all of it).
     ghost, *rest = ghost.split('\n')[:1 if single else None]
-    _, _, ed.caret = caret(None, name='caret', shown=focused, ghost=ghost, color=ed.look.caret, faint=ed.look.ghost,
+    _, _, ed.caret = caret(ed, name='caret', shown=focused, ghost=ghost, color=ed.look.caret, faint=ed.look.ghost,
                            width=max(2., len(ghost) * ed.cw + 4), height=lh,
                            initial={'left': x - ed.scroll_x, 'top': y}, return_extras=True)
     if rest:
-        trail(None, name='trail', lines=tuple(rest), shift=ed.scroll_x, color=ed.look.ghost,
+        trail(ed, name='trail', lines=tuple(rest), shift=ed.scroll_x, color=ed.look.ghost,
               left=ed.gutter, top=y + lh, width=max(width - ed.gutter - BAR, 1.), height=len(rest) * lh)
     return changed, ed
 
@@ -584,7 +597,7 @@ def choices(input_value, which='suggest', rows=(), index=0, first=0, tick=0, wid
     ed, look = input_value, input_value.look
     menu = getattr(ed, which)
     dl = imgui.get_window_draw_list()
-    pushed, cw, lh = font()
+    pushed, cw, lh = grid(input_value)
     steps = int(event.mouse_wheel())
     if steps:
         menu.scroll(-steps)
@@ -636,7 +649,7 @@ def note(input_value, lines=(), width=0.0, height=0.0, color=0, frame=0, event=N
     event.left_mouse_down()
     look = input_value.look
     dl = imgui.get_window_draw_list()
-    pushed, cw, lh = font()
+    pushed, cw, lh = grid(input_value)
     dl.add_rect_filled(0, 0, width, height, look.pop, 4.)
     if frame:
         dl.add_rect(.5, .5, width - .5, height - .5, frame, 4.)
@@ -658,7 +671,7 @@ def finder(input_value, text='', low=0, high=0, caret=0, focused=False, count=''
     besides the session only exist to run the body again when they change."""
     ed, look = input_value, input_value.look
     dl = imgui.get_window_draw_list()
-    pushed, cw, lh = font()
+    pushed, cw, lh = grid(input_value)
     left, cross = 3.5 * cw, width - 2.5 * cw
     pressed = event.left_mouse_down()
     if pressed and event.x >= cross:
@@ -1092,7 +1105,7 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
     ed.later = lambda: cache.wake_next(node) if _window.get() is not None and cache.stack else cache.wake(node)
     doc = ed.doc
     menu = ed.suggest
-    pushed, ed.cw, ed.lh = font()
+    pushed, _, _ = font(ed)
     if pushed:
         imgui.pop_font()
     # The look and the line numbering: a change of either repaints every block.

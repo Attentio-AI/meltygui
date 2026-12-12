@@ -81,6 +81,11 @@ Spelling (model/spell_model.py)        spell check as a decoration
 
 Every module's docstring says how to change it.
 
+The editor measures one monospaced grid for its rows, gutter, suggestions and find
+bar. Each cached block uses the same resolved font and glyph advance as the caret
+and pointer mapping. The session keeps the family, size and weight so replacing
+the atlas never leaves a block holding a pointer to a freed font.
+
 ## Using `draw_editor`
 
 ```python
