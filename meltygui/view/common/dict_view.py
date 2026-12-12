@@ -35,7 +35,7 @@ Cost: what is in view, never the size of the dict.
   the same length shows the old order until it is passed anew.
 
 The rows are as high as the fonts make them (`pitch()`), so the view follows a font rule
-(`style(font=...)`). It is one view: its keys, and the boxes of the dicts among its rows, are all
+(`style(font_size=...)`). It is one view: its keys, and the boxes of the dicts among its rows, are all
 drawn with its one font. The value views are views of their own, each drawn with its own font,
 which a rule can make larger or smaller than the dict's (`lambda parent: parent + 2`): a row is as
 high as the larger of a key's line and a value view's, and every row is that high. A value view

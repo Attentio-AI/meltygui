@@ -695,9 +695,9 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   of a body.
 
   ```python
-  style(font=16)                                        # text under it is 16; a font the code pushes keeps its offset
-  style(font=lambda parent, delta: parent + delta - 1)  # step down one point per nested fill
-  with style(font=lambda parent: parent + 2):           # 2 larger than the text around it
+  style(font_size=16)                                        # text under it is 16; a font the code pushes keeps its offset
+  style(font_size=lambda parent, delta: parent + delta - 1)  # step down one point per nested fill
+  with style(font_size=lambda parent: parent + 2):           # 2 larger than the text around it
       imgui.text('Header')
   imgui.text('Sub heading')
   style(weight=lambda parent, delta: parent + delta + 100)   # the same for the weight, drawn with the nearest face
@@ -718,8 +718,8 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
 
   ```python
   # set once, at the root: the stops, heading end first
-  @style(face=['Playfair', 'DejaVu Sans', 'JetBrains Mono'],
-         font=[32, 22, 16, 13],
+  @style(font=['Playfair', 'DejaVu Sans', 'JetBrains Mono'],
+         font_size=[32, 22, 16, 13],
          weight=[700, 600, 400])
   @os_window
   def app(): ...
@@ -731,12 +731,12 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   with style(level=0):                             # the header stop, wherever this is
       imgui.text('Title')
   style(level=lambda parent: parent + 0.5)         # half a stop per view instead of one
-  style(face='JetBrains Mono')                     # a family alone, without stops
+  style(font='JetBrains Mono')                     # a family alone, without stops
   ```
 
-  A list for `face`, `font` or `weight` is its stops. The lists can differ in length,
+  A list for `font`, `font_size` or `weight` is its stops. The lists can differ in length,
   and a shorter one holds its last value. One given as a number or a rule stays
-  independent of the level. `level` is the place on the stops, relative as `font` is:
+  independent of the level. `level` is the place on the stops, relative as `font_size` is:
   a number is the place, a rule moves from the place around it. Without it each view
   advances one stop for layout. For drawing, a child on a fill takes that fill's
   place. Its own opaque fills advance from there. A block or a pushed font keeps the place.

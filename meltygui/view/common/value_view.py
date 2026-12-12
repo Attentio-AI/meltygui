@@ -24,7 +24,7 @@ tint (the constants below). The sizes are the levers below. Typing is a single l
 editor (`Field`), made when a field is first clicked.
 
 A value view is as high as its text (`row()`: the line of the font in force and `LEAD` around it)
-unless its caller gives a height, so it follows a font rule (`style(font=...)`). A view that lays
+unless its caller gives a height, so it follows a font rule (`style(font_size=...)`). A view that lays
 value views out in rows measures them with `row()` in its body; `ROW` is that height at the UI
 font, for code with no frame to measure in.
 """
@@ -68,7 +68,7 @@ def row(inside=0):
     """Height of a value view at the font in force: its line, on whole pixels, and LEAD above
     and below. What a body lays its rows out with. `inside=1` is the height of a value view
     called here, which is drawn with its own font: a style can make that another than the one
-    in force here (`style(font=lambda parent: parent + 2)`, each view larger than the view
+    in force here (`style(font_size=lambda parent: parent + 2)`, each view larger than the view
     around it); 2 is a view called in that one. Where there is no font to measure (a module's
     top level, before the first frame) it is ROW."""
     if imgui.get_current_context() is None:

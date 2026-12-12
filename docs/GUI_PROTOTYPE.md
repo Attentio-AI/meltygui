@@ -529,7 +529,7 @@ host that runs its root on every frame has nothing recorded and gets a frame
 request, as before. Without it a cached root keeps passing the value it read
 on its last run ([test_gui_readers.py](../tests/test_gui_readers.py)).
 
-### Relative fonts: `style(font=...)`, `style(weight=...)`
+### Relative fonts: `style(font_size=...)`, `style(weight=...)`
 
 A font is relative to the font around it ([the interface](GUI_VIEW_GUIDE.md#10-drawing),
 [what was decided](GUI_REQUIREMENTS.md#18-styling)). It is a property of
@@ -637,9 +637,9 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   list's height follows the list's font). A view that ran in a frame before a source
   edit landed in it is drawn as edited one frame later.
 
-### Levels: `style(level=...)` and `style(face=...)`
+### Levels: `style(level=...)` and `style(font=...)`
 
-The typeface is relative like the size, and a list for `face`, `font` or `weight` is stops
+The typeface is relative like the size, and a list for `font`, `font_size` or `weight` is stops
 that text sits on at a place ([the interface](GUI_VIEW_GUIDE.md#10-drawing),
 [what was decided](GUI_REQUIREMENTS.md#18-styling)). It rides on the relative fonts above:
 the same recorder calls, the same stack of font levels, the same stamp of a view call.
@@ -1051,8 +1051,8 @@ resolved in full.
 | Largest user so far | the [native editor](NATIVE_EDITOR.md): [editor_view.py](../meltygui/view/common/editor_view.py) |
 | Default views | [gui_any.py](../meltygui/core/rendering/gui_any.py) (`draw_any`, `is_default_for`), [keyed.py](../meltygui/core/rendering/keyed.py) (`Keyed`, `keyed_as`), [value_view.py](../meltygui/view/common/value_view.py), [dict_view.py](../meltygui/view/common/dict_view.py); tests [routing and rows](../tests/test_gui_any.py), [views](../tests/test_gui_any_view.py) |
 | Parameters built by their type, `draw_function` | `constructor`, `Ask`, `asking` in [gui_prototype.py](../meltygui/core/rendering/gui_prototype.py), `kind` in [lib.rs](../native/gui_prototype/src/lib.rs), [function_view.py](../meltygui/view/common/function_view.py); tests [built parameters](../tests/test_gui_value.py), [the function view](../tests/test_function_view.py); [example](../examples/gui_function.py) |
-| Relative fonts | `style(font=, weight=)`, `Levels.tell_fonts` in [relative_style.py](../meltygui/core/styling/relative_style.py); `FontManager.tell` / `sized` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRun` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_font_demo.py) |
-| Levels and typefaces | `style(face=, level=)`, `place`, `found`, `facing` in [relative_style.py](../meltygui/core/styling/relative_style.py); `Named`, `family`, `seek`, `lookup`, `listed`, `faces_of`, `readable`, `FontManager._answered`, `FontManager._lost` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRules`, `FontRun::entered`, `font_stop` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py), [test_font_loading.py](../tests/test_font_loading.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_level_demo.py) |
+| Relative fonts | `style(font_size=, weight=)`, `Levels.tell_fonts` in [relative_style.py](../meltygui/core/styling/relative_style.py); `FontManager.tell` / `sized` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRun` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_font_demo.py) |
+| Levels and typefaces | `style(font=, level=)`, `place`, `found`, `facing` in [relative_style.py](../meltygui/core/styling/relative_style.py); `Named`, `family`, `seek`, `lookup`, `listed`, `faces_of`, `readable`, `FontManager._answered`, `FontManager._lost` in [fonts.py](../meltygui/core/styling/fonts.py); `FontRules`, `FontRun::entered`, `font_stop` in the binding's `relative_style.h`; tests in [test_relative_style.py](../tests/test_relative_style.py), [test_font_loading.py](../tests/test_font_loading.py) and the binding's `tests/test_style_font.py`; [demo](../../cleanslate/style_level_demo.py) |
 | Session persistence | [app_session.py](../meltygui/core/runtime/app_session.py), [load_save_v2.py](../meltygui/core/conversion/load_save_v2.py) |
 | Contract tests | [a view follows its caller](../tests/test_gui_immediate.py), [the value parameter](../tests/test_gui_value.py), [identity](../tests/test_gui_identity.py), [persistence](../tests/test_gui_persistence.py), [positions](../tests/test_gui_position_api.py), [scroll/geometry](../tests/test_gui_scroll_geometry.py) |
 | Interactive and measured checks | [scroll lab](../examples/gui_scroll_lab.py), [benchmark](../tests/benchmark_gui_scrolling.py) |

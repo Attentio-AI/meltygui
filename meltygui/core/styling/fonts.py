@@ -162,7 +162,7 @@ def _build_groups():
 
 
 _GROUP_OF = _build_groups()
-# The families a relative font keeps (`style(font=...)`): a base font and the icons merged into
+# The families a relative font keeps (`style(font_size=...)`): a base font and the icons merged into
 # it, by a number the binding is told (FontManager.tell). A size or weight of one stays in it.
 _FAMILIES = tuple(font for font in Font if not font.value.merge)
 _FAMILY_OF = {font: number for number, font in enumerate(_FAMILIES)}
@@ -172,7 +172,7 @@ _KIN = tuple(next(number for number, other in enumerate(_FAMILIES) if other.valu
 # The manager and the bake the binding was last told the fonts of (FontManager.tell).
 _TOLD = [None, -1]
 
-# --- Families by name (`style(face=...)`) ---------------------------------------------------------
+# --- Families by name (`style(font=...)`) ---------------------------------------------------------
 # Lever: the names of the shipped fonts, each the family of one `Font` member (its icons and
 # glyph ranges). Any other name is a file path or a font of the system (`lookup`).
 _SHIPPED = {'dejavu sans': Font.DEJAVU_SANS_18, 'jetbrains mono': Font.JETBRAINS_MONO_16}
@@ -1086,7 +1086,7 @@ class FontManager:
 
     def tell(self, binding):
         """Tell the binding the fonts of the atlas as it is baked now, when it was not told them
-        yet: what `style(font=...)` and `style(weight=...)` find a pushed font's family, size
+        yet: what `style(font_size=...)` and `style(weight=...)` find a pushed font's family, size
         and weight with (meltygui-imgui: set_style_fonts), and `sized` as where it asks for
         another. A size or weight of a font is told as the font it is one of (`styled_font`)."""
         if _TOLD[0] is self and _TOLD[1] == self.bakes:

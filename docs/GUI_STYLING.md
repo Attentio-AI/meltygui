@@ -38,7 +38,7 @@ class Shot:
 CAMERA = style(inside={
     draw_collection: style(radius=lambda: 10.0, outline=0.0),
     'Scene': style(weight=700),
-    ('Camera', float): style(face='JetBrains Mono', weight=700),
+    ('Camera', float): style(font='JetBrains Mono', weight=700),
     draw_bool: style(radius=lambda: 12.0)
 })
 
@@ -93,8 +93,8 @@ A rule requests inputs by parameter name. Use `lambda parent, delta: ...` when y
 | `radius` | `radius=lambda: (12, 12, 0, 0)` | Return pixels in clockwise order from top left, or one number for all corners. A constant still needs a callable, e.g. `radius=lambda: 8`. |
 | `outline` | `outline=lambda parent, delta: parent + delta + 0.5` | Changes existing rectangular outlines. A number sets the width in pixels. Zero removes the stroke. |
 | `margin` | `margin=(6, 0, 2, 0)` | Left, top, right, bottom. A single number applies to all sides. A rule answers **one side at a time**. |
-| `font`, `weight`, `face` | `font=18, weight=700, face='DejaVu Sans'` | Point size, weight from 100 to 900, family or file. A fixed size sets the starting size. `font=lambda parent: parent + 2` also grows at each nested opaque fill. Fill steps change glyphs within the existing layout. |
-| `level` | `font=[24, 18, 15], level=0` | Lists of font sizes, weights or families are stops. Nested views and opaque fills advance from the first and hold at the last. A fractional level blends sizes and weights and picks the nearer face. |
+| `font_size`, `weight`, `font` | `font_size=18, weight=700, font='DejaVu Sans'` | Point size, weight from 100 to 900, family or file. A fixed size sets the starting size. `font_size=lambda parent: parent + 2` also grows at each nested opaque fill. Fill steps change glyphs within the existing layout. |
+| `level` | `font_size=[24, 18, 15], level=0` | Lists of font sizes, weights or families are stops. Nested views and opaque fills advance from the first and hold at the last. A fractional level blends sizes and weights and picks the nearer face. |
 
 For a selective margin, try `margin=lambda kind: 4.0 if kind == 'box' else None`. The available kinds are `view` (including ImGui widgets), `box` (a containing fill), `rect` and `line`. A margin rule can also ask for `parent` and `depth`. `None` skips that element. Returning zero creates a margin level with zero space.
 

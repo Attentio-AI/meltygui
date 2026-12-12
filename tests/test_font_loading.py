@@ -288,7 +288,7 @@ def test_hinting_a_bake_leaves_the_widget_that_is_held(io):
 
 
 def test_a_styled_size_that_is_not_baked_stands_in_at_its_own_size_until_the_bake(io):
-    """`style(font=...)` asks for sizes as a slider moves: until a size is baked a font of its own
+    """`style(font_size=...)` asks for sizes as a slider moves: until a size is baked a font of its own
     size stands in for it (the nearest baked font of the face, scaled), and the bake runs beside
     the frames. A face with nothing baked stands in with the UI font's letters at its own size."""
     manager = fonts.FontManager(io)
@@ -377,7 +377,7 @@ def test_a_native_frame_bakes_what_it_asked_for_after_it(io, monkeypatch):
     assert manager._baking is not None and manager._baking.done.wait(10)
 
 
-# --- families by name (`style(face=...)`) --------------------------------------
+# --- families by name (`style(font=...)`) --------------------------------------
 THIN = str(Path(fonts.__file__).parents[2] / 'resources' / 'dejavu' / 'DejaVuSans-ExtraLight.ttf')
 
 
