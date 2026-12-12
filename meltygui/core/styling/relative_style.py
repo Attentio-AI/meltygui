@@ -27,7 +27,7 @@ widgets alike.
 - A view sits on the fill of its parent that holds it; a popup or a floating window where the view
   that declares it sits; a root view on the window's background, which no rule moves. A view is
   drawn over all its parent draws, so its parent seats it as the parent's run ends (`Levels.settle`).
-- A background tuple sets the first fill. A list steps through colours and rules on nested fills.
+- A grey value or colour tuple sets the first fill. A list steps through colours and rules on nested fills.
 - `radius(parent, delta)` is the same for corners: a rectangle's corners are four radii (top left,
   top right, bottom right, bottom left, in pixels) and the rule is asked once for the four, with
   the corners of the level it is drawn on and their own offsets from them as written:
@@ -331,9 +331,11 @@ def number(value):
 
 
 def colour(value):
+    if number(value):
+        return (value, value, value, 1.0)
     if isinstance(value, tuple) and len(value) in (3, 4) and all(number(c) for c in value):
         return value if len(value) == 4 else (*value, 1.0)
-    raise TypeError('style(background=...) takes an RGB or RGBA tuple, a rule, or a list of these')
+    raise TypeError('style(background=...) takes a grey value, an RGB or RGBA tuple, a rule, or a list of these')
 
 
 def channels(rule):
@@ -384,9 +386,7 @@ def colours(value, level):
         def rgba(answer):
             if answer is None:
                 return parent + delta
-            if number(answer):
-                return (answer, answer, answer, 1.0)
-            return colour(tuple(answer))
+            return colour(answer if number(answer) else tuple(answer))
         return tuple(a + (b - a) * (at - index) for a, b in zip(rgba(low), rgba(high)))
 
     return kept(palette)
@@ -400,7 +400,7 @@ def stroke(outline):
         named(outline)
         return kept(outline)
     if not number(outline) or not 0.0 <= outline < float('inf'):
-        raise TypeError('style(outline=...) takes pixels or a function of the arguments it names (parent, delta)')
+        return 0.0
     return float(outline)
 
 
@@ -593,7 +593,7 @@ class style:
     A list for `font_size`, `weight` or `font` is its stops, heading end first. Text sits at a place
     on them: 0 where the stops are written, one stop further in each nested view or fill, held at the
     last. `level` is that place: a number, or a rule of the place around it (`parent`).
-    A background tuple starts a colour. A list selects RGB, RGBA or rules by fill level.
+    A background number sets opaque grey. A list selects grey, RGB, RGBA or rules by fill level.
     `inside` is a table for the things drawn under the style, `{path: style}`: a path names a
     thing by what it is and what it is in (a view or any Python function, a type, a name, a
     `Shaped`, or a tuple of them, outermost first). A dict is the table as written; a rule is

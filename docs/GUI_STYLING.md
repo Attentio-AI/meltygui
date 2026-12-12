@@ -88,7 +88,7 @@ A rule requests inputs by parameter name. Use `lambda parent, delta: ...` when y
 
 | Property | Example | Details |
 | --- | --- | --- |
-| `background` | `background=(1, 0, 0, 0.5)` | Sets the first fill. Nested fills keep their written offsets. RGB defaults to opaque. |
+| `background` | `background=(1, 0, 0, 0.5)` | Sets the first fill. Nested fills keep their written offsets. `background=0.5` means `(0.5, 0.5, 0.5, 1.0)`. RGB defaults to opaque. |
 | `background` | `background=lambda parent, delta: parent + delta` | The rule receives RGBA together. Arithmetic and `.clip()` work channel by channel. Opaque rectangle fills and tints form levels. Thin fills such as carets are marks. Text, lines and translucent marks follow the change in the fill beneath them. |
 | `radius` | `radius=lambda: (12, 12, 0, 0)` | Return pixels in clockwise order from top left, or one number for all corners. A constant still needs a callable, e.g. `radius=lambda: 8`. |
 | `outline` | `outline=lambda parent, delta: parent + delta + 0.5` | Changes existing rectangular outlines. A number sets the width in pixels. Zero removes the stroke. |
