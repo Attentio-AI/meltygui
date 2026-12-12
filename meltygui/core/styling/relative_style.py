@@ -62,17 +62,16 @@ widgets alike.
   scale): a font is relative to the font around it. `font(parent, delta)` returns a size:
   `parent` is the size in force around it, as styled, and `delta` how much larger the code wrote
   this font than the one around it, which is 0 unless the code pushed one. The rule is asked
-  where a font comes into force: as a view begins, as a style block opens, and for each
-  `imgui.push_font` of a body. Not as a shape is drawn: a body measures and places its text
-  before it draws any, so a font is a property of the layout, like `margin`.
-  `font=lambda parent, delta: parent + delta - 1` makes each view 1 smaller than the view
-  around it; `with style(font=lambda parent: parent + 2):` the text of a block 2 larger than the
+  as a view begins, as a style block opens, for a pushed font and on opaque fills.
+  A fill steps from the one beneath it at draw time without changing layout.
+  `font=lambda parent, delta: parent + delta - 1` makes nested boxes one point smaller.
+  `with style(font=lambda parent: parent + 2):` makes the text of a block 2 larger than the
   text around it. A number is the size, as `base` is the colour: `font=16` is the size of the
   view under the style (of the block it opens), and inside it a pushed font, and a view called
   there, keeps its written offset. The family stays as written, and its merged icons scale along.
 - `weight` is the same for the weight of text, 100 to 900: `weight=lambda parent, delta: parent +
   delta + 100`, or a number. It is drawn with the nearest face the font has (DejaVu: 200, 400,
-  700); `parent` is the weight as the rule answered it, so steps add up across views.
+  700); `parent` is the weight as the rule answered it, so steps add up across nested boxes.
 - `face` is the family of text: a name (`face='JetBrains Mono'`), looked up in the shipped fonts,
   then as a file path, then in the system's fonts, and baked on first use. A name with no font
   draws with the family around it. `face(parent, delta)` returns a name: `parent` is the family
@@ -80,7 +79,7 @@ widgets alike.
   typeface (a code font) keeps its own.
 - A list is the stops: `face=['DejaVu Serif', 'DejaVu Sans']`, `font=[32, 22, 16, 13]`,
   `weight=[700, 600, 400]`, heading end first. Text sits at a place on them: 0 where the stops
-  are written (the view under the style, the block it opens), and each view inside is one stop
+  are written (the view under the style, the block it opens), and each view or nested fill is one stop
   further, held at the last stop of the longest list (a shorter one holds its last value).
   Between two stops a size and a weight blend, and the family is the nearer one.
 - `level` is that place, relative as `font` is: `level=lambda parent: parent - 1` is one stop
@@ -524,7 +523,7 @@ class style:
     margin of the view around it.
     `font` is the size of text, in points: a font is relative to the font around it. A rule is
     asked with `parent`, the size in force around it, and `delta`, how much larger the code wrote
-    this font (0 unless it pushed one): as a view begins, as a block opens, and for each
+    this font (0 unless it pushed one): as a view begins, as a block opens, on opaque fills and for each
     `imgui.push_font`. A number is the size, and a pushed font keeps its written offset from it.
     `weight` is the same for the weight of text (100 to 900, drawn with the nearest face).
     A size is held to 4 to 96 points and a weight to 100 to 900, written or answered by a rule;
@@ -533,7 +532,7 @@ class style:
     system's), or a rule that answers one, with `parent` the family around it and `delta` the
     family the code wrote.
     A list for `font`, `weight` or `face` is its stops, heading end first. Text sits at a place
-    on them: 0 where the stops are written, one stop further in each view inside, held at the
+    on them: 0 where the stops are written, one stop further in each nested view or fill, held at the
     last. `level` is that place: a number, or a rule of the place around it (`parent`).
     `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on:
     above a view only.
@@ -933,7 +932,7 @@ def recorder(base):
                 self.before = style_calls.TABLE.get()
                 style_calls.put(self.inside)
                 levels.live = True
-            tint = levels.backdrop(self.node) if self.rule is not None else None
+            tint = levels.backdrop(self.node) if self.rule is not None or self.fonted else None
             margin = self.margin
             if callable(margin) or margin != self.edged:
                 # A rule's code can be replaced in place: told as each run begins. A view that

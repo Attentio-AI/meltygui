@@ -696,7 +696,7 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
 
   ```python
   style(font=16)                                        # text under it is 16; a font the code pushes keeps its offset
-  style(font=lambda parent, delta: parent + delta - 1)  # each view 1 smaller than the view around it
+  style(font=lambda parent, delta: parent + delta - 1)  # step down one point per nested fill
   with style(font=lambda parent: parent + 2):           # 2 larger than the text around it
       imgui.text('Header')
   imgui.text('Sub heading')
@@ -705,7 +705,10 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
 
   `parent` is the size in force around it, as styled; `delta` is how much larger the
   code wrote this font, 0 unless it pushed one. The rule is asked where a font comes
-  into force: a view beginning, a style block opening, `imgui.push_font`. Sizes are
+  into force and on opaque fills. A view or block sets the font for bare text.
+  Each nested box steps from the box beneath it, even within a single view.
+  A pushed font keeps its written offset on the box. The extra steps affect drawing
+  only. Allow space for larger text since the original clip rectangles still apply. Sizes are
   points as written in code; the family stays and its icons scale along.
   A size is held to 4 to 96 points and a weight to 100 to 900, written as a number or
   answered by a rule: one out of range (0, a negative one) is the nearest in range. A
@@ -721,7 +724,7 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   @os_window
   def app(): ...
 
-  # nothing to write in the views: each view inside is one stop further along, the last stop holds
+  # Nested fills step through the same lists. The last stop holds.
 
   with style(level=lambda parent: parent - 1):     # one stop toward the header from the text around it
       imgui.text('Header')
@@ -735,9 +738,8 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   and a shorter one holds its last value. One given as a number or a rule stays
   independent of the level. `level` is the place on the stops, relative as `font` is:
   a number is the place, a rule moves from the place around it. Without it each view
-  is one stop on from the body that calls it, the common views too: where that body's
-  own text is at place 1, a button's label and a dict's keys are at 2, and the dict's
-  values, each a view the dict calls, at 3. A block or a pushed font keeps the place.
+  advances one stop for layout. For drawing, a child on a fill takes that fill's
+  place. Its own opaque fills advance from there. A block or a pushed font keeps the place.
   Place 0 is where the stops are written: the decorated view's own text, or a block's
   own text. Between two stops
   size and weight blend (`level=1.5` is halfway) and the typeface switches at the

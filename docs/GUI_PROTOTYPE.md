@@ -538,12 +538,15 @@ number above a view or around a part of a body, found by `Levels.rule`, told to 
 view's recorder as each run begins (`DrawCapture.refont`) and again where a block opens
 or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the text:
 
-- **The binding swaps the font where it comes into force**, never when it is drawn.
-  A recorded view keeps a stack of font levels (`FontRun` in the binding's
-  `relative_style.h`): the font around the view, the view's own, then each block and
-  each `imgui.push_font` of its body. `ImGui::PushFont` asks the rule with the level
-  under it as `parent` and the written difference as `delta`, and pushes the font the
-  answer names. Layout and text therefore agree: ImGui measures with the font it draws.
+- **Views, blocks and pushes set the layout font.** The binding's `FontRun` keeps the
+  written and styled font at each push. The existing layout path still measures with it.
+- **Opaque fills set the drawing font.** In `relative_style.h`, `Style::step` keeps
+  the font for each fill only when relative rules or stops are active. It uses the same
+  parent as colour and radius. `ImDrawList::AddText` shares the colour lookup with
+  `Style::text`, preserves the authored offset and scales the selected font at the UI scale.
+  `RetainedCapture::seat` also checks the font under a child. A changed fill can therefore
+  redraw a cached label even when its colour and rectangle stayed the same. No extra
+  measuring pass runs. Large text can still clip in the original geometry.
 - **Which font an answer names** is the host's: `FontManager.tell` gives the binding the
   fonts of the atlas after each bake (`set_style_fonts`: font, family, authored size,
   weight), and `FontManager.sized(family, size, weight)` is asked once per bake for a
@@ -573,7 +576,8 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
 - **An immediate root** (`use_cache=False`) is no view, so nothing records its text.
   The font its `@style` gives is pushed for its body as the host's tree begins
   (`Levels.enter`, the binding's `open_style_font`), and so is a block in that body
-  (`style.push` outside a view). A font the body pushes under it keeps its offset, and
+  (`style.push` outside a view). `FontLoose` tracks fills for the lifetime of a relative
+  font scope there. A font the body pushes under it keeps its offset, and
   the views called there begin with it. The first such push of an app with no other
   style gives the views recorders that take a style (`Levels.loose`).
 - **The first frame of a lone block.** A view whose body pushes the app's first style
@@ -644,7 +648,7 @@ the same recorder calls, the same stack of font levels, the same stamp of a view
   `relative_style.h` holds the family, size and weight as written and as styled, and the
   place. A view's rules are `FontRules`: one `FontRule` each for sizes, weights, faces and
   places, each a rule, a given value or stops (a list interned by `stops_keep`).
-- **A view beginning moves the place**, `FontRun::entered`: to the number its style gives,
+- **A view beginning or an opaque fill moves the place**, `FontRun::entered`: to the number its style gives,
   else to what its `level` rule makes of the place around it, else one stop on. The place is
   held to the longest list. Then each property with stops reads them at the place
   (`font_stop`: linear between two stops, the nearer one for a family), and each with a rule

@@ -2303,6 +2303,14 @@ working example.
   bake beside the launch and stand in, grey, until they arrive. A face or weight the first frame
   asks for that the atlas has not got holds that frame for a bake of one size of it, as every new
   font held it before.
+- **Size and weight follow nested fills** (2026-12-12). Lukas approved the existing
+  `style(font=..., weight=...)` interface. A number sets a value, a rule adjusts
+  `parent` with an optional written `delta`, and lists step together and hold their last
+  entries. Opaque rectangles inside a view count, including nested dictionary boxes.
+  Keep bare text working in a block such as `with style(font=24, weight=700)`, along
+  with decorators and `inside` selectors. Keep the fast path for ordinary drawing.
+  The first stage changes glyphs within fills. Growing boxes and moving later rows
+  remain separate work under the layout requirements below.
 - **A level is a scope of the clip and ID stack, for every attribute** (2026-12-09). Asked where
   the font that changes with each nested dict stood, Lukas: "it should work exactly like corner
   radius works. we don't need a new way to do this, it should use the push clip push id like the
