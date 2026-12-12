@@ -80,7 +80,7 @@ def app():
 | `style(inside={selector: style(...)})` | Calls that match while this table is in force. Each property has its own winner. |
 | `look.push()` and `look.pop()` | The same scope when a block is awkward. Pop in reverse order, using `try/finally`. |
 
-Ordinary rules such as `background` and `radius` continue inside child views until overridden, one property at a time. A new radius can coexist with an outer colour rule. **`base` and `effect` are local.** A block gives an effect to the fills it draws and the views it calls directly. Those views' own children need their own match. For example, to give every view under a block a dimming effect, use `style(inside={object: style(effect='return color * 0.8;')})`. That selector does not intercept individual draw-list primitives.
+Ordinary rules such as `background` and `radius` continue inside child views until overridden, one property at a time. A new radius can coexist with an outer colour rule. **`effect` is local.** A block gives an effect to the fills it draws and the views it calls directly. Those views' own children need their own match. For example, to give every view under a block a dimming effect, use `style(inside={object: style(effect='return color * 0.8;')})`. That selector does not intercept individual draw-list primitives.
 
 ### Write relative rules
 
@@ -88,13 +88,27 @@ A rule requests inputs by parameter name. Use `lambda parent, delta: ...` when y
 
 | Property | Example | Details |
 | --- | --- | --- |
-| `base` | `base=(0.09, 0.12, 0.18)` | Sets a view's starting colour. A block gives this to directly called views. |
-| `background` | `background=lambda parent, delta: parent + delta` | The rule receives RGB together. Arithmetic and `.clip()` work channel by channel. Opaque rectangle fills and tints form levels. Thin fills such as carets are marks. Text, lines and translucent marks follow the change in the fill beneath them. |
+| `background` | `background=(1, 0, 0, 0.5)` | Sets the first fill. Nested fills keep their written offsets. RGB defaults to opaque. |
+| `background` | `background=lambda parent, delta: parent + delta` | The rule receives RGBA together. Arithmetic and `.clip()` work channel by channel. Opaque rectangle fills and tints form levels. Thin fills such as carets are marks. Text, lines and translucent marks follow the change in the fill beneath them. |
 | `radius` | `radius=lambda: (12, 12, 0, 0)` | Return pixels in clockwise order from top left, or one number for all corners. A constant still needs a callable, e.g. `radius=lambda: 8`. |
 | `outline` | `outline=lambda parent, delta: parent + delta + 0.5` | Changes existing rectangular outlines. A number sets the width in pixels. Zero removes the stroke. |
 | `margin` | `margin=(6, 0, 2, 0)` | Left, top, right, bottom. A single number applies to all sides. A rule answers **one side at a time**. |
 | `font_size`, `weight`, `font` | `font_size=18, weight=700, font='DejaVu Sans'` | Point size, weight from 100 to 900, family or file. A fixed size sets the starting size. `font_size=lambda parent: parent + 2` also grows at each nested opaque fill. Fill steps change glyphs within the existing layout. |
 | `level` | `font_size=[24, 18, 15], level=0` | Lists of font sizes, weights or families are stops. Nested views and opaque fills advance from the first and hold at the last. A fractional level blends sizes and weights and picks the nearer face. |
+
+To replace the old `base` plus `background` combination, put the starting colour and rule in one list.
+
+```python
+with style(background=[(0.5, 0, 0, 0.5), lambda parent, delta: parent + delta * 0.1]):
+    draw_any(settings)
+```
+
+Each original opaque fill advances one stop. Siblings share a stop. The last entry repeats.
+Use `level=lambda parent: parent + 0.5` on the same style to blend adjacent answers halfway.
+`parent` is the resolved RGBA before compositing. `delta` compares the original colours.
+Read components as `parent.r`, `parent.g`, `parent.b`, `parent.a` or unpack them.
+A number or RGB operand preserves alpha. Use `parent * (1, 1, 1, 0.8)` to fade.
+Changing opacity leaves the hierarchy intact, even at zero.
 
 For a selective margin, try `margin=lambda kind: 4.0 if kind == 'box' else None`. The available kinds are `view` (including ImGui widgets), `box` (a containing fill), `rect` and `line`. A margin rule can also ask for `parent` and `depth`. `None` skips that element. Returning zero creates a margin level with zero space.
 
@@ -240,7 +254,7 @@ A check on an incoming frame cannot wake an idle application by itself. Keep set
 | Symptom | First check |
 | --- | --- |
 | A rule hits the wrong thing | Identify the function actually called, its value type and its name. Check for a nearer block with a literal `inside` table. |
-| A style vanishes at a child | Check whether it is `base` or `effect`. Match the child explicitly. |
+| A style vanishes at a child | Check whether it is `effect`. Match the child explicitly. |
 | A lens looks clear or blank | Draw a strong pattern first, in the same pass. A separately rasterized root, popup or floating window cannot sample its surroundings in another pass. |
 | An effect looks exactly like the unstyled fill | Read the shader diagnostic on stderr. A failed program falls back to the original fill. Try a solid colour such as `return vec4(1.0, 0.0, 0.0, 1.0);` to verify the target. |
 | Text becomes hard to read | Check the edited values, branch labels, dim counts and selection over the brightest backdrop. Keep a darker area under text and use less distortion on small fields. |
