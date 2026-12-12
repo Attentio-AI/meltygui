@@ -1677,6 +1677,10 @@ working example.
   to set the tone and everything else to be referenced to it." So the
   offset is not to be split into lightness and chroma, and text is not to be
   given its hue back.
+- **Original rectangles determine style levels** (2026-12-12). Decide whether a
+  rectangle establishes a level before applying its style. Changing its styled
+  opacity must leave the hierarchy intact. What `parent` means for a translucent
+  background is still open.
 - **One background colour** (2026-12-12). Lukas wants to simplify `base` and
   `background` into one property. The theming lab uses both a starting colour
   and a rule for the fills inside. The spelling and inheritance are still open.
