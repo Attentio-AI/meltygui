@@ -116,6 +116,8 @@ class Scope:
         self.at = at
         capture(self.path)             # how its repository is now is the launch version (once, on a thread)
         self.file = opened(self.path) if at in (None, 'disk') else version(self.path, at)
+        if isinstance(thing, type) and not self.file.fixed:
+            self.file.classes[self.keys] = thing
 
     @property
     def tree(self):

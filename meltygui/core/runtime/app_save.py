@@ -326,22 +326,41 @@ def defaults(value, start, names):
             and spelled(getattr(value, name)) != spelled(getattr(start, name))]
 
 
-def _tree_edit(path, keys, name, value):
-    """A file tree wrote a literal. Make it the live value and the next checkpoint's baseline."""
-    if not isinstance(name, str) or _embedded_app_state.get() is not None:
+def _tree_edit(file, keys, name, text):
+    """Re-evaluate just this assignment in its live class, once per owner."""
+    if _embedded_app_state.get() is not None:
         return
+    owners = {}
     for kept in _kept.values():
-        if not isinstance(kept, Coded) or kept.realpath != path:
+        if not isinstance(kept, Coded) or kept.realpath != file.path:
             continue
         for owner, field, label in kept.fields:
             if field == name and tuple(owner.__qualname__.split('.')) == keys:
-                try:
-                    literal = spelled(value)
-                except TypeError:
-                    return         # code in progress has no literal value yet
-                setattr(owner, name, value)
-                kept.held[label] = literal
+                owners[owner] = (kept, label)
                 break
+    # Source(cls) also works without @save, including classes nested under cls.
+    for depth in range(len(keys), 0, -1):
+        owner = file.classes.get(keys[:depth])
+        if owner is None:
+            continue
+        for key in keys[depth:]:
+            owner = vars(owner).get(key)
+            if not isinstance(owner, type):
+                return
+        if name in vars(owner):
+            owners.setdefault(owner, None)
+        break
+    for owner, saved in owners.items():
+        try:
+            value = given(text, owner)
+            if saved:
+                literal = spelled(value)
+            setattr(owner, name, value)
+        except Exception:
+            continue  # keep the last working value while the expression is incomplete
+        if saved:
+            kept, label = saved
+            kept.held[label] = literal
 
 
 class Coded:
