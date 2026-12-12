@@ -8,8 +8,9 @@ before or after, runs the dispatcher. That one has the function's own signature 
     if asker.on:  return asker.call(record, args, kwargs)       # the asker runs what it likes, around what it likes
     else:         return record.original(...)                   # the code the function had
 
-For an asker with `unbound`, a replacement receives exactly the positional and keyword
-arguments written by the caller. The original still binds defaults when it actually runs.
+A function instrumented as `written` hands the asker exactly the positional and keyword
+arguments the caller wrote, for a replacement to bind as its own; the original still binds
+its defaults when it runs. Ask for it only where a replacement is run: it packs every call.
 
 `record.original` is a function with that code, the same globals and the same closure cells. This
 file knows functions and nothing of who asks: an asker is any object with `on` and `call`.
@@ -19,20 +20,25 @@ file knows functions and nothing of who asks: an asker is any object with `on` a
   through `code` and `recode` here, so an edit of an instrumented function reaches the kept original
   and the dispatcher is made again for the new signature.
 
-A dispatcher that preserves the call as written packs arguments even outside a styled scope.
-View dispatchers bind the wrapper signature directly.
+Cost of a call while the asker is off (Python 3.12, this machine, a value and three
+keywords): +30 ns with the function's own parameters, +250 ns as `written`. A function nobody
+instrumented costs nothing. An asker that gives `scope`, a ContextVar and the value that means
+off, is tested in the dispatcher itself; any other is asked for `on`.
 
 Levers: `source` writes the dispatcher (what it tests and what it hands the asker); `TEMPLATES`
-keeps one compiled per signature; a signature that cannot be written out (a parameter of a
-generator expression) gets the `*args, **kwargs` form.
+keeps one compiled per signature; a signature that cannot be written out (`nameable`: a
+parameter of a generator expression, a keyword) is instrumented as `written`.
 """
+import keyword
 import types
+import unicodedata
 import warnings
 import weakref
 
 VARARGS, VARKEYWORDS = 0x04, 0x08       # code flags: the function takes *args, **kwargs
 # What stands in the dispatcher's source for the three objects it holds as constants.
 ASKER, RECORD, ORIGINAL = '\0dispatch asker', '\0dispatch record', '\0dispatch original'
+SCOPE, OFF = '\0dispatch scope', '\0dispatch off'      # an asker's `scope`: the ContextVar and its off value
 # (parameter layout, free variables) -> the dispatcher's code before its constants are filled in.
 TEMPLATES = {}
 
@@ -43,10 +49,10 @@ class Record:
     The function's code holds this record, so the record holds the function weakly (`live`, called
     to read it: what an asker does for each call): an instrumented function is no cycle, and goes
     with its last name as any other does."""
-    __slots__ = ('live', 'original', 'asker')
+    __slots__ = ('live', 'original', 'asker', 'written')
 
-    def __init__(self, function, original, asker):
-        self.live, self.original, self.asker = weakref.ref(function), original, asker
+    def __init__(self, function, original, asker, written=False):
+        self.live, self.original, self.asker, self.written = weakref.ref(function), original, asker, written
 
     function = property(lambda self: self.live())
 
@@ -80,11 +86,12 @@ def layout(code):
             next(rest) if code.co_flags & VARARGS else None, next(rest) if code.co_flags & VARKEYWORDS else None)
 
 
-def source(code, unbound):
+def source(code, written, scoped):
     """The dispatcher for `code`, as source: the same parameters, the call handed to the asker
-    while it is on, else passed to the original as it came. The free variables are named (after
-    the return, so they cost nothing) because a function takes only code with as many as it has cells."""
-    if unbound:
+    while it is on, else passed to the original as it came (`written`: every call packed and
+    handed to `Record.forward`). The free variables are named (after the return, so they cost
+    nothing) because a function takes only code with as many as it has cells."""
+    if written:
         cells = ', '.join(f'cell{i}' for i in range(len(code.co_freevars)))
         return (f'def factory({cells}):\n'
                 '    def dispatcher(*args, **kwargs):\n'
@@ -92,9 +99,6 @@ def source(code, unbound):
                 f'        {cells}\n'
                 '    return dispatcher\n')
     before, positional, only, star, stars = layout(code)
-    names = before + positional + only + tuple(name for name in (star, stars) if name)
-    if not all(name.isidentifier() for name in names + code.co_freevars):
-        before, positional, only, star, stars = (), (), (), 'args', 'kwargs'
     parameters = list(before) + ['/'] * bool(before) + list(positional)
     parameters += ['*' + star] if star else ['*'] * bool(only)
     parameters += list(only) + (['**' + stars] if stars else [])
@@ -107,32 +111,47 @@ def source(code, unbound):
     held = '; '.join(code.co_freevars)
     return (f'def factory({", ".join(code.co_freevars)}):\n'
             f'    def dispatcher({", ".join(parameters)}):\n'
-            f'        if {ASKER!r}.on:\n'
+            + (f'        if {SCOPE!r}.get() is not {OFF!r}:\n' if scoped else f'        if {ASKER!r}.on:\n') +
             f'            return {ASKER!r}.call({RECORD!r}, ({"".join(name + ", " for name in passed)}), {keywords})\n'
             f'        return {ORIGINAL!r}({onward})\n'
             + (f'        {held}\n' if held else '') +
             '    return dispatcher\n')
 
 
+def nameable(code):
+    """Whether a dispatcher can be written with the parameters of `code`, each name as it is: not
+    the `.0` of a generator expression, no keyword, and none the compiler refuses or respells."""
+    before, positional, only, star, stars = layout(code)
+    names = before + positional + only + tuple(name for name in (star, stars) if name) + code.co_freevars
+    return all(name.isidentifier() and not keyword.iskeyword(name) and name != '__debug__'
+               and unicodedata.normalize('NFKC', name) == name for name in names)
+
+
 def dispatcher(code, record):
-    """The code that takes the place of `code` in `record.function`."""
-    unbound = getattr(record.asker, 'unbound', False)
-    key = (len(code.co_freevars),) if unbound else (layout(code), code.co_freevars)
+    """The code that takes the place of `code` in `record.function`. Parameters that cannot be
+    written out make it `written` from here on: that form names none of them."""
+    if not record.written and not nameable(code):
+        record.written = True
+    scope = getattr(record.asker, 'scope', None)
+    key = (len(code.co_freevars),) if record.written else (layout(code), code.co_freevars, scope is not None)
     template = TEMPLATES.get(key)
     if template is None:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', SyntaxWarning)      # (the stand-ins are strings that are called)
-            factory = compile(source(code, unbound), '<dispatcher>', 'exec')
+            factory = compile(source(code, record.written, scope is not None), '<dispatcher>', 'exec')
         made = next(const for const in factory.co_consts if isinstance(const, types.CodeType))
         template = TEMPLATES[key] = next(const for const in made.co_consts if isinstance(const, types.CodeType))
     filled = {ASKER: record.asker, RECORD: record, ORIGINAL: record.original}
+    if scope is not None:
+        filled[SCOPE], filled[OFF] = scope
     consts = tuple(filled.get(const, const) if const.__class__ is str else const for const in template.co_consts)
     return template.replace(co_consts=consts + (record,), co_name=code.co_name, co_qualname=code.co_qualname,
                             co_filename=f'<dispatcher of {code.co_qualname}>')
 
 
-def instrument(function, asker):
-    """Swap `function`'s code for a dispatcher that asks `asker`, once: the record it has."""
+def instrument(function, asker, written=False):
+    """Swap `function`'s code for a dispatcher that asks `asker`, once: the record it has.
+    `written`: the asker is handed each call as the caller wrote it, from here on."""
     if not isinstance(function, types.FunctionType):
         raise TypeError(f'{getattr(function, "__qualname__", function)!r} has no Python code to swap: '
                         'only a function written in Python can be named')
@@ -140,17 +159,29 @@ def instrument(function, asker):
     if record is not None:
         if record.asker is not asker:
             raise ValueError(f'{function.__qualname__} is already asked for by another asker')
+        if written and not record.written:
+            record.written = True
+            function.__code__ = dispatcher(record.original.__code__, record)
+            expose(function, record)
         return record
     code = function.__code__
     original = types.FunctionType(code, function.__globals__, function.__name__, function.__defaults__, function.__closure__)
     original.__kwdefaults__ = function.__kwdefaults__
     original.__qualname__, original.__module__, original.__doc__ = function.__qualname__, function.__module__, function.__doc__
-    record = Record(function, original, asker)
+    record = Record(function, original, asker, written)
     function.__code__ = dispatcher(code, record)
-    if getattr(asker, 'unbound', False) and not hasattr(function, '__wrapped__'):
-        original.__annotations__ = function.__annotations__
-        function.__wrapped__ = original
+    expose(function, record)
     return record
+
+
+def expose(function, record):
+    """A dispatcher that packs its call has no parameters to show: inspection is sent to the
+    original, with the defaults the function has now."""
+    if record.written:
+        record.defaults(function)
+        if not hasattr(function, '__wrapped__'):
+            record.original.__annotations__ = function.__annotations__
+            function.__wrapped__ = record.original
 
 
 def restore(function):
@@ -168,6 +199,7 @@ def sync(function):
     if record is not None:
         record.defaults(function)
         record.original.__annotations__ = function.__annotations__
+        expose(function, record)
 
 
 def code(function):
@@ -185,4 +217,5 @@ def recode(function, replacement):
     else:
         record.original.__code__ = replacement
         function.__code__ = dispatcher(replacement, record)
+        expose(function, record)
 

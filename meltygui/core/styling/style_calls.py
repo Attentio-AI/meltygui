@@ -158,6 +158,11 @@ def arm(table):
         table.armed = True
         for function in table.functions:
             seen(function)
+        for found, _ in table.rows:
+            # A plain function a row swaps: its replacement binds the call as the caller wrote it.
+            last = found.path[-1]
+            if found.style.view is not None and found.kinds[-1] == style_table.FUNCTION and not last.__dict__.get('__gui__'):
+                dispatch.instrument(last, FUNCTIONS, written=True)
         if table.general:
             watch()
     return table
@@ -414,6 +419,7 @@ def one(cache, target, start, steps, step, walk, args, kwargs):
 
 class Scoped:
     __slots__ = ()
+    scope = TABLE, EMPTY        # what a dispatcher tests for itself (dispatch.py): no table, no asking
 
     @property
     def on(self):
@@ -474,7 +480,6 @@ class Views(Scoped):
 class Functions(Scoped):
     """What the dispatcher of any other function asks: a thing only for a row that names it."""
     __slots__ = ()
-    unbound = True
 
     def call(self, record, args, kwargs):
         table, function = TABLE.get(), record.live()
