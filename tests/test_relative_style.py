@@ -1608,6 +1608,39 @@ def test_a_view_has_the_font_around_it_alone_and_runs_when_that_font_is_another(
     assert host.step() == []
 
 
+def test_fill_fonts_step_inside_one_view_and_come_to_rest(rules, typeface, monkeypatch):
+    import meltygui_imgui as imgui
+    from meltygui.core.rendering.gui_prototype import gui
+    from meltygui.core.styling.fonts import FontManager
+
+    asked, runs = set(), []
+    resolve = FontManager.sized
+
+    def track(self, family, size, weight):
+        asked.add((size, weight))
+        return resolve(self, family, size, weight)
+
+    monkeypatch.setattr(FontManager, 'sized', track)
+
+    @gui
+    def boxes(input_value=None):
+        runs.append(True)
+        pen = imgui.get_window_draw_list()
+        with style(font=lambda parent: parent + 1, weight=lambda parent: parent + 100):
+            for i in range(4):
+                y = 40 * i
+                pen.add_rect_filled(0., y, 240., 180., (0., 0., 0.))
+                pen.add_text(5., y + 2., (1., 1., 1.), 'Level')
+            assert imgui.get_font_size() == 19
+
+    host = typeface(lambda: boxes(name='boxes', left=10., top=10., width=260., height=200.))
+    host.settle()
+    assert {(20, 600), (21, 700), (22, 800), (23, 900)} <= asked
+    runs.clear()
+    host.step()
+    assert not runs
+
+
 def test_a_dict_under_a_rule_that_grows_each_view_has_rows_as_high_as_its_values(rules, typeface):
     """Each view 8 larger than the view around it: the dict draws its keys with its own font and
     its values are views of their own, 8 larger again. A row is as high as the larger of the two."""

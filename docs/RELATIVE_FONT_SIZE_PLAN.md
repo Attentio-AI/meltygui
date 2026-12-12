@@ -1,5 +1,10 @@
 # Relative font size on the corner radius system (plan)
 
+2026-12-12. The drawing stage now covers size, weight and lists. The approved
+[interface](GUI_VIEW_GUIDE.md#10-drawing) keeps bare text in blocks. The binding
+uses the existing font rules through `refont` and `fonts`. It shares the fill lookup
+with colour. Layout adjustment remains open. The original proposal follows.
+
 2026-12-10. A plan, not built. Starts from the stable code: meltygui `prototype/more-textures`
 after e1840db5, meltygui-imgui `main` after 81be188 (binding 2.0.20). The set-aside v7 build is on
 `archive/style-levels-v7` and is not used.
