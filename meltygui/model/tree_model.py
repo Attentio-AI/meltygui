@@ -542,6 +542,22 @@ class Tree:
         line = self.source.native.slice(max(0, low - REACH), low).rpartition('\n')[2]
         return line[:len(line) - len(line.lstrip())], len(line)
 
+    def _apply(self, branch, key, text):
+        """An item edit belongs to the whole assignment. Read its current span, including pending edits."""
+        body, name = branch, key
+        while body.kind in ('list', 'tuple', 'dict', 'set', 'call'):
+            body, name = body.parent, body.key
+        if body.kind != 'class' or not isinstance(name, str) or f'{name}#1' in body:
+            return
+        if body is not branch:
+            try:
+                _, low, high = self.spot(body, name)
+            except KeyError:
+                return  # an unfinished expression can temporarily remove the assignment
+            text = self.source.native.slice(low, high)
+        from meltygui.core.runtime.app_save import _tree_edit
+        _tree_edit(self.source, body.path, name, text)
+
     def put(self, branch, key, value):
         """Write `value` in place of the value under `key` of `branch`: one splice of the source, which
         every editor on it follows. The tree answers `value` there until that text is read."""
@@ -567,12 +583,9 @@ class Tree:
             self.writing = False
         self.pending[(branch.path, key)] = (value, source.head, low, low + len(text))
         (self.coded.add if isinstance(value, Code) else self.coded.discard)((branch.path, key))
-        if branch.path and not isinstance(value, (Code, Branch)):
+        if branch.path:
             from meltygui.model.source_file_model import File
             if isinstance(source, File):
-                from meltygui.core.runtime.app_save import _tree_edit
-                if type(value) is float and not text.startswith('float('):
-                    value = float(text)  # spell rounds to 15 significant digits
-                _tree_edit(source.path, branch.path, key, value)
+                self._apply(branch, key, text)
         if type(value) in BRACKETS and native.size <= INLINE:
             self.read()            # its items are entries: have them here (a long text is read on its thread)

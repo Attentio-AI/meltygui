@@ -713,6 +713,56 @@ def test_source_tree_updates_the_live_class_and_checkpoint_default(tmp_path, mon
     assert not capsys.readouterr().err
 
 
+@pytest.mark.parametrize('saved', [True, False])
+def test_source_tree_rebuilds_the_edited_field_in_its_class(tmp_path, monkeypatch, capsys, saved):
+    from meltygui.model.source_file_model import flush
+    from meltygui.model.tree_model import Code
+
+    text = """from meltygui import save
+BASE = 4
+@save(to_code=True)
+class StyleParams:
+    font_size = 17
+    outline = 4
+    margin = (40, 18, 8, 13)
+    background = (0.3555, 0.27, 0.16)
+    options = [{'edges': (BASE, 2)}, {'tags': {3, 5}}]
+
+    class Nested:
+        other = 42
+        pair = (1, 2)
+"""
+    if not saved:
+        text = text.replace('@save(to_code=True)', '')
+    mod, path = module(tmp_path, monkeypatch, text)
+    style = mod.StyleParams
+    nested = style.Nested
+    tree = meltygui.Source(style).tree
+    tree['margin'][0] = 103
+    assert style.margin == (103, 18, 8, 13)
+    tree['margin'][3] = 1
+    tree['background'][1] = 0.625
+    tree['Nested']['other'] = 77
+    tree['Nested']['pair'][1] = 10
+    assert style.margin == (103, 18, 8, 1) and style.background == (0.3555, 0.625, 0.16)
+    assert style.Nested is nested and nested.other == 77 and nested.pair == (1, 10)
+    tree['options'][0]['edges'][1] = 9
+    tree['options'][1]['tags'][0] = 7
+    assert style.options == [{'edges': (4, 9)}, {'tags': {7, 5}}]
+    tree['outline'] = Code('font_size +')
+    assert style.outline == 4
+    tree['outline'] = Code('font_size + BASE')
+    assert style.outline == 21
+    flush()
+    again, _ = module(tmp_path, monkeypatch, path.read_text(), 'recompiled')
+    for key in ('margin', 'background', 'options', 'outline'):
+        assert getattr(style, key) == getattr(again.StyleParams, key)
+    if saved:
+        style.margin = (103, 22, 8, 1)
+        assert app_save.write() and 'margin = (103, 22, 8, 1)' in path.read_text()
+        assert not capsys.readouterr().err
+
+
 def test_source_tree_of_a_private_copy_does_not_change_the_class(tmp_path, monkeypatch):
     mod, path = module(tmp_path, monkeypatch)
     copy = meltygui.Source(LOOK, str(path))

@@ -34,6 +34,7 @@ Tests: tests/test_source_file.py.
 import os
 import sys
 import threading
+from weakref import WeakValueDictionary
 
 from meltygui.model import _source_native
 from meltygui.model.source_model import Source, Splice
@@ -94,6 +95,7 @@ class File(Source):
     def __init__(self, path, disk=True):
         Source.__init__(self, '', path)
         self.loaded = False            # the file's text is here
+        self.classes = WeakValueDictionary()  # qualified path -> class opened with Source(cls)
         self.error = None              # why the file is not written, as the io thread last said
         self.bell = None               # the `Bell` the io thread wakes, once a frame asked (`heed`)
         self.held = (-1, '')           # (head, the whole text): one str per version, for `text`

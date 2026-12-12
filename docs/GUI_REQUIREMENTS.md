@@ -2367,6 +2367,9 @@ working example.
 - **Source tree edits update live saved fields** (2026-12-12). Editing a literal field through
   `draw_any(Source(StyleParams).tree)` updates the same `@save(to_code=True)` class before
   the following `with style(...)` reads it, without reloading the module.
+  An edit inside a collection or constructor rebuilds the enclosing field from its current
+  expression, as if that assignment ran again (2026-12-12). This includes nested classes
+  and plain classes opened with `Source(cls)`. Other assignments keep their live values.
 - **What a `@save` class holds is not compared deeply** (2026-12-09). "for now tuples are fine,
   direct comparison of object ids is fine as well ... what's not fine is a deep recursive loop
   over large objects for comparison purposes". Long term "I want this pattern to work
