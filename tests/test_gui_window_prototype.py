@@ -81,6 +81,119 @@ def test_two_windows_own_separate_injected_state_and_close_releases_it(monkeypat
     assert _window.get() is None
 
 
+@pytest.mark.parametrize('cached', [True, False])
+def test_render_error_keeps_value_and_recovers(monkeypatch, gl_context, cached):
+    from conftest import begin_frame, end_frame
+    from meltygui import style
+    import meltygui_imgui as imgui
+
+    window = _GuiWindow()
+    messages, results, continued = [], [], []
+    text = imgui.text_wrapped
+
+    def record(message):
+        messages.append(message)
+        text(message)
+
+    monkeypatch.setattr(imgui, 'text_wrapped', record)
+
+    @gui(use_cache=cached)
+    def child(input_value, margin=None):
+        with style(margin=margin, outline=-1 if margin == 1 else 2) as block:
+            if margin == 0:
+                raise ValueError('bad value')
+            continued.append((block.margin, block.outline))
+            imgui.text('inside')
+        imgui.text('after')
+        return margin == 3, input_value + (margin == 3)
+
+    @gui
+    def root(margin=None):
+        results.append(child(7, margin=margin, width=240, height=None))
+        imgui.text('still here')
+
+    token = _window.set(window)
+    try:
+        for margin in ((1, 2), 0, 1, 3):
+            begin_frame()
+            imgui.begin('render errors')
+            try:
+                with window.cache.frame():
+                    root(margin, width=280, height=220)
+                window.cache.flush()
+            finally:
+                imgui.end()
+                end_frame()
+        assert continued == [(None, 2), ((1.,) * 4, None), ((3.,) * 4, 2)]
+        assert results == [(False, 7)] * 3 + [(True, 8)]
+        assert len(messages) == 3
+        assert 'TypeError' in messages[0] and 'style(margin=' in messages[0]
+        assert 'ValueError: bad value' in messages[1]
+        assert 'style(outline=' in messages[2]
+    finally:
+        _window.reset(token)
+        window.close()
+
+
+def test_render_error_in_child_arguments_keeps_parent_running(monkeypatch, gl_context):
+    from conftest import begin_frame, end_frame
+    import meltygui_imgui as imgui
+
+    window = _GuiWindow()
+    messages, results = [], []
+    monkeypatch.setattr(imgui, 'text_wrapped', messages.append)
+
+    @gui
+    def child(input_value):
+        return True, input_value + 1
+
+    @gui
+    def root():
+        results.append(child(7, width=float('nan')))
+        results.append(child(8, key='sibling', width=120, height=30))
+
+    token = _window.set(window)
+    begin_frame()
+    imgui.begin('child arguments')
+    try:
+        with window.cache.frame():
+            root(width=280, height=220)
+        assert results == [(False, 7), (True, 9)]
+        assert len(messages) == 1 and 'child' in messages[0] and 'width' in messages[0]
+    finally:
+        imgui.end()
+        end_frame()
+        _window.reset(token)
+        window.close()
+
+
+def test_render_error_outside_body(monkeypatch, gl_context):
+    from conftest import begin_frame, end_frame
+    import meltygui_imgui as imgui
+
+    window = _GuiWindow()
+    surface = SimpleNamespace(request_frame=lambda: None)
+    monkeypatch.setattr(window.cache, 'process_host_input', lambda **kwargs: None)
+    window.input_backend = SimpleNamespace(drag_mouse_pos=None)
+    messages = []
+    monkeypatch.setattr(imgui, 'text_wrapped', messages.append)
+
+    @gui
+    def root():
+        pass
+
+    begin_frame()
+    imgui.begin('host error')
+    try:
+        assert window.draw(surface, root, {'width': float('nan')}) == (False, None)
+        assert len(messages) == 1 and 'width' in messages[0]
+        assert _window.get() is None
+    finally:
+        imgui.end()
+        end_frame()
+        window.close()
+
+
 def test_window_scope_unwinds_on_error_and_survives_replaced_body(monkeypatch):
     window, surface = host(monkeypatch)
 

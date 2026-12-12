@@ -890,6 +890,6 @@ did not check.
 | A left drag on an OS window's body does not move it unless the root holds a `columns` / `rows` layout (`78d4ccd04ec6`) | Drag the title bar |
 | A view larger than 8192 px raises (`c3b99fd82886`) | Child views in a scroll view |
 | The wheel carries no modifiers and a scroll view takes it first (`c1cc6c3481b5`) | No Ctrl+wheel zoom yet |
-| An exception in a body can end as a C++ abort with no traceback (`fb94b9e2eed2`) | Run with `-X faulthandler`; wrap the suspect call in `try` to print it |
+| Bad input or a Python exception during rendering | Show the error in the affected view and keep the app running. Continue drawing wherever possible. A bad style property leaves the other properties and the contents of the block intact. |
 | In a venv Hub built (uv's Python has no `os.memfd_create`) no pointer shape can be set, and the app can exit when the pointer comes back into the window after leaving over a `cursor=` view (`a6e9307b63b6`) | Keep `cursor=`; test with `~/Desktop/meltygui/.venv/bin/python` |
 | A scroll view keeps its offset when it grows or its content shrinks: blank space below the last row (`f41b29983344`) | Clamp `scroll_offset` in the view and write it back (`rows` in the gallery's `finder.py` does) |

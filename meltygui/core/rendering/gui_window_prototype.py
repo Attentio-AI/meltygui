@@ -4,6 +4,18 @@ from meltygui.core.rendering.gui_prototype import _bind_native, _new_native, _wi
 from meltygui.core.rendering.retained_gui_prototype import RetainedGui
 
 
+def _render_error(func, error):
+    """Called by the native renderer while the failing view can still draw."""
+    window = _window.get()
+    if window is None or not window.cache.graphics:
+        return False
+    import meltygui_imgui as imgui
+    import traceback
+    message = ''.join(traceback.format_exception_only(error)).strip()
+    imgui.text_wrapped(f'{func.__name__}  {message}')
+    return True
+
+
 class _GuiWindow:
     def __init__(self, *, graphics=True, state_registry=None):
         self.cache = RetainedGui(graphics=graphics, state_registry=state_registry)
@@ -109,6 +121,11 @@ class _GuiWindow:
             if view.__gui_definition__[1].get('live', False):
                 surface.request_frame()
             return result
+        except Exception as error:
+            # Declaration, layout and replay can fail outside any view body.
+            if not _render_error(func, error):
+                raise
+            return False, None if value is ABSENT else value
         finally:
             self.native.end_frame()
             _window.reset(token)
