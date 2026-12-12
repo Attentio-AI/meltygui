@@ -35,6 +35,11 @@ impl Key {
                     .collect::<PyResult<_>>()?,
             ));
         }
+        // A text that carries more (a subclass of str: core/rendering/keyed.py, KeyPath) is the text
+        // it is. Asked last, so a key of the exact types costs nothing for it.
+        if let Ok(text) = value.downcast::<PyString>() {
+            return Ok(Self::Text(text.extract()?));
+        }
         Err(PyTypeError::new_err(
             "gui identity keys must be None, str, signed 128-bit int, or tuples of these",
         ))

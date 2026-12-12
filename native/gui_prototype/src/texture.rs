@@ -70,6 +70,9 @@ extern "C" {
     fn glGetUniformLocation(p: u32, n: *const i8) -> i32;
     fn glUniform2f(l: i32, x: f32, y: f32);
     fn glUniform1f(l: i32, x: f32);
+    fn glUniform3f(l: i32, x: f32, y: f32, z: f32);
+    fn glUniform4f(l: i32, x: f32, y: f32, z: f32, w: f32);
+    fn glCopyTexSubImage2D(target: u32, level: i32, xoffset: i32, yoffset: i32, x: i32, y: i32, width: i32, height: i32);
     fn glUniformMatrix3fv(l: i32, count: i32, transpose: u8, value: *const f32);
     fn glUniform1i(l: i32, x: i32);
     fn glViewport(x: i32, y: i32, w: i32, h: i32);
@@ -238,6 +241,90 @@ struct Packet {
     indices: Vec<u8>,
     commands: Vec<Command>,
     spans: Vec<(u64,usize,usize)>,
+    // The effect commands of a flattened pass (shared_replay.rs): the view each is of, its row
+    // there, and where that view is in the pass. Such a command's texture is EFFECT | its place here.
+    looks: Vec<(u64, u32, f32, f32)>,
+}
+
+// Effects (MeltyGUI: core/styling/effect.py). The binding writes a level under effects as a draw
+// command of its own whose texture is the address of a row with the low bit set (meltygui-imgui:
+// relative_style.h, LookRow). `capture` copies the row and keeps the command with the texture
+// EFFECT | the row's place among the view's rows; the replay draws such a command with the
+// row's program instead of the pass's own.
+// Levers: the program a body is assembled into is effect.py's; what a program is handed each time
+// it draws (the shape, the pointer, the time, what is behind) is `draw_look` below.
+const EFFECT: u32 = 0xFF00_0000;
+const LOOK_VALUES: usize = 32;
+const LOOK_UNDER: u32 = 1;      // drawn under the shape, out to its reach: nothing is drawn when its program is broken
+const LOOK_GROUND: u32 = 2;     // of the view's own ground: under the clip of the view around it
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct LookRow {
+    program: u32,
+    flags: u32,
+    count: u32,
+    index: u32,
+    rect: [f32; 4],
+    radii: [f32; 4],
+    reach: f32,
+    values: [f32; LOOK_VALUES],
+}
+// A program as the host told it: its fragment shader, its values (name, how many floats) in the
+// order a row holds them, and whether it reads what is behind the shape.
+struct LookSource {
+    fragment: String,
+    uniforms: Vec<(String, usize)>,
+    behind: bool,
+}
+struct LookProgram {
+    id: u32,
+    size: i32, melty: i32, hdr: i32, wide: i32,
+    rect: i32, corners: i32, pass: i32, pointer: i32, time: i32,
+    values: Vec<(i32, usize)>,
+    behind: bool,
+}
+// The pass's vertex stage with the position handed on: a body's `p` is pixels of the pass.
+const VERTEX_LOOK: &str = "#version 330 core
+layout(location=0) in vec2 pos;layout(location=1) in vec2 uv;layout(location=2) in vec4 col;
+uniform vec2 size;uniform int melty;uniform vec2 hdr;uniform mat3 wide;
+out vec2 Pos;out vec4 Color;
+vec3 lin(vec3 c){return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(0.04045,c));}
+vec4 decode(vec4 c){
+  float abyte=c.a*255.0;bool sdr=abyte>=127.5;float alpha=(sdr?abyte-128.0:abyte)/127.0;vec3 rgb;
+  if(sdr){rgb=lin(c.rgb);}else{vec3 code=c.rgb*255.0;
+    vec3 v=hdr.x*exp2(hdr.y*((code-1.0)/254.0-1.0));v*=step(0.5,code);rgb=wide*v;}
+  return vec4(rgb*alpha,alpha);}
+void main(){Pos=pos;Color=melty==1?decode(col):vec4(col.rgb*col.a,col.a);
+  gl_Position=vec4(pos.x/size.x*2.-1.,1.-pos.y/size.y*2.,0.,1.);}";
+// What stays as it is from one effect command of a pass to the next (`draw_look`): the effect
+// program that is current (None: the pass's own), so a run of commands of one program sets it and
+// what it is given once; for a pass with a program that reads what is behind its shapes (`behind`),
+// the part of the pass drawn since that was last copied (left, bottom, right, top in GL pixels:
+// only it is copied again), and the host's texture and sampler of the second unit, which holds the
+// copy until the pass ends (`leave_looks`).
+struct LookPass {
+    program: Option<u32>,
+    behind: bool,
+    dirty: (i32, i32, i32, i32),
+    unit: Option<(i32, i32)>,
+}
+impl LookPass {
+    // A pass begins with all of it to copy: the clear is what is behind its first shape.
+    fn new(behind: bool, w: i32, h: i32) -> Self { Self { program: None, behind, dirty: (0, 0, w, h), unit: None } }
+    // A command drew in this scissor rectangle (x, y from the bottom, width, height).
+    fn drew(&mut self, x: i32, y: i32, w: i32, h: i32) {
+        let d = self.dirty;
+        self.dirty = if d.2 <= d.0 || d.3 <= d.1 { (x, y, x + w, y + h) }
+                     else { (d.0.min(x), d.1.min(y), d.2.max(x + w), d.3.max(y + h)) };
+    }
+}
+/// Say something to the host's stderr, where a test and a log both read it.
+fn say(message: &str) {
+    Python::with_gil(|py| {
+        if let Ok(stream) = py.import("sys").and_then(|sys| sys.getattr("stderr")) {
+            let _ = stream.call_method1("write", (message,));
+        }
+    });
 }
 
 #[derive(Default)]
@@ -289,6 +376,16 @@ pub struct TextureCache {
     gamma_loc: i32,
     atlas_loc: i32,
     tap_loc: i32,
+    // Effects: each view's rows, the programs by the host's number (None: it does not compile, said
+    // once), the copy of a pass that a program reads as what is behind a shape, the pointer in each
+    // view that has an effect which reads it, and when the clock of `time` started.
+    looks: HashMap<u64, Vec<LookRow>>,
+    look_sources: HashMap<u32, LookSource>,
+    look_programs: HashMap<u32, Option<LookProgram>>,
+    look_vertex: u32,
+    backdrop: Option<Target>,
+    pointers: HashMap<u64, (f32, f32)>,
+    started: std::time::Instant,
 }
 
 // Lever: the colour decode mirrors hdr_color.GLSL_DECODE and the host
@@ -306,6 +403,12 @@ pub struct TextureCache {
 // fell to a lower oversampling for (FontManager._FIT): its stripes would miss their subpixels, so it
 // is grey, the mean of the three texels. `scaled` is how far from one row a pixel counts (0.01: a half point at 50 px), the
 // same as SCALED in overlay_renderer.py.
+// A target is straight alpha, which holds no colour without cover: light an effect added over
+// no cover (a glow on a view with no ground: colour, alpha 0) is resolved under the least cover
+// that carries it, colour / `carry`, so whoever draws the target adds it back (colour times
+// cover) and dims what is under it by that little. `carry` is the ceiling of a packed colour
+// (Toggles.HDR.vertex_range), so nothing a vertex colour can paint is resolved otherwise; a
+// target of bytes (no packed colours) holds no colour over 1, and the light is its own cover.
 const VERTEX: &str = "#version 330 core
 layout(location=0) in vec2 pos;layout(location=1) in vec2 uv;layout(location=2) in vec4 col;
 uniform vec2 size;uniform int melty;uniform vec2 hdr;uniform mat3 wide;
@@ -320,7 +423,7 @@ void main(){UV=uv;Color=melty==1?decode(col):col;
   gl_Position=vec4(pos.x/size.x*2.-1.,1.-pos.y/size.y*2.,0.,1.);}";
 const FRAGMENT: &str = "#version 330 core
 in vec2 UV;in vec4 Color;uniform sampler2D image;uniform int resolve;uniform int melty;
-uniform int atlas;uniform float gamma;uniform float tap;const float scaled=0.01;
+uniform int atlas;uniform float gamma;uniform float tap;const float scaled=0.01;const float carry=64.;
 layout(location=0,index=0) out vec4 Out;layout(location=0,index=1) out vec4 Cov;
 void main(){vec4 c;vec3 cov=vec3(1.);float mean=1.;
   if(melty==1){c=vec4(Color.rgb/max(Color.a,1e-6),Color.a);
@@ -331,7 +434,7 @@ void main(){vec4 c;vec3 cov=vec3(1.);float mean=1.;
         cov=pow(cov,vec3(1.0/gamma));mean=(cov.r+cov.g+cov.b)/3.;}}}}
   else{c=resolve==2?Color:texture(image,UV)*Color;}
   Cov=vec4(cov*c.a,c.a*mean);c.a*=mean;
-  if(resolve==1&&c.a>0.)c.rgb/=c.a;Out=c;}";
+  if(resolve==1){c.a=max(c.a,min(max(c.r,max(c.g,c.b))/(melty==1?carry:1.),1.));if(c.a>0.)c.rgb/=c.a;}Out=c;}";
 
 unsafe fn shader(kind: u32, src: &str) -> PyResult<u32> {
     let s = glCreateShader(kind);
@@ -416,6 +519,13 @@ impl TextureCache {
                 gamma_loc: glGetUniformLocation(p, b"gamma\0".as_ptr().cast()),
                 atlas_loc: glGetUniformLocation(p, b"atlas\0".as_ptr().cast()),
                 tap_loc: glGetUniformLocation(p, b"tap\0".as_ptr().cast()),
+                looks: HashMap::default(),
+                look_sources: HashMap::default(),
+                look_programs: HashMap::default(),
+                look_vertex: 0,
+                backdrop: None,
+                pointers: HashMap::default(),
+                started: std::time::Instant::now(),
             };
             glGenVertexArrays(1, &mut s.vao);
             glGenBuffers(1, &mut s.vbo);
@@ -455,6 +565,33 @@ impl TextureCache {
         let changed = (self.atlas, self.gamma, self.tap) != (atlas, gamma, tap);
         (self.atlas, self.gamma, self.tap) = (atlas, gamma, tap);
         changed
+    }
+    /// An effect program of the host's, by its number: the fragment shader (effect.py assembles
+    /// it), its values as (name, floats) in the order a row holds them, and whether it reads what
+    /// is behind the shape. Compiled when a pass first draws with it; one that does not compile
+    /// says so once and its fills are drawn as written.
+    fn effect_program(&mut self, number: u32, fragment: String, uniforms: Vec<(String, usize)>, behind: bool) {
+        self.look_sources.entry(number).or_insert(LookSource { fragment, uniforms, behind });
+    }
+    /// The rows of a view again (the binding's DrawCapture.rows), when a value of an effect moved
+    /// and no body ran: the pass that draws the view is to be replayed.
+    fn effect_rows(&mut self, id: u64, rows: &[u8]) -> PyResult<()> {
+        let size = std::mem::size_of::<LookRow>();
+        if rows.len() % size != 0 {
+            return Err(PyRuntimeError::new_err("effect rows are whole LookRow records"));
+        }
+        let held = self.looks.entry(id).or_default();
+        for record in rows.chunks_exact(size) {
+            // SAFETY: LookRow is plain 4 byte words, and the record is one of them.
+            let row = unsafe { ptr::read_unaligned(record.as_ptr() as *const LookRow) };
+            let at = row.index as usize;
+            if at < held.len() { held[at] = row; }
+        }
+        Ok(())
+    }
+    /// The pointer in a view's own pixels, for its effects that read `mouse`. True when it moved.
+    fn pointer(&mut self, id: u64, x: f32, y: f32) -> bool {
+        self.pointers.insert(id, (x, y)) != Some((x, y))
     }
     fn target(&mut self, id: u64, w: i32, h: i32) -> PyResult<u32> {
         unsafe {
@@ -578,6 +715,8 @@ impl TextureCache {
         self.packets.insert(id, vec![]);
     }
     pub(crate) fn children(&mut self, id:u64, children:Vec<(u64,f32,f32,f32,f32)>) { self.children.insert(id,children); }
+    /// The view is composed as one that does not scroll: the children it had as one that did are not its to replay.
+    pub(crate) fn unscrolled(&mut self, id:u64) { if !self.children.is_empty() { self.children.remove(&id); } }
     /// Replace one view's packets from ImGui draw lists that are still alive in
     /// the capture, copying each buffer once without intermediate Python bytes
     /// or command wrappers. `shared` keeps a logical reference (promoted to a
@@ -598,9 +737,10 @@ impl TextureCache {
         let mut used = 0_usize;
         let (mut payload, mut total_commands) = (0_usize, 0_usize);
         let mut textures: Vec<Py<PyAny>> = Vec::new();
+        let mut rows: Vec<LookRow> = Vec::new();
         for (cmd_ptr, cmd_count, vtx_ptr, vtx_count, idx_ptr, idx_count) in lists {
             if used == packets.len() {
-                packets.push(Packet { vertices: vec![], indices: vec![], commands: vec![], spans: vec![] });
+                packets.push(Packet { vertices: vec![], indices: vec![], commands: vec![], spans: vec![], looks: vec![] });
             }
             let packet = &mut packets[used];
             used += 1;
@@ -615,7 +755,15 @@ impl TextureCache {
                 if command.idx_offset as usize != offset {
                     return Err(PyRuntimeError::new_err("unexpected ImGui draw command layout"));
                 }
-                let texture = if command.texture.is_null() { 0 } else {
+                let texture = if command.texture as usize & 1 == 1 {
+                    // A level under effects: the texture is the address of its row, which is copied here.
+                    // SAFETY: the row is the binding's, alive as long as the draw list it is named in.
+                    let row = unsafe { ptr::read_unaligned((command.texture as usize & !1) as *const LookRow) };
+                    let at = row.index as usize;
+                    if rows.len() <= at { rows.resize(at + 1, LookRow::default()); }
+                    rows[at] = row;
+                    EFFECT | row.index
+                } else if command.texture.is_null() { 0 } else {
                     let object = unsafe { Bound::from_borrowed_ptr(py, command.texture) };
                     let name = match object.extract::<u32>() {
                         Ok(name) => name,
@@ -646,6 +794,7 @@ impl TextureCache {
         packets.truncate(used);
         self.uploads += used as u64;
         self.packets.insert(id, packets);
+        if !rows.is_empty() { self.looks.insert(id, rows); } else if !self.looks.is_empty() { self.looks.remove(&id); }
         let entry = self.workloads.entry(id).or_default();
         entry.payload_bytes = payload;
         entry.commands = total_commands;
@@ -770,6 +919,8 @@ impl TextureCache {
         self.targets.get(&id).map(|t| (t.tex, t.w, t.h))
     }
     fn remove(&mut self, id: u64) {
+        self.looks.remove(&id);
+        self.pointers.remove(&id);
         self.packets.remove(&id);
         self.children.remove(&id);
         self.backgrounds.remove(&id);
@@ -825,6 +976,13 @@ impl TextureCache {
             for t in self.scratch.drain(..) {
                 t.delete();
             }
+            if let Some(t) = self.backdrop.take() { t.delete(); }
+            for (_, program) in self.look_programs.drain() {
+                if let Some(program) = program { glDeleteProgram(program.id); }
+            }
+            if self.look_vertex != 0 { glDeleteShader(self.look_vertex); self.look_vertex = 0; }
+            self.looks.clear();
+            self.pointers.clear();
             if self.program != 0 {
                 glDeleteProgram(self.program);
                 glDeleteBuffers(1, &self.vbo);
@@ -858,12 +1016,169 @@ impl TextureCache {
             indices,
             commands,
             spans: vec![],
+            looks: vec![],
         });
         self.uploads += 1;
         Ok(())
     }
     fn scratch_bytes(&self) -> usize {
         self.scratch.iter().map(|t| if t.fbo == 0 {0} else {(t.w * t.h * 4) as usize}).sum()
+    }
+    /// Make ready what the effect rows `wanted` (view, row) of a pass `w` by `h` draw with: each
+    /// program is compiled once (one that fails says so once, and stays None), and a pass with a
+    /// program that reads what is behind a shape gets the texture that is copied to (true: it has
+    /// one). Leaves another program current.
+    unsafe fn ready_looks(&mut self, wanted: &[(u64, u32)], w: i32, h: i32) -> PyResult<bool> {
+        let mut behind = false;
+        for (node, row) in wanted {
+            let Some(number) = self.looks.get(node).and_then(|rows| rows.get(*row as usize)).map(|row| row.program) else { continue; };
+            if !self.look_programs.contains_key(&number) {
+                let made = self.look_program(number);
+                self.look_programs.insert(number, made);
+            }
+            behind |= self.look_programs[&number].as_ref().is_some_and(|program| program.behind);
+        }
+        if behind && !self.backdrop.as_ref().is_some_and(|t| t.w == w && t.h == h) {
+            if let Some(old) = self.backdrop.take() { old.delete(); }
+            self.backdrop = Some(Target::new(w, h, self.format)?);
+        }
+        Ok(behind)
+    }
+    unsafe fn look_program(&mut self, number: u32) -> Option<LookProgram> {
+        let source = self.look_sources.get(&number)?;
+        if self.look_vertex == 0 {
+            self.look_vertex = shader(0x8B31, VERTEX_LOOK).ok()?;
+        }
+        let fragment = match shader(0x8B30, &source.fragment) {
+            Ok(fragment) => fragment,
+            Err(error) => {
+                Python::with_gil(|py| say(&format!(
+                    "meltygui: an effect does not compile, so its fills are drawn as written:\n{}\n", error.value(py))));
+                return None;
+            }
+        };
+        let p = glCreateProgram();
+        glAttachShader(p, self.look_vertex);
+        glAttachShader(p, fragment);
+        glLinkProgram(p);
+        glDeleteShader(fragment);
+        let mut ok = 0;
+        glGetProgramiv(p, 0x8B82, &mut ok);
+        if ok == 0 {
+            let mut b = vec![0i8; 4096];
+            glGetProgramInfoLog(p, 4096, ptr::null_mut(), b.as_mut_ptr());
+            glDeleteProgram(p);
+            say(&format!("meltygui: an effect does not link, so its fills are drawn as written:\n{}\n",
+                         std::ffi::CStr::from_ptr(b.as_ptr()).to_string_lossy()));
+            return None;
+        }
+        let at = |name: &str| { let name = CString::new(name).unwrap(); glGetUniformLocation(p, name.as_ptr()) };
+        glUseProgram(p);
+        glUniform1i(at("backdrop"), 1);
+        Some(LookProgram {
+            id: p, size: at("size"), melty: at("melty"), hdr: at("hdr"), wide: at("wide"),
+            rect: at("rect"), corners: at("corners"), pass: at("whole"), pointer: at("pointer"), time: at("time"),
+            values: source.uniforms.iter().map(|(name, count)| (at(name), *count)).collect(),
+            behind: source.behind,
+        })
+    }
+    /// Draw one effect command of the pass `w` by `h` that is being accumulated (and is bound): the
+    /// row `row` of `node`, whose view is at `origin` in the pass, under the scissor `clip` (x, y
+    /// from the bottom, width, height). False when its program is not there (it does not compile):
+    /// the caller draws the fill as written, and nothing for a part that goes under a shape.
+    /// The effect program and its blend stay current for the commands that follow (`pass`): a run
+    /// of one program is given the pass once and each command its own row. `leave_looks` ends it.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_look(&self, pass: &mut LookPass, node: u64, row: &LookRow, origin: (f32, f32), w: i32, h: i32,
+                        clip: (i32, i32, i32, i32), count: i32, offset: usize, base: i32) -> bool {
+        let Some(Some(program)) = self.look_programs.get(&row.program) else { return false; };
+        if program.behind {
+            // What is behind the shape is the pass as drawn so far: copied, since a pass cannot read
+            // itself, and only where it was drawn since the last copy. The copy is a texture on the
+            // second unit from here to the end of the pass (which draws with the first), and is
+            // written from the pass as it is bound: no framebuffer is bound for it, which is what a
+            // copy costs (measured: a blit to a framebuffer of its own took as long for a few
+            // pixels as for the whole pass).
+            let Some(backdrop) = &self.backdrop else { return false; };
+            let (left, bottom, right, top) = pass.dirty;
+            if pass.unit.is_none() || (right > left && top > bottom) {
+                glActiveTexture(0x84C1);
+                if pass.unit.is_none() {
+                    pass.unit = Some((integer(0x8069), integer(0x8919)));
+                    glBindSampler(1, 0);
+                    glBindTexture(TEX, backdrop.tex);
+                }
+                if right > left && top > bottom {
+                    glCopyTexSubImage2D(TEX, 0, left, bottom, left, bottom, right - left, top - bottom);
+                    pass.dirty = (0, 0, 0, 0);
+                }
+                glActiveTexture(0x84C0);
+            }
+        }
+        if pass.program != Some(row.program) {
+            glUseProgram(program.id);
+            glUniform2f(program.size, w as f32, h as f32);
+            glUniform1i(program.melty, self.packed as i32);
+            glUniform2f(program.hdr, self.hdr.0, self.hdr.1);
+            glUniformMatrix3fv(program.wide, 1, 0, self.wide.as_ptr());
+            glUniform2f(program.pass, w as f32, h as f32);
+            glUniform1f(program.time, self.started.elapsed().as_secs_f32());
+            if pass.program.is_none() {
+                // What a body returns is premultiplied, and may be more light than its alpha covers.
+                glBlendFuncSeparate(1, 0x0303, 1, 0x0303);
+            }
+            pass.program = Some(row.program);
+        }
+        let (x, y) = origin;
+        glUniform4f(program.rect, row.rect[0] + x, row.rect[1] + y, row.rect[2] + x, row.rect[3] + y);
+        glUniform4f(program.corners, row.radii[0], row.radii[1], row.radii[2], row.radii[3]);
+        if program.pointer >= 0 {
+            let pointer = self.pointers.get(&node).copied().unwrap_or((-1e6, -1e6));
+            glUniform2f(program.pointer, pointer.0 + x, pointer.1 + y);
+        }
+        let mut at = 0;
+        for (place, floats) in &program.values {
+            let v = &row.values[at.min(LOOK_VALUES - 4)..];
+            match floats {
+                1 => glUniform1f(*place, v[0]),
+                2 => glUniform2f(*place, v[0], v[1]),
+                3 => glUniform3f(*place, v[0], v[1], v[2]),
+                _ => glUniform4f(*place, v[0], v[1], v[2], v[3]),
+            }
+            at += floats;
+        }
+        glDrawElementsBaseVertex(4, count, 0x1405, (offset * 4) as *const c_void, base);
+        if pass.behind { pass.drew(clip.0, clip.1, clip.2, clip.3); }
+        true
+    }
+    /// Draw the `at`th command of `extra`: the reach of the ground of a view this pass draws as a
+    /// texture (shared_replay.rs: `reaches`). Its indices and vertices were uploaded after
+    /// `indices` and `vertices` of the pass's own.
+    unsafe fn draw_under(&self, pass: &mut LookPass, extra: &Packet, at: usize, w: i32, h: i32, indices: usize, vertices: i32) {
+        let (tex, count, (x1, y1, x2, y2), offset, base) = &extra.commands[at];
+        let (x, y) = (x1.floor().max(0.) as i32, y1.floor().max(0.) as i32);
+        let (right, bottom) = (x2.ceil().min(w as f32) as i32, y2.ceil().min(h as f32) as i32);
+        if right <= x || bottom <= y { return; }
+        let (node, row, ox, oy) = extra.looks[(*tex & !EFFECT) as usize];
+        let Some(row) = self.looks.get(&node).and_then(|rows| rows.get(row as usize)) else { return; };
+        glScissor(x, h - bottom, right - x, bottom - y);
+        self.draw_look(pass, node, row, (ox, oy), w, h, (x, h - bottom, right - x, bottom - y), *count, offset + indices, base + vertices);
+    }
+    /// The pass's own program and blend are current again after a run of effect commands.
+    unsafe fn leave_looks(&self, pass: &mut LookPass) {
+        pass.program = None;
+        glUseProgram(self.program);
+        glBlendFuncSeparate(0x88F9, 0x88FA, 1, 0x0303);
+    }
+    /// A pass is drawn: the second unit is the host's again.
+    unsafe fn end_looks(&self, pass: &mut LookPass) {
+        if pass.program.is_some() { self.leave_looks(pass); }
+        if let Some((texture, sampler)) = pass.unit.take() {
+            glActiveTexture(0x84C1);
+            glBindTexture(TEX, texture as u32);
+            glBindSampler(1, sampler as u32);
+            glActiveTexture(0x84C0);
+        }
     }
     // The caller owns a Guard for either this replay or a whole composition batch.
     fn render_inner(&mut self, id: u64, background: (f32, f32, f32, f32)) -> PyResult<()> {
@@ -951,6 +1266,13 @@ impl TextureCache {
                     Some(candidates[self.sampler.selected(candidates.len())])
                 } else {None};
                 let mut sampling=false;
+                let mut looks = LookPass::new(false, w, h);
+                if !packet.looks.is_empty() {
+                    let wanted: Vec<(u64, u32)> = packet.looks.iter().map(|(node, row, _, _)| (*node, *row)).collect();
+                    looks.behind = self.ready_looks(&wanted, w, h)?;
+                    glBindFramebuffer(FB, scratch_fbo);
+                    glUseProgram(self.program);
+                }
                 glBufferData(ARRAY, packet.vertices.len() as isize, packet.vertices.as_ptr().cast(), 0x88E0);
                 glBufferData(ELEMENT, packet.indices.len() as isize, packet.indices.as_ptr().cast(), 0x88E0);
                 for (index,(tex,count,(x1,y1,x2,y2),offset,base)) in packet.commands.iter().enumerate() {
@@ -964,21 +1286,60 @@ impl TextureCache {
                     let right=x2.ceil().min(w as f32) as i32; let bottom=y2.ceil().min(h as f32) as i32;
                     if right>x && bottom>y && *count!=0 {
                     glScissor(x,h-bottom,right-x,bottom-y);
+                    // An effect command: drawn by its row's program, or as the fill it is when that is broken.
+                    let mut tex = tex;
+                    if *tex >= EFFECT {
+                        let (node, row, ox, oy) = packet.looks[(*tex & !EFFECT) as usize];
+                        if let Some(row) = self.looks.get(&node).and_then(|rows| rows.get(row as usize)) {
+                            if self.draw_look(&mut looks, node, row, (ox, oy), w, h, (x,h-bottom,right-x,bottom-y), *count, *offset, *base)
+                                || row.flags & LOOK_UNDER != 0 {
+                                if sampling && sample.is_some_and(|(_,_,end)|index+1==end) { self.sampler.end(true); sampling=false; }
+                                continue;
+                            }
+                        }
+                        tex = &0;
+                    }
+                    if looks.program.is_some() { self.leave_looks(&mut looks); }
                     glUniform1i(self.resolve_loc, if *tex==0 {2} else {0});
                     glUniform1i(self.atlas_loc, (self.atlas != 0 && *tex == self.atlas) as i32);
                     glBindTexture(TEX,*tex);
                     glDrawElementsBaseVertex(4,*count,0x1405,(offset*4) as *const c_void,*base);
+                    if looks.behind { looks.drew(x,h-bottom,right-x,bottom-y); }
                     }
                     if sampling && sample.is_some_and(|(_,_,end)|index+1==end) {
                         self.sampler.end(true); sampling=false;
                     }
                 }
+                self.end_looks(&mut looks);
             } else {
-            for packet in self
+            let mut looks = LookPass::new(false, w, h);
+            // What goes under the ground of the views this one draws as textures, past their
+            // rectangles: drawn by this pass, before each texture. A surface with no effect has none.
+            let under = if self.looks.is_empty() { Vec::new() } else { self.reaches(id, (0., 0., w as f32, h as f32)) };
+            let mut wanted: Vec<(u64, u32)> = self.looks.get(&id).map_or(vec![], |rows| (0..rows.len() as u32).map(|row| (id, row)).collect());
+            for (extra, _) in under.iter().flatten() {
+                wanted.extend(extra.looks.iter().map(|(node, row, _, _)| (*node, *row)));
+            }
+            if !wanted.is_empty() {
+                looks.behind = self.ready_looks(&wanted, w, h)?;
+                glBindFramebuffer(FB, scratch_fbo);
+                glUseProgram(self.program);
+            }
+            for (number, packet) in self
                 .packets
                 .get(&id)
                 .ok_or_else(|| PyRuntimeError::new_err("missing command packet"))?
+                .iter()
+                .enumerate()
             {
+                let extra = under.get(number).and_then(Option::as_ref);
+                if let Some((extra, _)) = extra {
+                    // One buffer: the packet's own, then what goes under the views it draws.
+                    let vertices = [packet.vertices.as_slice(), extra.vertices.as_slice()].concat();
+                    let indices = [packet.indices.as_slice(), extra.indices.as_slice()].concat();
+                    glBufferData(ARRAY, vertices.len() as isize, vertices.as_ptr().cast(), 0x88E0);
+                    glBufferData(ELEMENT, indices.len() as isize, indices.as_ptr().cast(), 0x88E0);
+                } else {
                 glBufferData(
                     ARRAY,
                     packet.vertices.len() as isize,
@@ -991,7 +1352,15 @@ impl TextureCache {
                     packet.indices.as_ptr().cast(),
                     0x88E0,
                 );
-                for (tex, count, (x1, y1, x2, y2), offset, base) in &packet.commands {
+                }
+                let (own_indices, own_vertices, mut next) = (packet.indices.len() / 4, (packet.vertices.len() / 20) as i32, 0);
+                for (at, (tex, count, (x1, y1, x2, y2), offset, base)) in packet.commands.iter().enumerate() {
+                    if let Some((extra, before)) = extra {
+                        while next < before.len() && before[next] == at {
+                            self.draw_under(&mut looks, extra, next, w, h, own_indices, own_vertices);
+                            next += 1;
+                        }
+                    }
                     let x = x1.floor().max(0.) as i32;
                     let y = y1.floor().max(0.) as i32;
                     let right = x2.ceil().min(w as f32) as i32;
@@ -1000,6 +1369,21 @@ impl TextureCache {
                         continue;
                     }
                     glScissor(x, h - bottom, right - x, bottom - y);
+                    let clip = (x, h - bottom, right - x, bottom - y);
+                    if *tex >= EFFECT {
+                        // An effect command of this view: by its row's program, or as the fill it is when that is broken.
+                        let row = self.looks.get(&id).and_then(|rows| rows.get((*tex & !EFFECT) as usize));
+                        if !row.is_some_and(|row| self.draw_look(&mut looks, id, row, (0., 0.), w, h, clip, *count, *offset, *base)
+                                                  || row.flags & LOOK_UNDER != 0) {
+                            if looks.program.is_some() { self.leave_looks(&mut looks); }
+                            glUniform1i(self.resolve_loc, 2);
+                            glDrawElementsBaseVertex(4, *count, 0x1405, (offset * 4) as *const c_void, *base);
+                            glUniform1i(self.resolve_loc, 0);
+                            if looks.behind { looks.drew(clip.0, clip.1, clip.2, clip.3); }
+                        }
+                        continue;
+                    }
+                    if looks.program.is_some() { self.leave_looks(&mut looks); }
                     glUniform1i(self.atlas_loc, (self.atlas != 0 && *tex == self.atlas) as i32);
                     glBindTexture(TEX, *tex);
                     glDrawElementsBaseVertex(
@@ -1009,14 +1393,31 @@ impl TextureCache {
                         (offset * 4) as *const c_void,
                         *base,
                     );
+                    if looks.behind { looks.drew(clip.0, clip.1, clip.2, clip.3); }
                 }
             }
+            if looks.program.is_some() { self.leave_looks(&mut looks); }
             // Viewport contents are selected by the local spatial index. Never
             // scan or rewrite the parent's captured packet for offscreen children.
             if let Some(children)=self.children.get(&id) {
+                let extra = under.last().and_then(Option::as_ref);
                 let indices:[u32;6]=[0,1,2,0,2,3];
                 glBufferData(ELEMENT,24,indices.as_ptr().cast(),0x88E0);
-                for (child,x,y,cw,ch) in children {
+                let mut next = 0;
+                for (at,(child,x,y,cw,ch)) in children.iter().enumerate() {
+                    if let Some((extra, before)) = extra {
+                        if next < before.len() && before[next] == at {
+                            // The reach of this child's ground, under its texture: its own buffers, then the quad's again.
+                            glBufferData(ARRAY, extra.vertices.len() as isize, extra.vertices.as_ptr().cast(), 0x88E0);
+                            glBufferData(ELEMENT, extra.indices.len() as isize, extra.indices.as_ptr().cast(), 0x88E0);
+                            while next < before.len() && before[next] == at {
+                                self.draw_under(&mut looks, extra, next, w, h, 0, 0);
+                                next += 1;
+                            }
+                            if looks.program.is_some() { self.leave_looks(&mut looks); }
+                            glBufferData(ELEMENT,24,indices.as_ptr().cast(),0x88E0);
+                        }
+                    }
                     let target=self.targets.get(child).ok_or_else(||PyRuntimeError::new_err("visible child has no texture"))?;
                     let left=(x+0.5).floor();let top=(y+0.5).floor();
                     let right=(x+cw+0.5).floor().min(w as f32);let bottom=(y+ch+0.5).floor().min(h as f32);
@@ -1036,6 +1437,7 @@ impl TextureCache {
                     glDrawElementsBaseVertex(4,6,0x1405,ptr::null(),0);
                 }
             }
+            self.end_looks(&mut looks);
             }
             // Resolve premultiplied accumulation to straight-alpha ImGui textures.
             // This prevents double-multiplication at nested cache boundaries.

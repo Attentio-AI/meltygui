@@ -117,14 +117,82 @@ A style can also hold for a part of a view's body, pushed and popped by hand:
   its own, at any depth: a style with a base inside a style with another is how looks nest. The
   shapes of the body itself have no rectangle to paint and stay on the fills they are drawn on.
 - A rule's answers are kept, and rules with the same code and the same captured values are one
-  rule (`kept`), which is what makes a lambda written in the body as cheap as a named one. A rule
+  rule (`kept`; a captured style counts by what it gives, `alike`), which is what makes a lambda
+  written in the body as cheap as a named one. A rule
   lives as long as a style, a pushed row or a view holds it; its answers go with it (`gone`).
 - A rule may read what is outside it (a setting, a slider's value): where it comes into force, a
   push or the run of the view under its `@style`, it is asked again for what it has answered
   (`recheck`, once a frame), and when an answer is another one the views drawn with it run again.
   What it read has to run that body: a change no view runs for shows with the next run.
 
+A style can hold a table for the things drawn under it, and a row can swap what draws a thing:
+
+    with style(inside={(list, dict, Dog): BIG,                   # Dogs inside dicts inside lists
+                       (draw_tabs, draw_tab): style(view=draw_fancy_tab, font=22.0),
+                       'age': SMALL, object: style(...)}):
+        draw_any(kennel)
+
+- A row is `path: style`. A path names a thing by what it is and what it is in, never by where
+  it is: its entries are read outermost first, the last is the thing styled, and anything may lie
+  between two of them. An entry is a view or any Python function (no decorator: its code is
+  swapped for a dispatcher, core/runtime/dispatch.py), a type (`object`: anything), a name (the
+  `name=` of the call, else a `key=` that is a str) or a `Shaped`. One entry alone needs no tuple.
+  A thing is a call: of a `@gui` view, with the type of the value it is passed and its name, or
+  of a function a row names, which is a thing only for the entries that are that function.
+- A row styles the thing and all that is drawn while it runs. For a view that is its own row,
+  as a `@style` above it would be (a number is its size, a rule is asked once for it); for any
+  other function a block written around its call, since what it draws is drawn in its caller's
+  body. Rows that name one thing give it each property by itself; a property two of them give is
+  the one of the row that ends in a name, then of the longer path, then of the nearer class over
+  its base, then of the later row (style_table.py: `rank`).
+- A path is met only by what is drawn under the style that holds its table. A dict is the table as
+  written: the rows around it do not hold inside. A rule is asked with the table around it
+  (`parent`, `{path: style}`) and answers one: `inside=lambda parent: parent | {float: BIG}`. A row
+  it hands on has met what it met where it was written; a row it adds has met nothing. The rule
+  of a block is asked again once a frame, so a row can come and go with a setting.
+- The `inside` of a row is the table for what is in that thing; above a view (`@style(inside=...)`)
+  it is the table for what every one of them draws.
+- `view=` in a row is what draws the thing in place of the function the code called: a view, or
+  anything that can be called, given the same arguments. From there the thing is that view: a row
+  for the parts of the one the code called names none of its parts. One `@gui` view in place of
+  another keeps the thing's state (they share the fields of the same name). A replacement that
+  calls what it replaced is swapped again, like a function that calls itself.
+- A view called with a `key` that carries its keys (core/rendering/keyed.py: `KeyPath`, a str with
+  the keys from the top) is an item of the value of the view that calls it, found by those keys
+  (`draw_collection` keys its rows so, by the string it always did): the values on the way are things it
+  is in, each under its key as its name, though no view is called for them. A row styles such a
+  value through the views called under it, and cannot swap it: there is no call.
+
+`effect=` draws the fills under a style with a fragment shader (effect.py has the whole of it):
+
+    with style(effect=effect('return vec4(color.rgb * 0.5, color.a);')):     # or the body alone, or a list
+
+- An effect is for the levels a body paints in its block (and for a view's own `tint`), and for
+  the view it is given to or called under: not for the views that view calls, as `base`. `[]` is
+  none from there in; `style(inside={object: style(effect=...)})` is everything inside.
+
 Where things are, and how to change them:
+- The table: what a path names and which row wins is style_table.py, plain logic with no window.
+  How a call is seen, the row or block it is given and the view run in its place is
+  style_calls.py. Here a pushed row holds the table in force under it (`over`: `inside`), so a
+  view finds its table as it finds its rules (`Levels.table`), called or run alone. A view that
+  rows name takes its row for that one call (`Levels.calling`, `called`, taken in `Levels.tell`)
+  with no push in its caller. A call that is as it was is finished without being asked, so a body
+  that runs under another table, or opens a block with another one, has every call told anew
+  (`begin_view`, `Levels.push`). A recorder puts its view's table in force as each run begins
+  (`begin_view`). The rules of the blocks in force are asked again in `Levels.reask`.
+- Effects: `style(effect=)` is a Look (effect.py). A row holds the one in force (`over`,
+  `called`: `effect`), a recorder its view's own (`Capture.look`, told with `relook` as each run
+  begins) and the block's while one is open (`Levels.tell_run`, `tell_look`). A view under one is
+  styled, as written (`written`). What moves with no body run is `Levels.move`, once a frame.
+  A view that reads what is behind it gets no texture of its own (`Levels.behind`).
+- What a block costs: `running` finds the surface (the last one first), `Levels.push` takes the
+  row of the last run when the very style is pushed again over the same row and table, and the
+  binding is told only what the style gives (`style.gives`, `Levels.tell_run`).
+- What a surface keeps goes with it: `Levels.release` (RetainedGui.close) drops its rows, a
+  recorder holds its Levels weakly, and nothing a table remembers holds the table
+  (style_calls.py: `Step`), so a rule goes with the last style, row or view that holds it and
+  never waits for the collector.
 - `STYLES`: view name -> what its `@style` gave, by keyword. `EDITS` counts the rows written; a
   surface that sees another count runs its views again (`Levels.refresh`), which is how an edited
   rule shows.
@@ -182,6 +250,8 @@ import sys
 import weakref
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
+from meltygui.core.styling import effect as effects, style_calls
+from meltygui.core.styling.style_table import EMPTY
 
 # What a style can give, each found by itself (`Levels.rule`): a rule, or the value `style` reads
 # it as (`base` a colour, `margin` four sides, `outline` a width, `font` and `weight` a number or
@@ -190,6 +260,8 @@ from meltygui.core.rendering.gui_prototype import _renderer_name
 PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font', 'weight', 'face', 'level', 'base')
 # The three that take stops.
 STOPPED = ('font', 'weight', 'face')
+# All a style gives the things under it: those, and what is no rule of a shape or a font (`over`, `joined`).
+GIVEN = PROPERTIES + ('inside', 'effect')
 # view name (`_renderer_name`) -> what its `@style` gave: {property: its rule or value, or None}
 STYLES = {}
 # How many rows were written (`style`). A surface that sees another count runs its views again.
@@ -224,6 +296,11 @@ ROOT = []
 DEEPEST = 64            # pushes outside a view before one is taken for a push that is never popped
 # How many pushed styles are on, everywhere: 0 costs a view call nothing (RetainedGui's wrapper).
 OPEN = [0]
+# A weak reference to the Levels `running` found last.
+LAST = [lambda: None]
+# What of a run a pushed style changes, and so what the binding is told as it is pushed and popped
+# (`style.gives`, `Levels.tell_run`): its colour rules, its margin, its fonts, its effects.
+COLOURS, MARGINS, FONTS, LOOKS = 1, 2, 4, 8
 
 
 def named(rule):
@@ -354,14 +431,26 @@ def baked(binding):
         fonts.tell(binding)
 
 
+def alike(values):
+    """The values a rule holds (its defaults, what it captured), as what tells them apart: a style
+    by what it gives (style_calls.py: `check`), anything else itself. A rule of a table that hands
+    on a style made for it (`lambda parent: parent | {float: small}`) is the same rule when that
+    style gives the same, so a table built anew around it is the table it was."""
+    for value in values:
+        if value.__class__ is style:
+            return tuple([(style, style_calls.check(value, None)) if value.__class__ is style else value for value in values])
+    return values
+
+
 def kept(rule):
     """The one function kept for a rule: a lambda written in a body is another object in every run,
-    and it is the same rule when its code, its defaults and what it captured are the same, and a
-    method when it is bound to the same thing as well. One that holds a value with no hash, or is
-    no plain function or method, is itself."""
+    and it is the same rule when its code, its defaults and what it captured are the same (`alike`),
+    and a method when it is bound to the same thing as well. One that holds a value with no hash,
+    or is no plain function or method, is itself."""
     try:
-        bound, keywords = getattr(rule, '__self__', None), rule.__kwdefaults__
-        key = (rule.__code__, rule.__defaults__, tuple(cell.cell_contents for cell in rule.__closure__ or ()),
+        bound, keywords, closure = getattr(rule, '__self__', None), rule.__kwdefaults__, rule.__closure__
+        key = (rule.__code__, alike(rule.__defaults__) if rule.__defaults__ else None,
+               alike(tuple([cell.cell_contents for cell in closure])) if closure else (),
                None if bound is None else id(bound), tuple(keywords.items()) if keywords else None)
         same = RULES.get(key)
     except (AttributeError, TypeError, ValueError):
@@ -401,9 +490,15 @@ def recheck(rule, levels, node):
 
 
 def running():
-    """The Levels of the surface whose view is running, or None."""
+    """The Levels of the surface whose view is running, or None. The one found last is asked
+    first (`LAST`): the blocks of a body all open on one surface, and a walk through SURFACES
+    costs each of them a microsecond."""
+    levels = LAST[0]()
+    if levels is not None and levels.owner is not None and levels.owner.stack and levels in SURFACES:
+        return levels
     for levels in SURFACES:
         if levels.owner.stack:
+            LAST[0] = weakref.ref(levels)
             return levels
     return None
 
@@ -438,11 +533,16 @@ class style:
     on them: 0 where the stops are written, one stop further in each view inside, held at the
     last. `level` is that place: a number, or a rule of the place around it (`parent`).
     `base`, `(r, g, b)`, is the colour the view is painted with, in place of what it sits on:
-    above a view only."""
-    __slots__ = PROPERTIES
+    above a view only.
+    `inside` is a table for the things drawn under the style, `{path: style}`: a path names a
+    thing by what it is and what it is in (a view or any Python function, a type, a name, a
+    `Shaped`, or a tuple of them, outermost first). A dict is the table as written; a rule is
+    asked with the table around it (`parent`) and answers one: `lambda parent: parent | {...}`.
+    `view` is what draws a thing in place of the function the code called: in a row of a table."""
+    __slots__ = PROPERTIES + ('inside', 'effect', 'view', 'same', 'rules', 'drawn', 'given', 'gives')
 
     def __init__(self, *, background=None, base=None, radius=None, outline=None, margin=None, font=None,
-                 weight=None, face=None, level=None):
+                 weight=None, face=None, level=None, inside=None, effect=None, view=None):
         for name, rule in (('background', background), ('radius', radius)):
             if rule is not None and not callable(rule):
                 raise TypeError(f'style({name}=...) takes a function of the arguments it names (parent, delta)')
@@ -463,21 +563,53 @@ class style:
         self.weight = scalar('weight', weight)
         self.face = faced(face)
         self.level = scalar('level', level, False)
+        if view is not None and not callable(view):
+            raise TypeError(f'style(view=...) takes what draws the thing: a view, or anything that can be called, not {view!r}')
+        # A table as written (style_table.py: Table), or the rule that answers one from the table around it.
+        self.inside = inside if inside is None else kept(inside) if callable(inside) else style_calls.written(inside)
+        self.view = view
+        # The effects of its fills (effect.py: Look): one, the body of one, or a list; [] is none from there in.
+        self.effect = effects.looked(effect)
+        self.same = None        # what tells it from another style as a row of a table (style_calls.py: `check`)
+        self.told()
+
+    def told(self):
+        """What a push looks at each time, found once: `rules`, the rules it gives (asked again as it
+        comes into force, `recheck`), `drawn`, whether it gives anything the binding is told,
+        `given`, the properties it gives as (name, value) (`over`), and `gives`, what of a run a
+        push of it changes (COLOURS, MARGINS, FONTS, LOOKS: `Levels.tell_run`)."""
+        given = [getattr(self, name) for name in PROPERTIES]
+        # (No generator: one a style would have the collector run in a loop that makes styles.)
+        self.rules = tuple([rule for rule in given if callable(rule)])
+        self.drawn = self.effect is not None or given.count(None) != len(given)
+        self.given = tuple([(name, value) for name, value in zip(PROPERTIES, given) if value is not None])
+        self.gives = ((COLOURS if self.background is not None or self.radius is not None or self.outline is not None else 0)
+                      | (MARGINS if self.margin is not None else 0)
+                      | (FONTS if (self.font is not None or self.weight is not None or self.face is not None
+                                   or self.level is not None) else 0)
+                      | (LOOKS if self.effect is not None else 0))
 
     def __call__(self, view):
         if not getattr(view, '__gui__', False):
             raise TypeError('@style goes above @gui or @os_window')
-        STYLES[_renderer_name(view.__gui_definition__[0])] = {name: getattr(self, name) for name in PROPERTIES}
+        row = STYLES[_renderer_name(view.__gui_definition__[0])] = {name: getattr(self, name) for name in PROPERTIES}
+        if self.inside is not None:
+            row['inside'] = self.inside
+        if self.effect is not None:
+            row['effect'] = self.effect
         EDITS[0] += 1
         return view
 
     def push(self):
         """This style holds from here on, until `pop`, or until the body that is running ends."""
-        levels = running()
-        for name in PROPERTIES:
-            rule = getattr(self, name)
-            if callable(rule):
-                recheck(rule, levels, levels.owner.stack[-1] if levels is not None else 0)
+        self.open(running())
+
+    def open(self, levels):
+        """`push`, by a caller that knows the surface whose view is running (`levels`; None: none is)."""
+        if self.rules:
+            node = levels.owner.stack[-1] if levels is not None else 0
+            for rule in self.rules:
+                recheck(rule, levels, node)
         if levels is not None:
             return levels.push(self)
         if len(LOOSE) >= DEEPEST:
@@ -506,23 +638,31 @@ class style:
         self.leave(True)
 
     def leave(self, strict):
-        levels = running()
+        self.shut(running(), strict)
+
+    def shut(self, levels, strict):
+        """`pop` (or the end of a block: not `strict`), by a caller that knows the surface as `open` does."""
         stack = LOOSE if levels is None else levels.stacks.get(levels.owner.stack[-1], ())
-        if not any(row['by'] is self for row in stack):
-            raise RuntimeError('style.pop: this style is not pushed here')
-        if strict and stack[-1]['by'] is not self:
-            raise RuntimeError('style.pop: a style pushed after this one is still on')
+        if not stack or stack[-1]['by'] is not self:
+            if not any(row['by'] is self for row in stack):
+                raise RuntimeError('style.pop: this style is not pushed here')
+            if strict:
+                raise RuntimeError('style.pop: a style pushed after this one is still on')
+        gave = 0
         while True:
             ended = stack.pop()
             OPEN[0] -= 1
-            if ended.get('opened') and levels is None:
-                sys.modules['meltygui_imgui'].close_style_font()
-            elif ended.get('opened'):
-                levels.owner.captures[levels.owner.stack[-1]].font_close()
+            gave |= ended['by'].gives
+            if ended['opened']:
+                if levels is None:
+                    sys.modules['meltygui_imgui'].close_style_font()
+                else:
+                    levels.owner.captures[levels.owner.stack[-1]].font_close()
+            style_calls.put(ended['before'])
             if ended['by'] is self:
                 break
-        if levels is not None:
-            levels.tell_run()
+        if levels is not None and gave:
+            levels.tell_run(gave)
 
     def __enter__(self):
         self.push()
@@ -559,11 +699,66 @@ def over(below, pushed):
     """The row of a pushed style: each property its own, or the one of the push under it. `key`
     is all of them, which tells two rows apart. `called` are the views called under it
     (`Levels.tell`), kept from run to run (`Levels.push`); `opened`: it is a font of its own in
-    the run that pushed it (`Levels.push`), which ends with it."""
-    row = {name: below[name] if getattr(pushed, name) is None else getattr(pushed, name) for name in PROPERTIES}
+    the run that pushed it (`Levels.push`), which ends with it.
+    `inside` is the table in force under it, which it puts in force (style_calls.py: `put`): the
+    one around it, or what its own `inside` makes of that one. `before` is the one around it, for
+    its end, and `asked` the rule and the table it was asked with, to ask again (`Levels.reask`).
+    `under` is the row it was pushed over."""
+    row = NOTHING.copy() if below is NOTHING else {name: below[name] for name in PROPERTIES}
+    for name, value in pushed.given:
+        row[name] = value
+    around = table = style_calls.TABLE[0]
+    if pushed.inside is not None:
+        table = style_calls.answer(pushed.inside, around)
+        style_calls.put(table)
+    row['inside'] = table
+    # For the fills of the block and the views called in it, not for what those call (`begin_view`).
+    row['effect'] = below.get('effect') if pushed.effect is None else pushed.effect
     row['key'] = tuple(row.values())
     row['by'], row['called'], row['opened'] = pushed, set(), False
+    row['before'], row['asked'] = around, (pushed.inside, around) if callable(pushed.inside) else None
+    row['under'] = below        # (`Levels.push`: the same style over the same row under the same table is the same row)
     return row
+
+
+class Named(dict):
+    """The row of a view that rows of a table name (`called`): a dict that takes a weak reference,
+    so the table that gave it remembers it without keeping it (style_calls.py: `Step`)."""
+    __slots__ = ('__weakref__',)
+
+
+def called(below, given, table):
+    """The row of one view that the rows of a table name (style_calls.py): `given` is the style
+    they give it (None: only a table), over the row its call stands in (`below`, or None), and
+    `table` is the one in force inside it. It is the view's alone, with no push in the body that
+    calls it (`Levels.tell` takes it from `Levels.calling`): `own` says so, and that what it
+    gives is the view's as a `@style` above it would be (`begin_view`)."""
+    below = below or NOTHING
+    if given is None:
+        row = Named({name: below.get(name) for name in PROPERTIES})
+    else:
+        row = Named({name: below.get(name) if getattr(given, name) is None else getattr(given, name) for name in PROPERTIES})
+    row['inside'], row['own'] = table, given or True
+    row['effect'] = below.get('effect') if given is None or given.effect is None else given.effect
+    row['key'] = tuple(row.values())
+    row['by'] = given
+    return row
+
+
+def joined(styles):
+    """One style of several, the weakest first: each property from the last that gives it, as the
+    rows of a table that name one thing give it. None when they give nothing a block holds."""
+    made, given = style.__new__(style), False
+    for name in GIVEN:
+        value = None
+        for one in styles:
+            if getattr(one, name) is not None:
+                value = getattr(one, name)
+        setattr(made, name, value)
+        given = given or value is not None
+    made.view = made.same = None
+    made.told()
+    return made if given else None
 
 
 class Given:
@@ -589,7 +784,7 @@ def recorder(base):
     cascades = hasattr(base, 'cascaded')    # meltygui-imgui 2.0.14: the fills a view writes take the margin
     rescrolls = hasattr(base, 'rescroll')   # its containers are found where a view that scrolls draws them
     class Capture(base):
-        levels = None       # the Levels of its surface
+        levels = None       # the Levels of its surface, held weakly and called to read it: a recorder keeps no surface
         node = 0
         name = ''           # the view's row in STYLES
         portal = False      # a popup or a floating window
@@ -613,9 +808,19 @@ def recorder(base):
         own = ()            # the rules its own @style gives: asked again as each run begins (`recheck`)
         edits = -1          # EDITS when those were found
         seated = False      # its parent has seated it (Levels.seat)
+        look = None         # its effects (effect.py: Look): its own @style's, or of the block it is called in
+        told_own = None     # those as the binding was last told them for its runs (`relook`)
+        looking = None      # the look of the levels drawn now, in the run that is drawing (`Levels.tell_look`)
+        looks_run = None    # the looks told in its last run, each as it was told: what moves with no body run (`Levels.move`)
+        inside = EMPTY      # the table in force for what it draws (`Levels.table`)
+        ran = EMPTY         # the one its last run began under
+        walked = None       # the rows of the views this run called for items of its value, in order (style_calls.py:
+        walks = None        # `walk`), and those of its last run: a call whose row is another one is told anew
+        tabled = None       # the rule of its own @style that answered it, and the table it was asked with
+        before = None       # the table that was in force as its run began, while it runs
 
         def begin_view(self, width, height, x, y, label):
-            levels = self.levels
+            levels = self.levels()
             if self.node in levels.fresh:
                 levels.close(self.node, False)
             if levels.telling and self.node in levels.telling:
@@ -641,6 +846,12 @@ def recorder(base):
                 # it outside any view (no run opens it there): the views inside keep the font around
                 # them, as a pushed font keeps its offset.
                 entered = row if levels.owner.graph.parent(self.node) else levels.pushed.get(self.node) or row
+                # What the rows of a table give this view by name (`called`) is its own, as from a @style above it.
+                named = (levels.pushed.get(self.node) or NOTHING).get('own')
+                if named is not None and named is not True:
+                    entered = {name: entered.get(name) if getattr(named, name) is None else getattr(named, name)
+                               for name in LETTERS}
+                    row = {**row, **{name: entered[name] for name in LETTERS if row.get(name) is None}}
                 # Stops are in force for every view under them, as a rule is.
                 font, weight, face, level = (levels.rule(self.node, self.name, name) for name in LETTERS)
                 self.fonted = font is not None or weight is not None or face is not None or level is not None
@@ -662,15 +873,47 @@ def recorder(base):
                 # the text of that block there, and the view is one stop on.
                 self.place = place(row.get('font'), row.get('weight'), row.get('face'), row.get('level'))
                 self.rule = levels.rule(self.node, self.name, 'background')
-                if self.rule is None and (self.radius is not None or self.outline is not None
+                # An effect is for the view it is given to or called under: not found further out.
+                look = row.get('effect')
+                if look is None:
+                    look = (levels.pushed.get(self.node) or NOTHING).get('effect')
+                self.look = look if look is not None and look.parts else None
+                if self.look is not None and not hasattr(levels.owner.imgui, 'STYLE_EFFECT'):
+                    raise RuntimeError('style(effect=...) needs meltygui-imgui 2.0.21: install the binding of '
+                                       '~/Desktop/meltygui-imgui into the environment that runs this app')
+                if self.rule is None and (self.radius is not None or self.outline is not None or self.look is not None
                                           or self.node in levels.blocks and self.node not in levels.spacing
                                           or levels.rule(self.node, self.name, 'base') is not None):
                     # Under a `radius`, an `outline` or a `base` alone, colours are relative too, and drawn as written.
                     # So is a view whose body pushes a style: the fills before the push are its levels.
                     self.rule = written
+                self.inside = around = levels.around(self.node)
+                self.tabled = None
+                if row.get('inside') is not None:
+                    self.inside = style_calls.answer(row['inside'], around)
+                    self.tabled = (row['inside'], around) if callable(row['inside']) else None
                 self.edits = EDITS[0]
             for rule in self.own:
                 recheck(rule, levels, self.node)
+            if self.tabled is not None and style_calls.answer(*self.tabled) is not self.inside:
+                # As its other rules, the rule of its table is asked as each run begins: the views
+                # inside ran under the table it answered before.
+                self.inside = style_calls.answer(*self.tabled)
+                for child in tuple(levels.owner.capture_children.get(self.node, ())):
+                    levels.again(child)
+            if self.inside is not self.ran:
+                # Another table than in its last run: the views it calls may be named by other rows, and a
+                # call that is as it was is finished without being asked. So each is told anew, once.
+                self.ran = self.inside
+                levels.telling.add(self.node)
+                levels.full.add(self.node)
+            if self.walked is not None or self.walks is not None:
+                self.walks, self.walked = self.walked, None
+            if self.inside is not style_calls.TABLE[0]:
+                # Its body runs under its own table, wherever it runs from: called, or alone.
+                self.before = style_calls.TABLE[0]
+                style_calls.put(self.inside)
+                levels.live = True
             tint = levels.backdrop(self.node) if self.rule is not None else None
             margin = self.margin
             if callable(margin) or margin != self.edged:
@@ -702,6 +945,20 @@ def recorder(base):
                     self.refont(self.font, self.weight, self.fonted, above, self.face, self.level, self.place)
                 self.refonted = self.fonted
             self.lettered = (self.font, self.weight, self.face, self.level) if self.fonted else None
+            look = self.look
+            if look is not None or self.told_own is not None:
+                # Told as each run begins: a reach that is a rule is asked here.
+                told = None
+                if look is not None:
+                    levels.ready(look)
+                    told = look.told()
+                if told != self.told_own:
+                    self.relook(told)
+                    self.told_own = told
+                self.looks_run = [(look, told)] if look is not None else None
+            elif self.looks_run is not None:
+                self.looks_run = None
+            self.looking = look
             if self.outline is not None:
                 self.restyle(self.rule, tint, self.portal, self.ground, self.radius, self.outline)
             elif self.radius is None:
@@ -710,20 +967,32 @@ def recorder(base):
                 self.restyle(self.rule, tint, self.portal, self.ground, self.radius)
             base.begin_view(self, width, height, x, y, label)
 
+        def end(self):
+            # (A body that raised ends here, with no `end_view`.)
+            if self.before is not None:
+                style_calls.put(self.before)
+                self.before = None
+            base.end(self)
+
         def end_view(self, end_if_idle):
             ended = base.end_view(self, end_if_idle)
-            levels = self.levels
-            if self.node in levels.fresh or self.node in levels.spans:
+            levels = self.levels()
+            if self.looks_run is not None or (levels.moving and self.node in levels.moving):
+                levels.moved(self)
+            if self.node in levels.fresh or self.node in levels.spans or (levels.full and self.node in levels.full):
                 levels.close(self.node, True)
+            if self.before is not None:
+                style_calls.put(self.before)
+                self.before = None
             if self.moved:
-                self.levels.settle(self)
+                levels.settle(self)
             if cascades and self.cascaded != self.flowing:
                 # Its containers moved what it laid out, or no longer do: the graph asks this
                 # capture where a child is drawn and what is under the pointer (`remap`, `unmap`).
                 self.flowing = self.cascaded
                 levels.owner.graph.cascade(self.node, self if self.flowing else None)
             if not self.seated:
-                self.levels.seat(self)
+                levels.seat(self)
             return ended
 
     return Capture
@@ -732,7 +1001,7 @@ def recorder(base):
 class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
     __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'full', 'fresh', 'spans', 'held',
-                 'lettered', '__weakref__')
+                 'lettered', 'asking', 'calling', 'moving', 'programs', 'live', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
@@ -759,7 +1028,31 @@ class Levels:
         # (`style_font`, read by RetainedGui's wrapper, with RetainedGui.atlas above it): a view
         # called under another one runs again (`letter`).
         self.lettered = {}
+        # The views whose last run opened a block with a table that a rule answered (`reask`).
+        self.asking = set()
+        # (the view whose body is running, the row of the one view it is calling now): what the rows of a
+        # table give that view, written by style_calls.py around the call and taken in `tell`.
+        self.calling = None
+        # view -> its recorder, for the views with an effect that moves with no body run (`move`): a
+        # value or a reach that is a rule, a body that reads the time or the pointer.
+        self.moving = {}
+        self.programs = set()   # the effect programs the raster of this surface was told (`ready`)
+        # Something is asked once a frame (`refresh`): a rule of a block's table (`asking`), a look that
+        # moves (`moving`), or a table a body of this surface put in force and may have left there. The
+        # one flag a frame tests in a surface with no table and no effect.
+        self.live = False
         SURFACES.add(self)
+
+    def release(self):
+        """The surface is closed (RetainedGui.close): the rows it kept of its views go now, with
+        the styles and rules they hold, and it keeps its surface no longer. Nothing of it waits
+        for a collection: a surface and its Levels hold each other until here."""
+        SURFACES.discard(self)
+        for kept in (self.stacks, self.pushed, self.fresh, self.spans, self.moving, self.lettered,
+                     self.blocks, self.spacing, self.telling, self.full, self.asking, self.programs):
+            kept.clear()
+        self.calling = self.owner = None
+        self.live = False
 
     def capture(self, node):
         """The recorder of one view (RetainedGui._capture): the binding's own until an app has a
@@ -775,7 +1068,7 @@ class Levels:
                 self.kind = recorder(owner.imgui.DrawCapture)
                 self.curve()
             scope = self.kind(f'gui-capture-{id(owner)}-{node}')
-            scope.levels = self
+            scope.levels = weakref.ref(self)
             scope.node = node
             scope.name = _renderer_name(owner.records[node][2])
             scope.portal = bool(owner.graph.is_portal(node))
@@ -863,6 +1156,14 @@ class Levels:
         It is asked where the frame's input pass begins, so a view the input runs has the rules as
         edited and a recorder that takes them; an edit after that is the next frame's."""
         owner = self.owner
+        if self.live and owner.hosted is tree and not owner.stack:
+            if style_calls.TABLE[0] is not EMPTY and not LOOSE and running() is None:
+                style_calls.put(EMPTY)      # a frame begins: what a body that raised left in force is over
+            if self.asking:
+                self.reask()
+            if self.moving:
+                self.move()
+            self.live = bool(self.asking or self.moving)
         if self.edits == EDITS[0] or owner.stack or self.held or owner.hosted is not tree:
             return False
         self.edits = EDITS[0]
@@ -897,6 +1198,114 @@ class Levels:
             node = owner.graph.parent(node)
             name = _renderer_name(owner.records[node][2]) if node else owner.imgui_input.root
 
+    def around(self, node):
+        """The table in force where a view is called: the one of the block its call stands in (a
+        row holds it, `over`), else the one in force for what the view around it draws."""
+        row = self.pushed.get(node) if node else None
+        if row is not None and row.get('inside') is not None:
+            return row['inside']
+        return self.table(self.owner.graph.parent(node)) if node else EMPTY
+
+    def table(self, node):
+        """The table in force for what a view draws: the one around it, or what the `inside` of
+        its own `@style` makes of that one. 0 is the immediate root."""
+        owner, around = self.owner, self.around(node)
+        name = _renderer_name(owner.records[node][2]) if node else owner.imgui_input.root
+        own = (STYLES.get(name) or NOTHING).get('inside') if name else None
+        return around if own is None else style_calls.answer(own, around)
+
+    def reask(self):
+        """The rules that answered the tables of the blocks in force are asked again, once a frame
+        and before its views run (`refresh`): a rule may read what is outside it, and no view
+        runs for that. The body that opened a block whose rule answers another table runs again,
+        and tells the views called in the block (`push`)."""
+        owner = self.owner
+        for node in tuple(self.asking):
+            rows = self.spans.get(node, ()) if node in owner.records else ()
+            if not any(row.get('asked') for row in rows):
+                self.asking.discard(node)
+            elif any(row.get('asked') and style_calls.answer(*row['asked']) is not row['inside'] for row in rows):
+                owner.graph.invalidate_node(node)
+
+    def ready(self, look):
+        """The raster of this surface knows the programs of `look` (effect.py: SOURCES), each told once."""
+        for number, _, _ in look.parts:
+            if number not in self.programs:
+                self.programs.add(number)
+                if getattr(self.owner, 'graphics', False):
+                    self.owner._ensure_gpu().effect_program(number, *effects.SOURCES[number])
+
+    def tell_look(self, scope, look):
+        """The effects of the levels the running view draws from here on are `look` (None: none):
+        those of a block that opened or closed in its body."""
+        if look is scope.look:
+            scope.looks(own=True)
+        elif look is None:
+            scope.looks(None)
+        else:
+            # Told once in a run: a block that opens again (one around each of many fills) hands the
+            # binding the telling it has, which it knows by that object.
+            for one, told in scope.looks_run or ():
+                if one is look:
+                    break
+            else:
+                self.ready(look)
+                told = look.told()
+                if scope.looks_run is None:
+                    scope.looks_run = []
+                scope.looks_run.append((look, told))
+            scope.looks(told)
+        scope.looking = look
+
+    def behind(self, node):
+        """A view's last run drew with an effect that reads what is behind its shapes (effect.py:
+        `behind`). Such a view is drawn in the pass of the view around it: a texture of its own
+        would hold nothing behind it (RetainedGui._select_rasters asks before it gives one)."""
+        scope = self.owner.captures.get(node)
+        return scope.__class__ is self.kind and any(
+            effects.SOURCES[number][2] for look, _ in scope.looks_run or () for number, _, _ in look.parts)
+
+    def moved(self, scope):
+        """A view's run ended: it is kept for `move` while a look it drew with moves with no body run."""
+        if any(look.ruled or look.timed or look.pointed or look.reaches for look, _ in scope.looks_run or ()):
+            self.moving[scope.node] = scope
+            self.live = True
+        else:
+            self.moving.pop(scope.node, None)
+
+    def move(self):
+        """Once a frame, before its views run (`refresh`): what an effect reads that no body runs
+        for. A reach that is a rule and answers another one runs the view, since it sizes what is
+        drawn. A value that is a rule is asked again (the binding's `retone`), and its rows are
+        handed to the raster when one moved; a body that reads `mouse` is given the pointer in its
+        view; one that reads `time` is drawn again in every frame. Each of those replays the pass
+        that holds the view and asks for the next frame, and no view body runs."""
+        owner = self.owner
+        gpu, pointer = owner.gpu, None
+        for node, scope in tuple(self.moving.items()):
+            if gpu is None or owner.captures.get(node) is not scope:
+                del self.moving[node]
+                continue
+            again = ruled = False
+            for look, told in scope.looks_run or ():
+                if look.reaches and look.told() != told:
+                    owner.graph.invalidate_node(node)
+                    break
+                again, ruled = again or look.timed, ruled or look.ruled
+                if look.pointed:
+                    if pointer is None:
+                        pointer = owner.imgui.get_io().mouse_pos
+                    x, y = owner._position(node)
+                    again = gpu.pointer(node, pointer[0] - owner.origin[0] - x, pointer[1] - owner.origin[1] - y) or again
+            else:
+                rows = scope.retone() if ruled else None
+                if rows is not None:
+                    gpu.effect_rows(node, rows)
+                if again or rows is not None:
+                    owner.graph.request_composition(node)
+                    if owner.request_frame:
+                        owner.request_frame()
+
     def push(self, pushed):
         """`style.push` in the body of the view that is running: the rest of its run is drawn with
         it. A view that is not styled yet (no `@style` above it, or an app with none at all) is,
@@ -910,26 +1319,50 @@ class Levels:
         if pushed.outline is not None and not hasattr(owner.imgui, 'STYLE_STROKE'):
             raise RuntimeError('style(outline=...) needs meltygui-imgui 2.0.20: install the binding of '
                                '~/Desktop/meltygui-imgui into the environment that runs this app')
-        stack = self.stacks.setdefault(node, [])
-        row = over(stack[-1] if stack else NOTHING, pushed)
-        stack.append(row)
+        stack = self.stacks.get(node)
+        if stack is None:
+            stack = self.stacks[node] = []
+        below = stack[-1] if stack else NOTHING
         # The same push of the last run, by its place in the body: the views called under that one
         # are called under this one, and told here when its rules are other ones.
-        rows = self.fresh.setdefault(node, [])
+        rows = self.fresh.get(node)
+        if rows is None:
+            rows = self.fresh[node] = []
         last = self.spans.get(node, ())
-        if node not in self.full and len(rows) < len(last):
-            old = last[len(rows)]
-            row['called'] = called = old['called']
-            if old.get('key') != row['key']:
-                for child in tuple(called):
-                    if child in owner.records and child in self.pushed:
-                        self.pushed[child] = row
-                        self.again(child)
-                    else:
-                        called.discard(child)
+        old = last[len(rows)] if len(rows) < len(last) and node not in self.full else None
+        if (old is not None and old['by'] is pushed and old.get('under') is below and old['before'] is style_calls.TABLE[0]
+                and (old['asked'] is None or style_calls.answer(*old['asked']) is old['inside'])):
+            # The very style, over the row and under the table it was pushed over in the last run: its row
+            # is that one, as it stands (the views called under it, the rows it gave them), with nothing made.
+            row = old
+            row['opened'] = False
+            if pushed.inside is not None:
+                style_calls.put(row['inside'])
+        else:
+            row = over(below, pushed)
+            if old is not None:
+                row['called'] = called = old['called']
+                row['owned'] = old.get('owned')
+                if old.get('key') == row['key']:
+                    pass
+                elif row['owned'] or old.get('inside') is not row['inside']:
+                    # Views called under it have rows of their own from a table (`called`), or its table is
+                    # another one and they may get some: every view this body calls from here on is told anew.
+                    self.telling.add(node)
+                    self.full.add(node)
+                else:
+                    for child in tuple(called):
+                        if child in owner.records and child in self.pushed:
+                            self.pushed[child] = row
+                            self.again(child)
+                        else:
+                            called.discard(child)
+        stack.append(row)
         rows.append(row)
         OPEN[0] += 1
-        coloured = pushed.background is not None or pushed.radius is not None or pushed.outline is not None
+        if pushed.inside is not None:
+            self.live = True        # (a body that raises may leave its table in force: `refresh` sees to it)
+        coloured = pushed.gives & (COLOURS | LOOKS)
         if scope.__class__ is not self.kind:
             # No view of this app has a recorder that takes a style: all get one (`refresh`).
             if not coloured and node not in self.blocks:
@@ -944,9 +1377,9 @@ class Levels:
             scope.edits = -1
             owner.wake_next(node)
             self.tell_fonts(scope, row)
-        else:
-            self.tell_run()
-        if lettered(pushed) and hasattr(scope, 'font_open'):
+        elif pushed.gives:
+            self.tell_run(pushed.gives)
+        if pushed.gives & FONTS and hasattr(scope, 'font_open'):
             if scope.__class__ is not self.kind:
                 # The first push of an app: this run still has the binding's own recorder, which
                 # takes the fonts of a block all the same. So the first frame asks for them.
@@ -988,25 +1421,33 @@ class Levels:
             elif user != node and user not in owner.stack and user in owner.records:
                 owner.wake_next(user)
 
-    def tell_run(self):
+    def tell_run(self, what=COLOURS | MARGINS | FONTS | LOOKS):
         """Tell the binding the rules of the rest of the running view's run: the push on top, and
-        under it what the run began with."""
+        under it what the run began with. `what`: only those a style that was pushed or popped
+        gives (`style.gives`), since the others are as the binding was told them."""
         node = self.owner.stack[-1]
         scope = self.owner.captures.get(node)
         if scope.__class__ is self.kind:
             stack = self.stacks.get(node)
             row = stack[-1] if stack else NOTHING
-            if scope.rule is not None:
+            if what & COLOURS and scope.rule is not None:
                 # (`is None`, not `or`: an outline of 0 is one.)
                 outline = scope.outline if row['outline'] is None else row['outline']
                 if outline is None:
                     scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius)
                 else:
                     scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius, outline)
-            if row['margin'] is not None or scope.spaced:
+            if what & MARGINS and (row['margin'] is not None or scope.spaced):
                 scope.margins(scope.margin if row['margin'] is None else row['margin'])
                 scope.spaced = row['margin'] is not None
-            self.tell_fonts(scope, row)
+            if what & FONTS:
+                self.tell_fonts(scope, row)
+            if what & LOOKS:
+                # The effects of the push on top, or what the run began with; an empty one is none.
+                look = row.get('effect')
+                look = scope.look if look is None else look if look.parts else None
+                if look is not scope.looking:
+                    self.tell_look(scope, look)
         elif hasattr(scope, 'fonts'):
             # The binding's own recorder, in the run of the app's first push (`push`): the fonts
             # of the push on top, or as written again.
@@ -1042,6 +1483,8 @@ class Levels:
         stack = self.stacks.pop(node, None)
         if stack:
             OPEN[0] -= len(stack)
+            if ended:
+                style_calls.put(stack[0].get('before', EMPTY))      # the tables they put in force end with them
         rows = self.fresh.pop(node, ())
         if not ended:
             return
@@ -1053,6 +1496,9 @@ class Levels:
             self.owner.wake_next(node)
         if rows:
             self.spans[node] = rows
+            if any(row.get('asked') for row in rows):
+                self.asking.add(node)
+                self.live = True
         else:
             self.spans.pop(node, None)
 
@@ -1060,6 +1506,15 @@ class Levels:
         """A view is called (RetainedGui's wrapper, while a style is pushed anywhere or a view was
         told one): the row on top where it is called is its own from here on. True when that is
         another than it was called under before; the view and all inside it then run again."""
+        calling = self.calling
+        if calling is not None and calling[0] == parent:
+            # The rows of a table name this one view: its row is its own, over the one its call stands in.
+            self.calling = None
+            row, old = calling[1], self.pushed.get(node)
+            if old is row:
+                return False
+            self.pushed[node] = row
+            return False if old is not None and old.get('key') == row['key'] else self.again(node)
         stack = self.stacks.get(parent) if parent else LOOSE
         row = stack[-1] if stack else None
         old = self.pushed.get(node)
@@ -1155,3 +1610,6 @@ class Levels:
                     owner.graph.invalidate_node(child)
                 elif seated == 2:
                     owner.wake_next(child)
+
+
+style_calls.RELATIVE = sys.modules[__name__]        # the glue of tables builds rows and blocks with this file

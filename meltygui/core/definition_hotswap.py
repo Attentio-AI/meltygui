@@ -5,6 +5,9 @@ import sys
 import types
 
 from meltygui.core.melty import Melty
+# A function may run a dispatcher in place of its own code (core/runtime/dispatch.py): its code is
+# read and written through these, so an edit reaches the code the dispatcher runs.
+from meltygui.core.runtime.dispatch import code as code_of, recode
 
 
 def bind_class_namespace(cls, compiled_namespace, live_namespace):
@@ -77,7 +80,7 @@ def _patch_nested_functions(previous, replacement, namespace):
     for function in gc.get_objects():
         if type(function) is not types.FunctionType or function.__globals__ is not namespace:
             continue
-        old_code = function.__code__
+        old_code = code_of(function)
         new_code = fresh.get(old_code.co_qualname)
         if (new_code is None or new_code is old_code
                 or old_code.co_filename != previous.co_filename):
@@ -86,11 +89,11 @@ def _patch_nested_functions(previous, replacement, namespace):
             raise ValueError(f"cannot preserve live closure for {old_code.co_qualname}: free variables changed")
         edits.append((function, old_code, new_code))
     for function, _old_code, new_code in edits:
-        function.__code__ = new_code
+        recode(function, new_code)
 
     def restore():
         for function, old_code, _new_code in edits:
-            function.__code__ = old_code
+            recode(function, old_code)
     return restore
 
 
@@ -102,12 +105,12 @@ def patch_function(live, replacement, *, force=False):
     exposes the actual source implementation to inspection and later edits.
     Normal edits still patch code directly and pay no forwarding cost.
     """
-    previous = (live.__code__, live.__defaults__, live.__kwdefaults__,
+    previous = (code_of(live), live.__defaults__, live.__kwdefaults__,
                 dict(live.__annotations__), live.__doc__, live.__module__,
                 live.__qualname__, dict(live.__dict__))
     previous_target = Melty.relocated_functions.get(id(live))
     target = inspect.unwrap(live) if live.__dict__.get('__melty_relocated__') else live
-    target_previous = (target.__code__, target.__defaults__, target.__kwdefaults__,
+    target_previous = (code_of(target), target.__defaults__, target.__kwdefaults__,
                        dict(target.__annotations__), target.__doc__, target.__module__,
                        target.__qualname__)
 
@@ -119,8 +122,8 @@ def patch_function(live, replacement, *, force=False):
 
     restore_nested = None
     if target.__globals__ is replacement.__globals__:
-        restore_nested = _patch_nested_functions(target.__code__, replacement.__code__, target.__globals__)
-        target.__code__ = replacement.__code__
+        restore_nested = _patch_nested_functions(code_of(target), code_of(replacement), target.__globals__)
+        recode(target, code_of(replacement))
         target.__defaults__ = replacement.__defaults__
         target.__kwdefaults__ = replacement.__kwdefaults__
         target.__annotations__ = replacement.__annotations__
@@ -130,9 +133,9 @@ def patch_function(live, replacement, *, force=False):
     else:
         # Keep existing lexical state when the free-variable contract survives.
         implementation = replacement
-        if target.__code__.co_freevars and target.__code__.co_freevars == replacement.__code__.co_freevars:
+        if code_of(target).co_freevars and code_of(target).co_freevars == code_of(replacement).co_freevars:
             implementation = types.FunctionType(
-                replacement.__code__, replacement.__globals__, replacement.__name__,
+                code_of(replacement), replacement.__globals__, replacement.__name__,
                 replacement.__defaults__, target.__closure__)
             implementation.__kwdefaults__ = replacement.__kwdefaults__
             implementation.__annotations__ = replacement.__annotations__
@@ -151,7 +154,7 @@ def patch_function(live, replacement, *, force=False):
         namespace = {}
         exec(compile(source, '<melty definition relocation>', 'exec'), namespace)
         entry = namespace['make_entry'](*([None] * len(captures)))
-        live.__code__ = entry.__code__
+        recode(live, entry.__code__)
         live.__defaults__ = None
         live.__kwdefaults__ = None
         live.__wrapped__ = implementation
@@ -164,14 +167,16 @@ def patch_function(live, replacement, *, force=False):
     def restore():
         if restore_nested is not None:
             restore_nested()
-        (live.__code__, live.__defaults__, live.__kwdefaults__, annotations,
+        (code, live.__defaults__, live.__kwdefaults__, annotations,
          live.__doc__, live.__module__, live.__qualname__, attributes) = previous
+        recode(live, code)
         live.__annotations__ = annotations
         live.__dict__.clear()
         live.__dict__.update(attributes)
         if target is not live:
-            (target.__code__, target.__defaults__, target.__kwdefaults__, annotations,
+            (code, target.__defaults__, target.__kwdefaults__, annotations,
              target.__doc__, target.__module__, target.__qualname__) = target_previous
+            recode(target, code)
             target.__annotations__ = annotations
         if previous_target is None:
             Melty.relocated_functions.pop(id(live), None)

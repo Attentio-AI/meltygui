@@ -124,6 +124,9 @@ class _GuiWindow:
             self.cache.close()
             self.cache.request_frame = None
             self.native.clear()
+            # Dropped here, on the owning thread: a window kept past close() by a cycle of its owner's is
+            # freed by whichever thread collects, and the runtime may not be dropped on another one.
+            self.native = None
             self.bindings.clear()
             self.closed = True
 

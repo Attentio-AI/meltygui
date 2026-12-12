@@ -17,10 +17,11 @@ import time
 
 from meltygui.core.rendering.gui_size import FILL, FILL_FROM, UNBOUNDED, canvas as _canvas
 from meltygui.core.rendering.gui_prototype import (
-    _bind_native, _new_native, _renderer_name, _check_position_arguments, ABSENT, positional, bind_positional)
+    _bind_native, _new_native, _renderer_name, _check_position_arguments, ABSENT, VIEWS, positional, bind_positional)
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
+from meltygui.core.rendering.keyed import KeyPath
 
 
 def _same(a, b):
@@ -492,6 +493,32 @@ class RetainedGui:
         # empties it so the native objects are released on the owning thread.
         shared = []
         self.shared_natives.append(shared)
+        # This definition's renderer on the runtime of another definition, for the identities that one made
+        # and this one draws now (`drawn`): runtime -> renderer.
+        others = {}
+        self.shared_natives.append(others)
+        # The view itself, for its own body below. Not named there: a function that names itself is a cycle,
+        # and what its body captured (a style, its rules) would wait for a collection. close() empties it.
+        me = []
+        self.shared_natives.append(me)
+
+        def drawn(binding):
+            """An identity another definition drew until now is this one's from here on: a style swapped the
+            view that draws the thing. Its state stays the object it is, in the runtime that made it, so what
+            the other view kept there is read by this one's parameters of the same name. What was remembered of
+            the other's call is forgotten. (That call is never taken for this one's first: the body that makes
+            it runs under another table of styles then, and has every call resolved in full: relative_style.py,
+            `begin_view` and `Levels.push`.)"""
+            self.declared.forget(binding.handle)
+            native = binding.native
+            if shared and shared[0] is native:
+                renderer = shared[1]
+            else:
+                renderer = others.get(native)
+                if renderer is None:
+                    renderer = others[native] = _bind_native(native, func, inject=inject, events=events,
+                                                             state_id=state_id, no_save=no_save, **decoration)
+            binding.renderer, binding.call, binding.func = renderer, renderer.__gui_native__, func
         decoration_keyed, decoration_key = 'key' in decoration, decoration.get('key')
         decoration_name = decoration.get('name')
         # The views whose body pushes a style (`with style(...)`): the views they call are told it below.
@@ -508,12 +535,12 @@ class RetainedGui:
                 # The view's value passed by name: the same value, tracked the same way.
                 input_value = kwargs.pop(first)
             stack = self.stack
+            if self.closed:
+                raise RuntimeError('retained runtime is closed')
             if graphics and not stack:
                 if not imgui.is_frame_active():
                     with self.capture_frame():
-                        return wrapper(input_value, **kwargs)
-            if self.closed:
-                raise RuntimeError('retained runtime is closed')
+                        return me[0](input_value, **kwargs)
             identities = self.identities
             # An executing owner already has an active identity scope.
             if not stack and self.frame_roots is None and not identities.active:
@@ -547,6 +574,11 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            if key.__class__ is KeyPath:
+                # A collection's key (keyed.py): what is remembered of the call is the text, as it always
+                # was. Asked here and not above, where a call that is as it was has been finished: the
+                # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
+                key = kwargs['key'] = str(key)
             if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
                 outcome, kind = outcome[0], int
@@ -605,6 +637,8 @@ class RetainedGui:
                     unique = identities.unique(identity_handle)
                     binding = bindings[identity_handle] = _Binding(native, renderer, func, native.state(unique),
                                                                    unique, identity_handle)
+                elif binding.func is not func:
+                    drawn(binding)
                 state = binding.state
                 if 'window_pos' in kwargs or ('initial' in kwargs and 'window_pos' in (kwargs['initial'] or {})):
                     raise TypeError('@gui uses relative left and top, not window_pos')
@@ -799,8 +833,27 @@ class RetainedGui:
                 if cursor is not None:
                     self.cursors[node] = cursor
                 self.associate(func, node)
-                self.associate(wrapper, node)
+                self.associate(me[0], node)
                 graph.associate(node, f'renderer:{renderer_id}', func)
+            elif self.records[node][2] is not func:
+                # The node of an identity this definition took over (`drawn`): its function is attached
+                # anew, and it runs. Its recorder is named after the view it was (Levels.capture).
+                self.records[node] = binding.native, binding.renderer, func
+                self.executor.attach(node, binding.call, func, binding.unique, state, caller_keys)
+                graph.lend(node, state, first)
+                self.inputs.pop(node, None)
+                self.cursors.pop(node, None)
+                if listen is not None and 'event' not in parameters:
+                    self.inputs[node] = QUIET
+                if cursor is not None:
+                    self.cursors[node] = cursor
+                self.associate(func, node)
+                self.associate(me[0], node)
+                if node in self.captures:
+                    self.executor.forget_capture(node)
+                    self.captures.pop(node).close()
+                graph.invalidate_node(node)
+                dirty = True
             if popup:
                 self.focus.push(identity_handle, node, parent)
             # Identity aliases remain registered until replacement or retirement.
@@ -858,6 +911,8 @@ class RetainedGui:
             return changed, value
 
         wrapper.__gui__ = True
+        me.append(wrapper)
+        VIEWS.add(wrapper)
         return wrapper
 
     @contextmanager
@@ -1078,6 +1133,9 @@ class RetainedGui:
             selected = choose(observation, costs, observed.get(node), pixels=pixels,
                               raster=raster, covered=covered)
             if selected != raster:
+                if selected and self.levels.behind(node):
+                    # An effect of it reads what is behind its shapes: only the pass of the view around it holds that.
+                    continue
                 try:
                     changed = gpu.raster(node, selected)
                 except RuntimeError as error:
@@ -1533,5 +1591,6 @@ class RetainedGui:
             for shared in self.shared_natives: shared.clear()
             self.shared_natives.clear()
             self.identities.clear()
+            self.levels.release()
             self.graph = None
             self.closed = True
