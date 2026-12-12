@@ -232,6 +232,7 @@ class RetainedGui:
         # Host hook, called with (node, error) when a view Rust ran on its own
         # raises. Without one the error leaves flush(), as before.
         self.on_failure = None
+        self.reporting = False  # An error in the diagnostic itself must not open another window.
         self.request_frame = None
         # Node to when (time.monotonic) its view last ran more than once in a frame: `_doubles` marks it.
         self.doubled = {}

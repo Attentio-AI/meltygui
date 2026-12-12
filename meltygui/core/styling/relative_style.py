@@ -338,10 +338,18 @@ def colour(value):
     raise TypeError('style(background=...) takes a grey value, an RGB or RGBA tuple, a rule, or a list of these')
 
 
-def channels(rule):
+def corners(value):
+    if number(value):
+        value = (value,) * 4
+    if isinstance(value, tuple) and len(value) == 4 and all(number(c) and 0 <= c < float('inf') for c in value):
+        return value
+    raise TypeError('style(radius=...) takes nonnegative pixels, four corner radii, a rule, or a list of these')
+
+
+def channels(rule, convert):
     """Adapt a stop once, preserving the argument order of an ordinary rule."""
     if not callable(rule):
-        return colour(rule)
+        return convert(rule)
     rule = kept(rule)
     names = named(rule)
     if names is None:
@@ -350,23 +358,31 @@ def channels(rule):
     if names == ('parent', 'delta'):
         return rule
     if any(name not in ('parent', 'delta') for name in names):
-        raise TypeError('a background stop takes parent and delta')
+        raise TypeError('a background or radius stop takes parent and delta')
     return kept(lambda parent, delta: rule(*[parent if name == 'parent' else delta for name in names]))
 
 
 def colours(value, level):
-    if value is None:
-        return None
+    return _fills(value, level, colour)
+
+
+def _radius(value, level):
+    return _fills(value, level, corners)
+
+
+def _fills(value, level, convert):
+    """A starting value keeps written offsets inside it. A list supplies a stop per fill."""
     if callable(value):
         named(value)
         return kept(value)
     if not isinstance(value, list):
-        start = colour(value)
+        start = convert(value)
         return kept(lambda parent, delta, depth: start if not depth else parent + delta)
     if not value:
-        raise TypeError('background needs at least one colour or rule')
-    stops = tuple(channels(stop) for stop in value)
-    step = channels(level) if callable(level) else None
+        name = 'radius' if convert is corners else 'background'
+        raise TypeError(f'{name} needs at least one stop')
+    stops = tuple(channels(stop, convert) for stop in value)
+    step = channels(level, convert) if callable(level) else None
 
     def palette(parent, delta, depth):
         last = len(stops) - 1
@@ -383,11 +399,12 @@ def colours(value, level):
             return low
         upper = stops[index + 1]
         high = upper(parent, delta) if callable(upper) else upper
-        def rgba(answer):
+        def components(answer):
             if answer is None:
                 return parent + delta
-            return colour(answer if number(answer) else tuple(answer))
-        return tuple(a + (b - a) * (at - index) for a, b in zip(rgba(low), rgba(high)))
+            return convert(answer if number(answer) else tuple(answer))
+
+        return tuple(a + (b - a) * (at - index) for a, b in zip(components(low), components(high)))
 
     return kept(palette)
 
@@ -570,16 +587,12 @@ def _checked(check, *args):
         return check(*args)
     except Exception as error:
         from meltygui.core.rendering.gui_window_prototype import _render_error
-        if not _render_error(style, error):
+        # A newly invalid property must not take another property's moved window.
+        caller = sys._getframe(2)
+        field = args[0] if check is scalar else check.__name__
+        if not _render_error(style, error, f'{caller.f_code.co_qualname}:{caller.f_lineno}:{field}'):
             raise
         return None
-
-
-def _radius(rule):
-    if not callable(rule):
-        raise TypeError('style(radius=...) takes a function of the arguments it names (parent, delta)')
-    named(rule)
-    return kept(rule)
 
 
 def _view(view):
@@ -596,7 +609,8 @@ class style:
     drawn on, `delta` its own offset from it as the code wrote it, each `(r, g, b, a)` with arithmetic
     per channel (`parent + delta + 0.03`, `(parent + delta) * (1.0, 0.9, 0.8)`). It answers RGB,
     RGBA or a number for RGB. Scalar and RGB arithmetic preserve alpha.
-    `radius(parent, delta)` returns a fill's four corner radii the same way, in pixels.
+    `radius` takes pixels, four corners clockwise from top left, a rule or a list like `background`.
+    A constant sets the first fill and preserves relative offsets inside it.
     `outline(parent, delta)` returns an outline's width in pixels: `parent` the width of the
     outline of the fill it is drawn on, `delta` its own as written less that one's, each a number.
     A number is the width of every outline under the style.
@@ -629,7 +643,7 @@ class style:
                  weight=None, font=None, level=None, inside=None, effect=None, view=None):
         self.level = None if level is None else _checked(scalar, 'level', level, False)
         self.background = None if background is None else _checked(colours, background, level if self.level is not None else None)
-        self.radius = None if radius is None else _checked(_radius, radius)
+        self.radius = None if radius is None else _checked(_radius, radius, self.level)
         self.outline = None if outline is None else _checked(stroke, outline)
         self.margin = None if margin is None else _checked(sides, margin)
         self.font_size = None if font_size is None else _checked(scalar, 'font_size', font_size)

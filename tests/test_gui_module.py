@@ -279,6 +279,22 @@ while True:
     assert app.namespace['seen'] == ['worker']
 
 
+def test_render_error_in_module_floats(tmp_path):
+    from editor_host import Host
+
+    path = tmp_path / 'broken.py'
+    path.write_text('import glfw\nwhile True:\n    glfw.poll_events()\n    1 / 0\n')
+    hosted = Host(gui_module(path, background=False), width=240, height=120)
+    try:
+        error, = hosted.cache.graph.windows()
+        message = hosted.cache.invocations[error][0]
+        assert 'broken.py' in message and 'ZeroDivisionError' in message
+        # Room beside the hosted view keeps the next control underneath it accessible.
+        assert hosted.cache.graph.rect(error)[0] >= 240
+    finally:
+        hosted.close()
+
+
 def test_errors_are_kept_for_the_view():
     app = App(split('import glfw\nwhile True:\n    glfw.poll_events()\n    1 / 0\n'))
     app.start({})

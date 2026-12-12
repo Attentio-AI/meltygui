@@ -95,7 +95,9 @@ def test_a_call_that_raises_shows_its_error_and_reports_nothing(show, capsys):
     press(host, 1)
     assert state.error == 'ValueError: no 0' and state.result is None
     assert host.result[0] is False
-    assert host.cache.graph.info(1)['rect'][3] > high           # the error's line is part of the wrapped height
+    assert host.cache.graph.info(1)['rect'][3] == high
+    error, = host.cache.graph.windows()
+    assert state.error in host.cache.invocations[error][0]
     assert 'ValueError: no 0' in capsys.readouterr().err
 
 
