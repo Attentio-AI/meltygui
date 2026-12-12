@@ -567,5 +567,12 @@ class Tree:
             self.writing = False
         self.pending[(branch.path, key)] = (value, source.head, low, low + len(text))
         (self.coded.add if isinstance(value, Code) else self.coded.discard)((branch.path, key))
+        if branch.path and not isinstance(value, (Code, Branch)):
+            from meltygui.model.source_file_model import File
+            if isinstance(source, File):
+                from meltygui.core.runtime.app_save import _tree_edit
+                if type(value) is float and not text.startswith('float('):
+                    value = float(text)  # spell rounds to 15 significant digits
+                _tree_edit(source.path, branch.path, key, value)
         if type(value) in BRACKETS and native.size <= INLINE:
             self.read()            # its items are entries: have them here (a long text is read on its thread)
