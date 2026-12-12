@@ -147,7 +147,7 @@ def test_style_writes_a_row_by_view_name():
     with pytest.raises(TypeError):
         style(background=(0.5, 0.8))
     with pytest.raises(TypeError):
-        style(radius=4.0)
+        style(radius=(4, 4))
     with pytest.raises(TypeError):
         style(background=rule)(lambda: None)
 
@@ -233,6 +233,36 @@ def test_grey_background_matches_opaque_rgb():
     for invalid in (False, (0.5, 0.8), [(0.5, 0.8)]):
         with pytest.raises(TypeError):
             style(background=invalid)
+
+
+def test_radius_constants_and_stops():
+    import meltygui_imgui as imgui
+    parent = imgui.StyleValue((8, 8, 4, 4))
+    delta = imgui.StyleValue((-1, -1, 0, 0))
+    uniform = style(radius=8).radius
+    assert uniform is style(radius=(8, 8, 8, 8)).radius
+    assert uniform(parent, delta, 0) == (8,) * 4
+    assert uniform(parent, delta, 1) == (7, 7, 4, 4)
+    assert style(radius=0).radius(parent, delta, 0) == (0,) * 4
+    ramp = style(radius=[12, (8, 6, 4, 0), lambda parent: parent / 2],
+                 level=lambda parent: parent + 0.5).radius
+    assert ramp(parent, delta, 1) == (10, 9, 8, 6)
+    assert ramp(parent, delta, 3) == (6, 5, 3, 1)
+    assert ramp(parent, delta, 5) == (4, 4, 2, 2)
+    assert style(radius=[12, 0], level=0.5).radius(parent, delta, 0) == (6,) * 4
+    for invalid in (False, (), (1, 2, 3), (1, 2, 3, 4, 5), [], [4, 'bad']):
+        with pytest.raises(TypeError, match='radius'):
+            style(radius=invalid)
+
+
+def test_fractional_stops_keep_unspecified_components_relative():
+    import meltygui_imgui as imgui
+    parent = imgui.StyleValue((8, 8, 4, 4))
+    delta = imgui.StyleValue((-1, -1, 0, 0))
+    partial = lambda: (12, None, 3, 0)
+    look = style(radius=[(0, 3, 5, 6), partial], level=0.5)
+    assert look.radius(parent, delta, 0) == (6, 5, 4, 3)
+    assert look.radius(parent, delta, 1) == partial()
 
 
 def test_background_stops_mix_rules_and_tuples():

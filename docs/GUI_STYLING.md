@@ -90,7 +90,7 @@ A rule requests inputs by parameter name. Use `lambda parent, delta: ...` when y
 | --- | --- | --- |
 | `background` | `background=(1, 0, 0, 0.5)` | Sets the first fill. Nested fills keep their written offsets. `background=0.5` means `(0.5, 0.5, 0.5, 1.0)`. RGB defaults to opaque. |
 | `background` | `background=lambda parent, delta: parent + delta` | The rule receives RGBA together. Arithmetic and `.clip()` work channel by channel. Opaque rectangle fills and tints form levels. Thin fills such as carets are marks. Text, lines and translucent marks follow the change in the fill beneath them. |
-| `radius` | `radius=lambda: (12, 12, 0, 0)` | Return pixels in clockwise order from top left, or one number for all corners. A constant still needs a callable, e.g. `radius=lambda: 8`. |
+| `radius` | `radius=8`, `radius=(12, 12, 0, 0)` | A number sets all four starting corners in pixels. Tuples run clockwise from top left. Nested fills keep their written offsets. Use `radius=lambda: 8` for a fixed radius throughout. |
 | `outline` | `outline=lambda parent, delta: parent + delta + 0.5` | Changes existing rectangular outlines. A number sets the width in pixels. Zero removes the stroke. |
 | `margin` | `margin=(6, 0, 2, 0)` | Left, top, right, bottom. A single number applies to all sides. A rule answers **one side at a time**. |
 | `font_size`, `weight`, `font` | `font_size=18, weight=700, font='DejaVu Sans'` | Point size, weight from 100 to 900, family or file. A fixed size sets the starting size. `font_size=lambda parent: parent + 2` also grows at each nested opaque fill. Fill steps change glyphs within the existing layout. |
@@ -102,6 +102,8 @@ To replace the old `base` plus `background` combination, put the starting colour
 with style(background=[(0.5, 0, 0, 0.5), lambda parent, delta: parent + delta * 0.1]):
     draw_any(settings)
 ```
+
+`radius=[12, (8, 8, 0, 0), lambda parent: parent / 2]` follows the same progression, blending each corner independently. A view’s raster tint stays sharp.
 
 Each original opaque fill advances one stop. Siblings share a stop. The last entry repeats.
 Use `level=lambda parent: parent + 0.5` on the same style to blend adjacent answers halfway.
