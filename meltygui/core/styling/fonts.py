@@ -85,6 +85,12 @@ class FontSpec:
     weight: int = 400
 
 
+@dataclass(frozen=True)
+class _HostedFont(FontSpec):
+    # Keep a module's glyphs and merged icons distinct from other uses of the same file.
+    family: int = -1
+
+
 _JETBRAINS_MONO = str(_RESOURCES / "JetBrainsMono-Regular.ttf")
 
 
@@ -173,6 +179,7 @@ _SHIPPED = {'dejavu sans': Font.DEJAVU_SANS_18, 'jetbrains mono': Font.JETBRAINS
 _NAME_OF = {_DEJAVU_SANS: 'DejaVu Sans', _JETBRAINS_MONO: 'JetBrains Mono'}
 _NAMES = {}             # a name as written -> its family number
 _NAMED = []             # the families past _FAMILIES: _NAMED[number - len(_FAMILIES)]
+_HOSTED = {}            # (file, ranges, merges relative to size) -> family number
 _FACE_GROUPS = {}       # the base FontSpec of a found name -> (it, its icons): what _GROUP_OF is for a member
 _FACE_OF = {}           # that base -> its family number
 _ANSWERS = deque()      # (Named, faces) of the lookups that ended, until a manager takes them (`_answered`)
@@ -188,17 +195,17 @@ class Named:
     files is gone or no font any more (FontManager._lost)."""
     __slots__ = ('name', 'number', 'faces', 'base', 'sought')
 
-    def __init__(self, name, number):
+    def __init__(self, name, number, base=None):
         self.name, self.number = name, number
         self.faces = None       # {weight: path}; {} is no such font; None until the lookup or a hint answers
-        self.base = None        # the FontSpec its sizes and weights are made of (`styled_font`)
+        self.base = base        # the FontSpec its sizes and weights are made of (`styled_font`)
         self.sought = False     # its lookup is on its way
         if _SEEKING[0]:
             self.seek()
 
     def seek(self):
         """Look the name up, when nothing has answered it and no lookup is on its way."""
-        if self.faces is None and not self.sought:
+        if self.base is None and self.faces is None and not self.sought:
             self.sought = True
             threading.Thread(target=self.find, name='melty-font-lookup', daemon=True).start()
 
@@ -1034,6 +1041,8 @@ class FontManager:
     def _family(font, origin):
         """The family number `font` is told as (`tell`), or None: a variant is its base's."""
         base = origin.get(font, font)
+        if isinstance(base, _HostedFont):
+            return base.family
         return (_FAMILY_OF if isinstance(base, Font) else _FACE_OF).get(base)
 
     @staticmethod
@@ -1097,11 +1106,16 @@ class FontManager:
         (pairs then 0; None: the UI's own) and `merges` ((path, size, ranges) each, folded into it):
         a font an app brings itself (gui_module.Fonts). Returns what `handle` takes for it."""
         scale = self.scale or 1.0
-        base = FontSpec(str(path), size / scale, glyph_ranges=ranges)
-        if base not in self._variant_groups:
-            self._variant_groups[base] = (base,) + tuple(
+        key = (str(path), ranges, tuple((str(other), tall / size, codes) for other, tall, codes in merges))
+        next_number = len(_FAMILIES) + len(_NAMED)
+        number = _HOSTED.setdefault(key, next_number)
+        base = _HostedFont(str(path), size / scale, glyph_ranges=ranges, family=number)
+        if number == next_number:
+            _NAMED.append(Named(str(path), number, base))
+        if base not in _FACE_GROUPS:
+            _FACE_GROUPS[base] = (base,) + tuple(
                 FontSpec(str(other), tall / scale, merge=True, glyph_ranges=codes) for other, tall, codes in merges)
-        return base
+        return self._grouped(base)
 
     def handle(self, font):
         """The handle to push for a font of `file`, or None while it is not baked: asked for here, it

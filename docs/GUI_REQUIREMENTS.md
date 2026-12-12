@@ -916,6 +916,9 @@ rust is finally fast enough"). Current numbers:
 
 ## 12. Module views (`gui_module`)
 
+- **2026-12-12** A surrounding `style(font=50)` applies to a hosted app after its own fonts
+  load. Its default and explicit font pushes keep their authored offsets.
+
 - **Why**: a fresh small project is easier to write and read, and "the python
   function is a mediocre language to describe a little app." The minimal shape
   of an app is "probably just a python module". (11-12)
