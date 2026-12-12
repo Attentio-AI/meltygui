@@ -6,6 +6,8 @@ use calibration::Sampler;
 use crate::hash::{Map as HashMap, Set as HashSet};
 #[path = "shared_replay.rs"]
 mod shared_replay;
+#[path = "effects.rs"]
+mod effects;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -252,6 +254,8 @@ struct Workload {
 
 #[pyclass(unsendable)]
 pub struct TextureCache {
+    effects: effects::Effects,
+    grounds: HashMap<u64, Vec<(u32, f32)>>,
     program: u32,
     vao: u32,
     vbo: u32,
@@ -381,6 +385,8 @@ impl TextureCache {
                 ));
             }
             let mut s = Self {
+                effects: effects::Effects::default(),
+                grounds: HashMap::default(),
                 program: p,
                 vao: 0,
                 vbo: 0,
@@ -456,6 +462,35 @@ impl TextureCache {
         (self.atlas, self.gamma, self.tap) = (atlas, gamma, tap);
         changed
     }
+    fn effect_program(&mut self, source: &str) -> PyResult<(u32, bool, bool)> {
+        self.effects.compile(source)
+    }
+
+    fn effect_row(&mut self, program: u32, size: (f32, f32), corners: [f32; 4]) -> PyResult<u32> {
+        self.effects.create(program, size, corners)
+    }
+
+    fn effect_values(&mut self, token: u32, values: Vec<[f32; 4]>, time: f32, mouse: (f32, f32)) {
+        self.effects.update(token, values, time, mouse);
+    }
+
+    fn effect_size(&mut self, token: u32, size: (f32, f32)) {
+        self.effects.resize(token, size);
+    }
+
+    fn effect_ground(&mut self, node: u64, passes: Vec<(u32, f32)>) {
+        if passes.is_empty() { self.grounds.remove(&node); }
+        else { self.grounds.insert(node, passes); }
+    }
+
+    pub(crate) fn effect_reaches(&self, node: u64) -> bool {
+        self.grounds.get(&node).is_some_and(|passes| passes.iter().any(|(_, reach)| *reach >= 0.))
+    }
+
+    fn forget_effect(&mut self, token: u32) {
+        self.effects.forget(token);
+    }
+
     fn target(&mut self, id: u64, w: i32, h: i32) -> PyResult<u32> {
         unsafe {
             if w <= 0 || h <= 0 || w > 8192 || h > 8192 {
@@ -672,6 +707,7 @@ impl TextureCache {
         // Framework-generated child images are isolated texture commands. Keep
         // their place in the draw list while changing geometry without Python
         // execution of the parent. Other packet commands remain byte-identical.
+        let reaching = self.effect_reaches(child);
         if let Some(packets) = self.packets.get_mut(&parent) {
             for packet in packets {
                 for command in &mut packet.commands {
@@ -706,7 +742,7 @@ impl TextureCache {
                         packet.vertices[p + 4..p + 8]
                             .copy_from_slice(&(origin.1 + (1. - v) * size.1).to_ne_bytes());
                     }
-                    command.2 = clip;
+                    if !reaching { command.2 = clip; }
                 }
             }
         }
@@ -770,6 +806,7 @@ impl TextureCache {
         self.targets.get(&id).map(|t| (t.tex, t.w, t.h))
     }
     fn remove(&mut self, id: u64) {
+        self.grounds.remove(&id);
         self.packets.remove(&id);
         self.children.remove(&id);
         self.backgrounds.remove(&id);
@@ -814,6 +851,7 @@ impl TextureCache {
     fn close(&mut self) {
         unsafe {
             self.sampler.close();
+            self.effects.close();
             for (_, t) in self.targets.drain() {
                 t.delete();
             }
@@ -915,7 +953,11 @@ impl TextureCache {
                 let linear = |c: f32| { let a = c.abs(); (if a <= 0.04045 { a / 12.92 } else { ((a + 0.055) / 1.055).powf(2.4) }).copysign(c) };
                 (r, g, b) = (linear(r), linear(g), linear(b));
             }
-            glClearColor(r * a, g * a, b * a, a);
+            if self.grounds.get(&id).is_some_and(|passes| passes.iter().any(|(_, reach)| *reach < 0.)) {
+                glClearColor(0., 0., 0., 0.);
+            } else {
+                glClearColor(r * a, g * a, b * a, a);
+            }
             glClear(0x4000);
             glEnable(0x0BE2);
             glBlendEquationSeparate(0x8006, 0x8006);
@@ -935,7 +977,7 @@ impl TextureCache {
             glBindBuffer(ELEMENT, self.ebo);
             glBindSampler(0, 0);
             glEnable(0x0C11);
-            if self.shared {
+            if self.shared || !self.grounds.is_empty() {
                 let packet = self.flatten(id, (0.,0.), (0.,0.,w as f32,h as f32), false)?;
                 for (node,_,_) in &packet.spans {
                     let entry=self.workloads.entry(*node).or_default();
@@ -963,11 +1005,13 @@ impl TextureCache {
                     let x=x1.floor().max(0.) as i32; let y=y1.floor().max(0.) as i32;
                     let right=x2.ceil().min(w as f32) as i32; let bottom=y2.ceil().min(h as f32) as i32;
                     if right>x && bottom>y && *count!=0 {
-                    glScissor(x,h-bottom,right-x,bottom-y);
-                    glUniform1i(self.resolve_loc, if *tex==0 {2} else {0});
-                    glUniform1i(self.atlas_loc, (self.atlas != 0 && *tex == self.atlas) as i32);
-                    glBindTexture(TEX,*tex);
-                    glDrawElementsBaseVertex(4,*count,0x1405,(offset*4) as *const c_void,*base);
+                        glScissor(x,h-bottom,right-x,bottom-y);
+                        if !self.effects.draw(*tex, *count, *offset, *base, (w, h), self.program, self.packed, self.hdr, &self.wide) {
+                            glUniform1i(self.resolve_loc, if *tex == 0 {2} else {0});
+                            glUniform1i(self.atlas_loc, (self.atlas != 0 && *tex == self.atlas) as i32);
+                            glBindTexture(TEX, *tex);
+                            glDrawElementsBaseVertex(4, *count, 0x1405, (offset*4) as *const c_void, *base);
+                        }
                     }
                     if sampling && sample.is_some_and(|(_,_,end)|index+1==end) {
                         self.sampler.end(true); sampling=false;
@@ -1000,6 +1044,9 @@ impl TextureCache {
                         continue;
                     }
                     glScissor(x, h - bottom, right - x, bottom - y);
+                    if self.effects.draw(*tex, *count, *offset, *base, (w, h), self.program, self.packed, self.hdr, &self.wide) {
+                        continue;
+                    }
                     glUniform1i(self.atlas_loc, (self.atlas != 0 && *tex == self.atlas) as i32);
                     glBindTexture(TEX, *tex);
                     glDrawElementsBaseVertex(

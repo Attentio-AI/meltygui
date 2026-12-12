@@ -270,7 +270,6 @@ def test_the_bodies_of_these_cases_compile_and_the_broken_one_does_not():
 
 # --- What an effect is ----------------------------------------------------------------------------
 
-@design
 @pytest.mark.parametrize('form', ['string', 'effect', 'list', 'value never read'])
 def test_an_effect_is_a_string_an_effect_or_a_list_of_them(stage, form):
     look = {'string': lambda: RED, 'effect': lambda: effect(RED), 'list': lambda: [effect(RED)],
@@ -282,7 +281,6 @@ def test_an_effect_is_a_string_an_effect_or_a_list_of_them(stage, form):
     close(stage.show(paint)[40, 60], (1.0, 0.0, 0.0))
 
 
-@design
 @pytest.mark.parametrize('make, named', [
     (lambda: effect(RED, blur='wide'), 'blur'),                         # no number and no tuple of 2 to 4
     (lambda: effect(RED, five=(1.0, 2.0, 3.0, 4.0, 5.0)), 'five'),
@@ -296,7 +294,6 @@ def test_what_is_no_effect_or_no_value_of_one_is_refused_where_it_is_written(mak
         make()
 
 
-@design
 @pytest.mark.parametrize('shared', [True, False])
 @pytest.mark.parametrize('corners', ['written', 'styled'])
 def test_an_effect_is_drawn_in_place_of_the_fill_and_cut_to_its_shape(stage, shared, corners):
@@ -314,7 +311,6 @@ def test_an_effect_is_drawn_in_place_of_the_fill_and_cut_to_its_shape(stage, sha
         close(image[y, x], light(0.1))
 
 
-@design
 def test_an_effect_that_returns_the_colour_changes_no_pixel(stage):
     """The busy layout under `return color;`: the fill as styled, its edge, its corners, the
     marks on it, the text and the view on it are all where and what they were."""
@@ -325,7 +321,6 @@ def test_an_effect_that_returns_the_colour_changes_no_pixel(stage):
     assert stage.frame() == [] and stage.asked == 0
 
 
-@design
 def test_an_effect_is_for_the_levels_of_what_it_is_given_to_and_is_not_handed_on(stage):
     """In a block: the fills the body paints there, and the view called there as under a `@style`
     of its own, which is its fills. Not the view that one calls: an effect is not handed on, as
@@ -355,7 +350,6 @@ def test_an_effect_is_for_the_levels_of_what_it_is_given_to_and_is_not_handed_on
     close(image[55, 85], light(0.2))                    # under no effect
 
 
-@design
 def test_object_in_a_table_gives_an_effect_to_everything_inside(stage):
     """What `effect=` alone does not: the row for `object` names every view under the style."""
     dot = stage.view('dot', lambda draw_list: draw_list.add_rect_filled(1, 1, 9, 9, GREY), 10, 10)
@@ -374,7 +368,6 @@ def test_object_in_a_table_gives_an_effect_to_everything_inside(stage):
     close(image[20, 75], (1.0, 0.0, 0.0))
 
 
-@design
 @pytest.mark.parametrize('shared', [True, False])
 def test_an_effect_with_reach_is_drawn_under_the_shape_that_far_out(stage, shared):
     halo = effect(GREEN, reach=8)
@@ -390,7 +383,6 @@ def test_an_effect_with_reach_is_drawn_under_the_shape_that_far_out(stage, share
     close(image[18, 60], light(0.1))
 
 
-@design
 def test_a_list_puts_reach_under_the_shape_wherever_it_stands(stage):
     shade, halo = SHADE, effect(GREEN, reach=8)
     look = [[shade, halo]]
@@ -405,7 +397,6 @@ def test_a_list_puts_reach_under_the_shape_wherever_it_stands(stage):
     numpy.testing.assert_allclose(stage.again(), first, atol=0.004)
 
 
-@design
 def test_effects_inside_the_shape_run_in_their_order_each_on_what_the_last_returned(stage):
     """Premultiplied: `color * 0.5` is half see-through, and a colour with no alpha adds light.
     Halved then warmed keeps all of the red that was added, warmed then halved half of it."""
@@ -422,7 +413,6 @@ def test_effects_inside_the_shape_run_in_their_order_each_on_what_the_last_retur
     close(stage.again()[40, 60], (through + 0.125, through, through), atol=0.01)
 
 
-@design
 def test_an_effect_draws_brighter_than_white(stage):
     def paint(draw_list):
         with style(effect=BRIGHT):
@@ -432,7 +422,6 @@ def test_an_effect_draws_brighter_than_white(stage):
 
 # --- The effects the design is for ----------------------------------------------------------------
 
-@design
 def test_shadow_darkens_the_ground_under_the_shape_and_more_below_it(stage):
     shadow = written('shadow')
 
@@ -447,7 +436,6 @@ def test_shadow_darkens_the_ground_under_the_shape_and_more_below_it(stage):
     close(image[77, 60], light(0.8))                    # 27 px below: past its reach
 
 
-@design
 def test_inset_darkens_the_fill_inside_its_top_edge(stage):
     inset = written('inset')
 
@@ -461,7 +449,6 @@ def test_inset_darkens_the_fill_inside_its_top_edge(stage):
     assert top < bottom < centre
 
 
-@design
 def test_glow_adds_its_light_around_the_shape_and_none_past_its_reach(stage):
     glow = written('glow')
 
@@ -475,7 +462,6 @@ def test_glow_adds_its_light_around_the_shape_and_none_past_its_reach(stage):
     close(image[40, 10], light(0.1))                    # 40 px left: past its reach
 
 
-@design
 def test_glass_shows_what_is_behind_it_blurred_under_its_own_colour(stage):
     """The use to keep in mind. A panel over the seam: seven parts of what is behind it, blurred,
     to three of its own colour. (On a window or a popup of its own the first build may not show
@@ -494,7 +480,6 @@ def test_glass_shows_what_is_behind_it_blurred_under_its_own_colour(stage):
     assert left < middle < right
 
 
-@design
 def test_liquid_bends_what_is_behind_its_rim_and_shines_where_it_faces_the_light(stage):
     """A panel whose left edge is 4 px right of the seam: its rim bends what is behind it by up
     to 12 px, so the left rim shows the dark half from across the seam, lit."""
@@ -511,7 +496,6 @@ def test_liquid_bends_what_is_behind_its_rim_and_shines_where_it_faces_the_light
     assert pale - 0.1 < image[40, 103, 0] < pale + 0.05         # the right rim faces away: pale, no shine
 
 
-@design
 def test_lit_shines_at_the_edge_that_faces_the_light(stage):
     lit = written('lit')
 
@@ -525,7 +509,6 @@ def test_lit_shines_at_the_edge_that_faces_the_light(stage):
 
 # --- The names a body is given --------------------------------------------------------------------
 
-@design
 def test_p_is_pixels_from_the_top_left_of_the_shape_and_size_its_size(stage):
     def paint(draw_list):
         with style(effect=PLACE):
@@ -535,7 +518,6 @@ def test_p_is_pixels_from_the_top_left_of_the_shape_and_size_its_size(stage):
     close(image[15, 100], (0.905, 0.11, 0.0))
 
 
-@design
 def test_every_shape_has_its_own_place_and_size(stage):
     """72 fills in one view under one effect, each of another size: one program, a row each."""
     cells = [(4 + 20 * column, 4 + 20 * row, 6 + column, 6 + row) for row in range(6) for column in range(12)]
@@ -549,7 +531,6 @@ def test_every_shape_has_its_own_place_and_size(stage):
         close(image[y + 1, x + 1], (1.5 / wide, 1.5 / tall, wide / 32.0), atol=0.03)
 
 
-@design
 def test_shape_is_the_distance_to_the_edge_in_pixels_negative_inside(stage):
     def paint(draw_list):
         with style(effect=EDGE):
@@ -559,7 +540,6 @@ def test_shape_is_the_distance_to_the_edge_in_pixels_negative_inside(stage):
     close(image[40, 30], (1.0, 1.0, 0.0))               # 10.5 px inside
 
 
-@design
 def test_normal_is_the_direction_out_of_the_shape(stage):
     def paint(draw_list):
         with style(effect=OUTWARD):
@@ -569,7 +549,6 @@ def test_normal_is_the_direction_out_of_the_shape(stage):
     close(image[22, 60], (0.5, 0.0, 0.0), atol=0.1)     # at the top edge: up, which is less y
 
 
-@design
 def test_behind_is_what_is_already_drawn_there_and_a_blur_of_it(stage):
     """A panel over a dark half and a pale half: `behind(p)` shows them as if it were not there,
     `behind(p, 8.0)` blends them at the seam and leaves them 35 px from it."""
@@ -594,7 +573,6 @@ def test_behind_is_what_is_already_drawn_there_and_a_blur_of_it(stage):
 
 # --- Values ---------------------------------------------------------------------------------------
 
-@design
 def test_a_keyword_is_a_value_of_that_name_and_its_type_is_how_it_is_written(stage):
     """A number is a float, a tuple of two, three or four a vec2, a vec3 or a vec4. Calling the
     effect gives the same one with other values."""
@@ -612,7 +590,6 @@ def test_a_keyword_is_a_value_of_that_name_and_its_type_is_how_it_is_written(sta
     close(image[40, 95], (0.75, 0.5, 0.75))
 
 
-@design
 def test_a_rule_of_a_value_is_asked_with_that_value_on_the_level_around_it(stage):
     """Three fills, one on the other: each has half the level of the one it is on."""
     look = effect(TONE, level=0.8)(level=lambda parent: parent * 0.5)
@@ -628,7 +605,6 @@ def test_a_rule_of_a_value_is_asked_with_that_value_on_the_level_around_it(stage
     assert middle == pytest.approx(outer * 0.5, abs=0.02) and inner == pytest.approx(middle * 0.5, abs=0.02)
 
 
-@design
 def test_the_rows_of_views_in_one_pass_are_each_their_own(stage):
     """A root and four views in it, each fill at another level, all drawn in the root's pass.
     One of the views then runs alone: its row is written again and the others keep theirs."""
@@ -659,7 +635,6 @@ def test_the_rows_of_views_in_one_pass_are_each_their_own(stage):
     check(stage.image())
 
 
-@design
 def test_the_ground_of_a_view_reaches_past_the_rectangle_of_that_view(stage):
     """A tinted view called under an effect with reach: its tint is a level, and what is under
     it is drawn in the view around it, not cut at the view's own edge."""
@@ -678,7 +653,6 @@ def test_the_ground_of_a_view_reaches_past_the_rectangle_of_that_view(stage):
 
 # --- Values that move: no view body runs ----------------------------------------------------------
 
-@design
 def test_a_rule_that_answers_anew_redraws_and_runs_no_body(stage):
     """The answer is another: the picture follows in that frame, no body ran, and the frame
     after is asked for. The same answer again: nothing is drawn and nothing is asked."""
@@ -697,7 +671,6 @@ def test_a_rule_that_answers_anew_redraws_and_runs_no_body(stage):
     assert stage.frame() == [] and stage.asked == 0
 
 
-@design
 def test_a_rule_down_a_chain_follows_the_one_it_is_asked_with(stage):
     """The outer level reads a setting and the inner one halves what is around it: when the
     setting moves, both rows are written again, and no body runs."""
@@ -716,7 +689,6 @@ def test_a_rule_down_a_chain_follows_the_one_it_is_asked_with(stage):
     assert (image[15, 15, 0], image[40, 60, 0]) == pytest.approx((0.4, 0.2), abs=0.02)
 
 
-@design
 def test_a_new_reach_runs_the_view_since_it_sizes_what_is_drawn(stage):
     wide = [8.0]
     halo = effect(GREEN, reach=8)(reach=lambda: wide[0])
@@ -731,7 +703,6 @@ def test_a_new_reach_runs_the_view_since_it_sizes_what_is_drawn(stage):
     close(stage.image()[40, 28], (0.0, 1.0, 0.0))
 
 
-@design
 def test_an_effect_that_names_time_keeps_the_frames_coming_and_runs_no_body(stage):
     def paint(draw_list):
         with style(effect=CLOCK):
@@ -741,7 +712,6 @@ def test_an_effect_that_names_time_keeps_the_frames_coming_and_runs_no_body(stag
         assert stage.frame() == [] and stage.asked > 0
 
 
-@design
 def test_mouse_is_the_pointer_in_the_pixels_of_p_and_moving_it_runs_no_body(stage):
     def paint(draw_list):
         with style(effect=POINTER):
@@ -755,7 +725,6 @@ def test_mouse_is_the_pointer_in_the_pixels_of_p_and_moving_it_runs_no_body(stag
 
 # --- A body that does not compile -----------------------------------------------------------------
 
-@design
 def test_a_body_that_does_not_compile_draws_the_fill_as_written_and_says_so_once(stage, capsys):
     def paint(draw_list):
         with style(effect=BROKEN):

@@ -376,19 +376,16 @@ def test_a_collection_under_no_table_draws_its_leaves_as_written(typeface, leave
 
 # --- Paths: a thing is picked by what it is and what it is in -------------------------------------
 
-@design
 def test_a_type_picks_the_values_of_it(typeface):
     settled(typeface, kennel({float: BIG}))
     assert fonts() == at(22, leaf('age', *PETS))
 
 
-@design
 def test_a_type_picks_the_values_of_its_subclasses(typeface):
     settled(typeface, kennel({Animal: BIG}))
     assert fonts() == at(22, whole(*PETS))              # and what a pet draws has the font around it
 
 
-@design
 def test_a_row_styles_a_thing_and_what_is_in_it_and_not_what_is_drawn_after_it(typeface):
     """A Dog and all it draws, its puppy too. The Cat after it in the same dict, and the dict of
     plain values after that, are as written: a row is for a branch, never for what follows it."""
@@ -396,31 +393,26 @@ def test_a_row_styles_a_thing_and_what_is_in_it_and_not_what_is_drawn_after_it(t
     assert fonts() == at(22, whole(*DOGS))
 
 
-@design
 def test_a_view_picks_what_it_draws(typeface):
     settled(typeface, kennel({pet: BIG}))
     assert fonts() == at(22, whole(*PETS))
 
 
-@design
 def test_a_name_picks_what_is_called_under_it(typeface):
     settled(typeface, kennel({'age': BIG}))
     assert fonts() == at(22, leaf('age', *PETS))
 
 
-@design
 def test_a_shape_picks_the_values_of_it(typeface):
     settled(typeface, kennel({Shaped(tuple, (3,), float): BIG}))
     assert fonts() == {'root/3/tint': 22}               # the pair of floats beside it is no 3-tuple
 
 
-@design
 def test_object_picks_anything(typeface):
     settled(typeface, kennel({object: BIG}))
     assert fonts() == at(22, GROUPS | VALUES | whole(*PETS))
 
 
-@design
 def test_a_path_is_what_a_thing_is_in_outermost_first(typeface):
     """Dogs inside dicts inside lists: rex and bo, and pip inside rex. Not the Dog that is in the
     list itself, and not the Cat."""
@@ -428,21 +420,18 @@ def test_a_path_is_what_a_thing_is_in_outermost_first(typeface):
     assert fonts() == at(22, whole('rex', 'pip', 'bo'))
 
 
-@design
 def test_the_entries_of_a_path_are_met_in_their_order(typeface):
     """A dict, then a list in it, then a Dog in that: bo alone. rex is in a dict that is in a list."""
     settled(typeface, kennel({(dict, list, Dog): BIG}))
     assert fonts() == at(22, whole('bo'))
 
 
-@design
 def test_anything_may_lie_between_two_entries(typeface):
     """bo is four views down from the list its path begins with."""
     settled(typeface, kennel({(list, Dog, float): BIG}))
     assert fonts() == at(22, leaf('age', *DOGS))
 
 
-@design
 @pytest.mark.parametrize('path', [(Dog, Dog), (pet, pet), (pet, Dog), (Dog, pet)])
 def test_each_entry_of_a_path_is_another_thing(typeface, path):
     """A Dog in a Dog is the puppy, never a Dog by itself, and one thing is never two entries:
@@ -451,20 +440,17 @@ def test_each_entry_of_a_path_is_another_thing(typeface, path):
     assert fonts() == at(22, whole('pip'))
 
 
-@design
 def test_a_path_mixes_views_types_and_names(typeface):
     settled(typeface, kennel({(group, Dog, 'name'): BIG, (dict, pet, float): SMALL}))
     assert fonts() == {**at(22, leaf('name', *DOGS)), **at(13, leaf('age', 'rex', 'pip', 'tom', 'bo'))}
 
 
-@design
 def test_a_name_in_a_path_is_the_name_of_that_step(typeface):
     """The age of the Cat: the ages of the Dogs are under that name too, and in no Cat."""
     settled(typeface, kennel({(Cat, 'age'): SMALL}))
     assert fonts() == {'tom.age': 13}
 
 
-@design
 def test_object_in_a_path_is_any_one_thing(typeface):
     """What is in a pet, whatever it is: its leaves and its puppy, not the pet."""
     settled(typeface, kennel({(pet, object): BIG}))
@@ -473,7 +459,6 @@ def test_object_in_a_path_is_any_one_thing(typeface):
 
 # --- Which row wins -------------------------------------------------------------------------------
 
-@design
 def test_a_table_of_many_rows_and_a_long_path_names_what_it_says_and_no_more(typeface):
     """Two hundred rows that name nothing here, rows that nearly name something, and one path of
     six entries: bo's age, down a list, a dict, a list, a dict and a Dog."""
@@ -485,7 +470,6 @@ def test_a_table_of_many_rows_and_a_long_path_names_what_it_says_and_no_more(typ
     assert host.step() == []
 
 
-@design
 def test_a_thing_is_named_by_the_value_it_draws_now(typeface):
     """One call, whose value is a float and then a str: the row that names it is another."""
     live = [1.0]
@@ -500,7 +484,6 @@ def test_a_thing_is_named_by_the_value_it_draws_now(typeface):
     host.settle()
     assert fonts() == {'live': 22}
 
-@design
 @pytest.mark.parametrize('order', [0, 1])
 def test_the_longer_path_wins_whichever_is_written_first(typeface, order):
     rows = [((Dog, float), BIG), (float, SMALL)]
@@ -508,7 +491,6 @@ def test_the_longer_path_wins_whichever_is_written_first(typeface, order):
     assert fonts() == {**at(22, leaf('age', *DOGS)), 'tom.age': 13}
 
 
-@design
 @pytest.mark.parametrize('order', [0, 1])
 @pytest.mark.parametrize('longer', ['types', 'views'])
 def test_a_name_wins_over_a_type_and_over_a_view_however_long_their_path(typeface, order, longer):
@@ -520,20 +502,17 @@ def test_a_name_wins_over_a_type_and_over_a_view_however_long_their_path(typefac
     assert fonts() == {**at(13, leaf('age', *PETS)), **at(22, rest)}
 
 
-@design
 def test_of_two_rows_that_end_in_a_name_the_longer_path_wins(typeface):
     settled(typeface, kennel({(Dog, 'age'): BIG, 'age': SMALL}))
     assert fonts() == {**at(22, leaf('age', *DOGS)), 'tom.age': 13}
 
 
-@design
 def test_a_key_that_is_a_string_is_the_name_of_what_is_called_with_it(typeface):
     """The kennel calls its things with `key=`: the puppy under 'pip', a plain value under its place."""
     settled(typeface, kennel({'pip': BIG, 'root/3/tint': SMALL}))
     assert fonts() == {**at(22, whole('pip')), 'root/3/tint': 13}
 
 
-@design
 def test_the_tab_of_a_title_is_named_by_its_key(typeface):
     """And a name given to the call is its name, whatever key it has as well."""
     def body():
@@ -543,7 +522,6 @@ def test_the_tab_of_a_title_is_named_by_its_key(typeface):
     settled(typeface, bodied(body))
     assert fonts() == {**at(22, {'tab one', 'one label'}), **at(13, {'tab solo', 'solo label'})}
 
-@design
 @pytest.mark.parametrize('order', [0, 1])
 def test_of_two_paths_as_long_the_later_row_wins(typeface, order):
     """Both rows name the age of a Dog that is in a dict. Only the Dog row names lone's, only the
@@ -553,7 +531,6 @@ def test_of_two_paths_as_long_the_later_row_wins(typeface, order):
     assert fonts() == {**at(13 if order else 22, leaf('age', 'rex', 'pip', 'bo')), 'lone.age': 22, 'tom.age': 13}
 
 
-@design
 @pytest.mark.parametrize('order', [0, 1])
 def test_the_nearer_class_wins_over_its_base_whichever_is_written_first(typeface, order):
     """A bool is an int in Python: with a row for each, True is the bool's."""
@@ -562,13 +539,11 @@ def test_the_nearer_class_wins_over_its_base_whichever_is_written_first(typeface
     assert fonts() == {'root/3/three': 13, 'root/3/yes': 22}
 
 
-@design
 def test_a_base_class_alone_has_its_subclasses(typeface):
     settled(typeface, kennel({int: SMALL}))
     assert fonts() == {'root/3/three': 13, 'root/3/yes': 13}
 
 
-@design
 def test_rows_that_name_one_thing_give_it_each_property_by_itself(typeface):
     """Every float is bold, a float of a Dog is large as well, and so is every name: a Dog's age
     is as large as its name and wider, the Cat's age is the UI size and wider than a plain line."""
@@ -580,7 +555,6 @@ def test_rows_that_name_one_thing_give_it_each_property_by_itself(typeface):
 
 # --- Tables: as written, or a rule of the table around it -----------------------------------------
 
-@design
 def test_a_dict_is_the_table_as_written_and_a_rule_answers_it_from_the_one_around(typeface):
     """In one body: a table, and in it a dict (those rows only), a rule that adds a row, the
     empty table, a rule that takes a row away, and a view after all of them."""
@@ -601,7 +575,6 @@ def test_a_dict_is_the_table_as_written_and_a_rule_answers_it_from_the_one_aroun
     assert host.step() == []
 
 
-@design
 def test_the_same_key_in_a_table_further_in_is_that_row(typeface):
     def body():
         with style(inside={float: SMALL, str: SMALL}):
@@ -611,7 +584,6 @@ def test_the_same_key_in_a_table_further_in_is_that_row(typeface):
     assert fonts() == {'tom.age': 22, 'tom.name': 13}
 
 
-@design
 def test_a_rule_is_asked_with_the_table_around_it_which_is_empty_where_there_is_none(typeface):
     asked = []
     outer = {float: SMALL}
@@ -635,7 +607,6 @@ def test_a_rule_is_asked_with_the_table_around_it_which_is_empty_where_there_is_
     assert fonts() == {'tom.age': 13}
 
 
-@design
 def test_the_style_of_a_row_holds_a_table_for_what_is_in_that_thing(typeface):
     """A rule in the Dog's row adds to the table around it: the same as the path (Dog, float),
     and the row for names holds in a Dog as it does outside."""
@@ -643,21 +614,18 @@ def test_the_style_of_a_row_holds_a_table_for_what_is_in_that_thing(typeface):
     assert fonts() == {**at(22, leaf('age', *DOGS)), **at(13, leaf('name', *PETS))}
 
 
-@design
 def test_a_dict_in_the_style_of_a_row_is_the_whole_table_in_that_thing(typeface):
     """As written: in a Dog the float row alone, so the row for names is the Cat's only."""
     settled(typeface, kennel({Dog: style(inside={float: BIG}), str: SMALL}))
     assert fonts() == {**at(22, leaf('age', *DOGS)), 'tom.name': 13}
 
 
-@design
 def test_a_table_above_a_view_is_for_what_every_one_of_them_draws(typeface):
     style(inside={float: SMALL})(pet)
     settled(typeface, kennel())
     assert fonts() == at(13, leaf('age', *PETS))
 
 
-@design
 def test_a_path_is_met_under_the_style_that_holds_it_not_above_it(typeface):
     """The table is given in the body of a view that draws a Dog. That Dog is around the table,
     not under it: (Dog, float) names nothing there, and the row for a float does."""
@@ -666,7 +634,6 @@ def test_a_path_is_met_under_the_style_that_holds_it_not_above_it(typeface):
     assert fonts() == {'max.age': 13}
 
 
-@design
 def test_a_row_handed_on_by_a_rule_has_met_what_it_met_where_it_was_written(typeface):
     """The row (Dog, float) is written around a view that draws a Dog, whose body adds a row of its
     own with a rule. The row handed on has met that Dog already: adding a row loses none."""
@@ -680,7 +647,6 @@ def test_a_row_handed_on_by_a_rule_has_met_what_it_met_where_it_was_written(type
     # name would win and the age be 13. Were the handed on row to start anew, the age would be 18.)
     assert fonts() == {'max.age': 22}
 
-@design
 def test_a_table_written_in_a_body_comes_to_rest(typeface):
     """A rule that builds its rows anew each time it is asked answers the same table: the views
     drawn with it do not run again."""
@@ -694,7 +660,6 @@ def test_a_table_written_in_a_body_comes_to_rest(typeface):
     assert host.step() == ['yard']                      # its body ran: the same rows, so nothing in it does
 
 
-@design
 def test_a_row_that_comes_and_goes_with_a_setting_is_followed(typeface):
     look = [False]
     dense = {float: SMALL}
@@ -712,14 +677,12 @@ def test_a_row_that_comes_and_goes_with_a_setting_is_followed(typeface):
     assert fonts() == {} and host.step() == []
 
 
-@design
 @pytest.mark.parametrize('key, named', [(5, '5'), ((Dog, 5), '5'), (3.5, r'3\.5'), ((Dog, ()), r'Dog')])
 def test_a_key_that_is_no_path_is_refused_where_the_style_is_written(key, named):
     with pytest.raises(TypeError, match=named):
         style(inside={key: SMALL})
 
 
-@design
 def test_a_row_that_is_no_style_is_refused_where_the_style_is_written():
     with pytest.raises(TypeError, match='13'):
         style(inside={float: 13})
@@ -727,7 +690,6 @@ def test_a_row_that_is_no_style_is_refused_where_the_style_is_written():
 
 # --- A collection: the values a thing is in count, each with or without a view of its own ---------
 
-@design
 def test_a_path_follows_the_values_of_a_collection(typeface, leaves):
     """`draw_any` draws the list, its dict and the Dogs as rows of one view. Dogs inside dicts
     inside lists are rex, and pip in rex; lone is in the list itself."""
@@ -735,13 +697,11 @@ def test_a_path_follows_the_values_of_a_collection(typeface, leaves):
     assert fonts() == at(22, leaf('name', 'rex', 'pip') | leaf('age', 'rex', 'pip'))
 
 
-@design
 def test_the_key_a_value_is_drawn_under_is_its_name(typeface, leaves):
     settled(typeface, collection({(dict, Dog, 'name'): SMALL, (Cat, 'age'): BIG}))
     assert fonts() == {'rex.name': 13, 'pip.name': 13, 'tom.age': 22}
 
 
-@design
 def test_a_value_in_a_value_of_its_kind_in_a_collection(typeface, leaves):
     settled(typeface, collection({(Dog, Dog, Tag): BIG}))
     assert fonts() == at(22, {'pip.name', 'pip.age'})
@@ -749,7 +709,6 @@ def test_a_value_in_a_value_of_its_kind_in_a_collection(typeface, leaves):
 
 # --- A style swaps the view that draws a thing ----------------------------------------------------
 
-@design
 def test_a_row_swaps_the_view_of_what_it_names_and_of_nothing_else(typeface):
     def body():
         with style(inside={(tabs, tab): swap(fancy_tab)}):
@@ -761,7 +720,6 @@ def test_a_row_swaps_the_view_of_what_it_names_and_of_nothing_else(typeface):
     assert host.step() == []
 
 
-@design
 def test_a_row_swaps_the_view_and_styles_it_in_one(typeface):
     def body():
         with style(inside={(tabs, tab): style(view=fancy_tab, font=22.0)}):
@@ -771,7 +729,6 @@ def test_a_row_swaps_the_view_and_styles_it_in_one(typeface):
     assert fonts() == at(22, {'tab one', 'one close', 'one label', 'tab two', 'two close', 'two label'})
 
 
-@design
 def test_a_swapped_thing_is_the_view_that_draws_it(typeface):
     """Nothing keeps the view the code called: a row for the buttons of a `tab` names none in
     the view it was swapped for, and a row for the buttons of that view does."""
@@ -783,7 +740,6 @@ def test_a_swapped_thing_is_the_view_that_draws_it(typeface):
     assert fonts() == {**at(22, {'one close', 'one label', 'two close', 'two label'}), 'solo label': 13}
 
 
-@design
 def test_the_state_of_a_thing_is_kept_when_its_view_is_swapped_and_swapped_back(typeface):
     """A tab holds a count. Swapped, the other view reads that count and adds to it; swapped
     back, the first reads what the other wrote. The tab beside it holds its own throughout."""
@@ -806,7 +762,6 @@ def test_the_state_of_a_thing_is_kept_when_its_view_is_swapped_and_swapped_back(
     assert (DREW['tab one'], DREW['tab two'], COUNT) == ('tab', 'tab', {'one': 2, 'two': 0})
 
 
-@design
 def test_a_type_row_is_the_view_draw_any_picks_under_it(typeface):
     """`is_default_for` with a scope: in the block a Dog is a card, the Cat beside it and the Dog
     after the block are drawn as `draw_any` draws them everywhere."""
@@ -831,7 +786,6 @@ def test_draw_any_under_no_table_draws_no_card(typeface):
     assert set(DREW) == {'yard'}
 
 
-@design
 def test_a_row_swaps_the_view_a_collection_calls_for_a_value_and_no_more(typeface, leaves):
     """The collection calls a view for each leaf: a row swaps it as it does any call. A Dog
     nested in it is rows of the collection, for which it calls nothing: no row swaps that."""
@@ -854,7 +808,6 @@ def test_plain_functions_under_no_table_draw_as_written(typeface):
     assert host.step() == []
 
 
-@design
 def test_a_row_swaps_a_plain_function_where_its_path_is_met(typeface):
     """No decorator on any of them: the call stack is the path. The chip called through a
     reference taken long before is the same function, and the one outside a strip is not swapped."""
@@ -866,7 +819,6 @@ def test_a_row_swaps_a_plain_function_where_its_path_is_met(typeface):
     assert host.step() == []
 
 
-@design
 @pytest.mark.parametrize('path', [strip, (strip, button), (strip, chip), (strip, chip, button)])
 def test_a_plain_function_is_a_thing_a_row_names_and_a_step_of_a_path(typeface, path):
     """A row for a plain function is for all that is drawn while it runs; in a path it is a step
@@ -878,7 +830,6 @@ def test_a_plain_function_is_a_thing_a_row_names_and_a_step_of_a_path(typeface, 
     assert fonts() == at(22, {'a chip', 'b chip'})
 
 
-@design
 def test_a_swap_that_meets_its_own_row_again_ends_with_the_data(typeface):
     """Every Dog is a card, and a card draws its puppies as pets: they are cards again, and the
     last one has no puppy. The Cat is a pet."""
@@ -887,7 +838,6 @@ def test_a_swap_that_meets_its_own_row_again_ends_with_the_data(typeface):
     assert DREW['tom'] == 'pet' and not set(DOGS) & set(DREW)
 
 
-@design
 @pytest.mark.parametrize('how', sorted(WRAPS))
 def test_a_replacement_calls_the_view_it_replaced_by_saying_so_in_its_own_table(typeface, how):
     """The same key with the view itself, a table without that row, or no rows at all."""
@@ -902,7 +852,6 @@ def test_a_replacement_calls_the_view_it_replaced_by_saying_so_in_its_own_table(
     assert host.step() == []
 
 
-@design
 def test_what_cannot_be_run_or_named_is_refused_where_the_style_is_written():
     """A replacement is anything that can be called. A path names views and plain functions:
     one written in C has no code to swap, and says so."""
@@ -912,7 +861,6 @@ def test_what_cannot_be_run_or_named_is_refused_where_the_style_is_written():
         style(inside={len: SMALL})
 
 
-@design
 def test_a_swap_with_no_end_is_a_recursion_error_like_a_function_that_calls_itself(typeface):
     """Kept last: what an endless run leaves behind is the next case's to find."""
     def body():

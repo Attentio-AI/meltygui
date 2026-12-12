@@ -306,10 +306,11 @@ impl Declarations {
                 let snap = |v: f64| (v + 0.5).floor();
                 let (left, top, right, bottom) = (snap(x), snap(y), snap(x + w), snap(y + h));
                 let draw = api.draw_list.bind(py).call0()?;
-                draw.call_method1(intern!(py, "push_clip_rect"), (left, top, right, bottom, true))?;
+                let reaching = gpu.as_ref().unwrap().borrow(py).effect_reaches(node);
+                if !reaching { draw.call_method1(intern!(py, "push_clip_rect"), (left, top, right, bottom, true))?; }
                 let image = draw.call_method1(intern!(py, "add_image"),
                     (texture, (left, top), (left + tw as f64, top + th as f64), (0, 1), (1, 0)));
-                draw.call_method0(intern!(py, "pop_clip_rect"))?;
+                if !reaching { draw.call_method0(intern!(py, "pop_clip_rect"))?; }
                 image?;
             }
             api.dummy.bind(py).call1((w, h))?;

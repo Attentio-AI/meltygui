@@ -28,6 +28,20 @@ impl Packet {
         self.commands.push((texture,6,clip,offset,base));
     }
 }
+impl Packet {
+    fn effect_quad(&mut self, token: u32, reach: f32, origin: (f32, f32), size: (f32, f32),
+                   clip: Clip, color: (f32, f32, f32, f32), packed: bool) {
+        let pad = reach.max(0.);
+        let start = self.vertices.len();
+        self.quad(token, (origin.0-pad, origin.1-pad), (size.0+2.*pad, size.1+2.*pad), clip, color, packed);
+        for vertex in self.vertices[start..].chunks_exact_mut(20) {
+            let x = f32::from_ne_bytes(vertex[..4].try_into().unwrap()) - origin.0;
+            let y = f32::from_ne_bytes(vertex[4..8].try_into().unwrap()) - origin.1;
+            vertex[8..12].copy_from_slice(&x.to_ne_bytes());
+            vertex[12..16].copy_from_slice(&y.to_ne_bytes());
+        }
+    }
+}
 impl TextureCache {
     pub(super) fn flatten(&self,id:u64,origin:(f32,f32),clip:Clip,background:bool)->PyResult<Packet> {
         let mut output=Packet::empty();
@@ -37,6 +51,13 @@ impl TextureCache {
     fn expand(&self,id:u64,origin:(f32,f32),clip:Clip,background:bool,output:&mut Packet)->PyResult<()> {
         let target=self.targets.get(&id).ok_or_else(||PyRuntimeError::new_err("missing retained reference"))?;
         let size=(target.w as f32,target.h as f32);
+        let color=self.backgrounds.get(&id).copied().unwrap_or((0.,0.,0.,0.));
+        let passes=self.grounds.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+        if background {
+            for &(token, reach) in passes {
+                if reach >= 0. { output.effect_quad(token, reach, origin, size, clip, color, self.packed); }
+            }
+        }
         let clip=intersect(clip,(origin.0,origin.1,origin.0+size.0,origin.1+size.1));
         if !visible(clip) {return Ok(());}
         let start=output.commands.len();
@@ -46,8 +67,11 @@ impl TextureCache {
                 output.spans.push((id,start,output.commands.len()));
                 return Ok(());
             }
-            let color=self.backgrounds.get(&id).copied().unwrap_or((0.,0.,0.,0.));
-            if color.3>0. {output.quad(0,origin,size,clip,color,self.packed);}
+        }
+        if let Some(&(token, reach)) = passes.iter().find(|(_, r)| *r < 0.) {
+            output.effect_quad(token, reach, origin, size, clip, color, self.packed);
+        } else if background && color.3 > 0. {
+            output.quad(0,origin,size,clip,color,self.packed);
         }
         for packet in self.packets.get(&id).ok_or_else(||PyRuntimeError::new_err("missing command packet"))? {
             let vertex_base=(output.vertices.len()/20) as i32;
@@ -79,7 +103,7 @@ impl TextureCache {
             for (child,x,y,w,h) in children {
                 let position=(origin.0+(x+0.5).floor(),origin.1+(y+0.5).floor());
                 let bounds=(position.0,position.1,origin.0+(x+w+0.5).floor(),origin.1+(y+h+0.5).floor());
-                self.expand(*child,position,intersect(clip,bounds),true,output)?;
+                self.expand(*child,position,if self.effect_reaches(*child) {clip} else {intersect(clip,bounds)},true,output)?;
             }
         }
         if output.commands.len()>start {output.spans.push((id,start,output.commands.len()));}
