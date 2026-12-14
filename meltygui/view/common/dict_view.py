@@ -35,12 +35,9 @@ Cost: what is in view, never the size of the dict.
   that is gone, another dict under an open branch. A dict whose keys were reordered in place with
   the same length shows the old order until it is passed anew.
 
-The rows are as high as the fonts make them (`pitch()`), so the view follows a font rule
-(`style(font_size=...)`). It is one view: its keys, and the boxes of the dicts among its rows, are all
-drawn with its one font. The value views are views of their own, each drawn with its own font,
-which a rule can make larger or smaller than the dict's (`lambda parent: parent + 2`): a row is as
-high as the larger of a key's line and a value view's, and every row is that high. A value view
-that pushes a larger font in its body, or has a `@style` of its own, is cut at that row.
+The keys, nested boxes and child fields share a row height. Size it from the
+open boxes, including the field inside the deepest one. The scroll range and
+hit rectangles then use one pitch independent of which rows are on screen.
 
 Levers: the sizes below, `expand=` (levels open by default; opening one costs a pass over its values).
 Not here yet: rows of different heights, sets, add / delete / reorder, search, undo of an edit.
@@ -55,7 +52,7 @@ from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, keyed
-from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, look, row as field
+from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
 GAP = 2.                         # space above and below a row's value
 ROW = FIELD + 2. * GAP           # what `pitch()` is at the UI font (18): a body asks `pitch()`, which follows the font
@@ -76,7 +73,13 @@ def pitch(inside=0):
     """Height of a row of a dict drawn at the font in force: the larger of its key's line and
     its value view's (`row()` of value_view.py, the value a view called in the dict), and GAP
     above and below. `inside=1` is a row of a dict called here, as a body that sizes one asks."""
-    return max(field(inside), field(inside + 1)) + 2. * GAP
+    return max(field(inside), field(inside + 1), field(inside + 2)) + 2. * GAP
+
+
+def _pitch(deepest):
+    # One background per collection and one more for a field or a closed branch.
+    # A list of fonts can peak anywhere between the outside and the deepest box.
+    return max(box_row(n) for n in range(1, deepest + 3)) + 2 * GAP
 
 
 def named(name, key):
@@ -99,7 +102,7 @@ class Node:
     and the rows it shows (`rows`, its own row excluded). `order` and `starts` are the open entries
     and the row each one stands at, for `entry`. `path` is its keys from the top, `name` the same as
     the prefix of its rows' view identities. `keyed` is how the dict is read and written."""
-    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'parent', 'writable')
+    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent', 'writable')
 
     def __init__(self, value, path, name, parent):
         self.keyed = keyed(value.__class__)
@@ -129,9 +132,12 @@ class Node:
     def measure(self):
         """Count the rows again, after `open` or the rows of an open entry changed."""
         self.order, self.starts, below = sorted(self.open), [], 0
+        self.deepest = self.depth
         for index in self.order:
             self.starts.append(index + below)
-            below += self.open[index].rows
+            child = self.open[index]
+            self.deepest = max(self.deepest, child.deepest)
+            below += child.rows
         self.rows = len(self.keys) + below
 
     def entry(self, row):
@@ -296,7 +302,7 @@ def box(draw_list, left, top, right, bottom):
 @is_default_for(Keyed)
 @gui(scroll=True)
 def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=True, width=0.0, height=0.0,
-                    scroll_offset=(0.0, 0.0), event=None):
+                    scroll_offset=(0.0, 0.0), event=None, cache=None):
     """Draw and edit a dict, or any value that is read by keys (core/rendering/keyed.py). `expand` is
     how many levels are open before the user opens or closes any; `editable=False` shows the values
     read only."""
@@ -314,10 +320,9 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     split = max(width * SPLIT, NARROW)
     wide = max(width - split - BAR - PAD, 1.)
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
-    line = pitch()
+    line = _pitch(rows.top.deepest)
     tall = line - 2. * GAP
     arrow = ARROW * line / ROW
-    text_y = (line - imgui.get_text_line_height()) * .5
     changed = False
     first, count = int(top // line), int(height // line) + 2
     shown = rows.window(first, count)
@@ -343,12 +348,16 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         y, x = row * line - top, PAD + node.depth * INDENT
         if inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
-            wide_key = min(arrow + imgui.calc_text_size(label).x + PAD, max(split - PAD - x, 1.))
+            size = imgui.core._box_text(label, node.depth + 2)
+            text_y = (line - size.y) * .5
+            wide_key = min(arrow + size.x + PAD, max(split - PAD - x, 1.))
             flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=line)
             if flipped:
                 # A flip moves only the rows below this one: they are read again, and this same
                 # run declares them where they are now.
                 rows.flip(row)
+                if _pitch(rows.top.deepest) != line:
+                    cache.wake_next(cache.current)
                 tree.flipped = sorted(rows.flipped, key=repr)
                 shown = rows.window(first, count)
                 items = [node.item(node.keys[index]) for _, node, index in shown]
@@ -363,6 +372,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             draw_list.add_text(split + PAD, y + text_y, table.dim, f'{held} item{"s" * (held != 1)}')
             continue
         # A leaf's key, painted here in view coordinates: the body runs for every scroll.
+        text_y = (line - imgui.core._box_text('', node.depth + 1).y) * .5
         draw_list.push_clip_rect(0., y, split - PAD, y + line, True)
         draw_list.add_text(x + arrow, y + text_y, table.text, label)
         draw_list.pop_clip_rect()

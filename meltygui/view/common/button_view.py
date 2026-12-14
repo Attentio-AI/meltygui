@@ -13,7 +13,7 @@ import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common.value_view import PAD, SLATE, box, look, row
+from meltygui.view.common.value_view import PAD, SLATE, box, box_row, look
 
 TINT = SLATE                    # the tint a button's colours are made from
 
@@ -21,15 +21,15 @@ TINT = SLATE                    # the tint a button's colours are made from
 @gui(cursor=mouse_cursor.HAND, height=None)
 def draw_button(input_value: str, width=0.0, height=0.0, canvas=None, event=None):
     """Returns (True, label) in the run of a left press. A wrapping size (`width=None`,
-    `height=None`, the default) is the label's with `PAD` either side, and a row high (`row()` of
+    `height=None`, the default) is the label's with `PAD` either side, and a row high (`box_row()` of
     value_view.py: it follows the font)."""
     pressed = event.left_mouse_down()
-    label = imgui.calc_text_size(input_value).x
+    label = imgui.core._box_text(input_value).x
     # On a wrapping axis `width` / `height` are the room the button may take: it takes its own size of it.
     if canvas.width is None:
         width = min(width, label + 2.0 * PAD)
     if canvas.height is None:
-        height = min(height, row())
+        height = min(height, box_row())
     imgui.dummy(width, height)          # the box is a draw list shape: this is what a wrapping size measures
     table = look(TINT)
     fill = table.field

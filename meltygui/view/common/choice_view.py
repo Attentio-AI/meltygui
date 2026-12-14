@@ -27,7 +27,7 @@ import meltygui_imgui as imgui
 import meltygui.core.windowing.window_constants as glfw
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, high, look, row
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, high, look, row
 
 TINT = SLATE                    # the tint the box's and the list's colours are made from
 GAP = 2.0                       # between the box and the list
@@ -56,10 +56,10 @@ def extent(choices, label=str):
     found = entries(choices, label)
     width = 2.0 * PAD
     if found:
-        width += max(imgui.calc_text_size(text).x for text, _ in found)
+        width += max(imgui.core._box_text(text).x for text, _ in found)
     if any(submenu(choices, choice) for _, choice in found):
-        width += PAD + imgui.calc_text_size(MORE).x
-    return min(max(width, NARROWEST), WIDEST), len(found) * row()
+        width += PAD + imgui.core._box_text(MORE).x
+    return min(max(width, NARROWEST), WIDEST), len(found) * box_row()
 
 
 def shown(choices, value, label=str):
@@ -90,7 +90,7 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
     """The list under a dropdown, and each submenu of it. Returns (True, choice) in the run one is
     picked, here or in a submenu."""
     found = entries(choices, label)
-    line = row()                    # a row of the list, at the font in force
+    line = box_row()
     if index is None:               # just opened: `index` is not saved. -1: no row is selected
         index = -1
         for at, (_, choice) in enumerate(found):
@@ -136,8 +136,8 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
     table = look(TINT)
     draw_list = imgui.get_window_draw_list()
     box(draw_list, table, width, height)
-    y = (line - imgui.get_text_line_height()) * 0.5
-    more = width - PAD - imgui.calc_text_size(MORE).x
+    y = (line - imgui.core._box_text().y) * .5
+    more = width - PAD - imgui.core._box_text(MORE).x
     for at, (text, choice) in enumerate(found):
         if at == index:
             draw_list.add_rect_filled(0.0, at * line, width, (at + 1) * line, table.select, ROUND)
@@ -157,14 +157,14 @@ def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, can
     pressed = event.left_mouse_down()
     hot = event.is_hovered()
     picked, value = options(input_value, name='options', popup=pressed, choices=choices, label=label,
-                            left=0.0, top=height + GAP, width=width, height=len(choices) * row(1))
+                            left=0.0, top=height + GAP, width=width, height=len(choices) * max(row(1), box_row()))
     table = look(TINT)
     fill = table.field
     if hot:
         fill = table.on
     draw_list = imgui.get_window_draw_list()
     y = box(draw_list, table, width, height, fill)
-    arrow = width - PAD - imgui.calc_text_size(ARROW).x
+    arrow = width - PAD - imgui.core._box_text(ARROW).x
     draw_list.push_clip_rect(0.0, 0.0, arrow - PAD, height, True)
     draw_list.add_text(PAD, y, table.text, shown(choices, value, label))
     draw_list.pop_clip_rect()

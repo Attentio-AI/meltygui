@@ -20,7 +20,7 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common import choice_view
 from meltygui.view.common.choice_view import MORE, options
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, look, row
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, look
 
 TINT = SLATE                    # the tint the menu's colours are made from
 GAP = 7.0                       # height of the line between two views' options
@@ -29,10 +29,10 @@ GAP = 7.0                       # height of the line between two views' options
 def rows(sections):
     """The menu's rows from the top, as (y, view, label, option), and its height. `sections` is
     [(view, {label: option})], an option a function or a dict of options (a submenu); a GAP
-    separates two sections. A row is as high as the font in force makes it (`row()`)."""
+    separates two sections. A row is as high as the font on its background requires."""
     found = []
     y = 0.0
-    line = row()
+    line = box_row()
     for at, (node, options) in enumerate(sections):
         if at:
             y += GAP
@@ -51,7 +51,7 @@ def extent(sections):
 
 def row_at(found, y):
     """The index of the row at height `y`; -1 on the line between two sections or outside."""
-    line = row()
+    line = box_row()
     for at, (top, _, _, _) in enumerate(found):
         if top <= y < top + line:
             return at
@@ -132,8 +132,8 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
     table = look(TINT)
     draw_list = imgui.get_window_draw_list()
     box(draw_list, table, width, height)
-    line = row()
-    text_y = (line - imgui.get_text_line_height()) * 0.5
+    line = box_row()
+    text_y = (line - imgui.core._box_text().y) * 0.5
     last = None
     for at, (y, node, _, _) in enumerate(found):
         if last is not None and node != last:
@@ -142,7 +142,7 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
         last = node
         if at == index:
             draw_list.add_rect_filled(0.0, y, width, y + line, table.select, ROUND)
-    more = width - PAD - imgui.calc_text_size(MORE).x
+    more = width - PAD - imgui.core._box_text(MORE).x
     draw_list.push_clip_rect(0.0, 0.0, width - PAD, height, True)
     for y, _, label, option in found:
         draw_list.add_text(PAD, y + text_y, table.text, label)

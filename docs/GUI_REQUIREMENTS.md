@@ -2411,6 +2411,11 @@ working example.
   - `style_font_inside` is removed with every view that predicts a child's font
     (`value_view.row(1)`, `dict_view.pitch(1)` and the others): "agreed".
   - A test that fails when a common view talks to the styling system: "don't do that."
+- **Measure labels in the font they draw with** (2026-12-14). Lukas asked
+  to fix the cropped keys and fields and overlapping enum labels seen while
+  dragging Font size in the theming lab. Resolve metrics before assigning row
+  heights, label clips and segment edges. Keep intentional column and viewport
+  limits, and keep the clickable regions aligned with the text.
 - **Styled layout must settle** (2026-12-14). Lukas allows a view to observe
   styled layout. This relaxes the 2026-12-09 measurement constraint below.
   With the same content, style and available space, views must not grow or

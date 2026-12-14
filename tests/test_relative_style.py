@@ -1936,8 +1936,7 @@ def test_fill_fonts_step_inside_one_view_and_come_to_rest(rules, typeface, monke
 
 
 def test_a_dict_under_a_rule_that_grows_each_view_has_rows_as_high_as_its_values(rules, typeface):
-    """Each view 8 larger than the view around it: the dict draws its keys with its own font and
-    its values are views of their own, 8 larger again. A row is as high as the larger of the two."""
+    """A uniform pitch includes the field in the deepest open box, even after scrolling."""
     from meltygui.core.rendering.gui_prototype import gui
     from meltygui.view.common import dict_view, value_view
     from meltygui.view.common.dict_view import draw_collection
@@ -1956,12 +1955,114 @@ def test_a_dict_under_a_rule_that_grows_each_view_has_rows_as_high_as_its_values
         (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
         return host.cache.graph.rect(node)
 
-    # The cell is 26, the dict 34 and a value 42: its line and the room above and below it.
-    value = 42.0 + 2.0 * value_view.LEAD
+    # Cell 26, dict 34, background 42, nested box 50 and the field it holds 58.
+    value = 58.0 + 2.0 * value_view.LEAD
     name, rate, whole = rect(draw_str), rect(draw_float), rect(draw_collection)
     assert name[3] == rate[3] == value
     assert rate[1] - name[1] == value + 2.0 * dict_view.GAP          # one row under the other
     assert whole[3] == 4 * (value + 2.0 * dict_view.GAP)            # four rows, none cut
+
+
+def test_painted_branch_has_room_for_its_label_and_a_matching_hit_area(rules, typeface):
+    import meltygui_imgui as imgui
+    from meltygui.view.common.dict_view import draw_collection, branch, ARROW, ROW, PAD
+
+    data = {'some_object': {'value': 'testtest', 'other_val': 191}}
+    widths = {}
+
+    def app(step=6):
+        with style(font_size=lambda parent: parent + step):
+            draw_collection(data, name='data', width=726, height=None)
+        with style(font_size=min(18 + 4 * step, 96)):
+            widths[step] = imgui.calc_text_size('some_object').x
+
+    rules.clear()
+    host = typeface(app)
+    for step in (6, 20, 6):
+        host.settle(step=step)
+        hit, = [host.cache.graph.rect(n) for n, r in host.cache.records.items()
+                if r[2] is branch.__gui_definition__[0]]
+        x, _, w, h = hit
+        assert x + w <= 726 * .42 - PAD + 1
+        assert w == pytest.approx(min(ARROW * h / ROW + widths[step] + PAD, 726 * .42 - PAD - x), abs=1)
+        assert h >= min(18 + 4 * step, 96) + 4
+        assert not host.step()
+
+
+def test_shrinking_collection_releases_scroll_past_the_last_row(rules, typeface):
+    from meltygui.view.common.dict_view import draw_collection
+    data = {str(i): i for i in range(6)}
+
+    def app(step=12):
+        with style(font_size=lambda parent: parent + step):
+            draw_collection(data, name='list', width=450, height=190)
+
+    rules.clear()
+    host = typeface(app)
+    host.settle()
+    node, = host.cache.root_ids
+    state = host.cache.graph.state(node)
+    assert host.cache.scroll_at((10, 10), (0, 500))
+    assert state.scroll_offset[1] > 100
+    host.settle(step=0)
+    assert state.scroll_offset == (0., 0.)
+    assert not host.step()
+    assert any(value == 0 and args.get('top') == 2 for value, args in host.cache.invocations.values())
+
+
+def test_enum_accounts_for_selected_and_unselected_backgrounds(rules, typeface):
+    from enum import Enum
+    import meltygui_imgui as imgui
+    from meltygui.view.common.enum_view import draw_enum, label
+    from meltygui.view.common.choice_view import draw_dropdown
+    from meltygui.view.common.value_view import PAD
+
+    class Mode(Enum):
+        STATE_ONE = 1
+        OTHER_STATE = 2
+
+    sizes = []
+    def app(input_value=Mode.STATE_ONE, width=None):
+        with style(font_size=lambda parent: parent + 6):
+            result = draw_enum(input_value, width=width, name='enum')
+        with style(font_size=42):
+            sizes[:] = [imgui.calc_text_size(label(member)).x + 2 * PAD for member in Mode]
+        return result
+
+    rules.clear()
+    host = typeface(app)
+    host.settle()
+    def rect():
+        return next(host.cache.graph.rect(n) for n, r in host.cache.records.items()
+                    if r[2] is draw_enum.__gui_definition__[0])
+    assert rect()[2] == pytest.approx(sum(sizes), abs=1)
+    assert rect()[3] >= 42
+    host.settle(input_value=Mode.OTHER_STATE)
+    assert rect()[2] == pytest.approx(sum(sizes), abs=1)
+    host.settle(width=sum(sizes) - 5)
+    assert any(r[2] is draw_dropdown.__gui_definition__[0] for r in host.cache.records.values())
+
+
+def test_button_and_field_measure_the_font_on_the_box(rules, typeface):
+    import meltygui_imgui as imgui
+    from meltygui.view.common.button_view import draw_button
+    from meltygui.view.common.value_view import draw_str, PAD, LEAD
+    sizes = []
+    def app():
+        with style(font_size=lambda parent: parent + 6):
+            draw_button('A wide button', name='button', width=None, height=None)
+            draw_str('abcd', name='text', width=200, height=None)
+        with style(font_size=36):
+            sizes.append(imgui.calc_text_size('A wide button').x)
+
+    rules.clear()
+    host = typeface(app)
+    host.settle()
+    def rect(view):
+        return next(host.cache.graph.rect(n) for n, r in host.cache.records.items()
+                    if r[2] is view.__gui_definition__[0])
+    assert rect(draw_button)[2] == pytest.approx(sizes[-1] + 2 * PAD, abs=1)
+    assert rect(draw_button)[3] == rect(draw_str)[3] == 36 + 2 * LEAD
 
 
 def test_a_size_or_weight_out_of_range_is_the_nearest_in_range_written_or_answered(rules, typeface):

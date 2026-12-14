@@ -555,6 +555,17 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   selection. Only margins add extra height after layout. No prior painted size is
   fed back as a new constraint. Explicit draw-list coordinates and custom widget
   geometry stay under the caller's control.
+- **Box labels** use the binding's private `_box_text` measurement before
+  laying out a control. It projects the same font steps from the view's
+  enclosing fill that `Style::step` will use for the box. Collections keep
+  one pitch across all rows using the deepest open branch, independent of
+  scroll position. Segmented controls reserve the larger width of each
+  label in its selected and unselected states so selection leaves hit areas
+  in place. Explicit clipping boundaries still apply.
+  The retained graph includes margin growth in content height before
+  computing the scroll limit. If an old vertical offset is past that limit,
+  the executor corrects it after measurement and requests the newly visible
+  rows once on the next frame.
 - **Which font an answer names** is the host's: `FontManager.tell` gives the binding the
   fonts of the atlas after each bake (`set_style_fonts`: font, family, authored size,
   weight), and `FontManager.sized(family, size, weight)` is asked once per bake for a

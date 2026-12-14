@@ -79,12 +79,19 @@ def row(inside=0):
     return -(-line // 1.) + 2. * LEAD
 
 
-def high(height, canvas):
+def box_row(fills=1):
+    """A control keeps its normal row and grows for the text on its background."""
+    if imgui.get_current_context() is None:
+        return ROW
+    return max(row(), -(-imgui.core._box_text('', fills).y // 1.) + 2 * LEAD)
+
+
+def high(height, canvas, fills=1):
     """The height a value view draws in: the one its caller gave, or `row()` when it wraps (the
     default), which is then what the view measures."""
     if canvas.height is not None:
         return height
-    height = min(height, row())
+    height = min(height, box_row(fills))
     imgui.dummy(0., height)             # the box is a draw list shape: this is what a wrapping height measures
     return height
 
@@ -117,7 +124,7 @@ def box(draw_list, table, width, height, fill=None):
     """A field's box, which every editable value starts with. Returns the y its text goes at."""
     draw_list.add_rect_filled(0., 0., width, height, fill or table.field, ROUND)
     draw_list.add_rect(.5, .5, width - .5, height - .5, table.outline, ROUND, 0, RING)
-    return (height - imgui.get_text_line_height()) * .5
+    return max(0., (height - imgui.core._box_text().y) * .5)
 
 
 # --- typing ------------------------------------------------------------------
@@ -163,12 +170,12 @@ class Field:
         low, high = 0, len(text)
         while low < high:
             middle = (low + high + 1) // 2
-            if imgui.calc_text_size(text[:middle]).x <= x:
+            if imgui.core._box_text(text[:middle]).x <= x:
                 low = middle
             else:
                 high = middle - 1
         if low < len(text):
-            before, after = imgui.calc_text_size(text[:low]).x, imgui.calc_text_size(text[:low + 1]).x
+            before, after = imgui.core._box_text(text[:low]).x, imgui.core._box_text(text[:low + 1]).x
             low += x - before > after - x
         return low
 
@@ -215,7 +222,7 @@ class Field:
         """The text, its selection and the caret, scrolled so that the caret is in the box."""
         doc = self.session.doc
         text, (low, high) = self.text, doc.selection
-        across = lambda index: imgui.calc_text_size(text[:index]).x
+        across = lambda index: imgui.core._box_text(text[:index]).x
         caret, room = across(doc.caret), width - 2 * PAD
         self.shift = max(min(self.shift, caret), caret - room, 0.)
         left = PAD - self.shift
@@ -231,18 +238,18 @@ class Field:
 @is_default_for(type(None))
 @gui(listen=(), height=None)
 def draw_none(input_value: type(None) = None, height=0., canvas=None):
-    height = high(height, canvas)
-    imgui.get_window_draw_list().add_text(PAD, (height - imgui.get_text_line_height()) * .5, NONE, 'None')
+    height = high(height, canvas, 0)
+    imgui.get_window_draw_list().add_text(PAD, (height - imgui.core._box_text('', 0).y) * .5, NONE, 'None')
 
 
 @is_default_for(object)
 @gui(listen=(), height=None)
 def draw_value(input_value: object = None, width=0., height=0., canvas=None):
     """A value without a view of its own: a bounded `repr`, read only."""
-    height = high(height, canvas)
+    height = high(height, canvas, 0)
     draw_list = imgui.get_window_draw_list()
     draw_list.push_clip_rect(0., 0., width, height, True)
-    draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * .5, look(SLATE).dim, REPR.repr(input_value))
+    draw_list.add_text(PAD, (height - imgui.core._box_text('', 0).y) * .5, look(SLATE).dim, REPR.repr(input_value))
     draw_list.pop_clip_rect()
 
 
@@ -256,7 +263,7 @@ def draw_bool(input_value: bool, editable=True, width=0.0, height=0.0, canvas=No
     on = f" True"
     off = f" False"
     # Lever: the chip's width. Both labels are measured so that a flip does not move its edge.
-    wide = min(max(imgui.calc_text_size(on).x, imgui.calc_text_size(off).x) + 2.0 * PAD, width)
+    wide = min(max(imgui.core._box_text(on).x, imgui.core._box_text(off).x) + 2.0 * PAD, width)
     # The chip is the view's, the rest of the box the window's; a chip that cannot be edited takes nothing.
     event.reach(0.0, 0.0, wide if editable else 0.0, height)
     flipped = editable and event.left_mouse_down()

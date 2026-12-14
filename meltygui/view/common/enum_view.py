@@ -21,7 +21,7 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_any import is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common.choice_view import draw_dropdown
-from meltygui.view.common.value_view import PAD, RING, ROUND, look, row
+from meltygui.view.common.value_view import PAD, RING, ROUND, box_row, look
 
 TINT = (0.45, 0.33, 0.85)       # the tint an enum's colours are made from
 MEMBERS = {}                    # enum class -> its members: one tuple per class, so the dropdown's `choices` never change
@@ -55,23 +55,27 @@ def draw_enum(input_value: Enum, editable=True, width=0.0, height=0.0, canvas=No
     members = MEMBERS.get(kind)
     if members is None:
         members = MEMBERS[kind] = tuple(kind)
-    # Lever: a segment's width, its label with `PAD` either side. `edges` are where the segments begin and end.
+    # Keep the same edges for both selection states. A lit segment adds a fill.
     edges = [0.0]
+    labels = []
     for member in members:
-        edges.append(edges[-1] + imgui.calc_text_size(label(member)).x + 2.0 * PAD)
+        text = label(member)
+        plain = imgui.core._box_text(text)
+        selected = imgui.core._box_text(text, 2)
+        labels.append((text, plain.y, selected.y))
+        edges.append(edges[-1] + max(plain.x, selected.x) + 2 * PAD)
     wide = edges[-1]
-    fits = wide <= width
+    fits = wide <= width and all(max(plain, selected) <= height for _, plain, selected in labels)
     if canvas.width is None:
         width = min(width, wide)
     if canvas.height is None:
-        height = min(height, row())     # as high as its text, unless its caller gives a height
+        height = min(height, max(box_row(), box_row(2)) if fits else box_row())
     # The row is the view's, the rest of the box the window's; the dropdown takes its own presses.
     event.reach(0.0, 0.0, wide if editable and fits else 0.0, height)
     pressed = editable and fits and event.left_mouse_down()
     value = input_value
     table = look(TINT)
     draw_list = imgui.get_window_draw_list()
-    y = (height - imgui.get_text_line_height()) * 0.5
     if not fits and editable:
         picked, member = draw_dropdown(input_value, name='list', choices=members, label=label, left=0.0, top=0.0,
                                        width=width, height=height)
@@ -81,6 +85,7 @@ def draw_enum(input_value: Enum, editable=True, width=0.0, height=0.0, canvas=No
     imgui.dummy(width, height)          # the row is draw list shapes: this is what a wrapping width measures
     if not fits:
         draw_list.push_clip_rect(0.0, 0.0, width, height, True)
+        y = max(0., (height - imgui.core._box_text('', 0).y) * .5)
         draw_list.add_text(PAD, y, table.dim, label(input_value))
         draw_list.pop_clip_rect()
         return False, input_value
@@ -103,6 +108,8 @@ def draw_enum(input_value: Enum, editable=True, width=0.0, height=0.0, canvas=No
             draw_list.add_rect_filled(edges[at], 0.0, edges[at + 1], height, table.on, ROUND, corners)
         if at > 0:
             draw_list.add_rect_filled(edges[at] - 0.5, 0.0, edges[at] + 0.5, height, table.outline)
-        draw_list.add_text(edges[at] + PAD, y, table.text if on else table.dim, label(member))
+        text, plain, selected = labels[at]
+        y = (height - (selected if on else plain)) * .5
+        draw_list.add_text(edges[at] + PAD, y, table.text if on else table.dim, text)
     draw_list.add_rect(0.5, 0.5, wide - 0.5, height - 0.5, table.outline, ROUND, 0, RING)
     return value != input_value, value

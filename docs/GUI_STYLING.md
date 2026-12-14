@@ -270,6 +270,6 @@ A check on an incoming frame cannot wake an idle application by itself. Keep set
 | A lens looks clear or blank | Draw a strong pattern first, in the same pass. A separately rasterized root, popup or floating window cannot sample its surroundings in another pass. |
 | An effect looks exactly like the unstyled fill | Read the shader diagnostic on stderr. A failed program falls back to the original fill. Try a solid colour such as `return vec4(1.0, 0.0, 0.0, 1.0);` to verify the target. |
 | Text becomes hard to read | Check the edited values, branch labels, dim counts and selection over the brightest backdrop. Keep a darker area under text and use less distortion on small fields. |
-| A nested field clips | Check the row height and the field's font first. A value view with a larger local font can exceed the collection's row. |
+| A nested field clips | Collection rows allow for the fonts on their open boxes and fields. The column boundary and explicit view sizes still clip content. A custom value renderer can need extra room. |
 
 For more examples see the [selector cases](../tests/test_style_inside.py), [effect cases](../tests/test_style_effect.py) and [interface review](GUI_STYLING_REVIEW.md). In a sibling Tile View checkout, `style_any_demos.py` compares twelve treatments of one editable dictionary. `style_glass_demos.py` and `style_effect_demos.py` let you drag individual panes.

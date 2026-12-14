@@ -248,6 +248,22 @@ impl RetainedGraph {
         }
         out.push((id,origin.0+moved.0,origin.1+moved.1));
     }
+    fn set_scroll(&self, py: Python<'_>, id: u64, (x, y): (f64, f64)) {
+        let state = self.geometry.state(py, id);
+        let mut state = state.borrow_mut(py);
+        let slot = state.shape.borrow_mut().slot("scroll_offset");
+        state.put_slot(slot, Value::Point(x, y));
+        state.overrides.insert(slot, Value::Point(x, y));
+    }
+    // A smaller font or a collapsed branch can leave the old offset past the last row.
+    pub(crate) fn clamp_scroll(&self, py: Python<'_>, id: u64) -> bool {
+        if !self.nodes[&id].scrollable { return false; }
+        let (x, y) = self.geometry.scroll(py, id);
+        let bottom = self.geometry.scroll_limit(py, id, self.grown(py, id)).1;
+        if y <= bottom { return false; }
+        self.set_scroll(py, id, (x, bottom));
+        true
+    }
     /// How much taller its containers' margins made what `id` drew (the capture's `grown`).
     fn grown(&self,py:Python<'_>,id:u64)->f64 {
         self.cascades.get(&id).and_then(|capture|capture.bind(py).getattr(intern!(py,"grown")).ok())
@@ -878,14 +894,13 @@ impl RetainedGraph {
         let (_,hits)=self.hits(py,x,y);
         for (id,_,_) in hits {
             if !self.nodes[&id].scrollable {continue;}
-            let old=self.geometry.scroll(py,id);let mut max=self.geometry.scroll_limit(py,id);
-            max.1+=self.grown(py,id);
+            let old = self.geometry.scroll(py, id);
+            let max = self.geometry.scroll_limit(py, id, self.grown(py, id));
             let next=((old.0+dx).clamp(0.,max.0),(old.1+dy).clamp(0.,max.1));
             if old!=next {
-                let state=self.geometry.state(py,id);let mut state=state.borrow_mut(py);
-                let slot=state.shape.borrow_mut().slot("scroll_offset");
-                state.put_slot(slot,Value::Point(next.0,next.1));state.overrides.insert(slot,Value::Point(next.0,next.1));
-                drop(state);self.sync(py);return true;
+                self.set_scroll(py, id, next);
+                self.sync(py);
+                return true;
             }
         }
         false

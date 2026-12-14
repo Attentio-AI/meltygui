@@ -267,9 +267,10 @@ impl Geometry {
         self.entries.get_mut(&id).unwrap().extent = extent;
         extent
     }
-    pub fn scroll_limit(&self, py: Python<'_>, id: u64) -> (f64, f64) {
+    pub fn scroll_limit(&self, py: Python<'_>, id: u64, grown: f64) -> (f64, f64) {
         let r = self.rect(py, id);
         let e = self.entries[&id].extent;
-        ((e.0 - r.2).max(0.), (e.1 - r.3).max(0.))
+        // Extra space from nested margins is part of the content, even when it all fits.
+        ((e.0 - r.2).max(0.), (e.1 + grown - r.3).max(0.))
     }
 }

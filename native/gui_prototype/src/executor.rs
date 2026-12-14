@@ -280,6 +280,12 @@ impl Executor {
         }
         let (resized, retired, parent, residency) =
             graph.borrow_mut().finish_execution(py, node, &result, independent, w, measured_h)?;
+        if scroll.1 > 0. && !record.caller_keys.bind(py).contains(intern!(py, "scroll_offset"))?
+            && graph.borrow().clamp_scroll(py, node)
+        {
+            // A virtual list declared the rows at the old offset. Refill it once next frame.
+            owner.call_method1(intern!(py, "wake_next"), (node,))?;
+        }
         if retired { owner.call_method0(intern!(py, "_retire"))?; }
         let clear = background.is_none();
         if !(record.captured && record.clear_background && clear) {

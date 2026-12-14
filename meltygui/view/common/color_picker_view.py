@@ -58,7 +58,7 @@ from meltygui.model.color_model import _srgb_plus_marker
 from meltygui.model.color_model import _srgb_plus_pick
 from meltygui.model import display_model
 from meltygui.model.display_model import Display
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, draw_float, high, look, row
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, draw_float, high, look, row
 
 # Levers: sizes in logical pixels.
 PEAK = 32.0                     # the brightest colour a picker can show, in multiples of white: 5 stops
@@ -152,7 +152,8 @@ def extent(channels, headroom=PEAK, selector=HDR):
     is given this."""
     room = scale(headroom, selector)
     width = PAD + ACROSS + GAP + BAR + PAD
-    height = PAD + room.band + room.square + GAP + channels * (row() + SPACE) + row() + PAD
+    tall = max(box_row(), box_row(2), row(1))
+    height = PAD + room.band + room.square + GAP + channels * (tall + SPACE) + tall + PAD
     return width, height
 
 
@@ -848,7 +849,7 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     # large as the rest of the size lets it be; an axis that wraps takes the field's size.
     count = len(color)
     # A channel's number (a view of its own, at its own font), the swatch and its caption: as high as the larger font.
-    tall = max(row(), row(1))
+    tall = max(box_row(), box_row(2), row(1))
     line = tall + SPACE
     under = GAP + count * line + tall
     wraps_width = canvas.width is None
@@ -906,7 +907,7 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     draw_state.hue = hue
     draw_state.spot = spot
     draw_state.shown = (selector, rgb, room)
-    middle = (tall - imgui.get_text_line_height()) * 0.5
+    middle = (tall - imgui.core._box_text().y) * 0.5
     for at in range(count):
         draw_list.add_text(PAD, rows + at * line + middle, table.dim, CHANNELS[at])
     last = rows + count * line

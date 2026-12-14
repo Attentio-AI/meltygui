@@ -606,7 +606,9 @@ def items(input_value: dict, show='All', width=0.0, height=0.0):
 ```
 
 - `scroll=True` makes the view a viewport. Its children are placed in content
-  coordinates (`top=at * step`); the wheel scrolls it and the offset is saved.
+  coordinates (`top=at * step`). The wheel scrolls it and the offset is saved.
+  If the content shrinks, the saved vertical offset stops at the new bottom.
+  An explicit `scroll_offset=` stays under the caller's control.
 - One child view per thing that changes alone. Measured on the example: a
   scroll runs no body except rows shown for the first time, an added item runs
   the list and the new row, a keystroke runs its row and the list.
@@ -891,4 +893,3 @@ did not check.
 | The wheel carries no modifiers and a scroll view takes it first (`c1cc6c3481b5`) | No Ctrl+wheel zoom yet |
 | Bad input or a Python exception during rendering | Show the error in a local floating view with `melty_window=True` so it takes no layout space. Continue drawing wherever possible. A bad style property leaves the other properties and the contents of the block intact. |
 | In a venv Hub built (uv's Python has no `os.memfd_create`) no pointer shape can be set, and the app can exit when the pointer comes back into the window after leaving over a `cursor=` view (`a6e9307b63b6`) | Keep `cursor=`; test with `~/Desktop/meltygui/.venv/bin/python` |
-| A scroll view keeps its offset when it grows or its content shrinks: blank space below the last row (`f41b29983344`) | Clamp `scroll_offset` in the view and write it back (`rows` in the gallery's `finder.py` does) |

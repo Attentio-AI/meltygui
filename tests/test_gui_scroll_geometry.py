@@ -357,6 +357,36 @@ def test_a_view_that_cascades_says_where_its_children_are_drawn():
         cache.close()
 
 
+def test_explicit_scroll_stays_under_the_callers_control():
+    cache = RetainedGui(graphics=False)
+    seen = []
+
+    @cache.gui(width=200, height=100, scroll=True)
+    def viewport(input_value, scroll_offset=(0., 0.), draw_state=None):
+        seen.append(scroll_offset)
+        return False, draw_state
+
+    try:
+        with cache.frame():
+            state = viewport(None, scroll_offset=(0., 30.))[1]
+        assert seen == [(0., 30.)]
+        assert state.scroll_offset == (0., 30.)
+        assert not cache.later
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize('count,limit', [(4, 0), (5, 7), (6, 27)])
+def test_styled_growth_only_scrolls_past_the_viewport(count, limit):
+    cache, state, _, ids, _ = list_scene(count)
+    try:
+        cache.graph.cascade(ids['viewport'], Cascade())
+        assert cache.scroll_at((20, 20), (0, 100)) == bool(limit)
+        assert state.scroll_offset == (0, limit)
+    finally:
+        cache.close()
+
+
 def test_a_child_a_cascade_draws_in_the_viewport_is_in_sight():
     """Row 19 is laid out just above the viewport and pushed into it: it is run and kept like the
     rows laid out in it (composing a child that was culled raised 'missing retained reference')."""
