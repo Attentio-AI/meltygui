@@ -145,6 +145,7 @@ impl Executor {
         if layout()? && owner.call_method1(intern!(py, "_layout_begin"), (node,))?.is_truthy()? {
             local = graph.borrow_mut().origin(py, node, 0, false)?;
         }
+        let mut placement = None;
         if shared.graphics {
             if slf.borrow().gpu.is_none() {
                 let gpu = owner.call_method0(intern!(py, "_ensure_gpu"))?.downcast_into::<TextureCache>()?;
@@ -172,11 +173,16 @@ impl Executor {
             progress.reference_start = keepalive.len();
             progress.keepalive = Some(keepalive);
             // The capture scope, the view's ID scope and its measuring group.
-            scope.call_method1(intern!(py, "begin_view"),
-                               (w, h, origin.0 + local.0, origin.1 + local.1, record.label.bind(py)))?;
+            let route = scope.call_method1(intern!(py, "begin_view"),
+                (w, h, origin.0 + local.0, origin.1 + local.1, record.label.bind(py)))?;
+            // Preserve framework wrappers (constructor questions and after hooks).
+            if !route.is_none() && record.renderer.borrow(py).func.is(&record.func) {
+                placement = Some(route);
+            }
             progress.began = Some(scope);
         }
         let body = record.renderer.borrow(py).invoke(py, Some(input.clone_ref(py)), Some(&arguments), Some(Capture {
+            placement: placement.as_ref(),
             unique: record.unique, explicit: record.caller_keys.bind(py), rect: room, auto_height, scroll,
             cache: owner, events: events.as_any(), event, node, fused: shared.graphics,
         }));

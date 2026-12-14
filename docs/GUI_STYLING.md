@@ -217,6 +217,38 @@ For example, add `'Distance': style(weight=lambda: 400)` to the camera table. Di
 
 A literal `inside={...}` **replaces** the surrounding table. `inside={}` clears its rows for that scope. To keep earlier rows, use `inside=lambda parent: parent | {'Distance': style(weight=lambda: 400)}`. The rule receives the surrounding table as a read-only mapping. Returning an existing row unchanged preserves how much of its path matched outside the block. A new row starts matching here. Clearing a table does not undo properties already applied to a surrounding view.
 
+### Measured relative margins
+
+Ordinary relative margins can use a retained view's own measurements.
+Run `.venv/bin/python ../cleanslate/relative_layout.py` from MeltyGUI
+with the local Python 3.12 builds of the renderer and ImGui binding.
+
+```python
+# The view, the panel around the rows, then the individual cards.
+with style(margin=[0, 0, (0, 4, 0, 12)]):
+    conversations(selected, rows=rows, name="cards", width=480)
+```
+
+The native resolver determines which visual edges take each stop. With
+10 px of authored space between cards the example gets 26 px between them.
+The first top and last bottom count where their edges are distinct from
+the panel. Zero consumes a stop and a rule returning None skips it.
+
+The renderer records an eligible body on its first drawing call, checks the
+combined changes to paint, hit boxes and wrapping extent, and positions the
+recorded geometry before the capture ends. Subsequent draws use the original
+spacing helper or field reads with those offsets. The application data stays
+unchanged. New inputs or a changed drawing path need a fresh recording.
+No extra body run is needed in the same frame.
+
+This path handles one horizontal or vertical sequence of visual peers in
+a retained view, with a nonempty list or tuple argument and ordinary
+source-backed drawing helpers. The perpendicular axis, view insets and
+other style properties stay native. Nested style pushes within a body,
+scrolling views, opaque controls, complex control flow and ambiguous
+measurements retain the existing placement path. A recording that cannot
+be applied directly requests a follow-up frame.
+
 ### Trace a layout measurement experimentally
 
 Run `.venv/bin/python examples/layout_derivatives.py` with the local experimental

@@ -28,7 +28,7 @@ SETTLE = 3      # frames until ImGui's own lag (scroll bars, table columns) has 
 
 
 def names():
-    return sorted(p.stem for p in SCREENS.glob('[0-9]*.py'))
+    return sorted((p.stem for p in SCREENS.glob('[0-9]*.py')), key=lambda name: int(name.split('_')[0]))
 
 
 def load(name):

@@ -641,6 +641,7 @@ struct Parameter {
 // A retained capture supplies its frame context directly instead of through
 // begin_frame globals and reserved keyword arguments.
 pub(crate) struct Capture<'a, 'py> {
+    pub(crate) placement: Option<&'a Bound<'py, PyAny>>,
     pub(crate) unique: u128,
     pub(crate) explicit: &'a Bound<'py, PyAny>,
     // Current rectangle and scroll offset. They overlay the declaration's
@@ -1098,7 +1099,10 @@ impl Renderer {
         identities.borrow_mut(py).enter(unique);
         let body_start = Instant::now();
         // Keep the capture open for the diagnostic. None follows the usual unchanged-value path.
-        let result = self.func.bind(py).call((), Some(&clean)).map(Bound::unbind).or_else(|error| {
+        let result = match capture.as_ref().and_then(|c| c.placement) {
+            Some(place) => place.call1((self.func.bind(py), &clean)),
+            None => self.func.bind(py).call((), Some(&clean)),
+        }.map(Bound::unbind).or_else(|error| {
             if api.is_some() && error.is_instance_of::<pyo3::exceptions::PyException>(py) {
                 let host = py.import("meltygui.core.rendering.gui_window_prototype")?;
                 if host.call_method1("_render_error", (self.func.bind(py), error.value(py)))?.is_truthy()? {
@@ -1310,7 +1314,7 @@ impl Renderer {
         view_events: &Bound<'_, PyAny>,
     ) -> PyResult<Py<PyAny>> {
         self.invoke(py, Some(input_value), Some(arguments),
-                    Some(Capture { unique, explicit, rect, auto_height, scroll, cache, events: view_events,
+                    Some(Capture { placement: None, unique, explicit, rect, auto_height, scroll, cache, events: view_events,
                                    event: None, node: 0, fused: false }))
     }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {

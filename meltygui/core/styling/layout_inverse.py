@@ -52,6 +52,16 @@ def _owners(scope):
                     yield child
 
 
+def _matches(measured, root, args, kwargs):
+    if root is not measured.root or _identity(args, kwargs) != measured.signature:
+        return False
+    for mapping, name, original in measured.fields:
+        value = mapping.get(name)
+        if not isinstance(value, Real) or value != original:
+            return False
+    return True
+
+
 @dataclass
 class _Placement:
     root: object
@@ -60,20 +70,20 @@ class _Placement:
     adjustments: dict
     changes: dict
     records: tuple
+    before: object = None
+    point: object = None
 
     def check(self, root, args, kwargs):
-        if root is not self.root or _identity(args, kwargs) != self.signature:
+        if not _matches(self, root, args, kwargs):
             raise ValueError("Layout changed, record the unstyled layout again")
-        for mapping, name, original in self.fields:
-            value = mapping.get(name)
-            if not isinstance(value, Real) or value != original:
-                raise ValueError("A measurement changed, record the unstyled layout again")
 
     def measure(self, site, value, scope):
-        if site in self.adjustments:
-            owner, delta = self.adjustments[site]
-            if any(obj is owner for obj in _owners(scope)):
-                return value + delta
+        changes = self.adjustments.get(site)
+        if changes:
+            for obj in _owners(scope):
+                change = changes.get(id(obj))
+                if change and change[0] is obj:
+                    return value + change[1]
         return value
 
 
@@ -359,7 +369,7 @@ class Visual:
             for site, label in self.uses[key]:
                 if site in adjustments:
                     return None
-                adjustments[site] = self.owners[token], delta
+                adjustments[site] = {token: (self.owners[token], delta)}
                 shifts[label] = delta
             changes[self.names[source]] = delta
         # The local Jacobian may have crossed a clamp or a Python guard.

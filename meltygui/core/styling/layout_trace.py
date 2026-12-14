@@ -324,7 +324,8 @@ def _compile(fn, tree, start, sites, rewrite, candidates, parameters):
 
 
 class _Compiler:
-    def __init__(self, draw, per_item, helpers, visual):
+    def __init__(self, draw, per_item, helpers, visual, automatic):
+        self.automatic = automatic
         self.visual = visual
         self.sources = []
         self.root = _function(draw)
@@ -357,6 +358,10 @@ class _Compiler:
                 child = _resolve(fn, owner, path)
                 if self.local(child):
                     calls[node] = self.compile(child)
+        if self.automatic:
+            from meltygui.core.styling.layout_style import check_body
+
+            check_body(body, calls)
         graph = _Slice(calls)
         graph.visit(body)
         sites = graph.sites(fn is not self.root)
@@ -408,6 +413,7 @@ class _Submission:
         self.per_item = per_item
         self.offsets = offsets
         self.measure = None
+        self.before = None
         if offsets is None:
             from meltygui_imgui.layout import Recorder
 
@@ -515,6 +521,12 @@ class _Submission:
         submit.__kwdefaults__ = fn.__kwdefaults__
         if body.owner is not None:
             submit = submit.__get__(body.owner)
+        if self.before is not None and body.draws and not root:
+            original = submit
+
+            def submit(*args, **kwargs):
+                self.before(fn, args, kwargs)
+                return original(*args, **kwargs)
         copies[id(body)] = submit
         return submit
 
@@ -522,7 +534,8 @@ class _Submission:
 class Plan:
     """A caller-owned set of compiled drawing functions. No global cache."""
 
-    def __init__(self, draw, probe, per_item, helpers, visual):
+    def __init__(self, draw, probe, per_item, helpers, visual, *, automatic=False):
+        self.automatic = automatic
         if visual and per_item:
             raise ValueError("Choose visual discovery or explicit item selectors")
         self.visual = visual
@@ -533,7 +546,7 @@ class Plan:
         self._build()
 
     def _build(self):
-        compiler = _Compiler(self.draw, self.per_item, self.helpers, self.visual)
+        compiler = _Compiler(self.draw, self.per_item, self.helpers, self.visual, self.automatic)
         root = compiler.compile(self.draw)
         linked = {}
         pending = [root]
@@ -570,6 +583,7 @@ class Plan:
             offsets.check(self.root, args, kwargs)
             run = _Submission({}, {})
             run.measure = offsets.measure
+            run.before = offsets.before
             return run.bind(self.root, {}, root=True)(*args, **kwargs)
         changes = {_function(f): values for f, values in offsets.items()}
         for fn in changes:
@@ -579,6 +593,9 @@ class Plan:
         return run.bind(self.root, {}, root=True)(*args, **kwargs)
 
     def __call__(self, *args, **kwargs):
+        return self._record(args, kwargs)[0]
+
+    def _record(self, args, kwargs):
         if not self._current():
             self._build()
         run = _Submission(self.per_item)
@@ -588,13 +605,17 @@ class Plan:
 
             visual = Visual(self.root, self.sources, args, kwargs)
             run.measure = visual.recorder(run)
+            if self.automatic:
+                from meltygui.core.styling.layout_style import entry_points
+
+                run.before = entry_points(run, visual)
         submit = run.bind(self.root, {}, root=True)
         with run.tape:
-            submit(*args, **kwargs)
+            result = submit(*args, **kwargs)
             if visual is not None:
                 from meltygui import imgui
 
                 imgui.get_cursor_screen_pos()
         if visual is not None:
             visual.observations(run)
-        return self.probe(run.tape, run.inputs, visual)
+        return self.probe(run.tape, run.inputs, visual), result

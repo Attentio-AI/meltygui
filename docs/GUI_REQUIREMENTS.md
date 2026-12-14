@@ -2421,6 +2421,10 @@ working example.
   responses. Try finding which measurements implement the requested margin
   or size change from the selected group and its neighbours, without a
   hand-written mapping from each measurement to a row.
+- **Measured relative margins** (2026-12-14). Use the visual hierarchy and
+  inverse layout behind ordinary relative styles. Apply verified margins
+  through the original drawing path, preserving input, wrapping and spacing
+  at the next sibling. Keep native placement for unsupported layouts.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

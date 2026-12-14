@@ -1030,6 +1030,7 @@ def recorder(base):
     """The binding's DrawCapture, told its style as each run begins."""
     cascades = hasattr(base, 'cascaded')    # meltygui-imgui 2.0.14: the fills a view writes take the margin
     rescrolls = hasattr(base, 'rescroll')   # its containers are found where a view that scrolls draws them
+    measured = hasattr(getattr(sys.modules.get('meltygui_imgui'), 'core', None), '_layout_commit')
     class Capture(base):
         levels = None       # the Levels of its surface, held weakly and called to read it: a recorder keeps no surface
         node = 0
@@ -1049,6 +1050,7 @@ def recorder(base):
         refonted = False    # the binding was told one for its runs (`refont`)
         lettered = None     # the rules the run that is drawing was last told (`Levels.tell_fonts`)
         edged = None        # the margin the binding was last told for its runs (`remargin`)
+        layout = None       # a measured flow belongs only to this retained view
         scrolling = False   # it scrolls under that margin: says how far as each run begins (`rescroll`)
         spaced = False      # a pushed margin is on in the run that is drawing (`Levels.tell_run`)
         flowing = False     # the graph was told its drawing moved what it laid out (`cascaded`)
@@ -1212,6 +1214,18 @@ def recorder(base):
             base.begin_view(self, width, height, x, y, label)
             if self.hierarchy:
                 levels.owner.imgui.core._show_hierarchy(self, True)
+
+            if measured and margin is not None and not self.scrolling:
+                return self._draw_layout
+            self.layout = None
+
+        def _draw_layout(self, fn, args):
+            if self.layout is None or self.layout.code is not fn.__code__:
+                if not any(type(v) in (tuple, list) and v for v in args.values()):
+                    return fn(**args)
+                from meltygui.core.styling.layout_style import Layout
+                self.layout = Layout(fn)
+            return self.layout.draw(self, fn, args)
 
         def end(self):
             # (A body that raised ends here, with no `end_view`.)
