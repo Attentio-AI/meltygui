@@ -2375,6 +2375,10 @@ working example.
   repositories. Nothing in it is a requirement and nothing is built from it: a level is an
   opaque fill, as the code has it. What he said in those days about views and the styling
   system at large is kept in the entries that follow, in his words.
+- **One update rule for visual hierarchy experiments** (2026-12-14). Treat the first layout
+  as a change from an empty layout. Use the same rules for subsequent changes so small
+  content edits can preserve unaffected groups. Explore repetition along an axis as evidence
+  for implied rectangles, including in text alone.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."
