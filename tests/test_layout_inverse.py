@@ -1,4 +1,7 @@
 """Inverse placement compares whole native submissions, including widget bounds."""
+from pathlib import Path
+from runpy import run_path
+
 import pytest
 from conftest import begin_frame, end_frame
 from meltygui_imgui.layout import Recorder
@@ -95,6 +98,19 @@ def test_equal_cards_and_reversed_measurement_pass(frame, index, bottom, height)
     assert actual(frame, plan, result, rows) == pytest.approx(210 + bottom + height)
 
 
+def test_equivalent_inputs_keep_the_same_choice_across_row_positions(frame):
+    draw = run_path(str(Path(__file__).parents[1] / "examples/layout_calls.py"))["panel"]
+    plan = prepare(draw, visual=True)
+    rows = [{"id": key, "part": 1.} for key in "abc"]
+    probe = frame(lambda: plan(rows))
+    _, *cards = [i for i, r in enumerate(probe.tape.records) if r.kind == "fill"]
+    for card in cards:
+        result = probe.solve(card, bottom=15)
+        assert result.changes == pytest.approx({"Look.gap": 12})
+        actual(frame, plan, result, rows)
+    assert [row["part"] for row in rows] == [1., 1., 1.]
+
+
 def test_ambiguous_owners_do_not_move_the_wrong_card(frame):
     row = {"uid": "same"}
     plan = prepare(panel, visual=True)
@@ -103,7 +119,7 @@ def test_ambiguous_owners_do_not_move_the_wrong_card(frame):
     assert probe.solve(target, bottom=7) is None
 
 
-def test_missing_spacing_does_not_stretch_card(frame):
+def test_virtual_advance_does_not_stretch_card(frame):
     def fixed(rows):
         for row in rows:
             h = one()
@@ -112,9 +128,14 @@ def test_missing_spacing_does_not_stretch_card(frame):
             imgui.get_window_draw_list().add_rect_filled(x, y, x + 100, y + h, 0xffffffff)
 
     plan = prepare(fixed, visual=True)
-    probe = frame(lambda: plan([{}, {}]))
+    rows = [{}, {}]
+    probe = frame(lambda: plan(rows))
     target = next(i for i, r in enumerate(probe.tape.records) if r.kind == "fill")
-    assert probe.solve(target, bottom=8) is None
+    result = probe.solve(target, bottom=8)
+    assert result
+    boxes = [r.values for r in result.records if r.kind == "fill"]
+    assert boxes == [(0, 0, 100, 48), (0, 56, 100, 104)]
+    actual(frame, plan, result, rows)
 
 
 def test_reject_stale_layout_before_drawing_and_accept_fresh_recording(frame):
@@ -212,7 +233,7 @@ def test_horizontal_sibling_margin(frame):
     assert actual(frame, plan, result, items) == pytest.approx(180)
 
 
-def test_two_indistinguishable_measurements_are_not_guessed(frame):
+def test_two_indistinguishable_measurements_move_the_gap_once(frame):
     def a():
         return 5
 
@@ -228,8 +249,78 @@ def test_two_indistinguishable_measurements_are_not_guessed(frame):
         for item in items:
             tile(item)
 
-    probe = frame(lambda: prepare(stack, visual=True)(["A", "B"]))
-    assert probe.solve(1, bottom=12) is None
+    plan = prepare(stack, visual=True)
+    rows = ["A", "B"]
+    probe = frame(lambda: plan(rows))
+    first = probe.solve(1, bottom=12)
+    assert first and len(first.changes) == 1
+    assert first.records[4].values[1] == 62
+    assert first.changes == probe.solve(1, bottom=12).changes
+    actual(frame, plan, first, rows)
+    assert (a(), b()) == (5, 5)
+
+
+def test_hard_coded_layout_and_computed_advances(frame):
+    def stack(rows):
+        for row in rows:
+            x, y = imgui.get_cursor_screen_pos()
+            imgui.get_window_draw_list().add_rect_filled(x, y, x+100, y+40, 0xff668899)
+            imgui.dummy(width=100, height=48)
+
+    plan = prepare(stack, visual=True)
+    rows = ["a", "b", "c"]
+    probe = frame(lambda: plan(rows))
+    result = probe.solve(4, bottom=11)
+    assert result and result.changes == pytest.approx({"dummy.height": 11})
+    assert [r.values[1] for r in result.records if r.kind == "fill"] == [0, 48, 107]
+    actual(frame, plan, result, rows)
+    assert probe.solve(4, bottom=-3).records[7].values[1] == 93
+
+
+def test_local_updates_move_measurement_and_drawing_together(frame):
+    def stack(rows):
+        height = 0
+        for row in rows:
+            height += 48
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(0, 0, 120, height+8, 0xff334455)
+        for row in rows:
+            x, y = imgui.get_cursor_screen_pos()
+            draw.add_rect_filled(x, y, x+100, y+40, 0xffffffff)
+            imgui.dummy(100, 40 + 8)
+
+    plan = prepare(stack, visual=True)
+    rows = ["A", "B"]
+    probe = frame(lambda: plan(rows))
+    result = probe.solve(2, bottom=6)
+    assert result and result.records[0].values[3] == 110
+    assert result.records[5].values[1] == 54
+    actual(frame, plan, result, rows)
+
+
+@pytest.mark.parametrize("inline", [True, False])
+def test_row_contributions_in_inline_and_returned_sums(frame, inline):
+    def total(rows):
+        return sum(48 for row in rows)
+
+    def stack(rows):
+        draw = imgui.get_window_draw_list()
+        if inline:
+            draw.add_rect_filled(0, 0, 120, sum(48 for row in rows) + 8, 0xff334455)
+        else:
+            draw.add_rect_filled(0, 0, 120, total(rows) + 8, 0xff334455)
+        for row in rows:
+            x, y = imgui.get_cursor_screen_pos()
+            draw.add_rect_filled(x, y, x+100, y+40, 0xffffffff)
+            imgui.dummy(100, 48)
+
+    plan = prepare(stack, visual=True)
+    rows = ["A", "B"]
+    probe = frame(lambda: plan(rows))
+    result = probe.solve(2, bottom=6)
+    assert result and result.records[0].values[3] == 110
+    assert result.records[5].values[1] == 54
+    actual(frame, plan, result, rows)
 
 
 def test_repeated_solve_does_not_rescan_rows(frame, monkeypatch):

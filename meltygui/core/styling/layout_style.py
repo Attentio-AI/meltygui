@@ -1,5 +1,4 @@
 """Connect relative margins to measured sibling flow inside a retained view."""
-import ast
 from bisect import bisect_right
 from itertools import count, pairwise
 
@@ -27,27 +26,15 @@ _CALLS = {
 }
 
 
-def check_body(body, calls):
-    for statement in body.body:
-        for node in ast.walk(statement):
-            if isinstance(node, ast.Call) and node not in calls:
-                name = getattr(node.func, "attr", getattr(node.func, "id", None))
-                if name not in _CALLS:
-                    raise TypeError("Not a plain geometry call")
-                if name in ("min", "max") and (len(node.args) != 2 or node.keywords):
-                    raise TypeError("Only binary comparisons can be replayed")
-            if isinstance(node, ast.operator) and not isinstance(node, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
-                raise TypeError("Arithmetic is outside the layout recorder")
-            if isinstance(node, ast.Invert):
-                raise TypeError("Bitwise operations are outside the layout recorder")
-            if isinstance(node, (ast.Attribute, ast.Subscript)) and not isinstance(node.ctx, ast.Load):
-                raise TypeError("A layout trace cannot write to application data")
-            if isinstance(node, (ast.Import, ast.ImportFrom, ast.Delete, ast.Raise, ast.Assert)):
-                raise TypeError("Not a plain drawing body")
+def _vertical_margin(margin):
+    if hasattr(margin, "_palette"):
+        stops = margin._palette[0]
+        return any(callable(stop) or stop[1] or stop[3] for stop in stops)
+    return callable(margin) or margin[1] or margin[3]
 
 
 def entry_points(run, visual):
-    """Probe the cursor before row helpers so a first leading edge can move too."""
+    """Probe the cursor before row helpers and inline rows for a leading margin."""
     visual.starts = {}
     calls = count()
 
@@ -107,7 +94,7 @@ def _sources(visual, records, targets):
             owners.update(zip(leaves, tokens, strict=True))
     by_owner = {}
     for (source, token), uses in visual.uses.items():
-        if len({site for site, _ in uses}) == len(uses):
+        if len(uses) == 1 or len({site for site, _ in uses}) == len(uses):
             by_owner.setdefault(token, {})[source] = uses
     choices = []
     for index in targets:
@@ -133,20 +120,47 @@ def _project(probe, targets, axis):
     end = axis + 2
     if records[-1].values[axis] + _TOL < records[targets[-1]].values[end]:
         return
-    for source, active in _sources(visual, records, targets):
-        weights = {label: 1 for _, uses in active for _, label in uses}
-        response = tape.forward(**weights)
-        starts = [response[i].values[axis] for i in (*targets, len(records)-1)]
-        if None in starts or starts[0] != 0:
+    faces = set(targets)
+    panels = [i for i, r in enumerate(records) if r.kind == "fill" and i not in faces
+              and r.values[axis] <= records[targets[0]].values[axis]
+              and r.values[end] >= records[targets[-1]].values[end]]
+    # Query just relative strides and sizes together. Materialize all the
+    # rectangles only once, when verifying a proposed joint movement.
+    sources = dict(_sources(visual, records, targets))
+    directions = {source: {label: 1 for _, uses in active for _, label in uses}
+                  for source, active in sources.items()}
+    measures = {a: ((a, axis), (b, axis)) for a, b in pairwise((*targets, len(records)-1))}
+    measures.update({("size", i): ((i, axis), (i, end)) for i in (*targets, *panels)})
+    curves = tape.sweep([{}], measures, directions)
+    flows, summaries, shared = [], [], []
+    wrapping = set()
+    for source, active in sources.items():
+        if any((("size", i), source) in curves for i in targets):
             continue
-        gains = [b-a for a, b in pairwise(starts)]
-        if any(response[i].values[end] != dy for i, dy in zip(targets, starts)):
+        gains = [curves.get((i, source), (0,))[0] for i in targets]
+        if None in gains:
             continue
+        sizes = {i: curves[("size", i), source][0] for i in panels if (("size", i), source) in curves}
+        if None in sizes.values():
+            continue
+        wrapping.update(sizes)
         if any(gains):
-            yield source, active, gains
+            if sizes:
+                shared.append((source, active, gains))
+            else:
+                flows.append((source, active, gains))
+        elif sizes:
+            summaries.append((source, active, next(iter(sizes.values()))))
+    for flow in shared:
+        yield *flow, None, wrapping
+    # A separately computed total and the row stride can have independent
+    # sources. Couple them by their measured effects, never by equal literals.
+    for flow in flows:
+        for summary in summaries or (None,):
+            yield *flow, summary, wrapping
 
 
-def _verify(records, predicted, axis, targets, amounts):
+def _verify(records, predicted, axis, targets, amounts, wrapping):
     """Check the joint solution, including prepainted backgrounds and hit rectangles."""
     end = axis+2
     starts = [records[i].values[axis] for i in targets]
@@ -165,7 +179,8 @@ def _verify(records, predicted, axis, targets, amounts):
         if abs(motion[1-axis]) > _TOL or abs(motion[3-axis]) > _TOL:
             return False
         if box[axis] <= starts[0] and box[end] >= ends[-1] and i not in faces:
-            if abs(motion[axis]) > _TOL or min(abs(motion[end]), abs(motion[end] - pushes[-1])) > _TOL:
+            expected = pushes[-1] if i in wrapping else 0.
+            if abs(motion[axis]) > _TOL or abs(motion[end] - expected) > _TOL:
                 return False
             continue
         n = bisect_right(starts, box[axis] + _TOL) - 1
@@ -198,8 +213,7 @@ def _options(visual, active, amounts):
 
 def _place(probe, targets, axis, amounts, columns):
     visual, tape = probe.visual, probe.tape
-    found = None
-    for source, active, gains in columns:
+    for source, active, gains, panel, wrapping in columns:
         for entry, summary, gaps in _options(visual, active, amounts):
             offsets, shifts, leading = {}, {}, {}
             for (token, uses), gain, gap, (front, _) in zip(active, gains, gaps, amounts, strict=True):
@@ -216,18 +230,26 @@ def _place(probe, targets, axis, amounts, columns):
                         offsets.setdefault(site, {})[token] = (visual.owners[token], change)
                         shifts[label] = change
             else:
+                if panel:
+                    _, contributions, scale = panel
+                    change = sum(a + b for a, b in amounts) / scale
+                    for token, uses in contributions:
+                        for site, label in uses:
+                            offsets.setdefault(site, {})[token] = (visual.owners[token], change)
+                            shifts[label] = change
                 point = tape.at(**shifts)
                 predicted = point.records
-                if not _verify(tape.records, predicted, axis, targets, amounts):
+                if not _verify(tape.records, predicted, axis, targets, amounts, wrapping):
                     continue
-                if found is not None:
-                    return None
+                # Multiple inputs can move precisely the same gap. Apply one
+                # verified offset in source order, never their sum.
                 changes = {visual.names[source]: amounts}
+                if panel:
+                    changes[visual.names[panel[0]]] = amounts
                 before = _leading(leading, axis) if leading else None
-                found = _Placement(visual.root, visual.signature, visual.fields, offsets, changes,
-                                   predicted, before, point)
-                break
-    return found
+                return _Placement(visual.root, visual.signature, visual.fields, offsets, changes,
+                                  predicted, before, point)
+    return None
 
 
 def _plain(result, args, placement=None):
@@ -303,6 +325,8 @@ class Layout:
             ):
                 self.skipped = True
                 return fn(**args)
+            across = {"same_line", "set_cursor_pos", "set_cursor_screen_pos", "set_cursor_pos_x"}
+            self.vertical_only = not any(across.intersection(b.original.co_names) for b in self.plan.bodies)
             self.probe = None
         plan = self.plan
         if self.probe is not None:
@@ -310,6 +334,9 @@ class Layout:
             if not _matches(visual, plan.root, (), args):
                 self.probe = None
         if self.probe is None:
+            # Purely lateral insets on a stack already use native placement.
+            if self.vertical_only and not _vertical_margin(scope.margin):
+                return fn(**args)
             imgui.core._layout_take(scope, -1)
             probe, result = plan._record((), args)
             self.probe = probe

@@ -77,6 +77,11 @@ class Source:
     # A text nobody may change: a version of the code that is not the file (model/source_version_model.py).
     fixed = False
 
+    @staticmethod
+    def _layout(text):
+        """Byte spans for a single layout definition, without opening an editor session."""
+        return Native._layout(text)
+
     def __new__(cls, text='', path=None, version=0, **how):
         """`Source(text, path)` is a text of its own. Anything else passed first (a class, a
         function, a module, a `Path`) gives the code of that thing: a `Scope` on the file it is

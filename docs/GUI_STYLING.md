@@ -237,17 +237,28 @@ the panel. Zero consumes a stop and a rule returning None skips it.
 The renderer records an eligible body on its first drawing call, checks the
 combined changes to paint, hit boxes and wrapping extent, and positions the
 recorded geometry before the capture ends. Subsequent draws use the original
-spacing helper or field reads with those offsets. The application data stays
-unchanged. New inputs or a changed drawing path need a fresh recording.
+spacing helper, field or expression with those offsets. For example, a
+40 px card followed by `imgui.dummy(100, 48)` can get 7 px more bottom
+margin by reserving 55 px. Neither the card nor its data changes.
+New inputs or a changed drawing path need a fresh recording.
 No extra body run is needed in the same frame.
+
+Try `~/Desktop/cleanslate/implicit_layout.py`. Each 40 px card sets the next
+cursor position 48 px below its start. The panel separately sums 48 px per
+item before drawing. The solver checks both advances together, so changing
+the bottom margin also moves the panel bottom and the following view.
 
 This path handles one horizontal or vertical sequence of visual peers in
 a retained view, with a nonempty list or tuple argument and ordinary
 source-backed drawing helpers. The perpendicular axis, view insets and
 other style properties stay native. Nested style pushes within a body,
-scrolling views, opaque controls, complex control flow and ambiguous
-measurements retain the existing placement path. A recording that cannot
-be applied directly requests a follow-up frame.
+scrolling views, opaque controls, unsupported control flow and ambiguous
+row identities retain the existing placement path. A range loop can use
+`rows[i]` to recover an item from one list or tuple argument. A bare integer
+index has no row identity. A helper receiving the actual row can own offsets.
+Inline rows can move their leading edge just like row helpers. A vertical
+stack receiving only side insets keeps native placement from its first draw.
+A recording that cannot be applied directly requests a follow-up frame.
 
 ### Trace a layout measurement experimentally
 
@@ -360,11 +371,18 @@ report = probe.explore({"a": (0, 160)}, height)
 # report.steps[0].geometry contains a. The final step contains a and b.
 ```
 
+The plan uses the Rust lexer behind `Source` to locate statements, reads and
+call arguments in a drawing definition. It prepares private tracing and
+placement functions from byte spans once per plan. The original functions,
+their defaults and decorators stay intact. No Python AST walk runs on a
+render or on a source change.
+
 The prototype works backwards from recognized geometry arguments, through
 local assignments and controlling conditions. It seeds numeric arguments,
 named constants and field reads on the path taken. Use simple drawing
 functions with ordinary arithmetic and two-argument numeric min/max.
-Inline literals stay fixed. Simple for loops and generator sums replay
+Plain `trace` keeps inline literals fixed. Visual plans can apply an offset
+to the expression using a literal. Simple for loops and generator sums replay
 the items that were submitted. Nested definitions, collection
 comprehensions and general Python control flow are outside this experiment.
 
@@ -470,9 +488,12 @@ shared item objects in arguments and loops. It can follow an item through
 a dictionary wrapper. The native hierarchy groups original paint using
 retained leaf identities when present and local record indices otherwise.
 Text-only groups support spacing. A fixed background can stay still.
-The solver checks signed edge responses, selects a small set of adjustments
-using QR decomposition, and replays
-the whole change to check the geometry. If verification fails, the solver
+The solver tries shared measurements first. Visual plans also probe additive
+offsets on geometric arguments, local updates and intermediate arithmetic.
+The live margin path observes paint and concentrates adjustments on flow
+and shared measurements. Equivalent responses need only one offset. The
+solver checks signed edge responses, selects a small set of adjustments
+using QR decomposition and replays the whole change to check the geometry. If verification fails, the solver
 returns `None`. Re-record after changes to data, row order, dimensions, layout
 code, or branches. Keep the probe and solution in transient view state
 only while that geometry is current. The explicit selector API remains

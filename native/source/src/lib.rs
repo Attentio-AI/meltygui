@@ -30,6 +30,7 @@ pub mod call;
 pub mod colour;
 pub mod facts;
 pub mod file;
+mod layout;
 pub mod roster;
 pub mod rows;
 pub mod scan;
@@ -345,6 +346,11 @@ pub(crate) fn retire(facts: Arc<Facts>) {
 
 #[pymethods]
 impl Source {
+    #[staticmethod]
+    fn _layout(text: &str) -> PyResult<layout::Facts> {
+        layout::read(text).ok_or_else(|| pyo3::exceptions::PyValueError::new_err("Unsupported layout definition"))
+    }
+
     #[new]
     #[pyo3(signature = (text=None, version=0))]
     fn new(text: Option<&Bound<'_, PyString>>, version: u64) -> PyResult<Source> {

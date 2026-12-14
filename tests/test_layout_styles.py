@@ -178,7 +178,7 @@ def inset_feed(input_value: tuple):
         imgui.pop_style_var()
 
 
-@pytest.mark.parametrize("sides", [(0, 6, 0, 3), (0, -3, 0, -2), 4])
+@pytest.mark.parametrize("sides", [(0, 6, 0, 0), (0, 6, 0, 3), (0, -3, 0, -2), 4])
 def test_distinct_leading_edge_moves_first_control_and_panel(sides):
     view = gui(height=None)(inset_feed)
 
@@ -319,6 +319,236 @@ def test_unsupported_arithmetic_stays_on_the_original_body():
     try:
         assert host.result == (True, 95)
         assert not host.cache.graph.windows()
+    finally:
+        host.close()
+
+
+def test_numeric_loop_bounds_remain_integers():
+    @style(margin=[0, (0, 0, 0, 4)])
+    @gui(height=None)
+    def grid(input_value: tuple):
+        draw = imgui.get_window_draw_list()
+        count = len(input_value)
+        for i in range(count):
+            x, y = imgui.get_cursor_screen_pos()
+            draw.add_rect_filled(x, y, x + 40 * count, y + 40, 0xff334455)
+            draw.add_text(x + 6, y + 6, 0xffffffff, input_value[i][1])
+            imgui.dummy(120, 48)
+        return True, count
+
+    host = Host(lambda: grid(ROWS, width=190))
+    try:
+        assert host.result == (True, 3)
+        assert not host.cache.graph.windows()
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize("margin", [6, [6, 6], [0, 6]])
+def test_direct_and_indexed_rows_have_the_same_margin_at_every_depth(margin):
+    @gui(height=None)
+    def direct(input_value: tuple):
+        draw = imgui.get_window_draw_list()
+        for row in input_value:
+            x, y = imgui.get_cursor_screen_pos()
+            draw.add_rect_filled(x, y, x + 120, y + 40, 0xff334455)
+            draw.add_text(x + 6, y + 6, 0xffffffff, row[1])
+            imgui.dummy(120, 48)
+        return False, input_value
+
+    @gui(height=None)
+    def indexed(input_value: tuple):
+        draw = imgui.get_window_draw_list()
+        count = len(input_value)
+        for i in range(count):
+            x, y = imgui.get_cursor_screen_pos()
+            draw.add_rect_filled(x, y, x + 120, y + 40, 0xff334455)
+            draw.add_text(x + 6, y + 6, 0xffffffff, input_value[i][1])
+            imgui.dummy(120, 48)
+        return False, input_value
+
+    def app(rows):
+        with style(margin=margin):
+            direct(rows, name="direct", width=190)
+            indexed(rows, name="indexed", width=190)
+
+    host = Host(app, rows=ROWS)
+    try:
+        for rows in (ROWS, ROWS[::-1]):
+            if rows is not ROWS:
+                host.frame(rows=rows)
+            scopes = [scope_of(host, v.__gui_definition__[0]) for v in (direct, indexed)]
+            assert len({host.cache.graph.rect(node)[3] for node, _ in scopes}) == 1
+            assert all(scope.layout.applied for _, scope in scopes)
+            assert not host.cache.later
+            settle(host)
+    finally:
+        host.close()
+
+
+def test_index_only_loop_does_not_need_a_second_frame():
+    @style(margin=[0, (0, 0, 0, 4)])
+    @gui(height=None)
+    def fixed(input_value: tuple):
+        draw = imgui.get_window_draw_list()
+        count = len(input_value)
+        for i in range(count):
+            x, y = imgui.get_cursor_screen_pos()
+            draw.add_rect_filled(x, y, x + 120, y + 40, 0xff334455)
+            draw.add_text(x + 6, y + 6, 0xffffffff, "Item")
+            imgui.dummy(120, 48)
+        return False, input_value
+
+    host = Host(lambda: fixed(ROWS, width=190))
+    try:
+        assert host.result == (False, ROWS)
+        assert not host.cache.later
+        settle(host)
+        assert not host.cache.graph.windows()
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize("top", [0, 6])
+def test_ordinary_style_moves_literal_advance_without_ast(monkeypatch, top):
+    import ast
+
+    @style(margin=[0, (0, top, 0, 7)])
+    @gui(height=None)
+    def simple(input_value: tuple):
+        for row in input_value:
+            x, y = imgui.get_cursor_screen_pos()
+            draw = imgui.get_window_draw_list()
+            draw.add_rect_filled(x, y, x + 120, y + 40, 0xff443322)
+            draw.add_text(x + 6, y + 6, 0xffffffff, row[1])
+            imgui.dummy(120, 48)
+
+    calls = []
+    original = ast.parse
+
+    def observed(*args, **kwargs):
+        if "def simple(" in str(args[0]):
+            calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ast, "parse", observed)
+    host = Host(lambda: simple(ROWS, name="simple", width=190))
+    try:
+        node, scope = scope_of(host, simple.__gui_definition__[0])
+        assert not calls
+        assert scope.layout.applied
+        assert scope.layout.applied.changes == {"dummy.height": ((top, 7),)*3}
+        assert next(r.values[1] for r in scope.layout.applied.records if r.kind == "fill") == top
+        height = host.cache.graph.rect(node)[3]
+        assert not host.cache.later
+        for _ in range(2):
+            host.cache.graph.invalidate_node(node)
+            host.frame()
+            assert host.cache.graph.rect(node)[3] == height
+        assert not calls
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize("margin", [(6, 0, 0, 0), (0, 0, 6, 0), 6])
+def test_inline_vertical_flow_is_stable_at_first_paint_and_reorder(margin):
+    @gui(height=None)
+    def stack(input_value: tuple):
+        draw = imgui.get_window_draw_list()
+        for row in input_value:
+            x, y = imgui.get_cursor_screen_pos()
+            draw.add_rect_filled(x, y, x+120, y+40, 0xff334455)
+            draw.add_text(x+8, y+8, 0xffffffff, row[1])
+            imgui.dummy(120, 48)
+        return False, input_value
+
+    def app(rows):
+        with style(margin=[0, margin]):
+            return stack(rows, name="cards", width=190)
+
+    host = Host(app, rows=ROWS)
+    try:
+        node, scope = scope_of(host, stack.__gui_definition__[0])
+        for rows in (ROWS, ROWS[::-1]):
+            if rows is not ROWS:
+                host.frame(rows=rows)
+            assert not host.cache.later
+            assert bool(scope.layout.applied) == (margin == 6)
+            first = host.cache.graph.rect(node)
+            settle(host)
+            assert host.cache.graph.rect(node) == first
+    finally:
+        host.close()
+
+
+def test_cursor_pair_and_literal_horizontal_spacing():
+    @style(margin=[0, (0, 0, 0, 6)])
+    @gui(height=None)
+    def stack(input_value: tuple):
+        draw = imgui.get_window_draw_list()
+        for row in input_value:
+            x, y = imgui.get_cursor_screen_pos()
+            draw.add_rect_filled(x, y, x+120, y+40, 0xff334455)
+            draw.add_text(x+8, y+8, 0xffffffff, row[1])
+            imgui.set_cursor_screen_pos((x, y+48))
+
+    @style(margin=[0, (0, 0, 7, 0)])
+    @gui(height=60)
+    def strip(input_value: tuple):
+        draw = imgui.get_window_draw_list()
+        for row in input_value:
+            x, y = imgui.get_cursor_screen_pos()
+            imgui.invisible_button(row[0], 40, 30)
+            draw.add_rect_filled(x, y, x+40, y+30, 0xff335588)
+            draw.add_text(x+4, y+4, 0xffffffff, row[0])
+            imgui.same_line(spacing=8)
+
+    def app():
+        stack(ROWS, width=200, name="cards")
+        strip(ROWS, width=220, name="strip")
+
+    host = Host(app)
+    try:
+        for view, axis, step in ((stack, 1, 54), (strip, 0, 55)):
+            node, scope = scope_of(host, view.__gui_definition__[0])
+            for _ in range(2):
+                placed = scope.layout.applied
+                assert placed
+                assert [r.values[axis] for r in placed.records if r.kind == "fill"] == [0, step, 2*step]
+                host.cache.graph.invalidate_node(node)
+                host.frame()
+    finally:
+        host.close()
+
+
+def test_literal_measurement_pass_grows_wrapping_panel():
+    @style(margin=[0, 0, (0, 0, 0, 7)])
+    @gui(height=None)
+    def simple(input_value: tuple):
+        imgui.push_style_var(imgui.STYLE_ITEM_SPACING, (0., 0.))
+        try:
+            total = sum(48 for row in input_value)
+            draw = imgui.get_window_draw_list()
+            draw.add_rect_filled(0, 0, 180, total+8, 0xff335588)
+            for row in input_value:
+                x, y = imgui.get_cursor_screen_pos()
+                draw.add_rect_filled(x, y, x + 120, y + 40, 0xff443322)
+                draw.add_text(x + 6, y + 6, 0xffffffff, row[1])
+                imgui.dummy(120, 48)
+            imgui.dummy(0, 8)
+        finally:
+            imgui.pop_style_var()
+
+    host = Host(lambda: simple(ROWS, name="simple", width=190))
+    try:
+        node, scope = scope_of(host, simple.__gui_definition__[0])
+        for _ in range(2):
+            assert scope.layout.applied
+            boxes = [r.values for r in scope.layout.applied.records if r.kind == "fill"]
+            assert boxes[0][3] == host.cache.graph.rect(node)[3] == 173
+            assert [b[1] for b in boxes[1:]] == [0, 55, 110]
+            host.cache.graph.invalidate_node(node)
+            host.frame()
     finally:
         host.close()
 

@@ -29,7 +29,7 @@ def _reachable(args, kwargs):
     seen = set()
     while pending:
         value = pending.pop()
-        if id(value) in seen or isinstance(value, (Real, type(None))):
+        if id(value) in seen or (type(value) not in (str, list, tuple, dict) and isinstance(value, (Real, type(None)))):
             continue
         seen.add(id(value))
         if type(value) in (list, tuple):
@@ -43,7 +43,7 @@ def _owners(scope):
     # A measuring helper sometimes receives a wrapper around the object
     # passed directly to the painter. Never use equal dimensions as identity.
     for obj in scope:
-        if isinstance(obj, (Real, type(None), type)):
+        if type(obj) not in (str, list, tuple, dict) and isinstance(obj, (Real, type(None), type)):
             continue
         yield obj
         if type(obj) is dict:
@@ -192,6 +192,8 @@ def _goal(records, target, axis, resize):
     next_edge = ((min(later, key=lambda j: records[j].values[axis]), axis) if later else
                  (min(ancestors, key=lambda j: records[j].values[end]), end))
     measures = {"size": ((first, axis), (last, end)), "space": ((last, end), next_edge)}
+    for i in ancestors:
+        measures[i] = ((i, axis), (i, end))
     return rows, measures, ancestors, group, box[end] - box[axis]
 
 
@@ -211,9 +213,12 @@ def _solve(matrix, goal):
     for _ in range(matrix.shape[1]):
         scores = np.abs(unit.T @ residual)
         scores[chosen] = 0
-        pivot = int(scores.argmax())
-        if scores[pivot] <= 1e-10:
+        best = scores.max()
+        if best <= 1e-10:
             break
+        # Rounding a normalized column must not switch between proportional
+        # inputs as the number of following rows changes.
+        pivot = int(np.argmax(scores >= best * (1 - 1e-12)))
         chosen.append(pivot)
         basis = matrix[:, chosen]
         q, r = np.linalg.qr(basis, mode="reduced")
@@ -262,7 +267,7 @@ class Visual:
             if isinstance(site, str):
                 self.paint[site].append({id(obj) for obj in _owners(scope) if not isinstance(obj, _Scalar)})
                 return value
-            if isinstance(value, bool) or not isinstance(value, (Real, _Scalar)):
+            if type(value) not in (int, float, _Scalar) and (isinstance(value, bool) or not isinstance(value, Real)):
                 return value
             source = self.sources[site]
             if isinstance(source, str):
@@ -271,16 +276,18 @@ class Visual:
                 name, source = source, value.node
             else:
                 name = source.__name__
-            owners = {id(obj): obj for obj in _owners(scope) if id(obj) in self.reachable}
-            if not owners:
-                return value
-            self.names[source] = name
-            self.count += 1
-            label = f"@{self.count} {name}"
-            for token, obj in owners.items():
+            label = None
+            for obj in _owners(scope):
+                token = id(obj)
+                if token not in self.reachable:
+                    continue
+                if label is None:
+                    self.names[source] = name
+                    self.count += 1
+                    label = f"@{self.count} {name}"
                 self.owners[token] = obj
                 self.uses[source, token].append((site, label))
-            return value + run.tape.seed(label, 0)
+            return value + run.tape.seed(label, 0) if label else value
 
         return measure
 
@@ -352,19 +359,20 @@ class Visual:
         if span + size <= 0:
             return None
         goal = coefficients @ (gap, size)
-        solved = _solve(matrix, goal)
+        # Prefer a shared measurement across the sizing and drawing passes.
+        # Only introduce extra degrees of freedom when those are insufficient.
+        from meltygui.core.styling.layout_trace import _Delta
+
+        shared = [i for i, (source, _) in enumerate(keys) if not isinstance(source, _Delta)]
+        solved = _solve(matrix[:, shared], goal) if shared else None
+        if solved:
+            solved = [(shared[i], delta) for i, delta in solved]
+        else:
+            solved = _solve(matrix, goal)
         if not solved:
             return None
         adjustments, changes, shifts = {}, {}, {}
         for index, delta in solved:
-            # Distinct measurements with proportional responses have no
-            # geometric evidence to choose one over the other.
-            col = matrix[:, index]
-            for other in range(len(keys)):
-                if other != index:
-                    v = matrix[:, other]
-                    if np.allclose(col, v * ((v @ col) / (v @ v)), atol=1e-9, rtol=1e-8):
-                        return None
             source, token = key = keys[index]
             for site, label in self.uses[key]:
                 if site in adjustments:

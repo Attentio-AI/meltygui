@@ -1,10 +1,11 @@
 """Compile source-backed drawing helpers for a single-submission layout trace."""
-import ast
 import inspect
-import textwrap
-from copy import deepcopy
+import linecache
+from bisect import bisect_left
 from dataclasses import dataclass
+from itertools import pairwise
 from numbers import Real
+from opcode import opmap
 from pathlib import Path
 from types import CodeType, FunctionType, ModuleType
 
@@ -13,244 +14,214 @@ _SINKS = {
     "dummy": (0, 2), "button": (1, 3), "invisible_button": (1, 3), "begin_child": (1, 3),
     "same_line": (0, 2), "set_cursor_pos": (0, 1), "set_cursor_screen_pos": (0, 1),
     "set_cursor_pos_x": (0, 1), "set_cursor_pos_y": (0, 1),
-    "add_rect": (0, 4), "add_rect_filled": (0, 4), "add_text": (0, 2), "add_image": (1, 3),
+    "add_rect": (0, 4), "add_rect_filled": (0, 4), "push_clip_rect": (0, 4),
+    "add_text": (0, 2), "add_image": (1, 3),
 }
 _COORDS = {"width", "height", "position", "spacing", "x", "y", "local_pos", "screen_pos",
            "pos_x", "pos_y", "upper_left_x", "upper_left_y", "lower_right_x", "lower_right_y", "a", "b"}
 
 
-class _Slice(ast.NodeVisitor):
-    """One symbol graph for the whole body, including control dependencies."""
+_MARKS = {"add_rect_filled": "fill", "add_image": "image", "add_text": "text"}
+_FLOW = {
+    "dummy": ("width", "height"), "invisible_button": ("width", "height"),
+    "button": ("width", "height"), "begin_child": ("width", "height"),
+    "same_line": ("position", "spacing"), "set_cursor_pos_x": ("x",), "set_cursor_pos_y": ("y",),
+    "set_cursor_pos": ("position",), "set_cursor_screen_pos": ("position",),
+}
 
-    def __init__(self, calls):
-        self.calls = calls
-        self.draws = False
-        self.returns = set()
+
+@dataclass(eq=False, slots=True)
+class _Delta:
+    """A zero-valued input local to an expression and an item."""
+    __name__: str
+
+
+def _source(fn):
+    from meltygui.model.source_model import Source
+
+    code = fn.__code__
+    first = code.co_firstlineno
+    last = max(end or 0 for _, end, _, _ in code.co_positions())
+    linecache.checkcache(code.co_filename)
+    lines = linecache.getlines(code.co_filename, fn.__globals__)[first-1:last]
+    if not lines:
+        raise OSError(f"No source for {fn.__qualname__}")
+    text = "".join(lines)
+    body, statements, calls, reads, safe = Source._layout(text)
+    return text.encode(), body, statements, calls, reads, safe
+
+
+class _Slice:
+    """Follow reaching definitions and decisions backwards from geometric uses."""
+
+    def __init__(self, text, statements, calls, reads, helpers, include_return):
         self.used = set()
-        self.sources = {}
-        self.origins = {}
-        self.literals = set()
-        self.controls = []
-        self.exits = set()
-        self.roots = set()
-
-    def visit_Name(self, node):
-        if isinstance(node.ctx, ast.Load):
-            self.origins[node] = self.sources.get(node.id, (None,))
-
-    def visit_Return(self, node):
-        self.generic_visit(node)
-        self.exits.update(self.controls)
-        if node.value is not None:
-            self.returns.update((node.value, *self.exits))
-
-    def visit_If(self, node):
-        self.visit(node.test)
-        self.controls.append(node.test)
-        before = self.sources.copy()
-        for statement in node.body:
-            self.visit(statement)
-        yes, self.sources = self.sources, before
-        for statement in node.orelse:
-            self.visit(statement)
-        self.controls.pop()
-        for name in yes.keys() | self.sources.keys():
-            left, right = yes.get(name, (None,)), self.sources.get(name, (None,))
-            if left != right:
-                self.sources[name] = tuple(dict.fromkeys(left + right))
-
-    def visit_Call(self, node):
-        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
-        helper = self.calls.get(node)
-        if helper is not None:
-            if helper.draws:
-                self.draws = True
-                self.used.add(node)
-                self.roots.update(helper.arguments(node))
-                self.roots.update(self.controls)
-                self.roots.update(self.exits)
-        elif name in _SINKS:
-            self.draws = True
-            start, stop = _SINKS[name]
-            if node.args and isinstance(node.args[0], ast.Starred) and not start:
-                stop = 1
-            self.roots.update(node.args[start:stop])
-            self.roots.update(k.value for k in node.keywords if k.arg in _COORDS)
-            self.roots.update(self.controls)
-            self.roots.update(self.exits)
-        self.generic_visit(node)
-
-    def visit_GeneratorExp(self, node):
-        before = self.sources.copy()
-        for loop in node.generators:
-            self.visit(loop.iter)
-            for target in ast.walk(loop.target):
-                if isinstance(target, ast.Name):
-                    self.sources[target.id] = ()
-            for condition in loop.ifs:
-                self.visit(condition)
-        self.visit(node.elt)
-        self.sources = before
-
-    def visit_For(self, node):
-        # Each pass uses the original sequence. Per-item dimensions come from
-        # field reads or a keyed measurement, never from a shared loop variable.
-        self.visit(node.iter)
-        for target in ast.walk(node.target):
-            if isinstance(target, ast.Name):
-                self.sources[target.id] = ()
-        before = self.sources.copy()
-        for statement in node.body:
-            self.visit(statement)
-        for name, origins in before.items():
-            if self.sources[name] != origins:
-                self.sources[name] = tuple(dict.fromkeys(origins + self.sources[name]))
-        for statement in node.orelse:
-            self.visit(statement)
-
-    def visit_Assign(self, node):
-        self.visit(node.value)
-        for target in node.targets:
-            for part in ast.walk(target):
-                if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store):
-                    self.sources[part.id] = (node.value, *self.controls)
-                    if isinstance(node.value, ast.Constant) and isinstance(node.value.value, Real):
-                        self.literals.add(node.value)
-
-    def visit_AnnAssign(self, node):
-        if node.value is not None:
-            self.visit_Assign(ast.Assign(targets=[node.target], value=node.value))
-
-    def visit_AugAssign(self, node):
-        self.visit(node.value)
-        if isinstance(node.target, ast.Name):
-            name = node.target.id
-            self.origins[node.target] = self.sources.get(name, (None,))
-            self.sources[name] = (node.target, node.value, *self.controls)
-
-    def sites(self, include_return):
-        pending = list(self.roots | self.returns if include_return else self.roots)
-        expanded, sites = set(), {}
-        while pending:
-            ref = pending.pop()
-            if ref in expanded:
-                continue
-            expanded.add(ref)
-            if ref in self.calls:
-                self.used.add(ref)
-                pending.extend(self.calls[ref].arguments(ref))
-                continue
-            pending.extend(ast.iter_child_nodes(ref))
-            if (isinstance(ref, ast.Attribute) and isinstance(ref.ctx, ast.Load)
-                    and isinstance(ref.value, (ast.Name, ast.Attribute))):
-                sites[ref] = ast.unparse(ref)
-            if (isinstance(ref, ast.Subscript) and isinstance(ref.ctx, ast.Load)
-                    and isinstance(ref.slice, ast.Constant) and isinstance(ref.slice.value, str)):
-                sites[ref] = ast.unparse(ref)
-            for value in self.origins.get(ref, ()):
-                if value is None:
-                    sites[ref] = ref.id
-                elif value in self.literals:
-                    sites[value] = ref.id
+        self.draws = False
+        self.sites = {}
+        self.updates = {}
+        self.elements = {}
+        self.indices = set()
+        self.arguments = {}
+        self.expanded = set()
+        self.parameters = set()
+        positions = [r[0] for r in reads]
+        call_at = {call[0]: call for call in calls}
+        roots, origins, definitions, literals, augmented = [], {}, {}, {}, {}
+        blocks, exits = [], []
+        index = 0
+        for indent, start, end, kind, rhs, names, literal, scope, element in statements:
+            while blocks and blocks[-1][0] >= indent:
+                _, guard, before = blocks.pop()
+                for name, values in before.items():
+                    if definitions[name] != values:
+                        definitions[name] = tuple(dict.fromkeys(values + definitions[name]))
+            guards = [guard for _, guard, _ in blocks if guard]
+            if element:
+                a, b, items = element
+                self.elements[a, b] = (names[0] if names else "sum", items)
+            if kind == "return":
+                exits.extend(guards)
+                if include_return:
+                    roots.extend([(start, end), *exits])
+            for r in range(bisect_left(positions, start), bisect_left(positions, end)):
+                lo, _, name, _, loop = reads[r]
+                origins[lo] = () if name in loop else definitions.get(name, (None,))
+            while index < len(calls) and calls[index][0] < end:
+                lo, _, hi, path, args, loop = calls[index]
+                index += 1
+                name = path.rsplit(".", 1)[-1]
+                if kind == "for" and path == "range":
+                    self.indices.add(tuple(names))
+                if lo in helpers:
+                    child = helpers[lo]
+                    if not child.draws:
+                        continue
+                    roots.extend(child.arguments(args))
+                    self.used.add(lo)
+                elif name in _SINKS:
+                    first, stop = _SINKS[name]
+                    if args and not first and text[args[0][1]:].startswith(b"*"):
+                        stop = 1
+                    for n, (kw, a, b) in enumerate(args):
+                        if (kw in _COORDS if kw else first <= n < stop):
+                            roots.append((a, b))
+                            if text[a:a+1] != b"*":
+                                label = kw or (_FLOW[name][n-first] if name in _FLOW else str(n))
+                                self.arguments[a, b] = (name, label, loop)
                 else:
-                    pending.append(value)
-        return sites
+                    continue
+                self.draws = True
+                roots.extend(guards)
+                roots.extend(exits)
+            if kind in ("if", "elif", "else", "for"):
+                guard = (start, end) if kind in ("if", "elif") else None
+                for name in names:
+                    definitions[name] = ()
+                blocks.append((indent, guard, definitions.copy()))
+            elif names:
+                span = rhs, end
+                for name in names:
+                    deps = (span, *guards)
+                    if kind != "=":
+                        previous = definitions.get(name)
+                        if previous is None:
+                            augmented[span] = start, name
+                        else:
+                            deps += previous
+                    elif literal:
+                        literals[span] = name
+                    definitions[name] = deps
+                if len(names) == 1 and not element:
+                    self.updates[span] = (names[0], scope)
+
+        while roots:
+            span = roots.pop()
+            if span in self.expanded:
+                continue
+            self.expanded.add(span)
+            start, end = span
+            if span in literals:
+                self.sites[span] = literals[span], 0, ()
+            if span in augmented:
+                at, name = augmented[span]
+                self.sites[at, at] = name, 0, ()
+                self.parameters.add(name)
+            skip = start
+            for r in range(bisect_left(positions, start), bisect_left(positions, end)):
+                lo, hi, name, split, loop = reads[r]
+                if lo < skip:
+                    continue
+                if lo in helpers:
+                    self.used.add(lo)
+                    _, _, skip, _, args, _ = call_at[lo]
+                    roots.extend(helpers[lo].arguments(args))
+                elif split:
+                    self.sites[lo, hi] = name, split, loop
+                elif "." not in name:
+                    for value in origins[lo]:
+                        if value is None:
+                            self.sites[lo, hi] = name, 0, loop
+                            self.parameters.add(name)
+                        else:
+                            roots.append(value)
 
 
-class _Instrument(ast.NodeTransformer):
-    """All injected names live in the copy. The application's modules are never patched."""
-
-    def __init__(self, sites, calls, candidates, parameters):
-        self.sites = sites
-        self.calls = calls
-        self.candidates = candidates
-        self.scope = parameters
-
-    def visit_For(self, node):
-        # The iterable runs before the loop variables exist.
-        node.iter = self.visit(node.iter)
-        outer = self.scope
-        self.scope = tuple(n.id for n in ast.walk(node.target) if isinstance(n, ast.Name))
-        node.body = [part for stmt in node.body for part in self._statements(stmt)]
-        self.scope = outer
-        node.orelse = [part for stmt in node.orelse for part in self._statements(stmt)]
-        return node
-
-    def _statements(self, stmt):
-        result = self.visit(stmt)
-        return result if isinstance(result, list) else [result]
-
-    def visit_GeneratorExp(self, node):
-        outer = self.scope
-        for gen in node.generators:
-            gen.iter = self.visit(gen.iter)
-            self.scope = tuple(n.id for n in ast.walk(gen.target) if isinstance(n, ast.Name))
-            gen.ifs = [self.visit(test) for test in gen.ifs]
-        node.elt = self.visit(node.elt)
-        self.scope = outer
-        return node
-
-    def visit_Call(self, node):
-        self.generic_visit(node)
-        if node not in self.calls:
-            return node
-        name, keyed = self.calls[node]
-        node.func = ast.Name(name, ast.Load())
-        if keyed:
-            scope = ast.Call(ast.Name("__layout_locals", ast.Load()), [], [])
-            return ast.copy_location(ast.Call(ast.Name(name + "_item", ast.Load()), [node, scope], []), node)
-        return node
-
-    def _read(self, name, value):
-        if isinstance(value, ast.Attribute):
-            args = [ast.Constant(name), value.value, ast.Constant(value.attr), ast.Constant(False)]
-            return ast.Call(ast.Name("__layout_field", ast.Load()), args, [])
-        if isinstance(value, ast.Subscript):
-            args = [ast.Constant(name), value.value, value.slice, ast.Constant(True)]
-            return ast.Call(ast.Name("__layout_field", ast.Load()), args, [])
-        return ast.Call(ast.Name("__layout_read", ast.Load()), [ast.Constant(name), value], [])
-
-    def visit_AugAssign(self, node):
-        # The first read of an argument may be implicit, as in height += gap.
-        name = self.sites.pop(node.target, None)
-        self.generic_visit(node)
-        if name is None:
-            return node
-        start = ast.Assign([node.target], self._read(name, ast.Name(name, ast.Load())))
-        return [ast.copy_location(start, node), node]
-
-    def visit(self, node):
-        result = super().visit(node)
-        if node in self.sites:
-            result = ast.copy_location(self._read(self.sites[node], result), node)
-        if node in self.candidates and (self.scope or isinstance(self.candidates[node], str)):
-            owners = ast.Tuple([ast.Name(name, ast.Load()) for name in self.scope], ast.Load())
-            args = [ast.Constant(self.candidates[node]), result, owners]
-            result = ast.copy_location(ast.Call(ast.Name("__layout_measure", ast.Load()), args, []), node)
-        return result
+def _indexed_rows(text, reads, indices, parameters):
+    """Resolve a range index only when it selects one unambiguous row argument."""
+    owners = {index: set() for index in indices}
+    for left, right in pairwise(reads):
+        _, end, name, _, loop = left
+        start, stop, index, _, _ = right
+        if (loop == [index] and (index,) in owners and name in parameters
+                and text[end:start].strip() == b"[" and text[stop:].lstrip().startswith(b"]")):
+            owners[(index,)].add(name)
+    return {key: (f"__layout_index({next(iter(sequences))}, {key[0]})",) if len(sequences) == 1 else ()
+            for key, sequences in owners.items()}
 
 
-def _source(draw):
-    source, start = inspect.getsourcelines(draw)
-    tree = ast.parse(textwrap.dedent("".join(source)))
-    body, = tree.body
-    if not isinstance(body, ast.FunctionDef):
-        raise TypeError("Expected a source-backed draw function")
-    unsupported = (ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global, ast.Nonlocal,
-                   ast.Yield, ast.YieldFrom, ast.While, ast.AsyncFor, ast.SetComp, ast.ListComp, ast.DictComp,
-                   ast.NamedExpr, ast.FunctionDef)
-    if any(isinstance(n, unsupported) for stmt in body.body for n in ast.walk(stmt)):
-        raise ValueError(f"Unsupported scope in layout function {draw.__qualname__}")
-    # Bind live defaults without evaluating a decorator, annotation or default again.
-    body.decorator_list = []
-    body.returns = None
-    args = body.args
-    args.defaults = []
-    args.kw_defaults = [None] * len(args.kwonlyargs)
-    for arg in ast.walk(args):
-        if isinstance(arg, ast.arg):
-            arg.annotation = None
-    return tree, body, start
+def _index(sequence, i):
+    # An extra lookup must never run an application-defined __getitem__.
+    if type(sequence) in (tuple, list) and type(i) is int and -len(sequence) <= i < len(sequence):
+        return sequence[i]
+    return None
+
+
+class _Edits:
+    """Nested wrappers use the original byte offsets even for multiline expressions."""
+
+    def __init__(self):
+        self.parts = []
+
+    def replace(self, start, end, value):
+        self.parts.append((start, 2, 0, end, value.encode()))
+
+    def wrap(self, start, end, prefix, suffix):
+        self.parts.append((start, 1, -end, start, prefix.encode()))
+        self.parts.append((end, 0, -start, end, suffix.encode()))
+
+    def enter(self, text, start, names):
+        # Preserve the original line when possible, including one-line loops.
+        indent = text[text.rfind(b"\n", 0, start)+1:start]
+        end = b"; " if indent.strip() else b"\n" + indent
+        call = f"__layout_enter and __layout_enter({start}, ({', '.join(names)},))"
+        self.parts.append((start, -1, 0, start, call.encode() + end))
+
+    def compile(self, fn, text, body):
+        # Bind live defaults and never re-evaluate annotations or decorators.
+        params = [p.replace(default=p.empty, annotation=p.empty) for p in inspect.signature(fn).parameters.values()]
+        header = f"def {fn.__name__}{inspect.Signature(params)}:"
+        first = fn.__code__.co_firstlineno + text[:body].count(b"\n")
+        chunks = [b"\n" * (first-1), header.encode()]
+        pos = body
+        for start, _, _, end, part in sorted(self.parts):
+            if start < pos:
+                raise ValueError("Overlapping layout expressions")
+            chunks.extend((text[pos:start], part))
+            pos = end
+        chunks.append(text[pos:])
+        module = compile(b"".join(chunks), fn.__code__.co_filename, "exec", dont_inherit=True)
+        code, = (c for c in module.co_consts if isinstance(c, CodeType))
+        return code
 
 
 def _function(target):
@@ -286,16 +257,6 @@ def _resolve(fn, owner, path):
     return value
 
 
-def _path(expr):
-    parts = []
-    while isinstance(expr, ast.Attribute):
-        parts.append(expr.attr)
-        expr = expr.value
-    if isinstance(expr, ast.Name):
-        return (expr.id, *reversed(parts))
-    return ()
-
-
 @dataclass
 class _Body:
     fn: object
@@ -308,19 +269,21 @@ class _Body:
     draws: bool
     calls: dict
 
-    def arguments(self, call):
-        if any(isinstance(x, ast.Starred) for x in call.args) or any(k.arg is None for k in call.keywords):
-            raise ValueError(f"Unpack arguments before tracing calls to {self.fn.__name__}")
-        bound = self.signature.bind(*call.args, **{k.arg: k.value for k in call.keywords})
+    def arguments(self, args):
+        bound = self.signature.bind(*[(a, b) for kw, a, b in args if not kw],
+                                    **{kw: (a, b) for kw, a, b in args if kw})
         return [value for name, value in bound.arguments.items() if name in self.parameters]
 
 
-def _compile(fn, tree, start, sites, rewrite, candidates, parameters):
-    _Instrument(sites, rewrite, candidates, parameters).visit(tree)
-    ast.increment_lineno(ast.fix_missing_locations(tree), start - 1)
-    module = compile(tree, fn.__code__.co_filename, "exec")
-    code, = (c for c in module.co_consts if isinstance(c, CodeType))
-    return code
+def _expressions(fn, text):
+    """Python already supplies the extent of each arithmetic operation and chained call."""
+    starts = [0, *(i+1 for i, c in enumerate(text) if c == 10)]
+    first = fn.__code__.co_firstlineno
+    ops = opmap["BINARY_OP"], opmap["CALL"]
+    for code in (fn.__code__, *(c for c in fn.__code__.co_consts if isinstance(c, CodeType))):
+        for op, (line, end, left, right) in zip(code.co_code[::2], code.co_positions()):
+            if op in ops and left is not None and right is not None and first <= line <= end < first+len(starts):
+                yield op, starts[line-first]+left, starts[end-first]+right
 
 
 class _Compiler:
@@ -351,56 +314,125 @@ class _Compiler:
                 raise ValueError(f"Recursive layout helper {fn.__qualname__}")
             return self.bodies[key]
         self.bodies[key] = None
-        tree, body, start = _source(fn)
-        calls = {}
-        for node in ast.walk(body):
-            if isinstance(node, ast.Call) and (path := _path(node.func)):
-                child = _resolve(fn, owner, path)
-                if self.local(child):
-                    calls[node] = self.compile(child)
+        text, body, statements, calls, reads, safe = _source(fn)
+        helpers = {}
         if self.automatic:
-            from meltygui.core.styling.layout_style import check_body
+            from meltygui.core.styling.layout_style import _CALLS
 
-            check_body(body, calls)
-        graph = _Slice(calls)
-        graph.visit(body)
-        sites = graph.sites(fn is not self.root)
+            if not safe:
+                raise TypeError("Not a plain drawing body")
+        for start, _, _, path, args, _ in calls:
+            child = _resolve(fn, owner, path.split("."))
+            if self.local(child):
+                if any(text[a:a+1] == b"*" for _, a, _ in args):
+                    raise ValueError("Unpack arguments before tracing a helper")
+                helpers[start] = self.compile(child)
+            elif self.automatic and path.rsplit(".", 1)[-1] not in _CALLS:
+                raise TypeError("Not a plain geometry call")
+        graph = _Slice(text, statements, calls, reads, helpers, fn is not self.root)
+        if self.automatic and "range" in fn.__code__.co_names:
+            # Changing a loop bound changes the set of submitted items. Preserve
+            # integer semantics when a geometric value is also an iteration count.
+            measured = graph.parameters | {name for span, (name, _) in graph.updates.items()
+                                           if span in graph.expanded}
+            for start, _, end, path, _, _ in calls:
+                if path == "range" and any(start < a < end and name in measured for a, _, name, _, _ in reads):
+                    raise ValueError("A geometric input also determines the loop count")
         signature = inspect.signature(target)
-        params = {ref.id for ref in sites if isinstance(ref, ast.Name)} & signature.parameters.keys()
-        links, rewrite = {}, {}
-        for node, child in calls.items():
-            if node in graph.used:
-                name = f"__layout_call_{len(links)}"
-                links[name] = (_path(node.func), child)
-                rewrite[node] = name, child.fn in self.per_item
-        candidates = {}
-        if self.visual:
-            # The same syntax site can run for many rows. Split occurrences at
-            # submission time, keeping a common identity for the measure and paint passes.
-            for node in ast.walk(body):
-                if node in rewrite and not calls[node].draws:
-                    source = calls[node].fn
-                elif node in sites and isinstance(node, ast.Attribute):
-                    source = sites[node]
-                else:
+        params = graph.parameters & signature.parameters.keys()
+        links, candidates = {}, {}
+        trace, live = _Edits(), _Edits()
+        for start, name_end, end, path, args, loop in calls:
+            if start not in graph.used:
+                continue
+            child = helpers[start]
+            name = f"__layout_call_{len(links)}"
+            links[name] = (tuple(path.split(".")), child)
+            keyed = child.fn in self.per_item
+            if self.visual and not child.draws:
+                candidates[start, end] = child.fn, loop
+            for edits in (trace, live):
+                if edits is live and not (keyed or child.placement or (start, end) in candidates):
                     continue
-                candidates[node] = len(self.sources)
-                self.sources.append(source)
-        path = {node: binding for node, binding in rewrite.items()
-                if binding[1] or node in candidates or calls[node].placement is not None}
-        placement = None
-        parameters = tuple(signature.parameters)
-        if path or candidates:
-            plain, changes, points = deepcopy((tree, path, candidates))
-            placement = _compile(fn, plain, start, {}, changes, points, parameters)
+                edits.replace(start, name_end, name)
+                if keyed:
+                    edits.wrap(start, end, name + "_item(", ", __layout_locals())")
+
+        for (start, end), (name, split, loop) in graph.sites.items():
+            if start == end:
+                trace.replace(start, end, f"{name} = __layout_read({name!r}, {name}); ")
+            elif split:
+                base = text[start:split].decode()
+                item = text[split:split+1] == b"["
+                member = text[split+1:end-1].decode() if item else repr(name.rsplit(".", 1)[-1])
+                trace.replace(start, end, f"__layout_field({name!r}, {base}, {member}, {item})")
+                if self.visual:
+                    candidates[start, end] = name, loop
+            else:
+                trace.replace(start, end, f"__layout_read({name!r}, {text[start:end].decode()})")
+
         if self.visual:
-            # Record the caller of each paint in the same order as the native
-            # tape. Use it to limit derivative queries to the selected group.
-            marks = {"add_rect_filled": "fill", "add_image": "image", "add_text": "text"}
-            for node in ast.walk(body):
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in marks:
-                    candidates[node] = marks[node.func.attr]
-        code = _compile(fn, tree, start, sites, rewrite, candidates, parameters)
+            # Margins need the flow and shared sizes. A terminal paint coordinate
+            # is an observation only for margins, but can be a resize input in a probe.
+            pairs = set()
+            for span, (name, label, loop) in graph.arguments.items():
+                if name in ("set_cursor_pos", "set_cursor_screen_pos"):
+                    pairs.add(span)
+                    candidates[span] = _Delta(name), loop
+                elif name in _FLOW or not self.automatic:
+                    candidates.setdefault(span, (_Delta(f"{name}.{label}"), loop))
+            for span, (name, loop) in graph.updates.items():
+                if span in graph.expanded:
+                    candidates.setdefault(span, (_Delta(name), loop))
+            for (a, b), (name, loop) in graph.elements.items():
+                if any(start <= a < b <= end for start, end in graph.expanded):
+                    candidates.setdefault((a, b), (_Delta(name), loop))
+            call_starts = {}
+            for op, start, end in _expressions(fn, text):
+                if op == opmap["CALL"]:
+                    call_starts[end] = start
+                elif not self.automatic and (start, end) not in candidates:
+                    for (a, b), (_, loop) in tuple(candidates.items()):
+                        if a <= start < end <= b:
+                            candidates[start, end] = _Delta(f"{fn.__name__}@{start}"), loop
+                            break
+            indexed = _indexed_rows(text, reads, graph.indices, signature.parameters) if graph.indices else {}
+            for (start, end), (source, loop) in candidates.items():
+                scope = indexed.get(tuple(loop), loop or signature.parameters)
+                if not scope:
+                    continue
+                site = len(self.sources)
+                if (start, end) in pairs:
+                    self.sources.extend((_Delta(source.__name__ + ".x"), _Delta(source.__name__ + ".y")))
+                    measure = "__layout_pair"
+                else:
+                    self.sources.append(source)
+                    measure = "__layout_measure"
+                for edits in (trace, live):
+                    edits.wrap(start, end, f"{measure}({site}, (", f"), ({', '.join(scope)},))")
+            # An inline row has the same entry point as a drawing helper.
+            if self.automatic:
+                paint = {a for a, _, _, path, _, loop in calls if loop and path.rsplit(".", 1)[-1] in _MARKS}
+                for n, (indent, _, end, kind, _, names, *_) in enumerate(statements):
+                    if kind != "for":
+                        continue
+                    scope = indexed.get(tuple(names), names)
+                    if not scope:
+                        continue
+                    stop = next((a for level, a, *_ in statements[n+1:] if level <= indent), len(text))
+                    if any(end <= a < stop for a in paint):
+                        for edits in (trace, live):
+                            edits.enter(text, statements[n+1][1], scope)
+            for start, _, end, path, _, loop in calls:
+                mark = _MARKS.get(path.rsplit(".", 1)[-1])
+                if mark:
+                    scope = indexed.get(tuple(loop), loop or signature.parameters)
+                    owners = f"({', '.join(scope)},)" if scope else "()"
+                    start = call_starts.get(end, start)
+                    trace.wrap(start, end, f"__layout_measure({mark!r}, ", f", {owners})")
+
+        placement = live.compile(fn, text, body) if live.parts else None
+        code = trace.compile(fn, text, body)
         result = _Body(fn, owner, fn.__code__, code, placement, signature, params, graph.draws, links)
         self.bodies[key] = result
         return result
@@ -476,6 +508,10 @@ class _Submission:
 
         return apply
 
+    def pair(self, site, value, scope):
+        x, y = value
+        return self.measure(site, x, scope), self.measure(site+1, y, scope)
+
     def bind(self, body, copies, root=False):
         if id(body) in copies:
             return copies[id(body)]
@@ -508,6 +544,8 @@ class _Submission:
         namespace["__layout_locals"] = locals
         if self.measure is not None:
             namespace["__layout_measure"] = self.measure
+            namespace["__layout_pair"] = self.pair
+            namespace["__layout_index"] = _index
         if not live:
             namespace.update(__layout_read=read, __layout_field=self.field)
         for name, (_, child) in body.calls.items():
@@ -517,6 +555,10 @@ class _Submission:
             if child.fn in self.per_item:
                 namespace[name + "_item"] = self.adjustment(child.fn)
         code = body.placement if live else body.code
+        if "__layout_enter" in code.co_names:
+            def enter(site, scope):
+                self.before((fn, site), scope, {})
+            namespace["__layout_enter"] = enter if self.before else None
         submit = FunctionType(code, namespace, fn.__name__, fn.__defaults__)
         submit.__kwdefaults__ = fn.__kwdefaults__
         if body.owner is not None:

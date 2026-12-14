@@ -2425,6 +2425,10 @@ working example.
   inverse layout behind ordinary relative styles. Apply verified margins
   through the original drawing path, preserving input, wrapping and spacing
   at the next sibling. Keep native placement for unsupported layouts.
+- **Geometry updates** (2026-12-14). Keep Python AST processing out of
+  view rendering. Use Source's Rust scanner for layout analysis. Try local
+  additive offsets at geometric expressions, including implicit spacing.
+  Equivalent measurements can share one representative.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

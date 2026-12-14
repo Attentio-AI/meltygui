@@ -36,6 +36,7 @@ implementation is the oracle.
 | `colour.rs` | `runs(line, state)`: the colour runs of one line. Port of `text_editor._tokenize_from`. | `KINDS`, `raw` |
 | `bind.rs` | What a line binds, uses and calls, with the bracket stack (`Flaw`) and `match` captures. Cached per chunk as `Bound`. | `Binder::statement` |
 | `call.rs` | `misfit`: do a call's arguments fit a signature. Port of `code_checks._match_spec`. | |
+| `layout.rs` | Statement, call argument and read spans for a single drawing function, on demand. | `Source._layout` |
 | `facts.rs` | One pass over the lines: folds, definitions, bindings by scope, undefined names, miscalls (findings kept per chunk), syntax flaws, top-level statements, the symbol table, tints, lookup, source sites, live-view spans, the rows a roster keeps. | `Facts::read` |
 | `tree.rs` | The text as a tree of keys and values, what `Source.tree` reads and writes: a part per top-level statement (a flat table of its entries), shared between readings while the statement's text is where it was. | `Grower::simple`, `compound`, `fill`; `AHEAD`, `MISSES` |
 | `rows.rs` | A session's fold layers, collapsed state and line to row mapping; `Hits` for search. Edits are followed in place. | `Rows::set`, `follow`, `land` |
