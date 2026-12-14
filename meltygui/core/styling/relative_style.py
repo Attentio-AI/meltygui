@@ -50,11 +50,11 @@ widgets alike.
   It is around every view under the style and around every ImGui widget their bodies
   lay out, so two things that follow each other are two margins and ImGui's own spacing apart.
   A view as large as its content is that much larger, and so pushes what follows it; one that
-  fills keeps the margin clear inside the room it was given. Not given one: what an immediate
-  root lays out itself, and what a body draws with the draw list at a place of its own choosing.
+  fills keeps the margin clear inside the room it was given. Inside captured views, painted
+  groups take their margins inside their allocations. An immediate root has no capture.
   A margin rule says which elements take it by naming `kind`: `'view'` (a view or an ImGui
-  widget), `'box'` (a fill the body painted that holds one), `'rect'` (a painted fill that holds
-  none) or `'line'` (a thin painted fill), and `depth`, how many margins are around it. It answers
+  widget), `'box'` (a container or inferred group), `'rect'` (a bare painted fill) or `'line'`
+  (a thin painted fill), and `depth`, how many margins are around it. It answers
   None for one that takes none: what is on that sees the margin around it, where 0 is a margin of
   no room. A number, and a rule that names no `kind`, are for views and boxes:
   `margin=lambda parent, kind: parent + 4 if kind != 'line' else None`.
@@ -218,6 +218,9 @@ Where things are, and how to change them:
   where a child is drawn (`remap`) and what is under the pointer (`unmap`, `RetainedGraph.local`).
   A view that scrolls says how far as each run begins (`rescroll`): its children are laid out
   where they scroll, its fills painted where they are drawn.
+- For draw-list content, visual_hierarchy.h in the binding groups original rectangles and
+  visual_paint.h places them. The offline candidate in tools/visual_hierarchy.py calls the
+  same Tree::update through the binding. Both retain one prior layout for ambiguous gaps.
 - What is a level, and the colour math: relative_style.h of the binding (`STYLE_LEAST`,
   `STYLE_EDGE`, `Style::fill`, `Style::mark`, `Style::turned`). A further rule is a name in
   `PROPERTIES` and a keyword of `style`, found with `Levels.rule` and handed to the binding in
@@ -692,6 +695,7 @@ class style:
     four sides `(left, top, right, bottom)`, a rule on all four sides together or a list of these.
     Negative margins close gaps and can overlap neighbours. A vertical gap includes
     the previous item's bottom margin and the next item's top margin.
+    Groups of draw-list text and images in a capture take their margin inside the group.
     `font_size` is the size of text, in points: a font is relative to the font around it. A rule is
     asked with `parent`, the size in force around it, and `delta`, how much larger the code wrote
     this font (0 unless it pushed one): as a view begins, as a block opens, on opaque fills and for each

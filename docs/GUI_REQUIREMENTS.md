@@ -2379,6 +2379,9 @@ working example.
   as a change from an empty layout. Use the same rules for subsequent changes so small
   content edits can preserve unaffected groups. Explore repetition along an axis as evidence
   for implied rectangles, including in text alone.
+- **First visual hierarchy prototype** (2026-12-14). Use the same grouping rules in
+  Melty styling and the offline test candidate. Try inward margins on fixed painted
+  content, including the conversations in the wrapped Entry Points app.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

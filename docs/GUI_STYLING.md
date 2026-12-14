@@ -167,8 +167,26 @@ with style(margin=(0, -2, 0, -2)):
 Painted containers can expand into space beside them. Their contents move
 with them. The surrounding viewport still clips drawing and input.
 Margin stops advance on views and containing boxes. A four-number **list** gives four successive uniform margins. Use a **tuple** for four sides. The written margin delta is zero on every side.
+The visual hierarchy prototype also applies margins to draw-list cards with text or
+images, and to groups inferred from repeated rows, columns and whitespace. These
+use `kind='box'`. Positive margins inset a painted group within its allocation.
+The rows keep their pitch and their ImGui hit areas. Fills alone keep their
+existing rectangle rules. In a child window, a painted card keeps room for the
+controls it contains. A highlight matching a control keeps that control’s bounds.
+Try `style(margin=[0, 3, 2, 0])` on a view drawing rows of cards. The leading zero leaves the view itself alone. The next two stops
+adjust the rows and the cards where the grouping finds both. See
+`~/Desktop/cleanslate/style_hierarchy_demo.py`. Only the margin pass uses implied
+groups in this iteration. Other relative properties still follow painted fills.
+
+To measure grouping separately, pass `tools/visual_hierarchy.py` to the benchmark's
+`evaluate.py` and `temporal.py`. The first update adds all items to an empty state.
+A changed draw batch is regrouped as a unit. Where the gap is ambiguous, the previous
+grouping of neighbours that moved together biases the decision. The native pass
+tracks items by ImGui scope and submission order. The offline runner receives stable
+IDs. Both use original geometry before insets.
+
 Outline stops advance inside an outlined fill. A fill with no outline consumes no stop. Siblings use the same stop.
-For a selective margin, try `margin=lambda kind: 4.0 if kind == 'box' else None`. The available kinds are `view` (including ImGui widgets), `box` (a containing fill), `rect` and `line`. A margin rule can also ask for `parent` and `depth`. `None` skips that element without advancing the list. Descendants try the same stop again. A fractional step skips the element if either answer skips it. Return zero to reserve no space and advance to the next stop.
+For a selective margin, try `margin=lambda kind: 4.0 if kind == 'box' else None`. The available kinds are `view` (including ImGui widgets), `box` (a containing fill or inferred group), `rect` and `line`. A margin rule can also ask for `parent` and `depth`. `None` skips that element without advancing the list. Descendants try the same stop again. A fractional step skips the element if either answer skips it. Return zero to reserve no space and advance to the next stop.
 
 Colour rules use extended Rec. 2020 channels with an sRGB transfer curve. Shader calculations use **linear** colour. A 0.5 in one is not the same brightness as a 0.5 in the other.
 
