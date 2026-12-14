@@ -2405,6 +2405,10 @@ working example.
   measurements at the Python and ImGui boundary. Inspect signed responses on
   original geometry in one submission, without probing by rerunning views or
   changing placement. See [the example](../examples/layout_derivatives.py).
+- **Replay layout constraints** (2026-12-14). Prototype sweeping measurements
+  from small to large and through a collapse. Keep alternate constraints in
+  one recording and inspect relative responses at each configuration, including
+  when two siblings exchange control of the wrapping parent.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

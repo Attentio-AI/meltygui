@@ -48,6 +48,42 @@ def test_what_pushes_the_panel_card_and_next_cursor(part):
         end_frame()
 
 
+def test_one_recording_predicts_the_panel_through_collapse_and_reopening():
+    begin_frame()
+    imgui.begin("replay")
+    capture = imgui.DrawCapture("chat")
+    try:
+        def draw(call):
+            capture.begin_view(280, 240, 0, 0, b"panel")
+            imgui.core._show_hierarchy(capture, True)
+            try:
+                return call()
+            finally:
+                capture.end_view(True)
+
+        tape = draw(lambda: example["record"](0.5))
+        ids = [r.leaf for r in tape.records]
+        points = [1, .75, .5, .125, .01, 0, .25, 1]
+        for height in (24, 80, 120):
+            for part in points:
+                point = tape.at(shared=height, part=part)
+                actual = draw(lambda p=part, h=height: example["row"](p, h))
+                records = point.records
+                assert [r.leaf for r in records] == ids
+                assert (records[1].values[3], records[3].values[3], records[4].values[1]) == pytest.approx(actual)
+                d = point.forward(shared=1)
+                assert d[1].values[3] == pytest.approx(part)
+                assert d[3].values[3] == 1
+                assert d[4].values[1] == pytest.approx(part if (height + 8) * part >= 1 else 0)
+        measures = {"panel": ((1, 1), (1, 3)), "gap": ((2, 3), (4, 1))}
+        assert tape.sweep([{"part": p} for p in points], measures, {"grow": {"shared": 1}}) == {
+            ("panel", "grow"): pytest.approx(points)}
+    finally:
+        capture.close()
+        imgui.end()
+        end_frame()
+
+
 def test_nested_gui_records_once_and_queries_leave_the_view_cached():
     from editor_host import Host
 
@@ -73,6 +109,10 @@ def test_nested_gui_records_once_and_queries_leave_the_view_cached():
         host.frame()  # Resolve the wrapped height and retained style.
         count = len(runs)
         assert all(r.leaf is not None for r in first.records if r.kind == "fill")
+        for part in (1, .25, 0, .5):
+            point = first.at(part=part)
+            assert point.forward(shared=1)[1].values[-1] == part
+        assert len(runs) == count
         assert example["response"](first, shared=1) == (0.5, 1, 0.5)
         host.frame()
         assert len(runs) == count

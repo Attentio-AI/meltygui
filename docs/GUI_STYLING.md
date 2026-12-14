@@ -252,10 +252,59 @@ paint batch. A query can combine several named directions. It never calls a view
   reasons for detected losses. A cast or a tied Python ordering comparison can
   invalidate later observations in the affected direction. Native line heights
   use the directional maximum on a tie. Snapped sizes model whole-pixel steps.
-- Record a fresh submission when a branch, clipping, scroll range or wrapping
-  changes. Results describe that submission only. Rust declarations, cached
-  children, complex widgets, table layout and arbitrary graphics are outside
-  the prototype. Use explicit seeds where a measurement enters the body.
+- Record a fresh submission when the submitted items, clipping, scroll range
+  or text wrapping change. Rust declarations, cached children, complex
+  widgets, table layout and arbitrary graphics are outside the prototype.
+  Use explicit seeds where a measurement enters the body.
+
+### Replay a collapse
+
+The recorder keeps both sides of native line and group maxima and the
+minimum-size clamp on a fill. Python arithmetic on seeds supports addition,
+subtraction, multiplication, division and absolute value. Use
+`tape.maximum(x, y)` and `tape.minimum(x, y)` to keep both choices in Python.
+Ordinary comparisons, including those in built-in `max`, run only the chosen
+path. A change in their recorded ordering makes later results unknown.
+Re-record if an untraced input changes.
+
+```python
+with Recorder() as tape:
+    with imgui.begin_group():
+        imgui.dummy(60, tape.seed("a", 96))
+        imgui.same_line()
+        imgui.dummy(40, tape.seed("b", 40))
+    imgui.dummy(120, 12)
+
+point = tape.at(a=24)              # b stays at 40
+group = point.records[2]           # predicted rectangle
+down = point.forward(a=1)[3]       # following row stays put
+```
+
+`at` takes absolute seed values relative to the original submission. A seed
+added to a tracked expression contributes its change from the recorded
+value on top of changes to that expression. Replays never accumulate.
+`forward` takes signed directions at that point. At a tie, growing either
+sibling alone or both together grows the group once. Shrinking just one
+leaves it still. Query the joint direction directly at such boundaries.
+
+```python
+points = [{"a": a} for a in (16, 40, 64)]
+measures = {"height": ((2, 1), (2, 3)), "gap": ((2, 3), (3, 1))}
+curves = tape.sweep(points, measures)
+# {("height", "a"): (0, 1, 1), ("height", "b"): (1, 1, 0)}
+```
+
+Each measure is an ordered pair of (record index, component) endpoints.
+The sweep takes the end minus the start and only evaluates their dependencies.
+The optional third argument maps direction names to seed weights, for example
+`{"close": {"a": -1, "b": -1}}`. By default it queries +1 per seed.
+A missing curve was zero at every sampled point. Unknown samples remain
+`None`. A constant gap means motion was shared over these probes. It does
+not establish a permanent constraint.
+
+The sibling demo in `~/Desktop/cleanslate/layout_replay.py` compares a
+recording to live ImGui geometry. Run it with this checkout's Python.
+All queries are opt-in and leave placement and hit testing unchanged.
 
 ## 2. Swap a view while keeping its state
 
