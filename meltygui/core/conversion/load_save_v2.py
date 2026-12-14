@@ -72,16 +72,16 @@ _external_cache = weakref.WeakKeyDictionary()
 
 
 def _torch_types():
-    """Lazily resolve (Tensor, nn.Module) for a direct, alias-proof issubclass
-    check alongside the string match (L3). Cached; torch is already imported when
-    the app runs."""
+    """Resolve PyTorch types only after PyTorch has been loaded."""
     cached = getattr(_torch_types, "_cache", False)
     if cached is False:
+        torch = sys.modules.get('torch')
+        if torch is None:
+            return None
         try:
-            import torch
             cached = (torch.Tensor, torch.nn.Module)
-        except Exception:
-            cached = None
+        except AttributeError:
+            return None
         _torch_types._cache = cached
     return cached
 
