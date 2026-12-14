@@ -1296,8 +1296,10 @@ def test_an_error_in_a_replacement_is_that_error_and_the_function_is_as_written_
     def body():
         with style(inside={(strip, chip): swap(faulty)}):
             plainly()
-    with pytest.raises(ZeroDivisionError, match='a'):
-        typeface(bodied(body))
+    host = typeface(bodied(body))
+    error, = host.cache.graph.windows()
+    assert host.cache.graph.parent(error) == base.NODES['yard']
+    assert 'ZeroDivisionError: a' in host.cache.invocations[error][0]
     base.SEEN.clear()
     settled(typeface, bodied(plainly))
     assert set(base.SEEN) == {'yard', 'a chip', 'b chip', 'c chip', 'd chip'} and fonts() == {}
