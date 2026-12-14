@@ -2422,6 +2422,15 @@ working example.
   `lambda parent, delta: parent + delta + 2` compounds. Keep signed values
   through inheritance and interpolation. Constrain only the renderer's inputs.
   This supersedes the earlier starting values and nonnegative input limits.
+- **Negative margins change layout** (2026-12-14). Lukas approved reducing
+  the gap between adjacent items through zero into overlap. Keep their full
+  size and the enclosing viewport clip. Expand boxes sideways into available
+  room, move following rows by the signed amount and hit the frontmost
+  item. Repeated frames with the same inputs must settle.
+- **Input follows signed margins** (2026-12-14). Lukas found the fields
+  in Tile View's `entry_point_wrapped_minimal.py` uneditable. A small mark
+  over a view's corner must not restrict that view's input. Keep hover,
+  clicks and drags aligned with the pixels in hosted ImGui windows too.
 - **Measure labels in the font they draw with** (2026-12-14). Lukas asked
   to fix the cropped keys and fields and overlapping enum labels seen while
   dragging Font size in the theming lab. Resolve metrics before assigning row

@@ -293,9 +293,9 @@ impl Declarations {
             Executor::run_node(executor.as_ref().unwrap().bind(py), py, node, false)?;
         }
         let mut nodes = graph.borrow_mut(py);
-        let (changed, value, w, h) = nodes.conclude(py, node)?;
+        let (changed, value, w, h, pull) = nodes.conclude(py, node)?;
         drop(nodes);
-        let (x, y) = position;
+        let (x, y) = pull.map_or(position, |p| (p.0, p.1));
         if let Some(api) = &api {
             // Advance the parent's layout past this view; a non-scrolling
             // parent also draws the child's image into its own packet.
@@ -312,7 +312,11 @@ impl Declarations {
                 draw.call_method0(intern!(py, "pop_clip_rect"))?;
                 image?;
             }
-            api.dummy.bind(py).call1((w, h))?;
+            if let Some((_, _, right, bottom)) = pull {
+                api.dummy.bind(py).call1((w, h, right, bottom))?;
+            } else {
+                api.dummy.bind(py).call1((w, h))?;
+            }
         }
         Ok(if extras { (changed, value, state).into_pyobject(py)?.into_any() }
            else { (changed, value).into_pyobject(py)?.into_any() })

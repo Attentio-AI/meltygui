@@ -71,6 +71,11 @@ impl Index {
     fn query(&self, rect: Rect) -> HashSet<u64> {
         let mut out = self.large.clone();
         let (x0, y0, x1, y1) = Self::range(rect);
+        // Extreme margins may pull a child across many empty cells.
+        if x1.saturating_sub(x0) > 256 || y1.saturating_sub(y0) > 256 {
+            out.extend(self.members.keys());
+            return out;
+        }
         for x in x0..=x1 {
             for y in y0..=y1 {
                 if let Some(ids) = self.cells.get(&(x, y)) {
@@ -87,6 +92,7 @@ struct Entry {
     parent: u64,
     slots: [usize; 6],
     index: Index,
+    order: usize,  // position in the last completed draw of this parent
     extent: (f64, f64),
     stamp: Rc<Cell<u64>>,
 }
@@ -94,6 +100,7 @@ struct Entry {
 #[derive(Default)]
 pub struct Geometry {
     entries: HashMap<u64, Entry>,
+    pub outsets: HashMap<u64, Rect>,
     pub changes: Changes,
     roots: HashSet<u64>,
     origins: HashMap<u64, (u64, (f64, f64))>,
@@ -129,6 +136,7 @@ impl Geometry {
                 parent,
                 slots,
                 index: Index::default(),
+                order: 0,
                 extent: (0., 0.),
                 stamp,
             },
@@ -148,6 +156,17 @@ impl Geometry {
         self.reindex(py, id);
     }
     pub fn rect(&self, py: Python<'_>, id: u64) -> Rect {
+        let mut r = self.declared(py, id);
+        if let Some(&(left, top, _, _)) = self.outsets.get(&id) {
+            r.0 -= left.min(r.0.max(0.));
+            r.1 -= top.min(r.1.max(0.));
+        }
+        r
+    }
+
+    /// The renderer writes this position back to state, so it must exclude
+    /// the margin even on an independent redraw of a previously placed view.
+    pub fn declared(&self, py: Python<'_>, id: u64) -> Rect {
         let e = &self.entries[&id];
         let s = e.state.borrow(py);
         (
@@ -209,6 +228,7 @@ impl Geometry {
             }
         }
         self.roots.remove(&id);
+        self.outsets.remove(&id);
         self.origins.remove(&id);
         self.changes.borrow_mut().remove(&id);
     }
@@ -244,18 +264,18 @@ impl Geometry {
             .into_iter()
             .filter(|c| intersects(self.rect(py, *c), viewport))
             .collect();
-        ids.sort_unstable();
+        ids.sort_unstable_by_key(|child| self.entries[child].order);
         ids
-    }
-    pub fn visible_children(&mut self, py: Python<'_>, id: u64) -> Vec<u64> {
-        let r = self.rect(py, id);
-        let s = self.scroll(py, id);
-        self.children(py, id, (s.0, s.1, r.2, r.3))
     }
     pub fn roots(&self) -> Vec<u64> {
         let mut roots: Vec<_> = self.roots.iter().copied().collect();
         roots.sort_unstable();
         roots
+    }
+    pub fn paint_order(&mut self, children: &[u64]) {
+        for (order, child) in children.iter().enumerate() {
+            self.entries.get_mut(child).unwrap().order = order;
+        }
     }
     pub fn extent(&mut self, py: Python<'_>, id: u64, children: &[u64]) -> (f64, f64) {
         let mut extent = (0_f64, 0_f64);

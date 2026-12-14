@@ -690,6 +690,8 @@ class style:
     A rule takes the arguments it names (`named`): both, one or none of them, in any order.
     `margin` is the room around every view and ImGui widget under the style, in pixels: a number,
     four sides `(left, top, right, bottom)`, a rule on all four sides together or a list of these.
+    Negative margins close gaps and can overlap neighbours. A vertical gap includes
+    the previous item's bottom margin and the next item's top margin.
     `font_size` is the size of text, in points: a font is relative to the font around it. A rule is
     asked with `parent`, the size in force around it, and `delta`, how much larger the code wrote
     this font (0 unless it pushed one): as a view begins, as a block opens, on opaque fills and for each
@@ -1737,6 +1739,15 @@ class Levels:
                 else:
                     scope.rules(background, radius, outline)
             if what & MARGINS and (row['margin'] is not None or scope.spaced):
+                # A block can be the first margin in a scrolling view. Its
+                # children are in content coordinates, its fills in the viewport.
+                if scope.margin is None and not scope.spaced:
+                    scrolling = self.owner.graph.is_scrollable(node)
+                    if scrolling != scope.scrolling:
+                        scope.remargin(None, scrolling)
+                        scope.scrolling = scrolling
+                    if scrolling:
+                        scope.rescroll(*self.owner.graph.state(node).scroll_offset)
                 scope.margins(_layer('margin', scope.margin, row['margin']))
                 scope.spaced = row['margin'] is not None
             if what & FONTS:

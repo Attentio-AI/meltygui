@@ -327,6 +327,7 @@ class Cascade:
     """A capture whose containers moved what is drawn 5 right and 7 down, and cut it to 150 wide
     (meltygui-imgui: DrawCapture.remap, unmap)."""
     grown = 7.0
+    displacement = (0., 0., 5., 7.)
 
     def remap(self, x, y, width, height):
         return x + 5, y + 7, min(width, 150.0), height
@@ -353,6 +354,86 @@ def test_a_view_that_cascades_says_where_its_children_are_drawn():
         assert cache.graph.visible_children(viewport)[0] == (ids[0], 0, 0, 200, 20)
         assert cache.graph.hits(10, 10)[1] == [(ids[0], 0, 0), (viewport, 0, 0)]
         assert cache.imgui_input.local(ids[1], (10, 30)) == (10, 10)
+    finally:
+        cache.close()
+
+
+def test_cascaded_hit_stops_at_the_painted_right_edge():
+    cache, _, _, ids, _ = list_scene(10)
+    try:
+        viewport = ids['viewport']
+        cache.graph.cascade(viewport, Cascade())
+        assert cache.graph.hits(154, 12)[1][0][0] == ids[0]
+        assert cache.graph.hits(155, 12)[1] == [(viewport, 5, 7)]
+        assert cache.graph.clip_rect(ids[0]) == (5, 7, 155, 27)
+    finally:
+        cache.close()
+
+
+class Overlap:
+    # First row stays put. The others move up seven pixels.
+    grown = -7.
+    displacement = (0., -7., 0., 0.)
+
+    def remap(self, x, y, width, height):
+        return x, y - 7 if y > 0 else y, width, height
+
+    def unmap(self, x, y):
+        return x, y + 7 if y >= 13 else y
+
+
+def test_signed_displacement_brings_a_row_into_view_from_below():
+    cache, state, calls, ids, _ = list_scene(50)
+    try:
+        viewport = ids['viewport']
+        cache.graph.cascade(viewport, Overlap())
+        state.scroll_offset = (0, 400)
+        cache.flush()
+        assert calls[25] == 1
+        assert cache.graph.visible_children(viewport)[-1] == (ids[25], 0, 93, 200, 20)
+        assert cache.graph.visible(ids[25])
+        assert cache.graph.clip_rect(ids[25]) == (0, 93, 200, 100)
+        assert cache.graph.hits(10, 98)[1][0] == (ids[25], 0, 93)
+        assert cache.imgui_input.local(ids[25], (10, 98)) == (10, 5)
+        assert cache.scroll_at((10, 98), (0, 1000))
+        assert state.scroll_offset == (0, 893)
+    finally:
+        cache.close()
+
+
+def test_signed_horizontal_displacement_with_zero_net_growth():
+    class Sideways:
+        displacement = (-20, 0, 0, 0)
+        grown = 0
+
+        def remap(self, x, y, w, h):
+            return x - 20, y, w, h
+
+        def unmap(self, x, y):
+            return x + 20, y
+
+    cache, _, _, ids, _ = list_scene(5)
+    try:
+        parent, child = ids['viewport'], ids[0]
+        cache.states[child].left = 210
+        cache.graph.cascade(parent, Sideways())
+        assert cache.graph.visible_children(parent)[0] == (child, 190, 0, 200, 20)
+        assert cache.graph.clip_rect(child) == (190, 0, 200, 20)
+        assert cache.graph.hits(196, 5)[1][0] == (child, 190, 0)
+    finally:
+        cache.close()
+
+
+def test_overlapping_rows_use_paint_order_and_keep_the_drag_owner():
+    cache, _, _, ids, _ = list_scene(10)
+    try:
+        cache.graph.cascade(ids['viewport'], Overlap())
+        assert cache.graph.hits(10, 12)[1][0] == (ids[0], 0, 0)
+        assert cache.graph.hits(10, 14)[1][0] == (ids[1], 0, 13)
+        assert cache.imgui_input.local(ids[1], (10, 14)) == (10, 1)
+        # A drag begun in the first row still has that row's coordinates.
+        assert cache.imgui_input.local(ids[0], (10, 14)) == (10, 14)
+        assert cache.imgui_input.local(ids[1], (10, 12)) == (10, -1)
     finally:
         cache.close()
 

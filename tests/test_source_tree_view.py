@@ -106,6 +106,38 @@ def test_source_color_is_one_row_and_margin_items_edit_the_tuple(show):
     assert host.source.text.endswith('margin = (10, 18, 16, 8)\n')
 
 
+def test_drag_every_margin_in_the_styled_source_tree():
+    from meltygui import imgui, style
+
+    source = Source('font_size = -1\noutline = 2\nmargin = (-22, -4, 13, 6)\nradius = 0.25\n')
+    rows = Tree()
+
+    @gui(width=400, height=380)
+    def panel():
+        with style(margin=(-22, -4, 13, 6)):
+            draw_any(source.tree, name='params', tree=rows, width=400, height=None, expand=2)
+            imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (1., 0., 0.))
+
+    host = Host(lambda: panel(name='panel', left=0, top=0))
+    host.source = source
+    try:
+        landed(host)
+        assert rows.rows.count == 8
+        for index in (0, 1, 3, 4, 5, 6):
+            y = (index + .5) * ROW - (4 if index >= 3 else 0)
+            host.frame((250, y), True)
+            host.frame((254, y), True)
+            host.frame((254, y), False)
+            landed(host)
+        assert source.tree['font_size'] == 0
+        assert source.tree['outline'] == 3
+        assert source.tree['margin'] == (-21, -3, 14, 7)
+        assert 'margin = (-21, -3, 14, 7)' in source.text
+    finally:
+        host.close()
+        source.close()
+
+
 def test_an_edit_in_the_tree_is_in_the_text_and_the_editor_follows(show):
     host = show()
     session = next(iter(host.source.sessions))
@@ -120,6 +152,18 @@ def test_an_edit_in_the_tree_is_in_the_text_and_the_editor_follows(show):
     landed(host)
     assert session.seen == host.source.head and session.doc.line(3) == 'COUNT = 42'      # the editor's session is on that text
     assert host.source.tree['COUNT'] == 42 and not host.source.grown.pending
+
+
+def test_rounded_radius_read_back_after_a_drag_runs_once_per_frame(show):
+    host = show('radius = 0.290834431599999\n', editor=False)
+    x, y = field(0)
+    host.cache.executor.end_frame()
+    for at, down in ((x, True), (x + 64, True), (x + 64, False)):
+        host.frame((at, y), down)
+        assert not host.cache.executor.end_frame()
+        host.source.settle()
+    landed(host)
+    assert host.source.tree['radius'] == 0.450834431599999
 
 
 def test_a_drag_in_the_tree_does_not_snap_back(show, drawn):

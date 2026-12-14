@@ -135,7 +135,7 @@ with style(font_size=4):
 
 Each numeric stop offsets the original at that level. A list can mix offsets and
 rules. Signed results survive interpolation and inheritance. At drawing time,
-negative radii, widths and spacing use zero, alpha stays in 0 to 1 and font
+negative radii and outline widths use zero, alpha stays in 0 to 1 and font
 lookup uses 4 to 96 points and weights 100 to 900. A view’s raster tint stays sharp.
 
 Each original opaque fill advances one stop. Siblings share a stop. The last entry repeats.
@@ -153,6 +153,19 @@ with style(margin=[8, (6, 4, 6, 4), lambda parent: parent / 2],
     draw_any(settings)
 ```
 
+Negative margins tighten spacing. Between two rows the first item's bottom
+margin and the next item's top margin both count. With a 4 px gap,
+`margin=-1` leaves 2 px, `margin=-2` closes it and `margin=-4` overlaps by
+4 px. For horizontal spacing, `same_line()` uses the right and left margins.
+
+```python
+with style(margin=(0, -2, 0, -2)):
+    imgui.button('First')
+    imgui.button('Second')
+```
+
+Painted containers can expand into space beside them. Their contents move
+with them. The surrounding viewport still clips drawing and input.
 Margin stops advance on views and containing boxes. A four-number **list** gives four successive uniform margins. Use a **tuple** for four sides. The written margin delta is zero on every side.
 Outline stops advance inside an outlined fill. A fill with no outline consumes no stop. Siblings use the same stop.
 For a selective margin, try `margin=lambda kind: 4.0 if kind == 'box' else None`. The available kinds are `view` (including ImGui widgets), `box` (a containing fill), `rect` and `line`. A margin rule can also ask for `parent` and `depth`. `None` skips that element without advancing the list. Descendants try the same stop again. A fractional step skips the element if either answer skips it. Return zero to reserve no space and advance to the next stop.

@@ -814,8 +814,13 @@ class RetainedGui:
                         or (old_args is not arguments and (old_args.keys() != arguments.keys()
                             or any(not _same(old_args[k], v) for k, v in arguments.items()
                                    if k not in PLACED)))):
-                    graph.invalidate_node(node)
-                    dirty = True
+                    # The caller can return a normalized value (e.g. a rounded
+                    # literal) after input already drew the field this frame.
+                    if new_input and not dirty and self.hosted and self.paced and self.executor.ran_since(node, self.since):
+                        self.wake_next(node)
+                    else:
+                        graph.invalidate_node(node)
+                        dirty = True
                 if new_input and not pending:
                     graph.dissociate(node, _alias(old_input))
                 if new_input or old_args is not arguments:
@@ -887,7 +892,9 @@ class RetainedGui:
             # Root layout settles before the immediate caller places later items.
             if not parent:
                 self.flush()
-            changed, value, w, h = graph.conclude(node)
+            changed, value, w, h, pull = graph.conclude(node)
+            if pull is not None:
+                x, y, right, bottom = pull
             if popup:
                 self.focus.ran(identity_handle)
             if self.on_declare is not None:
@@ -906,10 +913,16 @@ class RetainedGui:
                     imgui.set_cursor_screen_pos((x, y))
                     if not flags & 4:
                         self._draw_image(imgui.get_window_draw_list(),node,x,y,w,h)
-                    self.child_dummy(w, h)
+                    if pull is None:
+                        self.child_dummy(w, h)
+                    else:
+                        self.child_dummy(w, h, right, bottom)
                 elif self.auto_layout and not parent and not portal:
                     imgui.set_cursor_screen_pos((x, y))
-                    imgui.dummy(w, h)
+                    if pull is None:
+                        imgui.dummy(w, h)
+                    else:
+                        self.child_dummy(w, h, right, bottom)
             if extras:
                 return changed, value, self.states[node]
             return changed, value

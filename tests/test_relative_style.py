@@ -1543,6 +1543,18 @@ def test_a_view_that_scrolls_is_told_so_with_its_margin(rules):
     assert not owner.captures[1].scrolls and owner.captures[2].scrolls      # its containers have room past its height
 
 
+def test_negative_margin_block_in_scroll_view_uses_content_coordinates(rules):
+    owner, levels = surface({1: 0}, scrolling={1})
+    scope = owner.captures[1]
+    owner.stack.append(1)
+    owner.graph.state = lambda node: SimpleNamespace(scroll_offset=(0., 42.))
+    scope.begin_view(100, 100, 0, 0, b'view')
+    with style(margin=-3):
+        assert scope.scrolled == (0., 42.)
+        assert scope.scrolls
+    scope.end_view(True)
+
+
 def test_a_view_that_scrolls_says_how_far_as_each_run_begins(rules):
     """Its children are laid out where they scroll and its fills painted where they are drawn:
     the binding finds which fill a child is on that far apart."""
@@ -1966,6 +1978,201 @@ def test_sizes_no_view_asks_for_leave_the_atlas(rules, typeface, monkeypatch):
         alive.append(sum(isinstance(font, FontSpec) and not font.merge for font in host.fonts._loaded))
     asked = len(host.fonts._variant_memo)
     assert alive[-4:] == [alive[-1]] * 4 and alive[-1] < asked, (alive, asked)     # level, under all asked
+
+
+def test_negative_margin_on_decorated_child_keeps_its_full_size(rules, typeface):
+    from meltygui import gui, imgui
+
+    @style(margin=(0, -3, 0, -5))
+    @gui(width=40, height=20)
+    def chip(input_value: int, cache=None):
+        NODES['chip'] = cache.current
+        imgui.dummy(40, 20)
+
+    @gui(width=100, height=None)
+    def stack(input_value: int, cache=None):
+        RAN.append('stack')
+        NODES['stack'] = cache.current
+        imgui.dummy(40, 20)
+        chip(1, name='child')
+        SEEN['next'] = imgui.get_cursor_screen_pos()[1]
+        imgui.dummy(40, 20)
+
+    host = typeface(lambda tick=0: stack(tick, name='stack', top=0, left=0))
+    gap = imgui.get_style().item_spacing.y
+    for tick in range(3):
+        host.settle(tick=tick)
+        graph = host.cache.graph
+        assert graph.rect(NODES['chip']) == (0, 20 + gap - 3, 40, 20)
+        assert SEEN['next'] == 40 + 2 * gap - 8
+        assert graph.rect(NODES['stack'])[3] == SEEN['next'] + 20
+        assert graph.hits(10, 20 + gap - 2)[1][0][0] == NODES['chip']
+        # The child's own redraw must start from the same declared position.
+        graph.invalidate_node(NODES['chip'])
+        host.step()
+        assert graph.rect(NODES['chip']) == (0, 20 + gap - 3, 40, 20)
+        assert graph.state(NODES['chip']).top == 20 + gap
+        assert not host.step()
+
+
+def test_margin_child_window_mouse_matches_the_drawn_task_row(rules, typeface):
+    """Entry Points paints its task cards in a separate ImGui child draw list."""
+    from meltygui import gui, imgui
+    seen = []
+
+    @gui(width=280, height=180)
+    def panel():
+        NODES['panel'] = HOSTS[-1].cache.current
+        imgui.begin_child('tasks', 260, 140)
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(20, 20, 240, 120, (.2,) * 3)
+        imgui.set_cursor_screen_pos((27, 42))
+        clicked = imgui.invisible_button('row', 190, 26)
+        seen.append((tuple(imgui.get_mouse_pos()), imgui.is_item_hovered(), clicked))
+        draw.add_rect_filled(27, 42, 217, 68, (1., 1., 1.))
+        imgui.end_child()
+
+    def app():
+        with style(margin=(-22, -4, 13, 6)):
+            panel(name='panel', left=0, top=0)
+
+    host = typeface(app)
+    host.settle()
+    x, y = host.cache.origin
+    image = pixels(host.cache, NODES['panel'], 280, 180)
+    for px in (18, 30, 210, 222):
+        inside = 27 <= px < 217
+        assert bool(image[55, px, 0] > .9) == inside
+        host.step(position=(x + px, y + 55))
+        assert seen[-1][:2] == ((px, 55), inside)
+        assert host.cache.imgui_input.local(NODES['panel'], (x + px, y + 55)) == (px, 55)
+        host.click(x + px, y + 55)
+        assert seen[-1][2] == inside
+
+
+def test_margin_corner_decoration_does_not_capture_a_larger_view(rules, typeface):
+    """Tile View paints a 20 px square over the corner of its style editor."""
+    from meltygui import gui, imgui
+    presses = []
+
+    @gui(width=260, height=66)
+    def editor(input_value: str, cache=None, event=None):
+        NODES['editor'] = cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 260, 66, (1., 1., 1.))
+        if event.left_mouse_down():
+            presses.append(((event.x, event.y), tuple(imgui.get_mouse_pos())))
+
+    @gui(width=260, height=180)
+    def panel(input_value: int, cache=None):
+        NODES['panel'] = cache.current
+        with style(margin=(-22, -4, 13, 6)):
+            editor('settings', left=0, top=0)
+        with style(margin=(-22, -4, 13, 6)):
+            imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (1., 0., 0.))
+
+    host = typeface(lambda: panel(0, name='app', left=0, top=0))
+    host.settle()
+    graph = host.cache.graph
+    assert pixels(host.cache, NODES['panel'], 260, 180)[34, 118, 1] > .9
+    assert graph.clip_rect(NODES['editor']) == (0, 0, 260, 66)
+    assert graph.hits(118, 34)[1][0] == (NODES['editor'], 0, 0)
+    x, y = host.cache.origin
+    host.click(x + 118, y + 34)
+    assert presses == [((118, 34), (118, 34))]
+    assert not host.step()
+
+
+def test_negative_margin_hit_follows_current_sibling_order(rules, typeface):
+    from meltygui import gui, imgui
+
+    @gui(width=50, height=20)
+    def tile(input_value: int, cache=None):
+        NODES[input_value] = cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 50, 20, (input_value,) * 3)
+
+    @gui(width=80, height=None)
+    def stack(input_value: int, cache=None):
+        NODES['stack'] = cache.current
+        with style(margin=-4):
+            tile(input_value, key=input_value)
+            tile(1 - input_value, key=1 - input_value)
+
+    host = typeface(lambda first=0: stack(first, name='stack', left=0, top=0))
+    for first in (0, 1, 0):
+        host.settle(first=first)
+        image = pixels(host.cache, NODES['stack'], 80, 36)
+        assert image[18, 5, 0] == pytest.approx(1 - first, abs=.02)
+        assert host.cache.graph.hits(5, 18)[1][0] == (NODES[1 - first], 0, 16)
+        assert not host.step()
+
+
+def test_negative_margins_keep_wrapped_rows_stable_across_runs(rules, typeface):
+    from meltygui import gui, imgui
+
+    class Look:
+        margin = 6
+
+    @gui(width=None, height=None)
+    def pair(input_value: int, cache=None):
+        RAN.append('pair')
+        NODES['pair'] = cache.current
+        imgui.dummy(50, 20)
+        imgui.dummy(50, 20)
+
+    def app(tick=0, margin=0):
+        with style(Look), style(margin=margin - 6):
+            pair(tick, name='pair')
+
+    host = typeface(app)
+    gap = imgui.get_style().item_spacing.y
+    for tick, margin in enumerate((0, -1, -2, -4, -4, 0, -2)):
+        host.settle(tick=tick, margin=margin)
+        assert host.cache.graph.rect(NODES['pair'])[2:] == (50, 40 + gap + 2 * margin)
+        assert not host.step()
+
+
+@pytest.mark.parametrize('scroll', [False, True])
+@pytest.mark.parametrize('shared', [False, True])
+def test_negative_margin_moves_a_child_into_its_viewport(rules, typeface, scroll, shared, monkeypatch):
+    from meltygui import gui, imgui
+    from meltygui.core.runtime.toggles import Toggles
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', shared)
+
+    @gui(width=64, height=20)
+    def row(input_value: str, cache=None):
+        RAN.append('row')
+        NODES['row'] = cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 64, 20, (1., 1., 1.))
+
+    @gui(width=200, height=100, scroll=scroll)
+    def panel(input_value: int, cache=None):
+        RAN.append('panel')
+        NODES['panel'] = cache.current
+        with style(margin=lambda kind: (-6, input_value, 0, -5) if kind == 'box' else None):
+            imgui.get_window_draw_list().add_rect_filled(10, 80, 190, 140, (.3,) * 3)
+            row('hello', left=20, top=102)
+
+    def app(margin=-8):
+        panel(margin, name='panel', left=0, top=0)
+
+    host = typeface(app)
+    for margin in (-8, -4, -8):
+        host.settle(margin=margin)
+        viewport = NODES['panel']
+        graph = host.cache.graph
+        y = 102 + margin
+        image = pixels(host.cache, viewport, 200, 100)
+        assert image[y - 1, 16, 1] < .5 and image[y, 16, 1] > .9
+        assert image[99, 77, 1] > .9 and image[99, 78, 1] < .5
+        assert graph.visible_children(viewport)[0][1:] == (14, y, 64, 20)
+        assert graph.clip_rect(NODES['row']) == (14, y, 78, 100)
+        assert graph.hits(16, 99)[1][0] == (NODES['row'], 14, y)
+        assert host.cache.imgui_input.local(NODES['row'], (16, 99)) == (2, 99 - y)
+        assert not host.step()
+    if scroll:
+        # The last row still needs its full height despite the negative bottom margin.
+        assert host.cache.scroll_at((16, 99), (0, 100))
+        assert graph.state(viewport).scroll_offset == (0, y + 20 - 100)
 
 
 def test_fill_text_reflows_without_accumulating_height(rules, typeface):

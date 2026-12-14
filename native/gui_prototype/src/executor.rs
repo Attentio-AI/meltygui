@@ -202,6 +202,7 @@ impl Executor {
             // and cannot tick: its capture ends with the measurement.
             let idle = mouse_owner != Some(node) && focus != Some(node);
             let ended = scope.call_method1(intern!(py, "end_view"), (idle,))?.downcast_into::<PyTuple>()?;
+            graph.borrow_mut().outset(py, node, scope.getattr(intern!(py, "outset"))?.extract()?);
             let (measured_w, measured_h): (f64, f64) = (ended.get_item(0)?.extract()?, ended.get_item(1)?.extract()?);
             {
                 let mut ds = state.borrow_mut();
