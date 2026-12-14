@@ -546,8 +546,15 @@ or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the tex
   parent as colour and radius. `ImDrawList::AddText` shares the colour lookup with
   `Style::text`, preserves the authored offset and scales the selected font at the UI scale.
   `RetainedCapture::seat` also checks the font under a child. A changed fill can therefore
-  redraw a cached label even when its colour and rectangle stayed the same. No extra
-  measuring pass runs. Large text can still clip in the original geometry.
+  redraw a cached label even when its colour and rectangle stayed the same.
+- **Flow text and margins share a width.** `TextEx` resolves the font at the item's
+  origin before measuring. For wrapped text, `Style::wrap` applies the same horizontal
+  insets as `RetainedCapture::cascade`. ImGui advances the cursor once and owns the
+  resulting item and hit rectangles. If the text extends past the box, the cascade
+  expands the drawn bottom, keeping the original bounds for containment and font
+  selection. Only margins add extra height after layout. No prior painted size is
+  fed back as a new constraint. Explicit draw-list coordinates and custom widget
+  geometry stay under the caller's control.
 - **Which font an answer names** is the host's: `FontManager.tell` gives the binding the
   fonts of the atlas after each bake (`set_style_fonts`: font, family, authored size,
   weight), and `FontManager.sized(family, size, weight)` is asked once per bake for a

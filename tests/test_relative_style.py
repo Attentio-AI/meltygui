@@ -1639,6 +1639,41 @@ def test_sizes_no_view_asks_for_leave_the_atlas(rules, typeface, monkeypatch):
     assert alive[-4:] == [alive[-1]] * 4 and alive[-1] < asked, (alive, asked)     # level, under all asked
 
 
+def test_fill_text_reflows_without_accumulating_height(rules, typeface):
+    import meltygui_imgui as imgui
+    from meltygui.core.rendering.gui_prototype import gui
+
+    calls = []
+    content = 'MM MM MM MM MM MM'
+
+    @gui(height=None)
+    def paragraph(input_value: int, width=0.0):
+        RAN.append('paragraph')
+        NODES['paragraph'] = HOSTS[-1].cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, width, 200, (0.2,) * 3)
+        imgui.text_wrapped(content)
+        calls.append((input_value, imgui.get_item_rect_size().y))
+        imgui.invisible_button('next', 30, 12)
+
+    def app(tick=0, wide=100, size=22):
+        with style(font_size=[18, 18, size]):   # Root, paragraph, painted box.
+            paragraph(tick, name='paragraph', width=wide)
+
+    rules.clear()
+    host = typeface(app)
+    sizes = {}
+    for tick, (wide, size) in enumerate([(100, 22), (100, 22), (100, 14), (140, 14), (100, 22), (140, 14), (100, 22)]):
+        args = dict(tick=tick, wide=wide, size=size)
+        host.settle(**args)
+        assert host.step(**args) == []
+        assert calls[-1][0] == tick
+        assert calls[-1][1] > 0 and calls[-1][1] % size == 0
+        height = host.cache.graph.rect(NODES['paragraph'])[3]
+        assert height == calls[-1][1] + imgui.get_style().item_spacing.y + 12
+        assert height == sizes.setdefault((wide, size), height)
+    assert sizes[100, 22] > sizes[100, 14] >= sizes[140, 14]
+
+
 @pytest.mark.parametrize('size', [10, 18, 32])
 def test_text_buttons_and_value_rows_are_as_large_as_their_font(rules, typeface, size):
     """A wrapping view is as large as its text at the font it is drawn with, and the common

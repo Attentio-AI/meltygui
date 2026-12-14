@@ -687,12 +687,9 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   Use `style(background=(1.0, 0.0, 0.0, 0.5))` to style an existing fill.
   Use `style(radius=8)` for a starting radius in pixels, or `radius=(8, 8, 0, 0)` for round top corners.
   See [relative rules](GUI_STYLING.md#write-relative-rules) for nested colours and corners.
-- **Draw how the view wants to, with ImGui.** A view does not anticipate what the styling
-  system might do to it, and does not read back what it did: changing the look while
-  breaking as little as possible is the styling system's job (Lukas, 2026-12-09). The rule
-  is firm, even where a view stays wrong under it (bug `270a0dba0a7d`). "The view should
-  receive the same input styled as unstyled. The world looks the same from the views
-  perspective."
+- **Draw normally with ImGui.** Flowing text can move the cursor by its
+  styled size. Recompute layout from the available space and current content
+  so identical inputs yield identical sizes on every frame.
 - **A font is relative to the font around it** (`style` from `meltygui`): above a view
   (`@style(...)` over `@gui`) for that view and every view inside it, or around a part
   of a body.
@@ -710,9 +707,10 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   code wrote this font, 0 unless it pushed one. The rule is asked where a font comes
   into force and on opaque fills. A view or block sets the font for bare text.
   Each nested box steps from the box beneath it, even within a single view.
-  A pushed font keeps its written offset on the box. The extra steps affect drawing
-  only. Allow space for larger text since the original clip rectangles still apply. Sizes are
-  points as written in code; the family stays and its icons scale along.
+  A pushed font keeps its written offset on the box. `imgui.text_wrapped`
+  uses the room inside the box's margins. Text placed directly with
+  `draw_list.add_text` stays at the coordinates you give it and reserves no
+  space. Sizes are in points and icons scale with the font.
   A size is held to 4 to 96 points and a weight to 100 to 900, written as a number or
   answered by a rule: one out of range (0, a negative one) is the nearest in range. A
   rule that answers None leaves the font as written. What is no number, list of
