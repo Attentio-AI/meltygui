@@ -58,7 +58,7 @@ TOTAL_D_H = 26
 TOTAL_LABEL_INSET = 98.3       # labels end this far left of the page's right edge
 TOTAL_VALUE_INSET = 8.4
 
-BANK = [("Owner:", "Gyro Gearloose"), ("IBAN:", "DE89370400440532013000")]
+BANK = [("Owner:", "Gyro Gearloose"), ("IBAN:", "DE00000000000000000000")]
 BANK_W = 368
 BANK_PAD = 16
 BANK_PITCH = 30.7

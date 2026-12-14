@@ -183,9 +183,9 @@ def body():
     party_block(
         "Seller", SELLER_NAME_COLS,
         [["Registered name: Kyndryl Solutions Private Limited", "Trade name: Kyndryl Solutions Private Limited"]],
-        "Ground floor, DLF Building 8 Tower A, DLF Cyber City Phase II",
-        [["Locality:", "Gurugram", "Postcode:", "122002", "State code:", "6", "State:", "HARYANA"]],
-        email="AR.India@kyndryl.com",
+        "Ground floor, Sample Building 1 Tower A, Sample City Phase II",
+        [["Locality:", "Samplepur", "Postcode:", "000000", "State code:", "6", "State:", "SAMPLE"]],
+        email="accounts@example.com",
     )
     party_block(
         "Buyer", NAME_COLS,
@@ -193,7 +193,7 @@ def body():
         STATE["buyer_address"],
         [["Locality:", "[CITY]", "Postcode:", "XXXXXX", "State code:", "XX", "State:", "[STATE]"]],
         place=["", "", "", "", ("right", "Place of supply:"), "X"],
-        email="RAVI KUMAR B@KYNDRYL.COM",
+        email="SAMPLE PERSON@EXAMPLE.IN",
     )
 
     if STATE["show_recipient"]:

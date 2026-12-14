@@ -36,14 +36,14 @@ ITEMS_TO_TOTALS = 20.2     # gap below the last item row
 TOTALS_TO_CLOSING = 51.8
 CLOSING_TO_PAYMENT = 17.0
 PAYMENT_TO_FOOTER = 230.9  # from the cursor after the payment line
-SENDER_TEXT = "Acme GmbH | Europa-Allee 1980 | 60486 Frankfurt"
-RECIPIENT = ["Herr", "Karl E. Coyote", "Uferstraße 113", "88045 Friedrichshafen"]
+SENDER_TEXT = "Acme GmbH | Beispiel-Allee 1980 | 60486 Frankfurt"
+RECIPIENT = ["Herr", "Karl E. Coyote", "Musterstraße 113", "88045 Friedrichshafen"]
 DATES = ["Rechnungsdatum: 31.01.2014", "Liefer- bzw. Leistungsdatum: 13.02.2014", "Ust-IdNr.: DE123456789"]
 INTRO = ("Wir bedanken uns für die gute Zusammenarbeit und stellen Ihnen vereinbarungsgemäß folgende "
          "Lieferungen und Leistungen in Rechnung:")
 CLOSING = "Die Rechnung ist sofort fällig."
-FOOTER = [("Telefon:", "01234/987654", "Acme GmbH"), ("Fax:", "01234/987655", "Volksbank Frankfurt"),
-          ("Email:", "hallo@acme.de", "BIC: FFVBDEFF"), ("Web:", "www.acme.de", "IBAN: DE34 5019 0000 0012 3456 78")]
+FOOTER = [("Telefon:", "01234/987654", "Acme GmbH"), ("Fax:", "01234/987655", "Musterbank Frankfurt"),
+          ("Email:", "hallo@example.de", "BIC: XXXXDEXX"), ("Web:", "www.example.de", "IBAN: DE00 0000 0000 0000 0000 00")]
 
 INK = (0.08, 0.08, 0.1, 1)
 PAPER = (0.985, 0.985, 0.99, 1)

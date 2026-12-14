@@ -38,10 +38,10 @@ ORANGE = (0.95, 0.6, 0.2, 1.0)
 GREEN = (0.35, 0.72, 0.45, 1.0)
 GREY = (0.55, 0.55, 0.55, 1.0)
 
-SENDER = ["TechnoPME SA", "Rue du Lac 32", "1400 Yverdon-les-Bains", "Tél : +41 26 123 45 67",
-          "Fax : +41 26 123 45 68", "info@TechnoPME.ch", "CHE-123.456.789 TVA"]
-RECIPIENT_LINE = "TechnoPME SA | Rue du Lac 32 | 1400 Yverdon-les-Bains"
-PAYEE = ["TIMBO Sàrl", "Av. de Gillamont 28", "1800 Vevey"]
+SENDER = ["TechnoPME SA", "Rue Exemple 32", "1400 Yverdon-les-Bains", "Tél : +41 00 000 00 00",
+          "Fax : +41 00 000 00 01", "info@example.ch", "CHE-123.456.789 TVA"]
+RECIPIENT_LINE = "TechnoPME SA | Rue Exemple 32 | 1400 Yverdon-les-Bains"
+PAYEE = ["TIMBO Sàrl", "Av. de l'Exemple 28", "1800 Vevey"]
 HEADS = ["Désignation", "Unité", "Nombre", "Prix HT", None, "Total"]
 ALIGNS = ["left", "left", "right", "right", None, "right"]     # per column, for the values
 HEAD_ALIGNS = ["left", "left", "left", "right", None, "center"]

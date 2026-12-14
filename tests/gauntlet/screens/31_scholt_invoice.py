@@ -48,7 +48,7 @@ STATE = {
          "qty": "43.382", "tariff": "0,06547", "amount": "2.840,23", "vat": "21%", "total": "3.859,71"},
     ],
     "note": "Het factuurbedrag wordt rond de vervaldatum afgeschreven van IBAN rekeningnummer NL00BANK0000000000. "
-            "Kijk voor de meest recente verbruiken en een overzicht van alle verzonden facturen op https://www.scholtonline.com.",
+            "Kijk voor de meest recente verbruiken en een overzicht van alle verzonden facturen op https://www.example.com.",
 }
 
 

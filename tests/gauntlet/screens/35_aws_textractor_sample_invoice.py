@@ -37,8 +37,8 @@ BLUE = (0.16, 0.45, 0.78, 1.0)
 STAMP = (0.8, 0.82, 0.84, 1.0)
 
 FROM_LINES = ["From:", "DEMO - Sliced Invoices", "Suite 5A-1204", "123 Somewhere Street", "Your City AZ 12345",
-              "admin@slicedinvoices.com"]
-TO_LINES = ["To:", "Test Business", "123 Somewhere St", "Melbourne, VIC 3000", "test@test.com"]
+              "admin@example.com"]
+TO_LINES = ["To:", "Test Business", "123 Somewhere St", "Melbourne, VIC 3000", "test@example.com"]
 BANK_LINES = ["ANZ Bank", "ACC # 1234 1234", "BSB # 4321 432"]
 META_HEAD = [("Invoice Number", "INV-3337"), ("Order Number", "12345"), ("Invoice Date", "January 25, 2016"),
              ("Due Date", "January 31, 2016")]
@@ -194,7 +194,7 @@ def draw():
         imgui.text_wrapped(STATE["terms"])
         imgui.pop_text_wrap_pos()
         y += max(LINE, imgui.calc_text_size(STATE["terms"], wrap_width=RIGHT - LEFT).y + 5.8)
-        lines(LEFT, y, ["Thanks for choosing DEMO - Sliced Invoices | admin@slicedinvoices.com", "Page 1/1"])
+        lines(LEFT, y, ["Thanks for choosing DEMO - Sliced Invoices | admin@example.com", "Page 1/1"])
 
     d.channels_merge()
     imgui.pop_style_color()

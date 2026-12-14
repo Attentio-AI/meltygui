@@ -195,9 +195,9 @@ def footer(state):
     with imgui.begin_group():
         with panel("bank", *BANK_BOX):
             text_lines([
-                (21.6, "USt-ID: DE139885976"),
-                (8.6, "IBAN DE88200800000070375700"),
-                (8.6, "BIC COBADEFFXXX"),
+                (21.6, "USt-ID: DE000000000"),
+                (8.6, "IBAN DE00000000000000000000"),
+                (8.6, "BIC XXXXDEXXXXX"),
             ])
             gap(8.6)
             imgui.text_wrapped("Commerzbank vormals Dresdner Bank")

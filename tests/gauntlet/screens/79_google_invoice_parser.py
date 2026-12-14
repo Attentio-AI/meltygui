@@ -98,9 +98,9 @@ def draw():
 
     top = PARTY_TOP
     cities = (
-        party(MARGIN + 8.3, top + 10.2, 68.1, "FROM:", "Company ABC", "user@companyabc.com",
+        party(MARGIN + 8.3, top + 10.2, 68.1, "FROM:", "Company ABC", "user@example.com",
               "ADDRESS: 111 Main Street", "Anytown, USA"),
-        party(MARGIN + half + 8.3, top + 10.2, 41.5, "TO:", "John Doe", "johndoe@email.com",
+        party(MARGIN + half + 8.3, top + 10.2, 41.5, "TO:", "John Doe", "johndoe@example.com",
               "ADDRESS: 222 Main Street", "Anytown, USA"),
     )
     bottom = max(cities) + 49.1

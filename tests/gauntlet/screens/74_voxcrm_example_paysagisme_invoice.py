@@ -251,15 +251,15 @@ def qr_box(size):
 
 def slip(total, gap):
     """Receipt, payment section and payment details, three columns, starting left of the margin."""
-    left = [("head", "Récépissé", 0), ("label", "Compte / Payable", 0), ("text", "CH44 3199 9123 0008 8901 2"),
+    left = [("head", "Récépissé", 0), ("label", "Compte / Payable", 0), ("text", "CH00 0000 0000 0000 0000 0"),
             ("text", "Paysagisme Exemple Sàrl"), ("text", "Rue Exemple 7"),
             ("text", "1400 Yverdon-les-Bains", 12), ("label", "Référence"),
-            ("text", "21 00000 00003 13947 14300 09017", 12), ("label", "Payable par"),
+            ("text", "00 00000 00000 00000 00000 00000", 12), ("label", "Payable par"),
             ("text", "Exemple Immobilier SA"), ("text", "Chemin Exemple 21"), ("text", "1400 Yverdon-les-Bains", 22)]
-    right = [("label", "Compte / Payable"), ("text", "CH44 3199 9123 0008 8901 2"),
+    right = [("label", "Compte / Payable"), ("text", "CH00 0000 0000 0000 0000 0"),
              ("text", "Paysagisme Exemple Sàrl"), ("text", "Rue Exemple 7"),
              ("text", "1400 Yverdon-les-Bains", 16), ("label", "Référence"),
-             ("text", "21 00000 00003 13947 14300 09017", 16), ("label", "Informations supplémentaires"),
+             ("text", "00 00000 00000 00000 00000 00000", 16), ("label", "Informations supplémentaires"),
              ("text", "Facture 2026-214", 16), ("label", "Payable par"), ("text", "Exemple Immobilier SA"),
              ("text", "Chemin Exemple 21"), ("text", "1400 Yverdon-les-Bains")]
     outdent = MARGIN - 31.3

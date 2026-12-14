@@ -37,10 +37,10 @@ FACTURE = [
     (REPRINT_LABEL, ""), ("Numéro", "90015218"), ("Date", "13 janv. 20"),
     ("Numéro de référence", "Ihre Lieferung vom 1"), ("Numéro de livraison", "80005065"),
     ("Date", "13 janv. 20"), ("Numéro de commande", "37445"), ("Date", "13 janv. 20"),
-    ("Numéro client", "9999999901"), ("Notre numéro d'identification fiscale", "CHE-106.017.086 MWST"),
+    ("Numéro client", "9999999901"), ("Notre numéro d'identification fiscale", "CHE-000.000.000 MWST"),
 ]
-ADDRESS = [("IDES Holding AG, Postfach 16 05 29, D-60070 Frankfurt/M", 19), ("Customer CH Test QR-bill", 17),
-           ("Thunstrasse 1", 17), ("3000 Bern", 17)]
+ADDRESS = [("IDES Holding AG, Postfach 00 00 00, D-00000 Musterstadt", 19), ("Customer CH Test QR-bill", 17),
+           ("Musterstrasse 1", 17), ("0000 Muster", 17)]
 WEIGHTS = [("Poids net :", "0.001 KG"), ("Poids brut :", "0.001 KG"), ("Volume :", "0.001 DM3")]
 PRICE_HEADER = [(232, 200, "Type"), (451, 60, "Taux"), (530, 40, "RU"), (572, 40, "par"), (612, 60, "CUD"),
                 (790, 60, "Valeur")]

@@ -97,13 +97,13 @@ def rule(y):
 def header():
     right = imgui.get_window_width() - MARGIN
     scale(SCALE_SENDER)
-    at(MARGIN + 2, 8, "Dr. Michael Hoffmann - Friedrichstraße 123 - 10117 Berlin")
+    at(MARGIN + 2, 8, "Dr. Max Mustermann - Musterstraße 123 - 10117 Berlin")
     scale(SCALE_BIG)
-    for i, line in enumerate(("Dr. Petra Schmidt", "MedTech Solutions AG", "Potsdamer Platz 1", "10785 Berlin")):
+    for i, line in enumerate(("Dr. Erika Muster", "MedTech Solutions AG", "Beispielplatz 1", "10785 Berlin")):
         at(MARGIN + 2, 50 + i * 23.6, line)
     scale(SCALE_SMALL)
-    for i, line in enumerate(("Rückfragen an:", "Techvision Consulting", "+49 30 12345678",
-                              "info@techvision-consulting.de")):
+    for i, line in enumerate(("Rückfragen an:", "Techvision Consulting", "+49 30 00000000",
+                              "info@example.de")):
         at(RIGHT_BLOCK_X, 10 + i * 13.9, line)
     scale(1.0)
     for i, line in enumerate(("Rechnungs-Nr.: RE-2025-042", "Kunden-Nr.: K-007", "Rechnungsdatum: 22.01.25",
@@ -120,7 +120,7 @@ def tab_body(items, notes, row_gap, intro):
     at(MARGIN + 2, 248, "Rechnung")
     scale(SCALE_BODY)
     at(MARGIN + 2, 281, "Projekt: P-007-02 AWS Cloud Migration")
-    at(MARGIN + 2, 318, "Sehr geehrte Frau Dr. Schmidt,")
+    at(MARGIN + 2, 318, "Sehr geehrte Frau Dr. Muster,")
     imgui.set_cursor_pos((MARGIN + 2, 351))
     imgui.push_text_wrap_pos(origin()[0] + W - MARGIN - 4)
     imgui.text_wrapped(intro)
@@ -171,10 +171,10 @@ def tab_body(items, notes, row_gap, intro):
     scale(SCALE_SMALL)
     imgui.set_cursor_pos((MARGIN + 2, 1001))
     columns = (
-        ("TechVision Consulting", "Dr. Michael Hoffmann", "Friedrichstraße 123", "10117 Berlin"),
-        ("Tel.: +49 30 12345678", "Email: info@techvision-consulting.de", "Web: www.techvision-consulting.de"),
-        ("Geschäftsinhaber:", "Dr. Michael Hoffmann", "USt-IdNr.:", "DE946078801", "Steuernummer: 27/456/12345"),
-        ("Bank: Deutsche Bank", "Kontoinhaber: TechVision Consulting GmbH", "IBAN: DE89 3704 0044 0532 0130 00",
+        ("TechVision Consulting", "Dr. Max Mustermann", "Musterstraße 123", "10117 Berlin"),
+        ("Tel.: +49 30 00000000", "Email: info@example.de", "Web: www.example.de"),
+        ("Geschäftsinhaber:", "Dr. Max Mustermann", "USt-IdNr.:", "DE000000000", "Steuernummer: 27/456/12345"),
+        ("Bank: Deutsche Bank", "Kontoinhaber: TechVision Consulting GmbH", "IBAN: DE00 0000 0000 0000 0000 00",
          "BIC/SWIFT-Code: DEUTDEDBXXX"),
     )
     imgui.columns(len(columns), "footer", False)

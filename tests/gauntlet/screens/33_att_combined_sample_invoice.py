@@ -7,7 +7,7 @@ SIZE = (835, 1464)
 
 STATE = {
     "intro": "Managing your AT&T bills, products, and services on the go? It's a snap with myAT&T. "
-             "Go to att.com/myatt to sign in or sign up.",
+             "Go to example.com/my to sign in or sign up.",
     "summary_open": True,     # click the "Account summary" heading to fold its rows
     "show_ways": True,        # the "Ways to pay" panel
     "services": [("TV", "Page 2", 171.45), ("Internet", "Page 2", 51.27),
@@ -26,7 +26,7 @@ TOTAL_GAP = 73                            # total services row to the total due 
 WAYS_GAP, WAYS_H = 206, 92                # total due box to the ways panel
 BILL, CREDIT = -354.05, -354.05
 DUE_TEXT = "AutoPay is scheduled to charge your card on Dec 19, 20XX"
-BARCODE = "41004033000123456789900000000354050000000009169000000"
+BARCODE = "00000000000000000000000000000000000000000000000000000"
 
 PAPER = (1, 1, 1, 1)
 INK = (0.13, 0.13, 0.15, 1)
@@ -116,8 +116,8 @@ class Page:
 def ways(p, top):
     p.text(20, top + 8, "Ways to pay and manage your account:", INK, 1.15)
     items = [(20, "myAT&T app", "iPhone and Android", SKY),
-             (170, "att.com/pay", "", BLUE),
-             (300, "800.288.2020", "TTY: 800.555.1111", ORANGE)]
+             (170, "example.com", "", BLUE),
+             (300, "800.555.0100", "TTY: 800.555.1111", ORANGE)]
     for x, label, sub, col in items:
         p.rect(x, top + 37, x + 12, top + 52, col, 2, thick=2)
         p.text(x + 18, top + 36, label, INK, 1.0)
@@ -215,6 +215,6 @@ def draw():
     p.text(498.6, bottom_top + 10, f"AutoPay of {money(due)} is scheduled for", INK, 1.2)
     p.text(498.6, bottom_top + 30.7, "Dec 19, 20XX", INK, 1.2)
     p.text(498.6, bottom_top + 55, "Account number: 123456789")
-    for i, line in enumerate(("AT&T", "PO BOX 5014", "CAROL STREAM, IL 60197-5014")):
+    for i, line in enumerate(("AT&T", "PO BOX 0000", "SAMPLE CITY, ST 00000-0000")):
         p.text(498.6, bottom_top + 109.5 + i * 14.4, line)
     p.text(136, bottom_top + 238, BARCODE, INK, 1.4)

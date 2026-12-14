@@ -110,7 +110,7 @@ def parties():
 
     box(84, 361, 349, 420)
     for y, line in zip((365.7, 383, 400.2), ("Ansprechpartner: Petra Muster",
-                                             "Tel: +49 30 5550 100",
+                                             "Tel: +49 30 0000 000",
                                              "E-Mail: buchhaltung@muster-soehne.example")):
         put(88, y, line)
 
@@ -212,8 +212,8 @@ def payment(top):
     if opened:
         box(84, top + 22, 285, top + 65)
         put(88, top + 26, "Zahlungsart: SEPA-Überweisung")
-        put(471.2, top + 26, "IBAN: DE89370400440532013000")
-        put(88, top + 45, "BIC: COBADEFFXXX")
+        put(471.2, top + 26, "IBAN: DE00000000000000000000")
+        put(88, top + 45, "BIC: XXXXDEXXXXX")
         put(88, top + 69, "Zahlungsbedingungen: Zahlbar innerhalb von 30 Tagen ohne Abzug.")
         imgui.tree_pop()
     dl.channels_set_current(0)

@@ -30,14 +30,14 @@ STATE = {
         ["Lieferstelle:", "Ort, an dem die Strom- bzw. Gaslieferung erbracht wird."],
         ["Messstellenbetrieb:", "Messstellenbetrieb umfasst den Ein- und Ausbau sowie Betrieb und Wartung von Zählern. Diese Kosten werden vom Netzbetreiber bzw. Messstellenbetreiber in Rechnung gestellt. Die ID für den grundzuständigen Messstellenbetreiber lautet: 9800151600001"],
         ["Messdienstleistung:", "Die Messung beinhaltet die Ermittlung des Energieverbrauchs sowie die Erfassung, Verwaltung und Bereitstellung der Zählerdaten. Diese Kosten werden vom Netzbetreiber bzw. Messdienstleister in Rechnung gestellt."],
-        ["Netzbetreibernummer:", "Die Netzbetreibernummer (9870005700009) dient der eindeutigen Identifikation des örtlichen Verteilnetzbetreibers, an dessen Netz die Lieferstelle angeschlossen ist."],
+        ["Netzbetreibernummer:", "Die Netzbetreibernummer (0000000000000) dient der eindeutigen Identifikation des örtlichen Verteilnetzbetreibers, an dessen Netz die Lieferstelle angeschlossen ist."],
     ],
     "fee": "Die Trinkwassergebühr beträgt ab dem 01.01.2024 3,06 netto/m³. Die Schmutzwassergebühr beträgt ab dem 01.01.2024 1,87 netto/m³.",
 }
 
 PARAGRAPHS = [
     ("Fragen oder Beschwerden im Zusammenhang mit Ihrer Energielieferung",
-     "Können an unseren Verbraucherservice per Post (Stadtwerke Bad Homburg, Justus-von-Liebig-Straße 3, 61352 Bad Homburg v.d.Höhe), telefonisch (06172 4013-444) oder per E-Mail (verbraucherservice@bad-homburg.de) gerichtet werden. Weitere Informationen werden auf den Internetseiten der Stadtwerke unter www.stadtwerke-bad-homburg.de zur Verfügung gestellt."),
+     "Können an unseren Verbraucherservice per Post (Stadtwerke Bad Homburg, Musterstraße 1, 12345 Musterstadt), telefonisch (01234 5678-0) oder per E-Mail (verbraucherservice@example.de) gerichtet werden. Weitere Informationen werden auf den Internetseiten der Stadtwerke unter www.example.de zur Verfügung gestellt."),
     ("Der Verbraucherservice der Bundesnetzagentur für den Bereich Elektrizität und Gas",
      "Der Verbraucherservice der Bundesnetzagentur stellt Ihnen Informationen über das geltende Recht, Ihre Rechte als Haushaltskunden und über Streitbeilegungsverfahren für die Bereiche Elektrizität und Gas zur Verfügung und ist unter folgenden Kontaktdaten erreichbar:"),
 ]
@@ -45,17 +45,17 @@ PARAGRAPHS = [
 ADDRESS = [
     "Bundesnetzagentur für Elektrizität, Gas, Telekommunikation, Post und Eisenbahnen",
     "Verbraucherservice Energie",
-    "Postfach 8001 / 53105 Bonn",
-    "Telefon: 030 22480-500 Mo. - Do. von 09:00 bis 15:00 Uhr, Fr. von 9:00 bis 12:00 Uhr   Telefax: 030 22480-323   Mail: verbraucherservice-energie@bnetza.de   Internet: www.bundesnetzagentur.de",
+    "Postfach 0000 / 12345 Musterstadt",
+    "Telefon: 030 00000-000 Mo. - Do. von 09:00 bis 15:00 Uhr, Fr. von 9:00 bis 12:00 Uhr   Telefax: 030 00000-001   Mail: verbraucherservice-energie@example.de   Internet: www.example.de",
 ]
 
 DISPUTE = "Zur Beilegung von Streitigkeiten kann ein Schlichtungsverfahren bei der Schlichtungsstelle Energie beantragt werden. Voraussetzung dafür ist, dass der Verbraucherservice unseres Unternehmens angerufen und keine beidseitig zufriedenstellende Lösung gefunden wurde."
 
 NOTICES = [
     ("Information gemäß § 4 Abs. 1 Satz 2 des Gesetzes über Energiedienstleistungen und andere Energieeffizienzmaßnahmen vom 04.11.2010",
-     "Informationen zu Anbietern von wirksamen Maßnahmen zur Energieeffizienzverbesserung und Energieeinsparung sowie ihren Angeboten finden Sie auf einer bei der Bundesstelle Energieeffizienz (BEE) öffentlich gelisteten Anbieterliste unter www.bfee-online.de."),
+     "Informationen zu Anbietern von wirksamen Maßnahmen zur Energieeffizienzverbesserung und Energieeinsparung sowie ihren Angeboten finden Sie auf einer bei der Bundesstelle Energieeffizienz (BEE) öffentlich gelisteten Anbieterliste unter www.example.de."),
     ("Information gemäß § 4 Abs. 2 des Gesetzes über Energiedienstleistungen und andere Energieeffizienzmaßnahmen vom 04.11.2010",
-     "Informationen zu Maßnahmen zur Steigerung der Energieeffizienz und der Energieeinsparung mit Vergleichswerten zum Energieverbrauch sowie Kontaktmöglichkeiten zu Verbraucherorganisationen, Energieagenturen oder ähnlichen Einrichtungen erhalten Sie auf folgenden Internetseiten: www.dena.de, www.energieagenturen.de, www.verbraucherzentrale.de."),
+     "Informationen zu Maßnahmen zur Steigerung der Energieeffizienz und der Energieeinsparung mit Vergleichswerten zum Energieverbrauch sowie Kontaktmöglichkeiten zu Verbraucherorganisationen, Energieagenturen oder ähnlichen Einrichtungen erhalten Sie auf folgenden Internetseiten: www.example.de, www.example.de, www.example.de."),
     ("Hinweis gem. § 107 Abs. 2 EnergieStV",
      "Steuerbegünstigtes Energieerzeugnis! Darf nicht als Kraftstoff verwendet werden, es sei denn, eine solche Verwendung ist nach dem Energiesteuergesetz oder der Energiesteuer-Durchführungsverordnung zulässig. Jede andere Verwendung als Kraftstoff hat steuer- und strafrechtliche Folgen! In Zweifelsfällen wenden Sie sich an Ihr zuständiges Hauptzollamt."),
 ]
@@ -64,8 +64,8 @@ USAGE_ROWS = [
     ("Datenschutz:", "Alle zur Erfüllung des Vertrages erforderlichen Daten werden elektronisch gespeichert, verarbeitet und - soweit zur Vertragserfüllung und aufgrund gesetzlicher Vorschriften notwendig - an andere Stellen weitergegeben. Die Bestimmungen des Bundesdatenschutzgesetzes werden dabei beachtet."),
     ("Beschaffenheit des Trinkwassers:", "Gemäß §45 der Trinkwasserverordnung 2023 informieren die Stadtwerke Bad Homburg v. d. Höhe über die Beschaffenheit ihres Trinkwassers. Aktuelle Trinkwasseranalysen und Angaben zu Härte, Aufbereitungsstoffen und eingesetzten Desinfektionsverfahren sind über die Homepage der Stadtwerke abrufbar."),
     ("Rechtsbehelfsbelehrung (Gebühren):", "Die Kanal- und Trinkwassergebühr ist eine öffentlich-rechtliche Abgabe, die aufgrund der Kanalbeitrags- und Gebührensatzungen der Stadt Bad Homburg durch Verwaltungsakt erhoben wird. Gegen diesen Verwaltungsakt kann bei den Stadtwerken schriftlich oder zur Niederschrift Widerspruch eingelegt werden. Die Frist zur Einlegung des Widerspruchs beträgt einen Monat."),
-    ("Servicezeiten:", "Wir stehen Ihnen gerne unter der Rufnummer 06172 4013-0 oder in unserem Kundencenter montags bis donnerstags von 8:00 Uhr bis 16:00 Uhr und freitags von 8:00 Uhr bis 12:00 Uhr zur Verfügung."),
-    ("Notrufnummer:", "Das Entstörungsmanagement ist unter der Telefonnummer 06172 4013-0 erreichbar."),
+    ("Servicezeiten:", "Wir stehen Ihnen gerne unter der Rufnummer 01234 5678-0 oder in unserem Kundencenter montags bis donnerstags von 8:00 Uhr bis 16:00 Uhr und freitags von 8:00 Uhr bis 12:00 Uhr zur Verfügung."),
+    ("Notrufnummer:", "Das Entstörungsmanagement ist unter der Telefonnummer 01234 5678-0 erreichbar."),
     ("Gebühren:", "FEE"),
     ("Vertragsdauer:", "In der Grundversorgung (VIVO Gas mini, VIVO Gas medi oder VIVO Gas maxi) gilt eine unbefristete Laufzeit. Die Grundversorgungstarife sind jederzeit mit einer Frist von zwei Wochen kündbar."),
     ("Lieferantenwechsel:", "Der Lieferantenwechsel ist kostenfrei und innerhalb der vertraglichen und gesetzlichen Fristen möglich."),

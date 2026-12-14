@@ -163,7 +163,7 @@ def draw():
 
     put(s, 31.3, 776.3, "Récépissé", scale=1.6)
     put(s, 31.3, 808.7, "Compte / Payable à", MUTED, scale=0.8)
-    put(s, 31.3, 819.8, "CH93 0076 2011 6238 5295 7")
+    put(s, 31.3, 819.8, "CH00 0000 0000 0000 0000 0")
     put(s, 31.3, 833.0, "Atelier Léman Sàrl")
     put(s, 31.3, 846.1, "Rue du Lac 12")
     put(s, 31.3, 859.2, "1820 Montreux")
@@ -188,7 +188,7 @@ def draw():
     put(s, 388.4, 1061.7, money(net + vat, sep=" "))
 
     right = 511.7
-    for y, text, color in ((777.9, "Compte / Payable à", MUTED), (792.6, "CH93 0076 2011 6238 5295 7", INK),
+    for y, text, color in ((777.9, "Compte / Payable à", MUTED), (792.6, "CH00 0000 0000 0000 0000 0", INK),
                            (808.8, "Atelier Léman Sàrl", INK), (825.0, "Rue du Lac 12", INK),
                            (841.2, "1820 Montreux", INK), (874.2, "Informations supplémentaires", MUTED),
                            (888.8, "Facture INV-2026-001", INK), (921.8, "Payable par", MUTED),
