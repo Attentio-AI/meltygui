@@ -2429,6 +2429,10 @@ working example.
   view rendering. Use Source's Rust scanner for layout analysis. Try local
   additive offsets at geometric expressions, including implicit spacing.
   Equivalent measurements can share one representative.
+- **Embedded applications** (2026-12-14). Apply ordinary signed margins to
+  the unmodified Entry Points conversation list and repository panels.
+  Follow local geometry through complex drawing code without rerunning
+  event handling or exposing measurement objects to application state.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

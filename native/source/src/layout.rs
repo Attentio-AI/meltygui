@@ -101,7 +101,7 @@ fn loop_names(t: &[Token], start: usize, end: usize) -> Names {
         .collect()
 }
 
-pub fn read(text: &str) -> Option<Facts> {
+pub fn read(text: &str, partial: bool) -> Option<Facts> {
     let t = tokens(text)?;
     let def = t.iter().position(|w| w.depth == 0 && w.word == "def")?;
     let colon = def
@@ -121,6 +121,7 @@ pub fn read(text: &str) -> Option<Facts> {
         let mut end = start;
         let mut assign = None;
         let mut generator = None;
+        let mut opaque = false;
         while end < t.len() {
             let w = &t[end];
             if w.depth == 0 {
@@ -137,12 +138,17 @@ pub fn read(text: &str) -> Option<Facts> {
                 }
                 if matches!(w.word, "=" | "+=" | "-=" | "*=" | "/=") {
                     if assign.is_some() {
-                        return None;
+                        if !partial {
+                            return None;
+                        }
+                        opaque = true;
                     }
                     assign = Some(end);
                 }
             }
-            if matches!(
+            if partial && matches!(w.word, "lambda" | ":=" | "global" | "nonlocal") {
+                opaque = true;
+            } else if matches!(
                 w.word,
                 "def"
                     | "class"
@@ -186,14 +192,15 @@ pub fn read(text: &str) -> Option<Facts> {
                 safe = false;
             }
             if w.word == "for" && w.depth > 0 {
-                if generator.is_some() {
-                    return None;
-                }
                 let open = (start..end).rev().find(|&i| t[i].close > end)?;
-                if t[open].word != "(" {
-                    return None;
+                if generator.is_some() || t[open].word != "(" {
+                    if !partial {
+                        return None;
+                    }
+                    opaque = true;
+                } else {
+                    generator = Some((open, end));
                 }
-                generator = Some((open, end));
             }
             end += 1;
             if w.word == ":" && w.depth == 0 && matches!(head.word, "if" | "elif" | "else" | "for")
@@ -216,6 +223,24 @@ pub fn read(text: &str) -> Option<Facts> {
             .last()
             .map(|(_, names)| names.clone())
             .unwrap_or_default();
+        // A partial plan observes only local geometry. Keep the statement as
+        // a barrier without binding its comprehension or walking its calls.
+        if opaque {
+            safe = false;
+            statements.push((
+                indent,
+                head.lo,
+                t[end - 1].hi,
+                "opaque".into(),
+                head.lo,
+                vec![],
+                false,
+                outer,
+                None,
+            ));
+            start = end;
+            continue;
+        }
         let generated =
             generator.map(|(open, at)| (t[open + 1].lo, t[at - 1].hi, loop_names(&t, at + 1, end)));
         let mut rhs = start;

@@ -78,9 +78,9 @@ class Source:
     fixed = False
 
     @staticmethod
-    def _layout(text):
+    def _layout(text, *, partial=False):
         """Byte spans for a single layout definition, without opening an editor session."""
-        return Native._layout(text)
+        return Native._layout(text, True) if partial else Native._layout(text)
 
     def __new__(cls, text='', path=None, version=0, **how):
         """`Source(text, path)` is a text of its own. Anything else passed first (a class, a

@@ -1221,7 +1221,8 @@ def recorder(base):
 
         def _draw_layout(self, fn, args):
             if self.layout is None or self.layout.code is not fn.__code__:
-                if not any(type(v) in (tuple, list) and v for v in args.values()):
+                if ("app" not in args and "begin_child" not in fn.__code__.co_names
+                        and not any(type(v) in (tuple, list) and v for v in args.values())):
                     return fn(**args)
                 from meltygui.core.styling.layout_style import Layout
                 self.layout = Layout(fn)

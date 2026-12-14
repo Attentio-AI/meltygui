@@ -347,8 +347,9 @@ pub(crate) fn retire(facts: Arc<Facts>) {
 #[pymethods]
 impl Source {
     #[staticmethod]
-    fn _layout(text: &str) -> PyResult<layout::Facts> {
-        layout::read(text).ok_or_else(|| pyo3::exceptions::PyValueError::new_err("Unsupported layout definition"))
+    #[pyo3(signature = (text, partial=false))]
+    fn _layout(text: &str, partial: bool) -> PyResult<layout::Facts> {
+        layout::read(text, partial).ok_or_else(|| pyo3::exceptions::PyValueError::new_err("Unsupported layout definition"))
     }
 
     #[new]

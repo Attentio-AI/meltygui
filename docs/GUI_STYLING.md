@@ -248,17 +248,50 @@ cursor position 48 px below its start. The panel separately sums 48 px per
 item before drawing. The solver checks both advances together, so changing
 the bottom margin also moves the panel bottom and the following view.
 
-This path handles one horizontal or vertical sequence of visual peers in
-a retained view, with a nonempty list or tuple argument and ordinary
-source-backed drawing helpers. The perpendicular axis, view insets and
-other style properties stay native. Nested style pushes within a body,
-scrolling views, opaque controls, unsupported control flow and ambiguous
-row identities retain the existing placement path. A range loop can use
-`rows[i]` to recover an item from one list or tuple argument. A bare integer
-index has no row identity. A helper receiving the actual row can own offsets.
-Inline rows can move their leading edge just like row helpers. A vertical
-stack receiving only side insets keeps native placement from its first draw.
-A recording that cannot be applied directly requests a follow-up frame.
+The retained plan above handles one horizontal or vertical sequence of
+visual peers, with a nonempty list or tuple argument and ordinary
+source-backed drawing helpers. A range loop can use `rows[i]` to recover
+an item from a single sequence argument. A bare integer index has no row
+identity. A vertical stack receiving only side insets keeps native placement
+from its first draw. A recording that cannot be applied directly requests
+a follow-up frame.
+
+ImGui children can also contain lists built inside a view or a
+`gui_module` application. For example, an application can already draw
+its scrolling rows like this, with the caller supplying the style.
+
+```python
+# Host
+with style(margin=[0, (0, 3, 0, 4)]):
+    guest(name="list")
+
+# Inside a child window in the hosted app
+for row in items:
+    x, y = imgui.get_cursor_screen_pos()
+    width = imgui.get_content_region_available().x
+    clicked = imgui.invisible_button(row.id, width, 40)
+    if imgui.is_item_visible():
+        paint(row, x, y, width)
+```
+
+The scanner pairs a cursor read with an available-width invisible button
+in a loop or a row helper. The example advances an extra 7 px per row.
+The leading 3 px takes effect before reading the cursor, so hovering,
+clicking, clipping and painting share coordinates. Clipped rows still
+advance. If negative margins bring the next row inside the current
+button, its top ends the current row's hover and click area. The button
+still reports the original size to code that uses it to draw the row.
+Separate child windows keep their own cursors and scroll ranges.
+
+A sum or loop accumulation can size a panel painted before its rows.
+A local derivative checks whether its bottom follows the total one for one.
+Such a panel consumes a margin stop and grows with the rows inside it.
+A fixed viewport keeps its size. A centering expression can use a sum of
+row contributions or a row count times a stride. Data, event handling and
+visibility checks run once in the application. The local plan observes new
+allocations each time the view runs, including changes in order or animation.
+Horizontal styling stays with the visual hierarchy. Unsupported source,
+ambiguous measurements, tables and inline controls retain native placement.
 
 ### Trace a layout measurement experimentally
 

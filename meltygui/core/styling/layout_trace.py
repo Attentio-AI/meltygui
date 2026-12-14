@@ -36,7 +36,7 @@ class _Delta:
     __name__: str
 
 
-def _source(fn):
+def _source(fn, *, partial=False):
     from meltygui.model.source_model import Source
 
     code = fn.__code__
@@ -47,7 +47,7 @@ def _source(fn):
     if not lines:
         raise OSError(f"No source for {fn.__qualname__}")
     text = "".join(lines)
-    body, statements, calls, reads, safe = Source._layout(text)
+    body, statements, calls, reads, safe = Source._layout(text, partial=partial)
     return text.encode(), body, statements, calls, reads, safe
 
 

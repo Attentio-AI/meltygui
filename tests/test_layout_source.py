@@ -21,6 +21,18 @@ def render(rows, size=expensive()):
     assert statements and reads and safe
 
 
+def test_opaque_expressions_leave_layout_sites_available():
+    code = """def guest(rows):
+    found = [r for r in rows if r.active]
+    keyed = sorted(found, key=lambda r: r.name)
+    for row in keyed:
+        item(row)
+"""
+    _, _, calls, _, safe = Source._layout(code, partial=True)
+    assert not safe
+    assert [(name, loop) for _, _, _, name, _, loop in calls if name == "item"] == [("item", ["row"])]
+
+
 def test_generator_binds_its_item_before_the_measurement():
     code = "def total(rows):\n    return sum(extent(row) for row in rows)\n"
     _, _, calls, reads, _ = Source._layout(code)

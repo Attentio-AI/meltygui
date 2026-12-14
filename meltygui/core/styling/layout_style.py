@@ -304,9 +304,35 @@ class Layout:
                 self.applied = _place(probe, targets, axis, amounts, self.columns)
         return self.applied
 
+    def hosted(self, scope, app, *args):
+        if self.plan is None:
+            from meltygui.core.styling.layout_children import Children
+
+            self.plan = Children.hosted(app.namespace)
+        return self.plan.draw(self, scope, app.run, *args)
+
     def draw(self, scope, fn, args):
+        app = args.get("app")
+        if app is not None and hasattr(imgui.core, "_layout_row"):
+            from meltygui.core.rendering.gui_module import App
+
+            if isinstance(app, App):
+                app.layout = self, scope
+                try:
+                    return fn(**args)
+                finally:
+                    app.layout = None
         if self.skipped:
             return fn(**args)
+        if "begin_child" in self.code.co_names and hasattr(imgui.core, "_layout_row"):
+            from meltygui.core.styling.layout_children import Children
+
+            if self.plan is None:
+                self.plan = Children.direct(fn)
+                if self.plan is None:
+                    self.skipped = True
+                    return fn(**args)
+            return self.plan.draw(self, scope, self.plan.submit, fn, args)
         if not any(type(v) in (tuple, list) and v for v in args.values()):
             self.probe = self.applied = None
             return fn(**args)

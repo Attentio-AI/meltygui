@@ -64,6 +64,287 @@ def scope_of(host, body):
     return node, host.cache.captures[node]
 
 
+# This module owns its rows. None of the row data crosses the retained call.
+GUEST = """
+import glfw, imgui
+
+reverse = False
+events = []
+runs = []
+geometry = []
+pressed = []
+scroll = []
+viewport = []
+
+def details(row):
+    events.append(row[0])
+    return row[1]
+
+def card(row):
+    x, y = imgui.get_cursor_screen_pos()
+    width = imgui.get_content_region_available().x
+    imgui.push_id(row[0])
+    hit = imgui.invisible_button('hit', width, row[1])
+    if hit:
+        pressed.append(row[0])
+    imgui.pop_id()
+    if imgui.is_item_visible():
+        draw = imgui.get_window_draw_list()
+        draw.push_clip_rect(x, y, x + width, y + row[1], True)
+        draw.add_rect_filled(x+24, y, x+width-4, y+21, 0xff332211)
+        draw.add_circle_filled(x+11, y+10, 6, 0xffffffff)
+        draw.add_text(x+26, y+2, 0xffffffff, row[0])
+        draw.pop_clip_rect()
+    geometry.append((row[0], y, imgui.get_item_rect_min().y, imgui.get_item_rect_max().y))
+
+def panel(rows):
+    draw = imgui.get_window_draw_list()
+    x, y = imgui.get_cursor_screen_pos()
+    height = 0
+    for row in rows:
+        height += details(row)
+    edges = x, y-3, x+196, y+height+3
+    viewport.append(draw.vtx_buffer_size)
+    draw.add_rect_filled(*edges, 0xff335577)
+    draw.add_rect(*edges, 0xffffffff)
+
+def stack():
+    groups = [[('a', 30), ('b', 27)], [('c', 33), ('d', 29)]]
+    if reverse:
+        groups.reverse()
+    x, y = imgui.get_cursor_screen_pos()
+    draw = imgui.get_window_draw_list()
+    viewport.append(draw.vtx_buffer_size)
+    draw.add_rect_filled(x, y, x+200, y+240, 0xff112233)
+    for group in groups:
+        imgui.dummy(0, 6)
+        panel(group)
+        for row in group:
+            card(row)
+        imgui.dummy(0, 6)
+    scroll.append(imgui.get_cursor_screen_pos().y)
+
+def centered():
+    rows = [str(i) for i in range(3)]
+    spare = imgui.get_content_region_available().y - len(rows) * (24 + 4)
+    if spare > 0:
+        imgui.set_cursor_pos((0, spare / 2))
+    for key in rows:
+        x, y = imgui.get_cursor_screen_pos()
+        width = imgui.get_content_region_available().x
+        imgui.invisible_button(key, width, 24 + 4)
+        if imgui.is_item_visible():
+            imgui.get_window_draw_list().add_rect_filled(x, y, x+width, y+24, 0xff335577)
+        geometry.append((key, y, imgui.get_item_rect_min().y, imgui.get_item_rect_max().y))
+
+while True:
+    glfw.wait_events()
+    imgui.new_frame()
+    runs.append(len(geometry))
+    geometry.clear()
+    viewport.clear()
+    imgui.push_style_var(imgui.STYLE_ITEM_SPACING, (0., 0.))
+    imgui.begin_child('stack', 200, 124, False)
+    stack()
+    scroll.append(imgui.get_scroll_max_y())
+    imgui.end_child()
+    imgui.set_cursor_pos((210, 0))
+    imgui.begin_child('center', 200, 190, False)
+    centered()
+    imgui.end_child()
+    imgui.pop_style_var()
+"""
+
+
+@pytest.mark.parametrize("top, bottom, nested", [(5, 3, False), (-2, -1, False), (3, 2, True)])
+def test_guest_local_measurements_and_live_rows(tmp_path, top, bottom, nested):
+    import ctypes
+
+    from meltygui import gui_module
+
+    path = tmp_path / "guest.py"
+    path.write_text(GUEST)
+    guest = gui_module(path, background=False, live=False)
+
+    def app(reverse):
+        with style(margin=[0] * (2 if nested else 1) + [(0, top, 0, bottom)]):
+            guest(reverse=reverse, name="guest", left=0, top=0, width=430, height=250)
+
+    host = Host(app, reverse=False)
+    try:
+        node, capture = scope_of(host, guest.__gui_definition__[0])
+        module = next(iter(host.cache.bindings.values())).state.app
+        gap = top + bottom
+        for frame, reverse in enumerate((False, True, True, False), 1):
+            if frame > 1:
+                if reverse == host.arguments["reverse"]:
+                    host.cache.graph.invalidate_node(node)
+                host.frame(reverse=reverse)
+            assert module.error is None
+            ns = module.namespace
+            assert len(ns["runs"]) == frame
+            assert len(ns["events"]) == 4 * frame
+            groups = [[("a", 30), ("b", 27)], [("c", 33), ("d", 29)]]
+            y, hits, bounds = 0, [], [(0, 240)]
+            for group in reversed(groups) if reverse else groups:
+                y += 6
+                begin = y
+                for key, height in group:
+                    hits.append((key, y + top, y + top, y + top + height))
+                    y += height + gap
+                bounds.append((begin - 3, y + 3))
+                y += 6
+            assert ns["geometry"][:4] == hits
+            assert ns["scroll"][-2] == y
+            if frame > 1:
+                assert ns["scroll"][-1] == max(0, y - 124)
+            pitch = 28 if nested else 28 + gap
+            start = (190 - 3 * pitch) / 2 + (0 if nested else top)
+            assert [row[1] for row in ns["geometry"][4:]] == [start + i * pitch for i in range(3)]
+            assert all(type(val) is float for row in ns["geometry"] for val in row[1:])
+            vertices = capture.draw_lists[1].vtx_buffer_data
+            for mark, (a, b) in zip(ns["viewport"], bounds, strict=True):
+                assert ctypes.c_float.from_address(vertices + mark * 20 + 4).value == a
+                assert ctypes.c_float.from_address(vertices + (mark + 2) * 20 + 4).value == b
+            placed = capture.layout.applied
+            assert (placed.rows, placed.panels) == (7, 2)
+            assert placed.advance == (4 if nested else 7) * gap
+        before = len(ns["runs"])
+        host.frame()
+        assert len(ns["runs"]) == before
+        host.click(70, 36 + gap + top + 1)
+        assert ns["pressed"] == ["b"]
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize("boxes", [False, True])
+def test_negative_margin_gives_the_overlapping_hit_to_the_next_row(tmp_path, boxes):
+    from meltygui import gui_module
+
+    path = tmp_path / "hits.py"
+    path.write_text("""
+import glfw, imgui
+
+pressed = []
+hover = []
+measured = []
+runs = []
+
+def paint():
+    hover.clear()
+    draw = imgui.get_window_draw_list()
+    start = imgui.get_cursor_screen_pos().y
+    for index in range(10):
+        x, y = imgui.get_cursor_screen_pos()
+        width = imgui.get_content_region_available().x
+        clicked = imgui.invisible_button(str(index), width, 48)
+        if imgui.is_item_hovered():
+            hover.append(index)
+        if clicked:
+            pressed.append(index)
+        if imgui.is_item_visible():
+            draw.add_rect_filled(x, y, x+width, y+40, 0xff335577)
+            draw.add_text(x+4, y+2, 0xffffffff, str(index))
+    measured.append((imgui.get_cursor_screen_pos().y - start, imgui.get_scroll_max_y()))
+
+while True:
+    glfw.wait_events()
+    imgui.new_frame()
+    runs.append(len(measured))
+    imgui.push_style_var(imgui.STYLE_ITEM_SPACING, (0., 0.))
+    imgui.begin_child("results", 240, 184)
+    paint()
+    imgui.end_child()
+    imgui.pop_style_var()
+""")
+    guest = gui_module(path, background=False, live=False)
+
+    def gap(kind):
+        return (0, 0, 0, -4) if kind == "box" else None
+
+    def app():
+        with style(margin=gap if boxes else [0, (0, 0, 0, -4)]):
+            guest(name="results", left=0, top=0, width=240, height=184)
+
+    host = Host(app)
+    try:
+        module = next(iter(host.cache.bindings.values())).state.app
+        assert module.error is None
+        state = module.namespace
+        _, capture = scope_of(host, guest.__gui_definition__[0])
+        assert capture.layout.applied.sites == ("paint",)
+        assert capture.layout.applied.rows == 10
+        assert capture.layout.applied.advance == -40
+        assert state["runs"] == [0]
+        for y, owner in ((91, 2), (87, 1), (88, 2)):
+            host.frame(position=(75, y))
+            host.click(75, y)
+            assert state["pressed"] == [owner]
+            assert state["hover"] == [owner]
+            state["pressed"].clear()
+        assert state["measured"][-1] == (440, 256)
+    finally:
+        host.close()
+
+
+def test_internal_rows_in_ordinary_child_keep_native_values():
+    frames = []
+
+    @gui(height=None)
+    def host_list():
+        imgui.begin_child("inside", 180, 96)
+        try:
+            labels = [str(i) for i in range(3)]
+            row = []
+            for label in labels:
+                x, y = imgui.get_cursor_screen_pos()
+                width = imgui.get_content_region_available().x
+                imgui.invisible_button(label, width, 24)
+                row.append((y, imgui.get_item_rect_min().y))
+                imgui.get_window_draw_list().add_text(x, y, 0xffffffff, label)
+            frames.append(row)
+        finally:
+            imgui.end_child()
+
+    def app():
+        with style(margin=[0, (0, 3, 0, 4)]):
+            host_list(width=190)
+
+    host = Host(app)
+    try:
+        assert frames == [[(3, 3), (38, 38), (73, 73)]]
+        node, scope = scope_of(host, host_list.__gui_definition__[0])
+        assert scope.layout.applied.rows == 3
+        host.cache.graph.invalidate_node(node)
+        host.frame()
+        assert len(frames) == 2 and frames[1] == frames[0]
+    finally:
+        host.close()
+
+
+def test_unknown_guest_expression_does_not_consume_a_scalar(tmp_path):
+    from meltygui import gui_module
+
+    path = tmp_path / "opaque.py"
+    path.write_text(GUEST.replace("y+height+3", "y+(height // 2)+3"))
+    view = gui_module(path, background=False, live=False)
+
+    def app():
+        with style(margin=[0, (0, 5, 0, 3)]):
+            view(name="opaque", width=430, height=250)
+
+    host = Host(app)
+    try:
+        module = next(iter(host.cache.bindings.values())).state.app
+        assert module.error is None
+        assert len(module.namespace["geometry"]) == 7
+        _, capture = scope_of(host, view.__gui_definition__[0])
+        assert capture.layout.applied.panels == 0
+    finally:
+        host.close()
+
+
 def test_relative_style_owns_the_whole_flow_and_reuses_the_recording():
     view = gui(height=None)(feed)
 

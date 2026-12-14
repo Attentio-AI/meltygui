@@ -1421,6 +1421,8 @@ class App:
         # What one view execution calls with (draw_state, cache, values): `draw`, or the window function
         # itself when that is all there is (`start`).
         self.run = self.draw
+        self.layout = None  # transient, while submitting a styled frame
+        self.prepare_layout = False
         # frames: its own frame loops (generators); roots: a meltygui app's window functions (window_frame).
         self.frames, self.roots, self.exits, self.refresh, self.modules = [], [], [], [], {}
         self.colors, self.made = {}, {}     # made: its own shims, by maker (SHIMS)
@@ -1464,6 +1466,7 @@ class App:
         self.namespace.update({'__file__': program.code.co_filename, ARGS: args, APP: self, DRAWN: False,
                                '__builtins__': SCOPE})
         self.wake, self.again, self.show = wake, again, show
+        self.prepare_layout = self.layout is not None
         if background and (program.seconds is None or program.seconds > INLINE):
             load_later(self.load_module)
         else:
@@ -1481,6 +1484,10 @@ class App:
                                  f'{" / ".join(WAIT_CALLS)} and no @os_window)')
             if not self.frames and len(self.roots) == 1:
                 self.run = self.roots[0]
+            if self.frames and self.prepare_layout:
+                # Compile on the same loader as the program, before a frame runs.
+                from meltygui.core.styling.layout_children import Children
+                Children.hosted(namespace)
             self.ready = True
         except BaseException:
             self.fail()
@@ -1739,7 +1746,11 @@ def gui_module(path, *, background=True, live=None, **decoration):
             app.state = draw_state
             app.room = values.get('height')
             try:
-                app.run(draw_state, cache, values)
+                if app.layout is None or not app.frames:
+                    app.run(draw_state, cache, values)
+                else:
+                    layout, scope = app.layout
+                    layout.hosted(scope, app, draw_state, cache, values)
             except Exception:
                 app.fail()
             if app.error is None:
