@@ -117,7 +117,7 @@ def row(background=None, radius=None, margin=None, font_size=None, weight=None, 
         outline=None):
     """What a `@style` writes for its view."""
     return {'background': background, 'radius': radius, 'outline': outline, 'margin': margin, 'font_size': font_size,
-            'weight': weight, 'font': font, 'level': level}
+            'weight': weight, 'font': font, 'level': level, 'hierarchy': None}
 
 
 @pytest.fixture(autouse=True)
@@ -180,6 +180,22 @@ def test_class_style_reads_only_supported_names_and_keeps_overrides(rules):
         style(None)
     with pytest.raises(TypeError):
         style(Look, bogus=1)
+
+
+def test_hierarchy_inherits_overrides_and_reads_live_class_values(rules):
+    class Look:
+        hierarchy = True
+
+    saved = style(Look)
+    assert saved.hierarchy
+    assert not style(Look, hierarchy=False).hierarchy
+    outer = relative_style.over(relative_style.NOTHING, saved)
+    assert relative_style.over(outer, style(margin=2))['hierarchy']
+    assert not relative_style.over(outer, style(hierarchy=False))['hierarchy']
+    Look.hierarchy = False
+    assert not saved.hierarchy
+    with pytest.raises(TypeError, match='hierarchy'):
+        style(hierarchy='yes')
 
 
 def test_class_style_reused_outside_a_view_refreshes_on_each_push(rules):

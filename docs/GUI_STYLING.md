@@ -178,6 +178,10 @@ adjust the rows and the cards where the grouping finds both. See
 `~/Desktop/cleanslate/style_hierarchy_demo.py`. Only the margin pass uses implied
 groups in this iteration. Other relative properties still follow painted fills.
 
+Use `style(hierarchy=True)` to see the painted groups, including at zero margin.
+Cyan, amber, pink, green and violet mark increasing depth. Faint edges show the
+original bounds wherever an inset changes them. The overlay adds no layout items.
+Use `hierarchy=False` in a nested style to hide it there.
 To measure grouping separately, pass `tools/visual_hierarchy.py` to the benchmark's
 `evaluate.py` and `temporal.py`. The first update adds all items to an empty state.
 A changed draw batch is regrouped as a unit. Where the gap is ambiguous, the previous

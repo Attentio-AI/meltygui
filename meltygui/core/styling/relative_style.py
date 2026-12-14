@@ -260,7 +260,7 @@ from meltygui.core.styling.style_table import EMPTY
 # it as (`margin` four sides, `outline` a width, `font_size` and `weight` a number or
 # stops, `font` a family number or stops of them, `level` a number). One more is its name here,
 # its keyword and check in `style`, and where the binding is told it (`recorder`).
-PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level')
+PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level', 'hierarchy')
 # The font properties that take stops.
 STOPPED = ('font_size', 'weight', 'font')
 # All a style gives the things under it: those, and what is no rule of a shape or a font (`over`, `joined`).
@@ -303,7 +303,7 @@ OPEN = [0]
 LAST = [lambda: None]
 # What of a run a pushed style changes, and so what the binding is told as it is pushed and popped
 # (`style.gives`, `Levels.tell_run`): its colour rules, its margin, its fonts, its effects.
-COLOURS, MARGINS, FONTS, LOOKS = 1, 2, 4, 8
+COLOURS, MARGINS, FONTS, LOOKS, HIERARCHY = 1, 2, 4, 8, 16
 
 
 def named(rule):
@@ -669,6 +669,11 @@ def _checked(check, *args):
         return None
 
 
+def _hierarchy(value):
+    if type(value) is not bool:
+        raise TypeError('style(hierarchy=...) takes True or False')
+    return value
+
 def _view(view):
     if not callable(view):
         raise TypeError(f'style(view=...) takes what draws the thing: a view, or anything that can be called, not {view!r}')
@@ -696,6 +701,7 @@ class style:
     Negative margins close gaps and can overlap neighbours. A vertical gap includes
     the previous item's bottom margin and the next item's top margin.
     Groups of draw-list text and images in a capture take their margin inside the group.
+    `hierarchy=True` outlines these groups by depth, with faint bounds before insets.
     `font_size` is the size of text, in points: a font is relative to the font around it. A rule is
     asked with `parent`, the size in force around it, and `delta`, how much larger the code wrote
     this font (0 unless it pushed one): as a view begins, as a block opens, on opaque fills and for each
@@ -719,7 +725,7 @@ class style:
 
     def __init__(self, source=MISSING, /, *, background=MISSING, radius=MISSING, outline=MISSING,
                  margin=MISSING, font_size=MISSING, weight=MISSING, font=MISSING, level=MISSING,
-                 inside=MISSING, effect=MISSING, view=MISSING):
+                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING):
         self._source = None
         if source is not MISSING or (isinstance(inside, dict) and
                                      any(type(item) is style and item._source is not None for item in inside.values())):
@@ -733,6 +739,7 @@ class style:
         self.radius = None if radius is MISSING or radius is None else _checked(_radius, radius, self.level)
         self.outline = None if outline is MISSING or outline is None else _checked(stroke, outline, self.level)
         self.margin = None if margin is MISSING or margin is None else _checked(sides, margin, self.level)
+        self.hierarchy = None if hierarchy is MISSING or hierarchy is None else _checked(_hierarchy, hierarchy)
         self.font_size = None if font_size is MISSING or font_size is None else _checked(scalar, 'font_size', font_size)
         self.weight = None if weight is MISSING or weight is None else _checked(scalar, 'weight', weight)
         self.font = None if font is MISSING or font is None else _checked(faced, font)
@@ -760,6 +767,7 @@ class style:
         self.given = tuple([(name, value) for name, value in zip(PROPERTIES, given) if value is not None])
         self.gives = ((COLOURS if self.background is not None or self.radius is not None or self.outline is not None else 0)
                       | (MARGINS if self.margin is not None else 0)
+                      | (HIERARCHY if self.hierarchy is not None else 0)
                       | (FONTS if (self.font_size is not None or self.weight is not None or self.font is not None
                                    or self.level is not None) else 0)
                       | (LOOKS if self.effect is not None else 0))
@@ -1031,6 +1039,7 @@ def recorder(base):
         radius = None       # the `radius` of the nearest that gives one
         outline = None      # the `outline` of the nearest that gives one: a rule or a width
         margin = None       # the `margin` of the nearest that gives one: a rule or four sides
+        hierarchy = None
         font_size = None    # the `font_size` the binding is told: the rule of the nearest that gives one, the number its
         weight = None       # own @style gives, or None (it keeps the font around it); `weight` the same
         font = None         # the same for its family (`found`), by number
@@ -1078,6 +1087,7 @@ def recorder(base):
                     raise RuntimeError('style(outline=...) needs meltygui-imgui 2.0.20: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
                 self.margin = levels.rule(self.node, self.name, 'margin')
+                self.hierarchy = levels.rule(self.node, self.name, 'hierarchy')
                 if self.margin is not None and not hasattr(levels.owner.imgui, 'STYLE_CASCADE'):
                     raise RuntimeError('style(margin=...) needs meltygui-imgui 2.0.14: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
@@ -1200,6 +1210,8 @@ def recorder(base):
             else:
                 self.restyle(self.rule, tint, self.portal, None, self.radius)
             base.begin_view(self, width, height, x, y, label)
+            if self.hierarchy:
+                levels.owner.imgui.core._show_hierarchy(self, True)
 
         def end(self):
             # (A body that raised ends here, with no `end_view`.)
@@ -1725,7 +1737,7 @@ class Levels:
             elif user != node and user not in owner.stack and user in owner.records:
                 owner.wake_next(user)
 
-    def tell_run(self, what=COLOURS | MARGINS | FONTS | LOOKS):
+    def tell_run(self, what=COLOURS | MARGINS | FONTS | LOOKS | HIERARCHY):
         """Tell the binding the rules of the rest of the running view's run: the push on top, and
         under it what the run began with. `what`: only those a style that was pushed or popped
         gives (`style.gives`), since the others are as the binding was told them."""
@@ -1742,6 +1754,9 @@ class Levels:
                     scope.rules(background, radius)
                 else:
                     scope.rules(background, radius, outline)
+            if what & HIERARCHY:
+                visible = scope.hierarchy if row['hierarchy'] is None else row['hierarchy']
+                self.owner.imgui.core._show_hierarchy(scope, bool(visible))
             if what & MARGINS and (row['margin'] is not None or scope.spaced):
                 # A block can be the first margin in a scrolling view. Its
                 # children are in content coordinates, its fills in the viewport.
