@@ -2387,6 +2387,9 @@ working example.
 - **Margins must account for siblings** (2026-12-14). After trying the visual hierarchy
   prototype, Lukas clarified that keeping a parent's bounds fixed must still allow a
   margin to push following siblings. Shrinking each painted group in place misses this.
+- **Deduplicate shared visual edges** (2026-12-14). In wrapped Entry Points, the green
+  box has one visible right edge at zero margin. Adjusting the right margin should keep
+  that edge together when multiple nested scopes describe it.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."
