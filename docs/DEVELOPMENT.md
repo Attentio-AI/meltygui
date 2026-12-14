@@ -145,6 +145,21 @@ and exits after the first frame:
 MELTY_BENCH=1 .venv/bin/python examples/tensor_live.py
 ```
 
+### The ImGui layout gauntlet
+
+`tests/gauntlet/screens/` holds 30 plain Dear ImGui screens (dialogs, help and manual
+pages, API references, a plot, a flow chart, a chat list), each written by a separate
+author from a measured real layout with no knowledge of Melty's layout analysis. Use them
+to try layout work against code nobody shaped for it. A screen is `TITLE`, `SIZE`, a
+`STATE` of plain values and `draw()`; its `.json` is the layout it reproduces.
+`tests/gauntlet/gauntlet.py` runs them headless (`Host`, `variants`, `layout`), and
+`tests/test_gauntlet.py` checks each one draws and follows its `STATE`.
+
+```sh
+.venv/bin/python tests/gauntlet/gauntlet.py look            # pictures in /tmp/gauntlet
+.venv/bin/pytest tests/test_gauntlet.py
+```
+
 ### Start-up
 
 The boot sequence is described at the top of `meltygui/core/runtime/app.py`
