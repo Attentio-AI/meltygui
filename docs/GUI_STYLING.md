@@ -10,6 +10,8 @@ This guide covers the Rust `@gui` runtime. See [setup](DEVELOPMENT.md#setup) and
 | --- | --- |
 | Restyle a view I already use | [The camera inspector](#1-style-an-editable-dictionary) |
 | Understand which row wins | [Overlapping selectors](#resolve-overlapping-selectors) |
+| See which edges move together | [Inspect an edge derivative](#inspect-an-edge-derivative) |
+| Understand coupled margins and fixed columns | [Anchoring and shared space](#anchoring-and-shared-space) |
 | Substitute a renderer in one place | [The counter](#2-swap-a-view-while-keeping-its-state) |
 | Write a shader or sample the backdrop | [Two lenses](#3-paint-two-overlapping-glass-lenses) |
 | Understand a stale value or unexpected redraw | [Live edits](#when-a-live-edit-appears) |
@@ -248,9 +250,9 @@ cursor position 48 px below its start. The panel separately sums 48 px per
 item before drawing. The solver checks both advances together, so changing
 the bottom margin also moves the panel bottom and the following view.
 
-The retained plan above handles one horizontal or vertical sequence of
-visual peers, with a nonempty list or tuple argument and ordinary
-source-backed drawing helpers. A range loop can use `rows[i]` to recover
+The retained plan can follow horizontal and vertical sequences of visual
+peers, including columns with rows inside them. It uses a nonempty list or
+tuple argument and ordinary source-backed drawing helpers. A range loop can use `rows[i]` to recover
 an item from a single sequence argument. A bare integer index has no row
 identity. A vertical stack receiving only side insets keeps native placement
 from its first draw. A recording that cannot be applied directly requests
@@ -290,8 +292,102 @@ A fixed viewport keeps its size. A centering expression can use a sum of
 row contributions or a row count times a stride. Data, event handling and
 visibility checks run once in the application. The local plan observes new
 allocations each time the view runs, including changes in order or animation.
-Horizontal styling stays with the visual hierarchy. Unsupported source,
-ambiguous measurements, tables and inline controls retain native placement.
+Unsupported source, ambiguous measurements, tables and inline controls
+retain native placement.
+
+### Anchoring and shared space
+
+Consider two flexible lists separated by a fixed-width Dock. Both lists
+share the width left after taking out the Dock and the two gaps. If just
+the gap before the Dock grows by 20 px, each list gives up 10 px. The
+Dock moves 10 px to the right. Its width stays fixed, as do the outer
+edges of the two lists.
+
+| Edge | Change per pixel added to the first gap |
+| --- | ---: |
+| Chats left | 0 |
+| Chats right | −0.5 |
+| Dock left and right | +0.5 |
+| Tasks left | +0.5 |
+| Tasks right | 0 |
+
+The fractions come from the drawing's width calculation. If Chats gets a
+quarter of the flexible space it gives up 5 px in the same example. If
+a minimum width binds, the remaining change has to fit in the other list.
+
+When both gaps grow by 10 px the lists still lose 10 px each, but the
+Dock stays centered. In a hosted app, a helper can compute the columns
+from a supplied width and return a list of `(key, start, size)` tuples.
+For a recognized partition the solver reserves the requested gaps and
+uses the recorded calculation to redistribute the remaining span. The
+host passes ordinary numbers to the application.
+
+A wrapping panel can move both edges. With a centered panel, an extra
+12 px of content moves the top up 6 px and the bottom down 6 px. A panel
+pinned at the bottom instead moves its top up 12 px. The solver uses
+measured edge responses when the shared sizing calculation is available.
+
+Try `~/Desktop/meltygui/.venv/bin/python ~/Desktop/cleanslate/layout_axes.py`.
+Change **Column gap** and **Row gap** together. Set **Left share** to
+25% and narrow the window. The left column stops shrinking at 128 px and
+the center column stays 88 px wide. The lists stay vertically centered.
+
+```python
+with style(margin=[0, 0, (0, 0, across, 0), (0, 0, 0, down)]):
+    board(selected, lanes=lanes, share=50, name="board", width=708, height=336)
+```
+
+### Inspect an edge derivative
+
+Run `~/Desktop/meltygui/.venv/bin/python ~/Desktop/cleanslate/layout_derivatives.py`.
+Click the left edge of the centered **Review** box to select **Focus width**.
+Hover the opposite edge. Increasing the width by one pixel would move the
+left edge 0.5 px to the left and the right edge 0.5 px to the right. The
+center stays put. The preview queries the recording without applying a resize.
+
+Choose a measurement in **Input** or pick an edge to find a measurement
+that moves it. Pick the same edge again to cycle through alternatives.
+The gold handles mark the selection. Hover another edge to read its signed
+rate for the same input. The rate is movement in pixels per unit of input
+at the current layout. A heavier stroke means a larger absolute rate.
+
+| Edge | Response to increasing the input |
+| --- | --- |
+| Teal | Right or down |
+| Coral | Left or up |
+| Slate | Zero at the current layout |
+| Dashed violet | The recording cannot determine the response |
+
+To inspect your own drawing, prepare the drawing function once and pass
+its probe to `inspect_layout` in the same view. By default, middle-click
+an edge and read the result in a floating window. Left clicks still reach
+the drawing. Keep just the returned selection in view state.
+
+```python
+from meltygui import gui, inspect_layout
+from meltygui.core.styling.layout_basis import prepare
+
+plan = prepare(draw_panel, visual=True)
+
+@gui
+def preview(input_value: tuple, event=None, selection=(), draw_state=None):
+    probe = plan(input_value)
+    draw_state.selection = inspect_layout(probe, event, selection)
+    return False, input_value
+```
+
+If a helper supplies both the panel measurement and an individual row's
+size, the input menu can include a paired offset such as `height [b]`.
+Selecting it adds one unit to both measurements of row **b** in the
+derivative query. A shared field can also have its own entry that affects
+every row. Rows without a short identifier use their paint order.
+
+For a manually seeded `Recorder`, call
+`inspect_layout(tape, event, selection, inputs=measurements)` after leaving
+the recording context, where `measurements` maps seed names to current
+values. Use `labels={record_index: "Title"}` to name a box. A dedicated
+preview can use `primary=True` for left-click selection and reserve space
+for the controls with `bar=(left, top, width)`.
 
 ### Trace a layout measurement experimentally
 
@@ -316,7 +412,7 @@ row, following = tape.forward(height=1)
 # row.values == (0, 0, 0, 1), following.values == (0, 1, 0, 1)
 ```
 
-`tape.records` holds the submitted values. A directional query returns matching
+`tape.records` holds the submitted values. A call to `tape.forward` returns matching
 `Record` objects with signed changes. Boxes are left, top, right, bottom. Cursor,
 size and available-space reads give pairs. A leaf ID is local to its window and
 paint batch. A query can combine several named directions. It never calls a view.
@@ -371,6 +467,9 @@ curves = tape.sweep(points, measures)
 ```
 
 Each measure is an ordered pair of (record index, component) endpoints.
+Use `None` for a stationary reference. For example, `(None, (2, 3))` tracks
+the absolute movement of record 2's bottom edge. The inspector uses this
+alongside a span to distinguish translation from resizing when you pick an edge.
 The sweep takes the end minus the start and only evaluates their dependencies.
 The optional third argument maps direction names to seed weights, for example
 `{"close": {"a": -1, "b": -1}}`. By default it queries +1 per seed.
@@ -505,11 +604,20 @@ else:
     panel(rows)
 ```
 
-The solver asks the native visual hierarchy for the containing face. It
-looks for measured changes that preserve that face and its contents,
-translate subsequent siblings and grow the wrapping background. A size
-change can be requested with `height` or `width`. Use `bottom` or `right`
-for trailing space. All values are signed pixel changes on one axis.
+The solver asks the native visual hierarchy for the containing face.
+Use `height` and `width` for size changes and `bottom` and `right` for
+trailing space. All four are signed pixel changes. When one measurement
+affects both dimensions, request both in the same call.
+
+```python
+move = probe.solve(target_index, width=12, height=4, bottom=3)
+```
+
+For example, if the drawing computes `height = base + width / 2`, adding
+12 px to the width contributes 6 px to the height. To grow the height by
+only 4 px the solver can reduce `base` by 2 px. With 3 px of extra bottom
+margin the next row then moves down 7 px in a top-anchored stack.
+
 The result lists row-local source offsets in `changes`. For example,
 `{"Look.gap": 8}` means to add 8 at that row's reads, leaving the shared
 field untouched. Pass the result itself to `place`. Its `records` hold
@@ -533,7 +641,7 @@ only while that geometry is current. The explicit selector API remains
 available for ambiguous identities or unsupported layouts. The demo
 `~/Desktop/cleanslate/layout_calls.py` records on initial display, width or
 order changes, then uses the selected label to request a placement on
-subsequent draws. Ordinary margin styling is unchanged.
+subsequent draws.
 
 ## 2. Swap a view while keeping its state
 

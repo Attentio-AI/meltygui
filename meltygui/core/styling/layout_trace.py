@@ -34,6 +34,7 @@ _FLOW = {
 class _Delta:
     """A zero-valued input local to an expression and an item."""
     __name__: str
+    contribution: bool = False
 
 
 def _source(fn, *, partial=False):
@@ -59,8 +60,10 @@ class _Slice:
         self.draws = False
         self.sites = {}
         self.updates = {}
+        self.accumulators = set()
         self.elements = {}
         self.indices = set()
+        carried = {}
         self.arguments = {}
         self.expanded = set()
         self.parameters = set()
@@ -133,7 +136,12 @@ class _Slice:
                     definitions[name] = deps
                 if len(names) == 1 and not element:
                     self.updates[span] = (names[0], scope)
+                    if scope and kind in ("+=", "-="):
+                        self.accumulators.add(span)
+                        carried.setdefault(names[0], []).append((span, scope))
 
+        # A cursor accumulator can feed a draw earlier in the *next*
+        # iteration. Include that back edge in the geometric slice.
         while roots:
             span = roots.pop()
             if span in self.expanded:
@@ -158,6 +166,9 @@ class _Slice:
                 elif split:
                     self.sites[lo, hi] = name, split, loop
                 elif "." not in name:
+                    for update, scope in carried.get(name, ()):
+                        if scope == loop and lo < update[0]:
+                            roots.append(update)
                     for value in origins[lo]:
                         if value is None:
                             self.sites[lo, hi] = name, 0, loop
@@ -383,10 +394,10 @@ class _Compiler:
                     candidates.setdefault(span, (_Delta(f"{name}.{label}"), loop))
             for span, (name, loop) in graph.updates.items():
                 if span in graph.expanded:
-                    candidates.setdefault(span, (_Delta(name), loop))
+                    candidates.setdefault(span, (_Delta(name, span in graph.accumulators), loop))
             for (a, b), (name, loop) in graph.elements.items():
                 if any(start <= a < b <= end for start, end in graph.expanded):
-                    candidates.setdefault((a, b), (_Delta(name), loop))
+                    candidates.setdefault((a, b), (_Delta(name, contribution=True), loop))
             call_starts = {}
             for op, start, end in _expressions(fn, text):
                 if op == opmap["CALL"]:
@@ -604,6 +615,8 @@ class Plan:
         self.root = root
         self.sources = tuple(compiler.sources)
         self.bodies = tuple(linked.values())
+        self.viewport = any({"get_content_region_available", "get_window_size"}.intersection(b.original.co_names)
+                            for b in self.bodies)
 
     def _current(self):
         for body in self.bodies:
@@ -651,12 +664,16 @@ class Plan:
                 from meltygui.core.styling.layout_style import entry_points
 
                 run.before = entry_points(run, visual)
+        from meltygui import imgui
+
         submit = run.bind(self.root, {}, root=True)
+        room = imgui.get_content_region_available() if self.viewport else None
         with run.tape:
+            if room is not None:
+                x, y = (run.seed(("viewport", d), f"available.{d}", v) for d, v in zip("xy", room, strict=True))
+                run.tape._tape.viewport(x.node, y.node)
             result = submit(*args, **kwargs)
             if visual is not None:
-                from meltygui import imgui
-
                 imgui.get_cursor_screen_pos()
         if visual is not None:
             visual.observations(run)

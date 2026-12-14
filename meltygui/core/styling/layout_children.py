@@ -4,6 +4,7 @@ Only the executed row entry, the contribution to a length and a wrapping
 edge are observed. All other code, including the event loop, stays opaque.
 """
 import re
+from inspect import CO_VARARGS, CO_VARKEYWORDS
 from opcode import opmap
 from types import FunctionType
 
@@ -151,6 +152,90 @@ def _compile(fn, repeated, widths):
     return edits.compile(fn, text, body)
 
 
+def _partitions(functions):
+    """Link a returned (key, origin, extent) sequence to a cursor placement.
+    A helper used along both axes is ambiguous."""
+    candidates = {name for name, fn in functions.items()
+                  if fn.__code__.co_argcount == 1 and "append" in fn.__code__.co_names}
+    axes = {}
+    for fn in functions.values():
+        names = fn.__code__.co_names
+        if candidates.isdisjoint(names) or _PLACE.isdisjoint(names):
+            continue
+        try:
+            text, _, statements, calls, _, _ = _source(fn, partial=True)
+        except (OSError, TypeError, ValueError):
+            continue
+        for _, lo, hi, kind, _, local, *_ in statements:
+            if kind != "for" or len(local) < 3:
+                continue
+            builders = [name for a, _, _, name, args, _ in calls
+                        if lo < a < hi and name in candidates and len(args) == 1]
+            if len(builders) != 1:
+                continue
+            for a, _, _, path, args, loop in calls:
+                if a <= hi or loop != local or _name(path) not in _PLACE or len(args) != 1:
+                    continue
+                _, x, y = args[0]
+                pair = text[x:y].decode().strip(" ()").split(",")
+                for axis, item in enumerate(pair):
+                    if len(pair) == 2 and item.strip() == local[-2]:
+                        axes.setdefault(builders[0], set()).add(axis)
+    for name, directions in axes.items():
+        if len(directions) == 1:
+            yield functions[name], directions.pop()
+
+
+def _partition(fn):
+    """Limit a temporary scalar to local arithmetic and an owned result list.
+    Unknown calls may supply data but must never receive a measured value."""
+    code = fn.__code__
+    if (code.co_kwonlyargcount or code.co_flags & (CO_VARARGS | CO_VARKEYWORDS) or
+            {opmap["STORE_ATTR"], opmap["STORE_SUBSCR"], opmap["STORE_GLOBAL"]}.intersection(code.co_code[::2])):
+        return
+    text, body, statements, calls, reads, _ = _source(fn, partial=True)
+    param = code.co_varnames[0]
+    tracked = {param}
+    lists = set()
+    edits = _Edits()
+    for _, lo, hi, kind, rhs, targets, *_ in statements:
+        if kind == "opaque":
+            if any(key in re.findall(r"\b\w+\b", text[lo:hi].decode()) for key in tracked):
+                return
+            continue
+        if kind == "=" and targets and text[rhs:hi].lstrip().startswith(b"[]"):
+            lists.add(targets[0])
+        names = [(a, key) for a, _, key, _, _ in reads if rhs <= a < hi and key in tracked]
+        if not names:
+            continue
+        if re.search(rb"//|\*\*|[%@<>&|^~]", text[rhs:hi]):
+            return
+        for a, b, end, path, args, _ in calls:
+            if not any(a < start < end for start, _ in names):
+                continue
+            if path in ("min", "max") and len(args) == 2 and path not in fn.__globals__:
+                edits.replace(a, b, f"{_LINK}.tape.{'minimum' if path == 'min' else 'maximum'}")
+            elif path.endswith(".append") and path[:-7] in lists:
+                tracked.add(path[:-7])
+            elif path != "zip" or "zip" in fn.__globals__:
+                return
+        if kind in ("=", "+=", "-=", "for"):
+            tracked.update(targets)
+        elif kind != "return" and kind not in lists:
+            return
+    if not lists or any(op in code.co_names for op in ("eval", "exec", "locals", "globals")):
+        return
+    original = _Edits().compile(fn, text, body)
+    if (original.co_code[::2] != code.co_code[::2] or original.co_names != code.co_names
+            or original.co_varnames != code.co_varnames):
+        return
+    wrapper = _Edits()
+    wrapper.replace(body, len(text), f"\n    return {_LINK}.allocate({fn.__name__!r}, {param})")
+    build = FunctionType(code, fn.__globals__)
+    traced = FunctionType(edits.compile(fn, text, body), fn.__globals__) if edits.parts else build
+    return wrapper.compile(fn, text, body), build, traced
+
+
 def _bodies(functions):
     """Discover repeat sites, without resolving properties or calling helpers."""
     candidates, widths = {}, _WIDTHS.copy()
@@ -195,7 +280,17 @@ class Children:
         local = {name: fn for name, fn in namespace.items()
                  if type(fn) is FunctionType and fn.__globals__ is namespace and
                  not fn.__closure__ and name == fn.__name__}
-        bodies = tuple(_bodies(local))
+        bodies = list(_bodies(local))
+        self.builders = {}
+        for fn, axis in _partitions(local):
+            try:
+                plan = _partition(fn)
+            except (OSError, TypeError, ValueError, SyntaxError, RecursionError):
+                continue
+            if plan:
+                wrapper, build, traced = plan
+                self.builders[fn.__name__] = axis, build, traced
+                bodies.append((fn, wrapper))
         self.sites = tuple(fn.__qualname__ for fn, _ in bodies)
         if bodies:
             namespace[_LINK] = self
@@ -227,6 +322,48 @@ class Children:
         submit = FunctionType(self.placed, namespace, fn.__name__, fn.__defaults__)
         submit.__kwdefaults__ = fn.__kwdefaults__
         return submit(**args)
+
+    def allocate(self, name, span):
+        """Measure the executed arithmetic once. Return only ordinary numbers
+        to all consumers, including callers that just align to these slots."""
+        axis, build, trace = self.builders[name]
+        if self.scope is None or type(span) not in (int, float):
+            return build(span)
+        sides = imgui.core._layout_space(self.scope)
+        gap = sides[axis] + sides[axis+2]
+        if not gap:
+            return build(span)
+        from meltygui_imgui.layout import Recorder, _Scalar
+
+        from meltygui.core.styling.layout_axes import distributed
+        from meltygui.core.styling.layout_style import _plain
+
+        with Recorder() as tape:
+            self.tape = tape
+            try:
+                slots = trace(tape.seed("span", span))
+            finally:
+                self.tape = None
+        if (type(slots) is not list or len(slots) < 2 or tape.losses or
+                any(type(item) is not tuple or len(item) != 3 or type(item[0]) is _Scalar
+                    or any(type(v) not in (int, float, _Scalar) for v in item[1:]) for item in slots)):
+            return _plain(slots, {})
+        amount = -gap * (len(slots)-1)
+        point = tape.at(span=span+amount)
+        result, motion = [], []
+        previous = float("-inf")
+        for n, (key, x, size) in enumerate(slots):
+            old_x, left = (x.value, point._value(x)) if type(x) is _Scalar else (x, x)
+            old_w, width = (size.value, point._value(size)) if type(size) is _Scalar else (size, size)
+            if width <= 0 or old_w <= 0 or old_x < previous-.001:
+                return _plain(slots, {})
+            previous = old_x + old_w
+            motion.append((left-old_x, left-old_x+width-old_w))
+            result.append((key, left+n*gap, width))
+        if not distributed(motion, amount) or any(kind == "guard" for kind, _ in point.boundaries()):
+            return _plain(slots, {})
+        self.partitions += 1
+        return result
 
     def cursor(self, read):
         if self.scope is not None and read is imgui.get_cursor_screen_pos:
@@ -270,12 +407,12 @@ class Children:
 
     def draw(self, layout, scope, run, *args):
         self.scope = scope
-        self.rows = self.panels = self.lengths = 0
+        self.rows = self.panels = self.lengths = self.partitions = 0
         self.advance = 0.
         layout.applied = None
         try:
             result = run(*args)
-            if self.rows:
+            if self.rows or self.partitions:
                 layout.applied = self
             return result
         finally:

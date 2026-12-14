@@ -2433,6 +2433,12 @@ working example.
   the unmodified Entry Points conversation list and repository panels.
   Follow local geometry through complex drawing code without rerunning
   event handling or exposing measurement objects to application state.
+- **Derivative visualization** (2026-12-14). Select one degree of freedom
+  and color each edge by its signed derivative. Keep the first version to
+  one direction at a time.
+- **Joint layout** (2026-12-14). Solve changes on both axes together.
+  Recover which edges stay anchored and how siblings share available
+  space, including unequal and fractional responses.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

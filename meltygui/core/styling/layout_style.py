@@ -4,6 +4,7 @@ from itertools import count, pairwise
 
 from meltygui import imgui
 from meltygui.core.styling.layout_inverse import (
+    _CHECKED,
     _ITEMS,
     _PAINT,
     _TOL,
@@ -66,11 +67,14 @@ def _leading(offsets, axis):
 
 
 def _family(groups, records):
-    """One row or column of peers. Leave mixed nesting to native placement."""
+    """The fast path for one repeated sequence of leaves."""
     parents = {parent for _, parent, _ in groups if parent >= 0}
     peers = [(target, parent, sides) for i, (target, parent, sides) in enumerate(groups) if i not in parents]
-    if not peers or len({parent for _, parent, _ in peers}) != 1:
-        return None
+    if peers and len({parent for _, parent, _ in peers}) == 1:
+        return _sequence(peers, records)
+
+
+def _sequence(peers, records):
     for axis in (1, 0):
         end = axis + 2
         ordered = sorted(peers, key=lambda p: records[p[0]].values[axis])
@@ -106,9 +110,16 @@ def _sources(visual, records, targets):
         choices.append(row)
     if not choices:
         return
-    for source in choices[0]:
-        if all(source in row for row in choices):
-            active = [row[source] for row in choices]
+    # Fields on different objects have distinct node IDs. Join only the
+    # same recorded sites, never similar numeric values.
+    def identity(source, uses):
+        return tuple(site for site, _ in uses) if isinstance(source, int) else source
+
+    rows = [{identity(source, uses): (source, token, uses) for source, (token, uses) in row.items()}
+            for row in choices]
+    for key, (source, _, _) in rows[0].items():
+        if all(key in row for row in rows):
+            active = [row[key][1:] for row in rows]
             if len({token for token, _ in active}) == len(active):
                 yield source, active
 
@@ -150,7 +161,10 @@ def _project(probe, targets, axis):
             else:
                 flows.append((source, active, gains))
         elif sizes:
-            summaries.append((source, active, next(iter(sizes.values()))))
+            from meltygui.core.styling.layout_trace import _Delta
+
+            scale = len(active) if isinstance(source, _Delta) and source.contribution else next(iter(sizes.values()))
+            summaries.append((source, active, scale))
     for flow in shared:
         yield *flow, None, wrapping
     # A separately computed total and the row stride can have independent
@@ -170,7 +184,7 @@ def _verify(records, predicted, axis, targets, amounts, wrapping):
         pushes.append(pushes[-1] + leading + trailing)
     faces = set(targets)
     for i, (before, after) in enumerate(zip(records, predicted, strict=True)):
-        if before.kind not in _PAINT and before.kind not in _ITEMS and before.kind != "outline":
+        if before.kind not in _CHECKED:
             continue
         box = before.values
         if None in after.values:
@@ -252,6 +266,221 @@ def _place(probe, targets, axis, amounts, columns):
     return None
 
 
+def _families(groups, records):
+    """The ordered children of each measured parent, in original coordinates."""
+    by_parent = {}
+    for target, parent, sides in groups:
+        by_parent.setdefault(parent, []).append((target, parent, sides))
+    for parent, siblings in by_parent.items():
+        if len(siblings) < 2:
+            continue
+        family = _sequence(siblings, records)
+        if family is None:
+            continue
+        axis, targets, amounts = family
+        panel = groups[parent][0] if parent >= 0 else None
+        if panel in targets or (panel is not None and records[panel].kind != "fill"):
+            panel = None  # An implied parent borrows its first leaf.
+        yield axis, targets, amounts, panel
+
+
+def _directions(probe, targets, gaps, *, separate=False):
+    """One column per expression, weighted by the individual spacing requests."""
+    from meltygui.core.styling.layout_trace import _Delta
+
+    for source, active in _sources(probe.visual, probe.tape.records, targets):
+        weights, offsets = {}, {}
+        for (token, uses), gap in zip(active, gaps, strict=True):
+            if gap:
+                for site, label in uses:
+                    weights[label] = gap
+                    offsets[site, token] = gap
+        shared = not isinstance(source, _Delta)
+        if separate and len(active[0][1]) > 1:
+            for site, _ in active[0][1]:
+                part = {label: weights[label] for _, uses in active for at, label in uses
+                        if at == site and label in weights}
+                use = {k: v for k, v in offsets.items() if k[0] == site}
+                yield source, shared, part, use, probe.tape.forward(**part)
+        elif weights:
+            yield source, shared, weights, offsets, probe.tape.forward(**weights)
+
+
+def _entries(probe, targets, axis, amounts):
+    """A leading margin enters before the cursor read. Keep it independent
+    of the adjustment in a separately measured wrapping total."""
+    visual = probe.visual
+    seen = set()
+    for _, active in _sources(visual, probe.tape.records, targets):
+        tokens = tuple(token for token, _ in active)
+        if tokens in seen:
+            continue
+        seen.add(tokens)
+        for (fn, token), labels in visual.starts.items():
+            if not labels or token != tokens[0]:
+                continue
+            offsets, weights = {}, {}
+            for key, (front, _) in zip(tokens, amounts, strict=True):
+                labels = visual.starts.get((fn, key))
+                if not labels:
+                    break
+                offsets[fn, key] = weights[labels[axis]] = front
+            else:
+                yield axis, False, weights, offsets, probe.tape.forward(**weights)
+
+
+def _anchor(columns, axis, targets, offsets, panel, terminal, total):
+    """Recover the common translation and the two signed parent responses
+    from a source shared by measurement and placement."""
+    if panel is None:
+        return 0., (0., 0.)
+    from meltygui.core.styling.layout_trace import _Delta
+
+    first = targets[0]
+    summary = None
+    for source, shared, _, _, response in columns:
+        start = response[first].values[axis]
+        edges = response[panel].values[axis::2]
+        if start is None or None in edges or not any(edges):
+            continue
+        if not shared:
+            if (isinstance(source, _Delta) and source.contribution
+                    and all(response[i].values[axis::2] == (start, start) for i in targets)):
+                summary = start, edges
+            continue
+        sample = next(((i, offset) for i, offset in zip(targets, offsets, strict=True) if offset),
+                      (terminal, total))
+        if sample[0] is None or not sample[1]:
+            continue
+        rate = response[sample[0]].values[axis]
+        if rate is None or abs(rate-start) < _TOL:
+            continue
+        gain = (rate-start)/sample[1]
+        if all(v is not None and abs(v-start-gain*offset) < _TOL
+               for i, offset in zip(targets, offsets, strict=True) for v in response[i].values[axis::2]):
+            return start/gain, tuple(v/gain for v in edges)
+    return summary or (0., (0., 0.))
+
+
+def _joint(probe, families):
+    """Solve all active levels together. The linear fit selects adjustments.
+    Replay at the actual span checks clamp handoffs and every paint and hit edge."""
+    import numpy as np
+
+    from meltygui.core.styling.layout_axes import Budget, members
+    from meltygui.core.styling.layout_inverse import _prefer, _vector
+
+    tape, visual = probe.tape, probe.visual
+    records = tape.records
+    edges = [(None, (i, k), None) for i, r in enumerate(records)
+             if r.kind in _CHECKED for k in range(4)]
+    columns, axes = [], set()
+    linear, expected = {}, {}
+
+    def add(goal, index, axis, change):
+        key = index, axis
+        goal[key] = goal.get(key, 0.) + change
+
+    for axis, targets, amounts, panel in families:
+        axes.add(axis)
+        first = amounts[0][0]
+        gaps = ([a+b for a, b in amounts] if first else
+                [b + (amounts[i+1][0] if i+1 < len(amounts) else 0.) for i, (_, b) in enumerate(amounts)])
+        offsets = [0.]
+        for gap in gaps:
+            offsets.append(offsets[-1]+gap)
+        total = offsets.pop()
+        choices = list(_directions(probe, targets, gaps))
+        if not choices:
+            return
+        if first:
+            columns.extend(_entries(probe, targets, axis, amounts))
+            columns.extend(_directions(probe, targets, gaps, separate=True))
+        else:
+            columns.extend(choices)
+        starts = [v+lead for v, (lead, _) in zip(offsets, amounts, strict=True)] if first else offsets
+        budget = Budget.find(tape, visual.dimensions, axis, targets, panel)
+        if budget:
+            for key, weights in budget.sources(tape, visual):
+                site, label = visual.uses[key][0]
+                columns.append((key[0], False, weights, {(site, key[1]): weights[label]},
+                                tape.forward(**weights)))
+            for goal in (linear, expected):
+                motion = budget.motion(tape, starts, total, linear=goal is linear)
+                if motion is None:
+                    return
+                for i, (near, far) in motion.items():
+                    add(goal, i, axis, near)
+                    add(goal, i, axis+2, far)
+            continue
+
+        slots = members(records, targets, axis)
+        if not slots:
+            return
+        end = records[targets[-1]].values[axis+2]
+        terminal = next((i for i in range(max(slots)+1, len(records)) if records[i].kind == "cursor"
+                         and records[i].values[axis] >= end-_TOL), None)
+        anchor, growth = _anchor(choices, axis, targets, offsets, panel, terminal, total)
+        if terminal is None and gaps[-1] and not any(growth):
+            return
+        if terminal is not None:
+            edges.append((None, (terminal, axis), None))
+        for goal in (linear, expected):
+            if terminal is not None:
+                add(goal, terminal, axis, anchor+total)
+            if panel is not None:
+                add(goal, panel, axis, growth[0])
+                add(goal, panel, axis+2, growth[1])
+            for i, n in slots.items():
+                add(goal, i, axis, anchor+starts[n])
+                add(goal, i, axis+2, anchor+starts[n])
+
+    if not axes:
+        return
+    matrix, valid, shared = [], [], []
+    for col in columns:
+        data = _vector(col[-1], edges)
+        if not np.isfinite(data).all() or not np.any(data):
+            continue
+        if col[1]:
+            shared.append(len(matrix))
+        matrix.append(data)
+        valid.append(col)
+    if not matrix:
+        return
+    goal = np.array([linear.get(edge, 0.) for _, edge, _ in edges])
+    solved = _prefer(np.column_stack(matrix), goal, shared)
+    if not solved:
+        return
+    adjustments, changes, shifts = {}, {}, {}
+    leading = {}, {}
+    for j, delta in solved:
+        source, _, weights, offsets, _ = valid[j]
+        if shifts.keys() & weights.keys():
+            return
+        shifts.update((name, weight * delta) for name, weight in weights.items())
+        if source in (0, 1):  # Entry axes. Numeric source nodes begin at 2.
+            leading[source].update((k, v * delta) for k, v in offsets.items())
+            continue
+        for (site, token), weight in offsets.items():
+            adjustments.setdefault(site, {})[token] = (visual.owners[token], weight * delta)
+        changes[visual.names[source]] = delta
+    point = tape.at(**shifts)
+    predicted = point.records
+    goal = [expected.get(edge, 0.) for _, edge, _ in edges]
+    if None in predicted[-1].values or not np.allclose(
+            _vector(predicted, edges)-_vector(records, edges), goal, rtol=0., atol=_TOL):
+        return
+    entries = [_leading(values, axis) for axis, values in enumerate(leading) if values]
+
+    def before(fn, args, kwargs):
+        for enter in entries:
+            enter(fn, args, kwargs)
+
+    return (2 if len(axes) == 2 else axes.pop()), _Placement(
+        visual.root, visual.signature, visual.fields, adjustments, changes, predicted, before if entries else None, point)
+
+
 def _plain(result, args, placement=None):
     """The temporary numeric objects must not enter the renderer's return cache."""
     from meltygui_imgui.layout import _Scalar
@@ -295,13 +524,28 @@ class Layout:
         groups = imgui.core._layout_margins(scope, self.leaves)
         if self.request != groups:
             self.request, self.applied = groups, None
-            family = _family(groups, probe.tape.records)
-            if family is not None:
+            records = probe.tape.records
+            families = tuple(_families(groups, records))
+            family = _family(groups, records)
+            # A flow-only fit must not push a previously pinned edge out of
+            # the viewport. Check independent extent reads before trying it.
+            if family is not None and len(families) == 1 and probe.visual.dimensions:
+                from meltygui.core.styling.layout_axes import Budget
+
+                axis, targets, _, panel = families[0]
+                if Budget.find(probe.tape, probe.visual.dimensions, axis, targets, panel):
+                    family = None
+            if family is not None and len(families) <= 1:
                 axis, targets, amounts = family
                 if self.selection != (axis, targets):
                     self.columns = tuple(_project(probe, targets, axis))
                     self.selection = (axis, targets)
                 self.applied = _place(probe, targets, axis, amounts, self.columns)
+            if self.applied is None and families:
+                joint = _joint(probe, families)
+                if joint:
+                    axis, self.applied = joint
+                    self.selection = axis, None
         return self.applied
 
     def hosted(self, scope, app, *args):
@@ -357,12 +601,15 @@ class Layout:
         plan = self.plan
         if self.probe is not None:
             visual = self.probe.visual
-            if not _matches(visual, plan.root, (), args):
+            if (not _matches(visual, plan.root, (), args) or
+                    (plan.viewport and self.room != imgui.get_content_region_available())):
                 self.probe = None
         if self.probe is None:
             # Purely lateral insets on a stack already use native placement.
             if self.vertical_only and not _vertical_margin(scope.margin):
                 return fn(**args)
+            if plan.viewport:
+                self.room = imgui.get_content_region_available()
             imgui.core._layout_take(scope, -1)
             probe, result = plan._record((), args)
             self.probe = probe
