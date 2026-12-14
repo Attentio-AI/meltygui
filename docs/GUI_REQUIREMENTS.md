@@ -2398,6 +2398,9 @@ working example.
 - **Custom widgets travel together** (2026-12-14). The usage pie in Entry Points
   should follow its metadata line with its sectors attached, including when a
   margin moves the line farther than the surrounding card.
+- **Layout dependencies** (2026-12-14). Keep the visual hierarchy for grouping.
+  Explore automatic differentiation to determine how a change in a measurement
+  moves parent edges and siblings. Where to track those derivatives is still open.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."
