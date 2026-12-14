@@ -686,8 +686,8 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   `push_clip_rect(x0, y0, x1, y1, True)` / `pop_clip_rect()` around text that
   may overflow, `imgui.calc_text_size(text).x` to measure.
 - A view's background is `tint=(r, g, b, a)` on the decorator or the call.
-  Use `style(background=(1.0, 0.0, 0.0, 0.5))` to style an existing fill.
-  Use `style(radius=8)` for a starting radius in pixels, or `radius=(8, 8, 0, 0)` for round top corners.
+  Use `style(background=(0.1, 0.0, 0.0, -0.5))` to raise red and reduce opacity.
+  Use `style(radius=8)` to add eight pixels, or `radius=(8, 8, 0, 0)` to round just the top further.
   See [relative rules](GUI_STYLING.md#write-relative-rules) for nested colours and corners.
 - **Draw normally with ImGui.** Flowing text can move the cursor by its
   styled size. Recompute layout from the available space and current content
@@ -697,7 +697,7 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   of a body.
 
   ```python
-  style(font_size=16)                                        # text under it is 16; a font the code pushes keeps its offset
+  style(font_size=-2)                                       # two points smaller throughout
   style(font_size=lambda parent, delta: parent + delta - 1)  # step down one point per nested fill
   with style(font_size=lambda parent: parent + 2):           # 2 larger than the text around it
       imgui.text('Header')
@@ -713,8 +713,8 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   uses the room inside the box's margins. Text placed directly with
   `draw_list.add_text` stays at the coordinates you give it and reserves no
   space. Sizes are in points and icons scale with the font.
-  A size is held to 4 to 96 points and a weight to 100 to 900, written as a number or
-  answered by a rule: one out of range (0, a negative one) is the nearest in range. A
+  Numbers are signed offsets, including the numbers in lists. Only font selection
+  limits size to 4 to 96 points and weight to 100 to 900. A
   rule that answers None leaves the font as written. What is no number, list of
   numbers or rule (a string) is a `TypeError`.
 - **The typeface is relative too, and text sits on stops** that are written once:
@@ -722,8 +722,8 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   ```python
   # set once, at the root: the stops, heading end first
   @style(font=['Playfair', 'DejaVu Sans', 'JetBrains Mono'],
-         font_size=[32, 22, 16, 13],
-         weight=[700, 600, 400])
+         font_size=[14, 4, -2, -5],
+         weight=[300, 200, 0])
   @os_window
   def app(): ...
 
@@ -731,7 +731,7 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
 
   with style(level=lambda parent: parent - 1):     # one stop toward the header from the text around it
       imgui.text('Header')
-  with style(level=0):                             # the header stop, wherever this is
+  with style(level=lambda: 0):                             # the header stop, wherever this is
       imgui.text('Title')
   style(level=lambda parent: parent + 0.5)         # half a stop per view instead of one
   style(font='JetBrains Mono')                     # a family alone, without stops
@@ -740,7 +740,7 @@ draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, lab
   A list for `font`, `font_size` or `weight` is its stops. The lists can differ in length,
   and a shorter one holds its last value. One given as a number or a rule stays
   independent of the level. `level` is the place on the stops, relative as `font_size` is:
-  a number is the place, a rule moves from the place around it. Without it each view
+  a number shifts the place and a rule returns a place. Without it each view
   advances one stop for layout. For drawing, a child on a fill takes that fill's
   place. Its own opaque fills advance from there. A block or a pushed font keeps the place.
   Place 0 is where the stops are written: the decorated view's own text, or a block's

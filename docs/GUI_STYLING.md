@@ -36,9 +36,9 @@ class Shot:
 
 
 CAMERA = style(inside={
-    draw_collection: style(radius=lambda: 10.0, outline=0.0),
-    'Scene': style(weight=700),
-    ('Camera', float): style(font='JetBrains Mono', weight=700),
+    draw_collection: style(radius=lambda: 10.0, outline=lambda: 0),
+    'Scene': style(weight=300),
+    ('Camera', float): style(font='JetBrains Mono', weight=300),
     draw_bool: style(radius=lambda: 12.0)
 })
 
@@ -87,7 +87,7 @@ Ordinary rules such as `background` and `radius` continue inside child views unt
 ```python
 class EntryStyle:
     radius = 8
-    font_size = 18
+    font_size = 2
     margin = (4, 2, 4, 2)
 
 raised = style(EntryStyle)
@@ -110,22 +110,33 @@ A rule requests inputs by parameter name. Use `lambda parent, delta: ...` when y
 
 | Property | Example | Details |
 | --- | --- | --- |
-| `background` | `background=(1, 0, 0, 0.5)` | Sets the first fill. Nested fills keep their written offsets. `background=0.5` means `(0.5, 0.5, 0.5, 1.0)`. RGB defaults to opaque. |
-| `background` | `background=lambda parent, delta: parent + delta` | The rule receives RGBA together. Arithmetic and `.clip()` work channel by channel. Opaque rectangle fills and tints form levels. Thin fills such as carets are marks. Text, lines and translucent marks follow the change in the fill beneath them. |
-| `radius` | `radius=8`, `radius=(12, 12, 0, 0)` | A number sets all four starting corners in pixels. Tuples run clockwise from top left. Nested fills keep their written offsets. Use `radius=lambda: 8` for a fixed radius throughout. |
-| `outline` | `outline=lambda parent, delta: parent + delta + 0.5` | A positive number sets the starting width in pixels. Nested outlines keep their written differences. Zero hides all outlines. Use `outline=lambda: 2` for a fixed width throughout. |
-| `margin` | `margin=(6, 0, 2, 0)` | A number applies to all sides. A tuple gives left, top, right, bottom. A rule gets all four sides together. Use `margin=lambda parent: parent + (4, 0, 0, 0)` to add four pixels on the left. |
-| `font_size`, `weight`, `font` | `font_size=18, weight=700, font='DejaVu Sans'` | Point size, weight from 100 to 900, family or file. A fixed size sets the starting size. `font_size=lambda parent: parent + 2` also grows at each nested opaque fill. Flow text measures with the font at its starting point. Wrapped text respects the enclosing box's margins and any narrower wrap limit. |
-| `level` | `font_size=[24, 18, 15], level=0` | Lists of font sizes, weights or families are stops. Nested views and opaque fills advance from the first and hold at the last. A fractional level blends sizes and weights and picks the nearer face. |
+| `background` | `background=(-0.1, 0, 0.1, -0.2)` | Add to RGBA. Grey and RGB leave alpha unchanged. |
+| `radius` | `radius=2`, `radius=(-2, -2, 0, 0)` | Adjust all corners or each clockwise from top left. |
+| `outline` | `outline=-0.5` | Thin existing rectangular outlines. Use `outline=lambda: 0` to hide them. |
+| `margin` | `margin=(6, -2, 0, -2)` | Add to the left, top, right and bottom spacing. The unstyled margin is zero. |
+| `font_size`, `weight`, `font` | `font_size=-2, weight=100, font='DejaVu Sans'` | Shift points and weight. A family name selects a face. |
+| `level` | `level=-1` | Move one stop back from the surrounding place. Use `level=lambda: 0` to return to the first stop. |
 
-To replace the old `base` plus `background` combination, put the starting colour and rule in one list.
+A number is a signed offset. It applies once in its scope. A nested style adds
+another offset. Zero leaves the original value alone. Rules give results directly.
 
 ```python
-with style(background=[(0.5, 0, 0, 0.5), lambda parent, delta: parent + delta * 0.1]):
-    draw_any(settings)
+# Written corners of 8, 6 and 4 pixels
+style(radius=2)                                           # 10, 8, 6
+style(radius=lambda: 2)                                   # 2, 2, 2
+style(radius=lambda parent, delta: parent + delta + 2)     # 10, 10, 10
+style(radius=[4, 2, 0])                                   # 12, 8, 4
+
+with style(font_size=4):
+    draw_header()
+    with style(font_size=-2):
+        draw_body()                                       # 2 points larger than written
 ```
 
-`radius=[12, (8, 8, 0, 0), lambda parent: parent / 2]` follows the same progression, blending each corner independently. A view’s raster tint stays sharp.
+Each numeric stop offsets the original at that level. A list can mix offsets and
+rules. Signed results survive interpolation and inheritance. At drawing time,
+negative radii, widths and spacing use zero, alpha stays in 0 to 1 and font
+lookup uses 4 to 96 points and weights 100 to 900. A view’s raster tint stays sharp.
 
 Each original opaque fill advances one stop. Siblings share a stop. The last entry repeats.
 Use `level=lambda parent: parent + 0.5` on the same style to blend adjacent answers halfway.
@@ -138,7 +149,7 @@ Margins and outlines use the same list and `level` syntax. Each list starts wher
 
 ```python
 with style(margin=[8, (6, 4, 6, 4), lambda parent: parent / 2],
-           outline=[3, 2, 1], level=lambda parent: parent + 0.5):
+           outline=[2, 1, 0], level=lambda parent: parent + 0.5):
     draw_any(settings)
 ```
 
@@ -156,9 +167,9 @@ A selector can be a view function, a plain Python function, a type, a nonempty s
 - Type matching includes subclasses. `object` matches views generally, including those called without a value. A plain function participates when the table names the function itself.
 - Resolve **each property separately**. First prefer a path ending in a name, then a longer path, then a more specific final match, then the later row. The current [matcher](../meltygui/core/styling/style_table.py) ranks a matching shape above an exact type, and a view ties an exact type at this step. Prefer unambiguous rows if those ties matter.
 
-For example, add `'Distance': style(weight=400)` to the camera table. Distance keeps the path's mono face but takes the name's weight. Aperture keeps both properties of the path.
+For example, add `'Distance': style(weight=lambda: 400)` to the camera table. Distance keeps the path's mono face but takes the name's weight. Aperture keeps both properties of the path.
 
-A literal `inside={...}` **replaces** the surrounding table. `inside={}` clears its rows for that scope. To keep earlier rows, use `inside=lambda parent: parent | {'Distance': style(weight=400)}`. The rule receives the surrounding table as a read-only mapping. Returning an existing row unchanged preserves how much of its path matched outside the block. A new row starts matching here. Clearing a table does not undo properties already applied to a surrounding view.
+A literal `inside={...}` **replaces** the surrounding table. `inside={}` clears its rows for that scope. To keep earlier rows, use `inside=lambda parent: parent | {'Distance': style(weight=lambda: 400)}`. The rule receives the surrounding table as a read-only mapping. Returning an existing row unchanged preserves how much of its path matched outside the block. A new row starts matching here. Clearing a table does not undo properties already applied to a surrounding view.
 
 ## 2. Swap a view while keeping its state
 

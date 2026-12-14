@@ -27,7 +27,7 @@ widgets alike.
 - A view sits on the fill of its parent that holds it; a popup or a floating window where the view
   that declares it sits; a root view on the window's background, which no rule moves. A view is
   drawn over all its parent draws, so its parent seats it as the parent's run ends (`Levels.settle`).
-- A grey value or colour tuple sets the first fill. A list steps through colours and rules on nested fills.
+- A grey value or colour tuple offsets each written fill. A list steps through colours and rules on nested fills.
 - `radius(parent, delta)` is the same for corners: a rectangle's corners are four radii (top left,
   top right, bottom right, bottom left, in pixels) and the rule is asked once for the four, with
   the corners of the level it is drawn on and their own offsets from them as written:
@@ -40,8 +40,8 @@ widgets alike.
   number: `parent + delta` draws it as written, `parent + delta + 0.5` each outline inside
   another half a pixel wider, `parent + delta * 2` every one twice as wide. An outline that hugs
   its fill is that fill's own, and what is drawn inside the fill measures from it; any other (a
-  focus ring) holds nothing. A positive number sets the starting width. Nested outlines keep their
-  written offsets. A list steps through widths and rules. `outline=0` draws none.
+  focus ring) holds nothing. A number offsets each original width.
+  A list steps through offsets and rules. `outline=lambda: 0` draws none.
   A wider outline keeps its outer edge where it was written and grows inward, one
   under a pixel is a fainter pixel. Lines, circles and other strokes keep their width, and a
   shape written with no outline gets none.
@@ -66,9 +66,8 @@ widgets alike.
   A fill steps from the one beneath it at draw time without changing layout.
   `font_size=lambda parent, delta: parent + delta - 1` makes nested boxes one point smaller.
   `with style(font_size=lambda parent: parent + 2):` makes the text of a block 2 larger than the
-  text around it. A number is the size, as a tuple is a colour: `font_size=16` is the size of the
-  view under the style (of the block it opens), and inside it a pushed font, and a view called
-  there, keeps its written offset. The family stays as written, and its merged icons scale along.
+  text around it. A number shifts the font once in its scope.
+  A pushed font keeps its written offset. The family stays as written, and its merged icons scale along.
 - `weight` is the same for the weight of text, 100 to 900: `weight=lambda parent, delta: parent +
   delta + 100`, or a number. It is drawn with the nearest face the font has (DejaVu: 200, 400,
   700); `parent` is the weight as the rule answered it, so steps add up across nested boxes.
@@ -77,13 +76,13 @@ widgets alike.
   draws with the family around it. `font(parent, delta)` returns a name: `parent` is the family
   around it, `delta` the family the code wrote. Under a name, a font the code pushes in another
   typeface (a code font) keeps its own.
-- A list is the stops: `font=['DejaVu Serif', 'DejaVu Sans']`, `font_size=[32, 22, 16, 13]`,
-  `weight=[700, 600, 400]`, heading end first. Text sits at a place on them: 0 where the stops
+- A list is the stops: `font=['DejaVu Serif', 'DejaVu Sans']`, `font_size=[14, 4, -2, -5]`,
+  `weight=[300, 200, 0]`, heading end first. Text sits at a place on them: 0 where the stops
   are written (the view under the style, the block it opens), and each view or nested fill is one stop
   further, held at the last stop of the longest list (a shorter one holds its last value).
   Between two stops a size and a weight blend, and the family is the nearer one.
 - `level` is that place, relative as `font_size` is: `level=lambda parent: parent - 1` is one stop
-  toward the heading from the text around it, `level=0` the first stop. A rule is asked as a
+  toward the heading from the text around it, `level=lambda: 0` the first stop. A rule is asked as a
   view begins and as the block that gives it opens, in place of the step of one; a pushed font
   and a block without `level` keep the place.
 - Each property is found by itself: a `@style` further in that gives only `radius` keeps the
@@ -137,7 +136,7 @@ A style can hold a table for the things drawn under it, and a row can swap what 
   A thing is a call: of a `@gui` view, with the type of the value it is passed and its name, or
   of a function a row names, which is a thing only for the entries that are that function.
 - A row styles the thing and all that is drawn while it runs. For a view that is its own row,
-  as a `@style` above it would be (a number is its size, a rule is asked once for it); for any
+  as a `@style` above it would be (a number offsets its size, a rule is asked once for it); for any
   other function a block written around its call, since what it draws is drawn in its caller's
   body. Rows that name one thing give it each property by itself; a property two of them give is
   the one of the row that ends in a name, then of the longer path, then of the nearer class over
@@ -243,6 +242,7 @@ Where things are, and how to change them:
   `weight` keeps ImGui's font, as before: run alone it is drawn with the default one, not with
   one its caller pushed around it.
 """
+import math
 import sys
 import weakref
 from contextvars import ContextVar
@@ -319,14 +319,14 @@ def _sides(value):
 
 
 def number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def colour(value):
+def colour(value, alpha=0.0):
     if number(value):
-        return (value, value, value, 1.0)
+        return (value, value, value, alpha)
     if isinstance(value, tuple) and len(value) in (3, 4) and all(number(c) for c in value):
-        return value if len(value) == 4 else (*value, 1.0)
+        return value if len(value) == 4 else (*value, alpha)
     raise TypeError('style(background=...) takes a grey value, an RGB or RGBA tuple, a rule, or a list of these')
 
 
@@ -337,9 +337,9 @@ def corners(value):
 def _four(value, name, parts):
     if number(value):
         value = (value,) * 4
-    if isinstance(value, tuple) and len(value) == 4 and all(number(c) and 0 <= c < float('inf') for c in value):
+    if isinstance(value, tuple) and len(value) == 4 and all(number(c) for c in value):
         return value
-    raise TypeError(f'style({name}=...) takes nonnegative pixels, four {parts}, a rule, or a list of these')
+    raise TypeError(f'style({name}=...) takes finite pixel offsets, four {parts}, a rule, or a list of these')
 
 
 def _arguments(rule):
@@ -359,7 +359,7 @@ def channels(rule, convert):
     if names == ('parent', 'delta'):
         return rule
     if any(name not in ('parent', 'delta') for name in names):
-        raise TypeError('a background, radius or outline stop takes parent and delta')
+        raise TypeError('a style stop takes parent and delta')
     return kept(lambda parent, delta: rule(*[parent if name == 'parent' else delta for name in names]))
 
 
@@ -386,85 +386,99 @@ def _radius(value, level):
     return _fills(value, level, corners)
 
 
+def _shift(amount):
+    # The binding supplies the actual shape's original components, before any styling.
+    rule = kept(lambda _written: _written + amount)
+    rule._offset = amount
+    return rule
+
+
 def _fills(value, level, convert):
-    """A starting value keeps written offsets inside it. Lists step at each nested level."""
+    """A literal offsets the original value. Only a rule can compound at each level."""
     if callable(value):
         named(value)
         return kept(value)
     if not isinstance(value, list):
-        start = convert(value)
-        if convert is _sides or convert is _width:
-            return start  # The binding handles constant margins and outline offsets directly.
-        return kept(lambda parent, delta, depth: start if not depth else parent + delta)
+        amount = convert(value)
+        return amount if convert in (_sides, _width) else _shift(amount)
     if not value:
         name = {corners: 'radius', colour: 'background', _sides: 'margin', _width: 'outline'}[convert]
         raise TypeError(f'{name} needs at least one stop')
     margin = convert is _sides
     stops = tuple(_margin_stop(stop) if margin else channels(stop, convert) for stop in value)
     kinds = tuple(callable(stop) and 'kind' in _arguments(stop) for stop in value) if margin else ()
-    step = channels(level, convert) if callable(level) else None
+    return _palette(stops, kinds, level, convert)
 
-    def palette(parent, delta, depth, kind=None):
-        last = len(stops) - 1
+
+def _palette(stops, kinds, level, convert):
+    step = channels(level, convert) if callable(level) else None
+    last = len(stops) - 1
+
+    def palette(parent, delta, depth, _written, kind=None):
         if step is None:
-            at = min(last, max(0, (level or 0) + depth))
+            at = (level or 0) + depth
         else:
             at = 0
             for _ in range(int(depth)):
-                at = min(last, max(0, step(at, 0)))
+                at = step(at, 0)
+        at = min(last, max(0, at))
         index = int(at)
 
         def answer(i):
             stop = stops[i]
-            if margin:
+            if kinds:
                 if kind in ('rect', 'line') and not kinds[i]:
                     return None
                 return stop(parent, delta, depth, kind) if callable(stop) else stop
-            return stop(parent, delta) if callable(stop) else stop
+            return stop(parent, delta) if callable(stop) else _written + stop
 
         low = answer(index)
         if at == index:
             return low
-        high = answer(index + 1)
-        if convert is _width:
-            a = parent + delta if low is None else max(0, low)
-            b = parent + delta if high is None else max(0, high)
-            return a + (b - a) * (at - index)
 
-        def components(answer):
-            if margin:
-                # Match Style::room before blending. A skipped element has no margin level.
-                values = (answer,) * 4 if answer is None or number(answer) else tuple(answer)
-                if None in values:
+        def components(value):
+            if kinds:
+                if value is None or (not number(value) and None in value):
                     return None
-                return _sides(tuple(max(0, side) for side in values))
-            if answer is None:
+                return _sides(value if number(value) else tuple(value))
+            if value is None:
                 return parent + delta
-            if not number(answer):
-                answer = tuple(answer)
-                if None in answer:
+            if convert is _width or convert is float:
+                return value
+            if not number(value):
+                value = tuple(value)
+                if None in value:
                     relative = parent + delta
-                    answer = tuple(relative[i] if c is None else c for i, c in enumerate(answer))
-            return convert(answer)
+                    value = tuple(relative[i] if c is None else c for i, c in enumerate(value))
+            return colour(value, 1.0) if convert is colour else corners(value)
 
-        left, right = components(low), components(high)
+        left, right = components(low), components(answer(index + 1))
         if left is None or right is None:
             return None
+        if convert is _width or convert is float:
+            return left + (right - left) * (at - index)
         return tuple(a + (b - a) * (at - index) for a, b in zip(left, right))
 
-    result = kept(palette)
-    if margin:
+    palette = kept(palette)
+    result = palette
+    if kinds:
+        # Margins have no written spacing. Only ask about marks when a stop names kind.
         if any(kinds):
-            palette_rule = result
-            result = kept(lambda parent, delta, depth, kind: palette_rule(parent, delta, depth, kind))
+            result = kept(lambda parent, delta, depth, kind: palette(parent, delta, depth, 0, kind))
+        else:
+            result = kept(lambda parent, delta, depth: palette(parent, delta, depth, 0))
         result._margin_stops = True
+    if convert is float:
+        result._font_stops = len(stops)
+    else:
+        result._palette = stops, kinds, level, convert
     return result
 
 
-def _width(value):
-    if not number(value) or not 0.0 <= value < float('inf'):
-        raise TypeError('style(outline=...) takes nonnegative finite pixels, a rule, or a list of these')
-    return float(value)
+def _width(outline):
+    if not number(outline):
+        raise TypeError('style(outline=...) takes finite pixel offsets, a rule, or a list of these')
+    return float(outline)
 
 
 def stroke(outline, level=None):
@@ -481,8 +495,11 @@ def scalar(name, value, stops=True):
     if callable(value):
         named(value)
         return kept(value)
-    if stops and isinstance(value, (list, tuple)) and value and all(number(stop) for stop in value):
-        return tuple(float(stop) for stop in value)
+    if stops and isinstance(value, (list, tuple)) and value:
+        if all(number(stop) for stop in value):
+            return tuple(float(stop) for stop in value)
+        if all(number(stop) or callable(stop) for stop in value):
+            return _palette(tuple(channels(stop, float) for stop in value), (), None, float)
     if not number(value):
         raise TypeError(f'style({name}=...) takes a number{", a list of numbers (the stops)" if stops else ""} '
                         'or a function of the arguments it names (parent, delta)')
@@ -546,7 +563,11 @@ def place(font_size, weight, font, level):
     None: the rule in force, or the step of one."""
     if level is not None and not callable(level):
         return level
-    return 0.0 if type(font_size) is tuple or type(weight) is tuple or type(font) is tuple else None
+    if type(font_size) is tuple or type(weight) is tuple or type(font) is tuple:
+        return 0.0
+    if getattr(font_size, '_font_stops', 0) or getattr(weight, '_font_stops', 0):
+        return 0.0
+    return None
 
 
 def baked(binding):
@@ -662,17 +683,17 @@ class style:
     per channel (`parent + delta + 0.03`, `(parent + delta) * (1.0, 0.9, 0.8)`). It answers RGB,
     RGBA or a number for RGB. Scalar and RGB arithmetic preserve alpha.
     `radius` takes pixels, four corners clockwise from top left, a rule or a list like `background`.
-    A constant sets the first fill and preserves relative offsets inside it.
+    A number adds to each original radius, once per explicit scope.
     `outline(parent, delta)` returns an outline's width in pixels: `parent` the width of the
     outline of the fill it is drawn on, `delta` its own as written less that one's, each a number.
-    A positive number sets the starting width. Zero hides all outlines. Lists step by outline.
+    A number offsets each written width. Zero keeps the width. Lists step by outline.
     A rule takes the arguments it names (`named`): both, one or none of them, in any order.
     `margin` is the room around every view and ImGui widget under the style, in pixels: a number,
     four sides `(left, top, right, bottom)`, a rule on all four sides together or a list of these.
     `font_size` is the size of text, in points: a font is relative to the font around it. A rule is
     asked with `parent`, the size in force around it, and `delta`, how much larger the code wrote
     this font (0 unless it pushed one): as a view begins, as a block opens, on opaque fills and for each
-    `imgui.push_font`. A number is the size, and a pushed font keeps its written offset from it.
+    `imgui.push_font`. A number shifts the size. A pushed font keeps its written offset.
     `weight` is the same for the weight of text (100 to 900, drawn with the nearest face).
     A size is held to 4 to 96 points and a weight to 100 to 900, written or answered by a rule;
     a rule that answers None leaves the font as written.
@@ -682,7 +703,7 @@ class style:
     A list for `font_size`, `weight` or `font` is its stops, heading end first. Text sits at a place
     on them: 0 where the stops are written, one stop further in each nested view or fill, held at the
     last. `level` is that place: a number, or a rule of the place around it (`parent`).
-    A background number sets opaque grey. A list selects grey, RGB, RGBA or rules by fill level.
+    A background number offsets RGB and keeps alpha. Lists select offsets or rules by fill level.
     `inside` is a table for the things drawn under the style, `{path: style}`: a path names a
     thing by what it is and what it is in (a view or any Python function, a type, a name, a
     `Shaped`, or a tuple of them, outermost first). A dict is the table as written; a rule is
@@ -874,6 +895,38 @@ def unroll(open, pushed, row):
              level if callable(level) else None, pushed.font is not None, at is None and pushed.level is not None, at)
 
 
+SHAPES = ('background', 'radius', 'margin', 'outline')
+
+
+def _plus(a, b):
+    if isinstance(a, tuple):
+        return tuple(x + y for x, y in zip(a, b))
+    return a + b
+
+
+def _layer(name, outer, inner):
+    """Sum explicit offsets once. A rule supplies a result instead of an offset."""
+    if outer is None or inner is None:
+        return inner if outer is None else outer
+    if name not in SHAPES:
+        return inner  # FontRun carries font offsets across scopes.
+    add = getattr(inner, '_offset', None) if callable(inner) else inner
+    base = getattr(outer, '_offset', None) if callable(outer) else outer
+    if base is not None and add is not None:
+        total = _plus(base, add)
+        return total if name in ('margin', 'outline') else _shift(total)
+    if add is not None and not (any(add) if isinstance(add, tuple) else add):
+        return outer
+    # A list selects a new offset at each level. Fold surrounding literals
+    # into the stops when the scope opens, never once per shape.
+    amount, sequence = (base, inner) if base is not None else (add, outer)
+    if amount is not None and hasattr(sequence, '_palette'):
+        stops, kinds, level, convert = sequence._palette
+        shifted = tuple(stop if callable(stop) else _plus(stop, amount) for stop in stops)
+        return _palette(shifted, kinds, level, convert)
+    return inner
+
+
 def over(below, pushed):
     """The row of a pushed style: each property its own, or the one of the push under it. `key`
     is all of them, which tells two rows apart. `called` are the views called under it
@@ -885,7 +938,7 @@ def over(below, pushed):
     `under` is the row it was pushed over."""
     row = NOTHING.copy() if below is NOTHING else {name: below[name] for name in PROPERTIES}
     for name, value in pushed.given:
-        row[name] = value
+        row[name] = _layer(name, row[name], value)
     around = table = style_calls.TABLE.get()
     if pushed.inside is not None:
         table = style_calls.answer(pushed.inside, around)
@@ -916,7 +969,7 @@ def called(below, given, table):
     if given is None:
         row = Named({name: below.get(name) for name in PROPERTIES})
     else:
-        row = Named({name: below.get(name) if getattr(given, name) is None else getattr(given, name) for name in PROPERTIES})
+        row = Named({name: _layer(name, below.get(name), getattr(given, name)) for name in PROPERTIES})
     row['inside'], row['own'] = table, given or True
     row['effect'] = below.get('effect') if given is None or given.effect is None else given.effect
     row['key'] = tuple(row.values())
@@ -1024,17 +1077,12 @@ def recorder(base):
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
                 row = STYLES.get(self.name) or NOTHING
                 self.own = tuple(rule for rule in row.values() if callable(rule))
-                # A number is the size of the view it is written above, and of a view called under
-                # it outside any view (no run opens it there): the views inside keep the font around
-                # them, as a pushed font keeps its offset.
-                entered = row if levels.owner.graph.parent(self.node) else levels.pushed.get(self.node) or row
-                # What the rows of a table give this view by name (`called`) is its own, as from a @style above it.
+                # A surrounding block already shifted the font. Only the view's own
+                # decorator and table entries apply another offset here.
                 named = (levels.pushed.get(self.node) or NOTHING).get('own')
                 if named is not None and named is not True:
                     self.own += named.rules
-                    entered = {name: entered.get(name) if getattr(named, name) is None else getattr(named, name)
-                               for name in LETTERS}
-                    row = {**row, **{name: entered[name] for name in LETTERS if row.get(name) is None}}
+                    row = {**row, **{name: getattr(named, name) for name in LETTERS if row.get(name) is None}}
                 # Stops are in force for every view under them, as a rule is.
                 font_size, weight, font, level = (levels.rule(self.node, self.name, name) for name in LETTERS)
                 self.fonted = font_size is not None or weight is not None or font is not None or level is not None
@@ -1045,12 +1093,10 @@ def recorder(base):
                         and not hasattr(levels.owner.imgui, 'STYLE_FACE')):
                     raise RuntimeError('style(font=...), style(level=...) and stops need meltygui-imgui 2.0.19: install '
                                        'the binding of ~/Desktop/meltygui-imgui into the environment that runs this app')
-                self.font_size = (font_size if callable(font_size) or type(font_size) is tuple or row.get('font_size') is not None
-                                  or entered.get('font_size') is not None else None)
-                self.weight = (weight if callable(weight) or type(weight) is tuple or row.get('weight') is not None
-                               or entered.get('weight') is not None else None)
-                self.font = found(font if callable(font) or type(font) is tuple or row.get('font') is not None
-                                 or entered.get('font') is not None else None)
+                self.font_size = (font_size if callable(font_size) or type(font_size) is tuple
+                                  or row.get('font_size') is not None else None)
+                self.weight = weight if callable(weight) or type(weight) is tuple or row.get('weight') is not None else None
+                self.font = found(font if callable(font) or type(font) is tuple or row.get('font') is not None else None)
                 self.level = level if callable(level) else None
                 # Its own text: where its @style puts it. A style pushed where it is called put
                 # the text of that block there, and the view is one stop on.
@@ -1387,15 +1433,22 @@ class Levels:
         (`ImGuiInput.root`)."""
         owner = self.owner
         pushed = self.pushed
+        result = None
         while True:
-            # (`get`: a row written before this file was edited in a running app has fewer properties.)
             rule = (STYLES.get(name) or NOTHING).get(kind)
-            if rule is None and pushed:
-                rule = (pushed.get(node) or NOTHING).get(kind)
-            if rule is not None:
-                return rule
+            if kind in SHAPES:
+                result = _layer(kind, rule, result)
+                if pushed:
+                    result = _layer(kind, (pushed.get(node) or NOTHING).get(kind), result)
+                if callable(result) and not hasattr(result, '_offset') and not hasattr(result, '_palette'):
+                    return result
+            else:
+                if rule is None and pushed:
+                    rule = (pushed.get(node) or NOTHING).get(kind)
+                if rule is not None:
+                    return rule
             if not node:
-                return None
+                return result
             node = owner.graph.parent(node)
             name = _renderer_name(owner.records[node][2]) if node else owner.imgui_input.root
 
@@ -1676,14 +1729,15 @@ class Levels:
             stack = self.stacks.get(node)
             row = stack[-1] if stack else NOTHING
             if what & COLOURS and scope.rule is not None:
-                # (`is None`, not `or`: an outline of 0 is one.)
-                outline = scope.outline if row['outline'] is None else row['outline']
+                background = _layer('background', scope.rule, row['background'])
+                radius = _layer('radius', scope.radius, row['radius'])
+                outline = _layer('outline', scope.outline, row['outline'])
                 if outline is None:
-                    scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius)
+                    scope.rules(background, radius)
                 else:
-                    scope.rules(row['background'] or scope.rule, row['radius'] or scope.radius, outline)
+                    scope.rules(background, radius, outline)
             if what & MARGINS and (row['margin'] is not None or scope.spaced):
-                scope.margins(scope.margin if row['margin'] is None else row['margin'])
+                scope.margins(_layer('margin', scope.margin, row['margin']))
                 scope.spaced = row['margin'] is not None
             if what & FONTS:
                 self.tell_fonts(scope, row)

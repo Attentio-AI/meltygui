@@ -99,7 +99,7 @@ def test_render_error_keeps_value_and_recovers(monkeypatch, gl_context, cached):
 
     @gui(use_cache=cached)
     def child(input_value, margin=None):
-        with style(margin=margin, outline=-1 if margin == 1 else 2) as block:
+        with style(margin=margin, outline=float("inf") if margin == 1 else 2) as block:
             if margin == 0:
                 raise ValueError('bad value')
             continued.append((block.margin, block.outline))
@@ -145,7 +145,7 @@ def test_render_error_floats_without_moving_content():
     @gui
     def root(broken=False):
         imgui.text('before')
-        with style(margin=-1 if broken else None):
+        with style(margin=float('inf') if broken else None):
             positions.append(tuple(imgui.get_cursor_screen_pos()))
             imgui.text('after')
 
@@ -175,7 +175,7 @@ def test_render_error_windows_leave_each_other_visible():
 
     @gui
     def root():
-        style(margin=-1, outline=-2)
+        style(margin=float('inf'), outline=float('inf'))
 
     host = Host(root, width=240, height=120)
     try:
@@ -194,7 +194,7 @@ def test_render_error_keeps_moved_margin_window_when_outline_fails():
 
     @gui
     def root(outline=2):
-        style(margin=-1, outline=outline)
+        style(margin=float('inf'), outline=outline)
 
     host = Host(root, width=240, height=120)
     try:
@@ -203,7 +203,7 @@ def test_render_error_keeps_moved_margin_window_when_outline_fails():
         moved = (60., 100., 320., 90.)
         cache.graph.allocate(margin, moved)
         host.frame()
-        host.frame(outline=-1)
+        host.frame(outline=float('inf'))
         assert 'style(margin=' in cache.invocations[margin][0]
         assert cache.graph.rect(margin) == moved
         assert len(cache.graph.windows()) == 2

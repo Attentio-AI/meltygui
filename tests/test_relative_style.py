@@ -189,7 +189,8 @@ def test_class_style_reused_outside_a_view_refreshes_on_each_push(rules):
     saved = style(Look)
     Look.radius = 5
     with saved:
-        assert relative_style.LOOSE.get()[-1]['radius'](0, 0, 0) == (5,) * 4
+        import meltygui_imgui as imgui
+        assert relative_style.LOOSE.get()[-1]['radius'](imgui.StyleValue((0,)*4)) == (5,) * 4
     del Look.radius
     saved.push()
     try:
@@ -304,7 +305,7 @@ def test_class_style_wakes_immediate_host(rules, typeface):
     from meltygui.core.windowing import glfw_utils
 
     class Look:
-        font_size = 18
+        font_size = 0
 
     seen = []
     def app():
@@ -315,7 +316,7 @@ def test_class_style_wakes_immediate_host(rules, typeface):
     host.settle()
     frames = []
     host.cache.request_frame = lambda: frames.append(1)
-    Look.font_size = 23
+    Look.font_size = 5
     glfw_utils.drain_wakes()
     if sys.version_info >= (3, 12):
         assert frames
@@ -327,7 +328,7 @@ def test_class_style_font_change_runs_each_body_once_per_frame(rules, typeface):
     from meltygui import gui, imgui
 
     class Look:
-        font_size = 18
+        font_size = 0
 
     raised = style(Look)
 
@@ -346,7 +347,7 @@ def test_class_style_font_change_runs_each_body_once_per_frame(rules, typeface):
     host = typeface(lambda: panel(name='panel'))
     host.settle()
     for size in (24, 18, 24):
-        Look.font_size = size
+        Look.font_size = size - 18
         assert host.step() == ['styled']
         host.settle()
         assert SEEN == {'styled': size, 'sibling': 18}
@@ -356,7 +357,7 @@ def test_class_style_font_change_runs_each_body_once_per_frame(rules, typeface):
 def test_style_takes_an_outline_rule_or_pixels():
     assert style(outline=2).outline == 2.0 and style(outline=0).outline == 0.0
     assert callable(style(outline=lambda parent, delta: parent + delta + 0.5).outline)
-    for wrong in (-1.0, float('inf'), float('nan'), True, '1', (1.0, 2.0)):
+    for wrong in (float('inf'), float('nan'), True, '1', (1.0, 2.0)):
         with pytest.raises(TypeError):
             style(outline=wrong)
 
@@ -373,7 +374,7 @@ def test_an_outline_alone_styles_a_view_as_written_and_holds_for_the_views_insid
     assert sorted(owner.later) == [1, 2]
 
 
-def test_a_pushed_outline_is_told_for_the_rest_of_the_run_and_0_is_one(rules):
+def test_zero_outline_keeps_the_surrounding_offset(rules):
     owner, levels = surface({1: 0})
     tone = relative_style.kept(lambda parent, delta: parent)
     rules['app:view1'] = row(tone, outline=3.0)
@@ -381,9 +382,9 @@ def test_a_pushed_outline_is_told_for_the_rest_of_the_run_and_0_is_one(rules):
     scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
     owner.stack.append(1)
     with style(outline=0):
-        assert scope.told[-1] == ('now', tone, None, 0.0)
+        assert scope.told[-1] == ('now', tone, None, 3.0)
         with style(background=lambda parent, delta: parent + delta):
-            assert scope.told[-1][-1] == 0.0                    # a push that gives none keeps the one under it
+            assert scope.told[-1][-1] == 3.0                    # a push that gives none keeps the one under it
     assert scope.told[-1] == ('now', tone, None, 3.0)           # what the run began with
 
 
@@ -425,12 +426,139 @@ def test_each_property_is_found_by_itself(rules):
     assert owner.captures[2].told[-1] == (relative_style.written, None, False, None, outer)
 
 
-def test_grey_background_matches_opaque_rgb():
+def test_signed_style_offsets_and_stops_use_each_shapes_written_value():
+    import meltygui_imgui as imgui
+    written = imgui.StyleValue((8, 6, 4, 2))
+    assert style(radius=2).radius(written) == (10, 8, 6, 4)
+    assert style(radius=(-4, 0, 2, -6)).radius(written) == (4, 6, 6, -4)
+    assert style(radius=0).radius(written) == written
+    assert style(outline=-2).outline == -2
+    assert style(margin=(-5, 2, 0, -1)).margin == (-5, 2, 0, -1)
+    assert style(background=-.25).background(written) == (7.75, 5.75, 3.75, 2)
+    assert style(background=(0, 0, 0, -.5)).background(written) == (8, 6, 4, 1.5)
+    for key in ('font_size', 'weight', 'level', 'margin', 'radius', 'outline', 'background'):
+        for invalid in (float('nan'), float('inf'), -float('inf')):
+            with pytest.raises(TypeError):
+                style(**{key: invalid})
+
+
+def test_numeric_style_nested_scopes_are_additive_and_restore(rules, typeface):
+    from meltygui import gui, imgui
+    seen = {}
+
+    class Larger:
+        font_size = 4
+        radius = 2
+
+    @gui(height=30)
+    def text(input_value: str):
+        seen[input_value] = imgui.get_font_size()
+        imgui.text(input_value)
+
+    @style(font_size=-2)
+    @gui(height=30)
+    def decorated():
+        seen['decorated'] = imgui.get_font_size()
+
+    @gui
+    def root():
+        with style(Larger):
+            seen['outer'] = imgui.get_font_size()
+            text('header')
+            with style(font_size=-2):
+                text('body')
+                seen['inner'] = imgui.get_font_size()
+            decorated()
+            text('after')
+        text('original')
+
+    host = typeface(lambda: root(name='root'))
+    host.settle()
+    assert seen == {'outer': 22, 'header': 22, 'body': 20, 'inner': 20,
+                    'decorated': 20, 'after': 22, 'original': 18}
+    assert host.step() == []
+
+
+def test_signed_style_radius_inheritance_and_explicit_scopes():
+    import meltygui_imgui as imgui
+    from conftest import begin_frame, end_frame
+    begin_frame()
+    imgui.begin('offsets', flags=imgui.WINDOW_NO_SAVED_SETTINGS)
+    capture = imgui.DrawCapture('offsets')
+
+    def run(look):
+        seen = []
+
+        @relative_style.kept
+        def record(parent, delta):
+            seen.append(parent[0])
+            return parent + delta
+        capture.restyle(relative_style.written, radius=look.radius)
+        capture.begin(200, 200)
+        draw = imgui.get_window_draw_list()
+        for i, r in enumerate((8, 6, 4, 8)):
+            pad = i * 20
+            draw.add_rect_filled(pad, pad, 200-pad, 200-pad, (0.,)*3, r)
+            capture.rules(relative_style.written, record)
+            draw.add_rect_filled(pad+4, pad+4, pad+14, pad+14, (0.,)*3, i * 10 + 1)  # distinct cache keys
+            capture.rules(relative_style.written, look.radius)
+        capture.end()
+        return seen
+    try:
+        assert run(style(radius=2)) == [10, 8, 6, 10]
+        assert run(style(radius=-5)) == [3, 1, -1, 3]
+        assert run(style(radius=0)) == [8, 6, 4, 8]
+        assert run(style(radius=lambda: 2)) == [2]*4
+        assert run(style(radius=lambda parent, delta: parent + delta + 2)) == [10, 10, 10, 16]
+        assert run(style(radius=[4, 2, 0, -2])) == [12, 8, 4, 6]
+        with style(radius=4, margin=3, outline=2):
+            with style(radius=-2, margin=(-4, 0, 0, 0), outline=-1):
+                inner = relative_style.LOOSE.get()[-1]
+                assert inner['radius'](imgui.StyleValue((8,)*4)) == (10,)*4
+                assert inner['margin'] == (-1, 3, 3, 3)
+                assert inner['outline'] == 1
+    finally:
+        capture.close()
+        imgui.end()
+        end_frame()
+
+
+def test_signed_style_numeric_stops_add_to_the_surrounding_offset():
+    import meltygui_imgui as imgui
+    base = imgui.StyleValue((8,)*4)
+    with style(radius=4, margin=3, outline=2):
+        with style(radius=[2, 0, -2], margin=[1, -1], outline=[2, -1]):
+            row = relative_style.LOOSE.get()[-1]
+            assert [row['radius'](base, base, i, base)[0] for i in range(3)] == [14, 12, 10]
+            assert row['margin'](base, base, 1) == (2,)*4
+            assert row['outline'](2, 0, 1, 2) == 3
+
+
+def test_signed_style_font_stops_over_an_offset_and_explicit_answers(rules, typeface):
+    from meltygui import imgui
+    seen = []
+
+    def app():
+        with style(font_size=4):
+            with style(font_size=[2, 0, -2]):
+                seen.append(imgui.get_font_size())
+            with style(font_size=[lambda: 12, lambda: 18], level=0.5):
+                seen.append(imgui.get_font_size())
+            seen.append(imgui.get_font_size())
+
+    host = typeface(app)
+    host.settle()
+    assert seen[-3:] == [24, 15, 22]
+
+
+def test_grey_background_offsets_rgb_and_preserves_alpha():
+    import meltygui_imgui as imgui
+    black = imgui.StyleValue((0, 0, 0, 1))
     for grey in (0, 0.5, 1, 1.25):
         rule = style(background=grey).background
         assert rule is style(background=(grey, grey, grey)).background
-        assert rule(None, None, 0) == (grey, grey, grey, 1.0)
-    assert style(background=[0, 1], level=0.5).background(None, None, 0) == (0.5, 0.5, 0.5, 1.0)
+        assert rule(black) == (grey, grey, grey, 1.0)
+    assert style(background=[0, 1], level=0.5).background(black, black, 0, black) == (0.5, 0.5, 0.5, 1.0)
     for invalid in (False, (0.5, 0.8), [(0.5, 0.8)]):
         with pytest.raises(TypeError):
             style(background=invalid)
@@ -442,15 +570,15 @@ def test_radius_constants_and_stops():
     delta = imgui.StyleValue((-1, -1, 0, 0))
     uniform = style(radius=8).radius
     assert uniform is style(radius=(8, 8, 8, 8)).radius
-    assert uniform(parent, delta, 0) == (8,) * 4
-    assert uniform(parent, delta, 1) == (7, 7, 4, 4)
-    assert style(radius=0).radius(parent, delta, 0) == (0,) * 4
+    assert uniform(parent) == (16, 16, 12, 12)
+    assert uniform(parent + delta) == (15, 15, 12, 12)
+    assert style(radius=0).radius(parent) == parent
     ramp = style(radius=[12, (8, 6, 4, 0), lambda parent: parent / 2],
                  level=lambda parent: parent + 0.5).radius
-    assert ramp(parent, delta, 1) == (10, 9, 8, 6)
-    assert ramp(parent, delta, 3) == (6, 5, 3, 1)
-    assert ramp(parent, delta, 5) == (4, 4, 2, 2)
-    assert style(radius=[12, 0], level=0.5).radius(parent, delta, 0) == (6,) * 4
+    assert ramp(parent, delta, 1, parent) == (18, 17, 12, 10)
+    assert ramp(parent, delta, 3, parent) == (10, 9, 5, 3)
+    assert ramp(parent, delta, 5, parent) == (4, 4, 2, 2)
+    assert style(radius=[12, 0], level=0.5).radius(parent, delta, 0, parent) == (14, 14, 10, 10)
     for invalid in (False, (), (1, 2, 3), (1, 2, 3, 4, 5), [], [4, 'bad']):
         with pytest.raises(TypeError, match='radius'):
             style(radius=invalid)
@@ -459,12 +587,12 @@ def test_radius_constants_and_stops():
 def test_outline_stops_mix_widths_and_rules():
     ramp = style(outline=[8, 4, lambda parent, delta: parent + delta],
                  level=lambda parent: parent + 0.5).outline
-    assert ramp(0, 1, 0) == 8
-    assert ramp(8, 0, 1) == 6
-    assert ramp(4, -1, 3) == 3.5
-    assert ramp(4, -1, 8) == 3
-    assert style(outline=[4, 0], level=0.25).outline(0, 1, 0) == 3
-    for invalid in ([], [False], [2, -1], [(1, 2)], [float('inf')]):
+    assert ramp(0, 1, 0, 1) == 9
+    assert ramp(8, 0, 1, 1) == 7
+    assert ramp(4, -1, 3, 1) == 4
+    assert ramp(4, -1, 8, 1) == 3
+    assert style(outline=[4, 0], level=0.25).outline(0, 1, 0, 1) == 4
+    for invalid in ([], [False], [2, None], [(1, 2)], [float('inf')]):
         with pytest.raises(TypeError, match='outline'):
             style(outline=invalid)
 
@@ -479,7 +607,7 @@ def test_margin_stops_mix_sides_and_rules():
     assert look.margin(parent, delta, 3) == (8, 3, 1, 0)
     assert look.margin(parent, delta, 6) == (12, 4, 2, 0)
     assert style(margin=[1, 2, 3, 4]).margin(parent, delta, 2) == (3,) * 4
-    for invalid in ([], [True], [2, -1], [(1, 2)], [float('inf')]):
+    for invalid in ([], [True], [2, None], [(1, 2)], [float('inf')]):
         with pytest.raises(TypeError, match='margin'):
             style(margin=invalid)
 
@@ -494,13 +622,13 @@ def test_margin_stops_keep_kind_and_skip():
     assert ramp(zero, zero, 0, 'rect') is None
 
 
-def test_fractional_spacing_blends_drawn_widths_and_keeps_skips():
+def test_fractional_spacing_blends_signed_widths_and_keeps_skips():
     import meltygui_imgui as imgui
     parent = imgui.StyleValue((8, 4, 2, 0))
     delta = imgui.StyleValue((0,) * 4)
     look = style(margin=[8, lambda parent: parent - 4], outline=[6, lambda: -2], level=0.5)
-    assert look.margin(parent, delta, 0) == (6, 4, 4, 4)
-    assert look.outline(0, 1, 0) == 3
+    assert look.margin(parent, delta, 0) == (6, 4, 3, 2)
+    assert look.outline(0, 1, 0, 1) == 2.5
     for skipped in (None, (None, 2, None, 2)):
         assert style(margin=[8, lambda: skipped], level=0.5).margin(parent, delta, 0) is None
     assert style(margin=[8, lambda: 0], level=0.5).margin(parent, delta, 0) == (4,) * 4
@@ -510,7 +638,7 @@ def test_margin_stops_restart_inside_another_margin_and_continue_on_replay():
     import meltygui_imgui as imgui
     from conftest import begin_frame, end_frame
     begin_frame()
-    imgui.begin('margin stops')
+    imgui.begin('margin stops', flags=imgui.WINDOW_NO_SAVED_SETTINGS)
     outer, card, inner = [imgui.DrawCapture(name) for name in ('outer', 'card', 'inner')]
     try:
         outer.remargin(style(margin=1).margin)
@@ -544,8 +672,8 @@ def test_fractional_stops_keep_unspecified_components_relative():
     delta = imgui.StyleValue((-1, -1, 0, 0))
     partial = lambda: (12, None, 3, 0)
     look = style(radius=[(0, 3, 5, 6), partial], level=0.5)
-    assert look.radius(parent, delta, 0) == (6, 5, 4, 3)
-    assert look.radius(parent, delta, 1) == partial()
+    assert look.radius(parent, delta, 0, parent) == (10, 9, 6, 5)
+    assert look.radius(parent, delta, 1, parent) == partial()
 
 
 def test_background_stops_mix_rules_and_tuples():
@@ -554,14 +682,14 @@ def test_background_stops_mix_rules_and_tuples():
     delta = imgui.StyleValue((0.0,) * 4)
     red = (0.5, 0, 0, 0.5)
     fixed = style(background=red).background
-    assert fixed(parent, delta, 0) == red
-    assert fixed(parent, delta, 1) == parent
+    assert fixed(parent) == (0.9, 0, 0, 1)
+    assert fixed(delta) == red
     assert fixed is style(background=red).background
     ramp = style(background=[red, lambda parent: parent * (1, 1, 1, 0), (0, 0, 1)],
                  level=lambda parent: parent + 0.5).background
-    assert ramp(parent, delta, 1) == pytest.approx((0.45, 0, 0, 0.25))
-    assert ramp(parent, delta, 2) == pytest.approx((0.4, 0, 0, 0))
-    assert ramp(parent, delta, 5) == (0, 0, 1, 1)
+    assert ramp(parent, delta, 1, parent) == pytest.approx((0.65, 0, 0, 0.5))
+    assert ramp(parent, delta, 2, parent) == pytest.approx((0.4, 0, 0, 0))
+    assert ramp(parent, delta, 5, parent) == (0.4, 0, 1, 0.5)
     for invalid in ([], (1, 2), (1, 2, 3, 4, 5), [red, 'blue']):
         with pytest.raises(TypeError):
             style(background=invalid)
@@ -738,7 +866,7 @@ def test_a_pushed_colour_is_for_the_views_called_under_it_at_any_depth(rules):
         with style(background=ink):                                       # a colour in a view under a colour
             assert levels.tell(3, 2)
             owner.captures[3].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-            assert owner.captures[3].told[-1] == (style(background=ink).background, None, False)
+            assert owner.captures[3].told[-1] == (style(background=(1, 1, 1)).background, None, False)
             with style(background=own):                             # the nested rule overrides the colour
                 assert levels.tell(4, 2)
                 owner.captures[4].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
@@ -827,7 +955,7 @@ def test_background_stops_cross_view_boundaries(rules, monkeypatch):
         draw.add_rect_filled(40, 0, 120, 40, (0, 0, 0))
         chip(left=90, top=10)
 
-    look = style(background=[(0.5, 0, 0, 0.5), (0.4, 0, 0, 0),
+    look = style(background=[(0.5, 0, 0, -0.5), (0.4, 0, 0, -1),
                              lambda parent: (parent.r, parent.g, parent.b, parent.a + 0.25)])
     rules[_renderer_name(card)] = row(look.background)
     try:
@@ -1278,7 +1406,7 @@ def test_a_margin_is_a_number_four_sides_or_a_rule():
     assert style(margin=(1, 2, 3, 4)).margin == (1.0, 2.0, 3.0, 4.0)
     rule = lambda parent: parent + 2.0
     assert style(margin=rule).margin is relative_style.kept(rule)
-    for wrong in ((1, 2), '4', -1, (1, 2, 3, -4)):
+    for wrong in ((1, 2), '4', float('inf'), (1, 2, 3, float('nan'))):
         with pytest.raises(TypeError):
             style(margin=wrong)
     with pytest.raises(TypeError, match='parent, delta'):
@@ -1318,7 +1446,7 @@ def test_a_pushed_margin_is_told_for_the_rest_of_the_run(rules):
         assert levels.tell(2, 1)                                # a view called in the block has it
         assert levels.rule(2, 'app:view2', 'margin') == FOUR
         with style(margin=(1, 2, 3, 4)):
-            assert scope.told[-1] == ('margins', (1.0, 2.0, 3.0, 4.0))
+            assert scope.told[-1] == ('margins', (5.0, 6.0, 7.0, 8.0))
         assert scope.told[-1] == ('margins', FOUR)
     assert scope.told[-1] == ('margins', None)                  # what the run began with
     scope.end_view(True)
@@ -1474,13 +1602,13 @@ def test_a_run_is_told_its_font_and_the_view_around(rules):
     assert fonts_told(owner.captures[5]) == []                              # under no font: nothing is told
     owner.captures[2].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
     assert len(fonts_told(owner.captures[2])) == 2                          # a rule's code can be replaced in place
-    # Pushed outside any view, no run opens the number: it is the size of the views called there.
+    # A loose block already applied its offset before calling the view.
     owner, levels = surface({6: 0, 7: 6})
     with style(font_size=20):
         assert levels.tell(6, 0)
         for node in (6, 7):
             owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert fonts_told(owner.captures[6]) == [('font', 20.0, None, True, None)]
+    assert fonts_told(owner.captures[6]) == [('font', None, None, True, None)]
     assert fonts_told(owner.captures[7]) == [('font', None, None, True, 6)]
 
 
@@ -1585,7 +1713,7 @@ def panel_body(input_value=18.0):
         saw('block')
         imgui.text('Header')
         LEAF('b', name='b')
-    with style(font_size=12, weight=700):
+    with style(font_size=lambda delta: 12 + delta, weight=lambda: 700):
         saw('number')
         imgui.button('a button')
         LEAF('c', name='c')
@@ -1703,7 +1831,7 @@ while True:
     view = gui_module(path, background=False, live=True, height=None)
 
     def app():
-        with style(font_size=50):
+        with style(font_size=32):
             saw('hello')
             imgui.text('Hello')
             view(name='app', observe=saw)
@@ -1857,7 +1985,7 @@ def test_fill_text_reflows_without_accumulating_height(rules, typeface):
         imgui.invisible_button('next', 30, 12)
 
     def app(tick=0, wide=100, size=22):
-        with style(font_size=[18, 18, size]):   # Root, paragraph, painted box.
+        with style(font_size=[0, 0, size - 18]):   # Root, paragraph, painted box.
             paragraph(tick, name='paragraph', width=wide)
 
     rules.clear()
@@ -1894,7 +2022,7 @@ def test_text_buttons_and_value_rows_are_as_large_as_their_font(rules, typeface,
         imgui.text('A wrapping line')
 
     def app():
-        with style(font_size=size):
+        with style(font_size=size - 18):
             word(name='word', left=10.0, top=10.0)
             draw_float(1.5, name='float', left=10.0, top=60.0, width=120.0)
             draw_str('text', name='str', left=10.0, top=110.0, width=120.0)
@@ -1933,7 +2061,7 @@ def test_a_font_in_an_immediate_root_is_the_font_of_its_text_and_of_the_views_ca
         saw('root')
         imgui.text('root')
         LEAF('b', name='b', left=10.0, top=40.0)
-        with style(font_size=32):
+        with style(font_size=14):
             saw('root block')
             imgui.text('in the block')
             LEAF('a', name='a', left=10.0, top=120.0)
@@ -1945,10 +2073,10 @@ def test_a_font_in_an_immediate_root_is_the_font_of_its_text_and_of_the_views_ca
     assert host.step() == []
     # The root is no view: its row is found by the name the surface keeps.
     host.cache.imgui_input.root = 'the root'
-    rules['the root'] = row(font_size=26)
+    rules['the root'] = row(font_size=8)
     relative_style.EDITS[0] += 1
     assert host.settle() <= 4
-    assert SEEN == {'root': 26, 'b': 26, 'b pushed': 32, 'root block': 32, 'a': 32, 'a pushed': 38, 'root after': 26}
+    assert SEEN == {'root': 26, 'b': 26, 'b pushed': 32, 'root block': 40, 'a': 40, 'a pushed': 46, 'root after': 26}
     assert host.step() == []
 
 
@@ -1986,7 +2114,7 @@ def test_a_bake_runs_a_view_with_the_views_inside_it(rules, typeface):
     another value in that frame runs with that value and with the views inside it, which are as
     large as their new font before it lays them out."""
     count = [0]
-    rules[panel_name()] = row(font_size=20)
+    rules[panel_name()] = row(font_size=2)
     host = typeface(lambda: PANEL(count[0], name='panel', left=10.0, top=10.0))
     host.step()
     assert host.fonts._baking is not None                          # 20 bakes beside the frames
@@ -2174,7 +2302,7 @@ def test_painted_branch_has_room_for_its_label_and_a_matching_hit_area(rules, ty
     def app(step=6):
         with style(font_size=lambda parent: parent + step):
             draw_collection(data, name='data', width=726, height=None)
-        with style(font_size=min(18 + 4 * step, 96)):
+        with style(font_size=min(4 * step, 78)):
             widths[step] = imgui.calc_text_size('some_object').x
 
     rules.clear()
@@ -2226,7 +2354,7 @@ def test_enum_accounts_for_selected_and_unselected_backgrounds(rules, typeface):
     def app(input_value=Mode.STATE_ONE, width=None):
         with style(font_size=lambda parent: parent + 6):
             result = draw_enum(input_value, width=width, name='enum')
-        with style(font_size=42):
+        with style(font_size=24):
             sizes[:] = [imgui.calc_text_size(label(member)).x + 2 * PAD for member in Mode]
         return result
 
@@ -2253,7 +2381,7 @@ def test_button_and_field_measure_the_font_on_the_box(rules, typeface):
         with style(font_size=lambda parent: parent + 6):
             draw_button('A wide button', name='button', width=None, height=None)
             draw_str('abcd', name='text', width=200, height=None)
-        with style(font_size=36):
+        with style(font_size=18):
             sizes.append(imgui.calc_text_size('A wide button').x)
 
     rules.clear()
@@ -2267,13 +2395,12 @@ def test_button_and_field_measure_the_font_on_the_box(rules, typeface):
 
 
 def test_a_size_or_weight_out_of_range_is_the_nearest_in_range_written_or_answered(rules, typeface):
-    """Written as a number or answered by a rule, a size is held to 4 to 96 points: 0 and a
-    negative size are 4, not an error for the one and 4 for the other."""
-    for font in (0, -5, lambda: -5, lambda: 0):
+    """A signed adjustment is limited only when choosing the font."""
+    for font, expected in ((0, 18), (-5, 13), (-40, 4), (lambda: -5, 4), (lambda: 0, 4)):
         style(font_size=font, weight=-5)(PANEL)
         host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
         host.settle()
-        assert SEEN['panel'] == 4, font
+        assert SEEN['panel'] == expected, font
         host.close()
         HOSTS.remove(host)
     style(font_size=1e20)(PANEL)
@@ -2342,9 +2469,9 @@ def test_input_and_an_edited_rule_in_one_frame_run_no_body_twice(rules, typeface
     written, edited = EDITED[kind]
     name = named(HOVER)
     rules[name] = row(**{kind: written})
-    rules[panel_name()] = row(font_size=28)                          # 28 is baked: the edit asks for no new size
+    rules[panel_name()] = row(font_size=10)                          # 28 is baked: the edit asks for no new size
     if kind == 'level':
-        rules['the root'] = row(font_size=(24.0, 28.0))
+        rules['the root'] = row(font_size=(6.0, 10.0))
     del WHERE[:], ASKED[:]
 
     def app():
@@ -2464,7 +2591,7 @@ def deep_body(input_value=1):
     with style(level=lambda parent: parent - 1):
         look(f'{part} header')
         imgui.text('Header')
-    with style(level=0):
+    with style(level=lambda: 0):
         look(f'{part} title')
         imgui.text('Title')
     if input_value < 4:
@@ -2501,13 +2628,13 @@ ON_THE_STOPS = {
     'deep1': (BOLD, 22), 'deep1 large': (BOLD, 28), 'deep1 code': (SEMI, 17), 'deep1 header': (THINS, 32), 'deep1 title': (THINS, 32),
     'deep2': (MONO, 16), 'deep2 large': (MONO, 22), 'deep2 code': (MONO, 11), 'deep2 header': (BOLD, 22), 'deep2 title': (THINS, 32),
     'deep3': (MONO, 13), 'deep3 large': (MONO, 19), 'deep3 code': (MONO, 8), 'deep3 header': (MONO, 16), 'deep3 title': (THINS, 32),
-    'deep4': (MONO, 13), 'deep4 large': (MONO, 19), 'deep4 code': (MONO, 8), 'deep4 header': (MONO, 16), 'deep4 title': (THINS, 32),
+    'deep4': (MONO, 13), 'deep4 large': (MONO, 19), 'deep4 code': (MONO, 8), 'deep4 header': (MONO, 13), 'deep4 title': (THINS, 32),
 }
 
 
 def stops(**more):
     """The row of a `@style` that writes the stops."""
-    return row(font=relative_style.faced(list(FACES)), font_size=tuple(map(float, SIZES)), weight=tuple(map(float, WEIGHTS)), **more)
+    return row(font=relative_style.faced(list(FACES)), font_size=tuple(x - 18 for x in SIZES), weight=tuple(x - 400 for x in WEIGHTS), **more)
 
 
 def chain():
@@ -2620,7 +2747,7 @@ def test_a_view_runs_again_when_the_place_or_the_family_around_it_is_another_and
         rule_fonts()
         holder(f'{at[0]} {face[0]}', name='holder', left=10.0, top=10.0)       # a value that is the same until one of them moves
 
-    rules[named(holder)] = row(font_size=(32.0, 22.0, 16.0, 13.0))
+    rules[named(holder)] = row(font_size=(14., 4., -2., -5.))
     host = typeface(app)
     host.settle()
     assert (SEEN['beside'], SEEN['inside']) == (22, 16)         # one stop on from the view, and from the block at 1
@@ -2642,7 +2769,7 @@ def test_a_name_with_no_font_draws_with_the_family_around_it_and_says_so_once(ru
     nothing = 'No Such Font Of The Level Tests'
     was = fonts.family(nothing) - len(fonts._FAMILIES) < len(fonts._NAMED) and fonts._NAMED[fonts.family(nothing) - len(fonts._FAMILIES)].faces
     known(nothing)
-    rules[named(TOP)] = row(font=relative_style.faced([nothing, 'JetBrains Mono', nothing]), font_size=(20.0, 16.0, 14.0))
+    rules[named(TOP)] = row(font=relative_style.faced([nothing, 'JetBrains Mono', nothing]), font_size=(2., -2., -4.))
     host = typeface(chain)
     assert host.settle() <= 5
     said = capsys.readouterr().out
@@ -2662,7 +2789,7 @@ def test_a_first_frame_that_draws_a_name_still_looked_up_is_not_shown(rules, typ
     gate, name = threading.Event(), f'A Font Looked Up Late {len(fonts._NAMED)}'
     monkeypatch.setattr(fonts, 'listed', lambda asked: gate.wait(5.0) and THIN)
     try:
-        rules[named(TOP)] = row(font=relative_style.faced(name), font_size=30.0)
+        rules[named(TOP)] = row(font=relative_style.faced(name), font_size=12.0)
         host = typeface(chain)
         host.step()
         assert host.fonts.waiting() and ('DejaVuSans', 18) in drawn('top')
@@ -2731,7 +2858,7 @@ def test_rows_and_controls_follow_the_line_of_the_face_at_each_stop(rules, typef
         imgui.text('A wrapping line')
 
     def app():
-        with style(font=faces, font_size=sizes, weight=[700, 700, 600, 400], level=at - 1):
+        with style(font=faces, font_size=[s - 18 for s in sizes], weight=[300, 300, 200, 0], level=at - 1):
             word(name='word', left=10.0, top=10.0)
             draw_float(1.5, name='float', left=10.0, top=60.0, width=160.0)
             draw_str('text', name='str', left=10.0, top=110.0, width=160.0)
@@ -2815,7 +2942,7 @@ def test_a_view_the_input_ran_is_not_run_again_by_a_style_pushed_anew_around_its
         inside(name='inside')
 
     def root():
-        with style(font_size=[28, 24, 20, 16], level=place[0]):      # the views called here are one stop on
+        with style(font_size=[10, 6, 2, -2], level=place[0]):      # the views called here are one stop on
             target(name='target', left=10.0, top=10.0)
 
     host = typeface(root)

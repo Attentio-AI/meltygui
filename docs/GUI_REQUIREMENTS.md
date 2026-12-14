@@ -2415,6 +2415,13 @@ working example.
   to read matching class attributes. A plain assignment such as
   `EntryStyle.radius = 5` updates blocks, stored styles and decorated views.
   Plain classes work too. Persistence and hot swapping are independent.
+- **Numeric styles are signed offsets** (2026-12-14). Lukas chose 10, 8, 6
+  for radii written 8, 6, 4 under one `style(radius=2)`. Zero leaves the design
+  alone. Explicit nested scopes add. Each numeric stop offsets its own original
+  value. A rule returns the result directly, so `lambda: 2` fixes it and
+  `lambda parent, delta: parent + delta + 2` compounds. Keep signed values
+  through inheritance and interpolation. Constrain only the renderer's inputs.
+  This supersedes the earlier starting values and nonnegative input limits.
 - **Measure labels in the font they draw with** (2026-12-14). Lukas asked
   to fix the cropped keys and fields and overlapping enum labels seen while
   dragging Font size in the theming lab. Resolve metrics before assigning row
