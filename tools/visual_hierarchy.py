@@ -12,7 +12,7 @@ from pathlib import Path
 
 from meltygui import imgui
 
-KINDS = ('text', 'image', 'fill', 'line')
+KINDS = ('text', 'image', 'fill', 'line', 'graphic')
 
 
 def update(state, delta):

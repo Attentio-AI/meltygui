@@ -48,6 +48,17 @@ def test_repetition_with_and_without_painted_cards():
             assert frozenset(((i, 'project'), (i, 'time'))) in groups(state)
 
 
+def test_a_graphic_participates_in_the_metadata_line():
+    _, grouped = update({}, {
+        'card': ('fill', 0, 0, 300, 74),
+        'title': line(4),
+        'provider': ('image', 10, 38, 22, 50),
+        'usage': ('graphic', 29, 38, 41, 50),
+        'time': line(36, 50, 80)
+    })
+    assert frozenset(('provider', 'usage', 'time')) in map(frozenset, grouped)
+
+
 def test_small_gap_changes_preserve_a_break_until_the_lines_close():
     previous, _ = update({}, {i: line(y) for i, y in enumerate((0, 20, 48, 68))})
     assert len(groups(previous)) == 2

@@ -174,6 +174,11 @@ on that side coincide within one pixel. They receive the margin once. Each side
 counts distinct boundaries independently. For instance, three successively
 indented boxes flush on the right can take three left stops and one right stop.
 
+Circles, polygons, curves and finished paths can sit alongside an image or text
+in a group. Contiguous vector pieces in the same scope and on the same background
+share one placement when their bounds touch or overlap. A disc and its sectors can
+therefore follow a line of text without each sector taking another margin.
+The offline runner accepts `graphic` for the bounds of one such drawing.
 In a stack of painted rows, top and bottom margins move later rows. Side by side,
 left and right margins move later groups. An outer edge shared with the containing
 row stays attached to it. A child window reserves vertical spacing for wide

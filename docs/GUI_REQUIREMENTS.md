@@ -2395,6 +2395,9 @@ working example.
   sequence direction to place neighbouring groups.
 - **Small controls** (2026-12-14). Keep the existing treatment of margins on icons
   and small buttons pending discussion of how they should participate.
+- **Custom widgets travel together** (2026-12-14). The usage pie in Entry Points
+  should follow its metadata line with its sectors attached, including when a
+  margin moves the line farther than the surrounding card.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."
