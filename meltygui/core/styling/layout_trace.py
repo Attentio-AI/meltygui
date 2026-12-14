@@ -160,9 +160,35 @@ class _Slice(ast.NodeVisitor):
 class _Instrument(ast.NodeTransformer):
     """All injected names live in the copy. The application's modules are never patched."""
 
-    def __init__(self, sites, calls):
+    def __init__(self, sites, calls, candidates, parameters):
         self.sites = sites
         self.calls = calls
+        self.candidates = candidates
+        self.scope = parameters
+
+    def visit_For(self, node):
+        # The iterable runs before the loop variables exist.
+        node.iter = self.visit(node.iter)
+        outer = self.scope
+        self.scope = tuple(n.id for n in ast.walk(node.target) if isinstance(n, ast.Name))
+        node.body = [part for stmt in node.body for part in self._statements(stmt)]
+        self.scope = outer
+        node.orelse = [part for stmt in node.orelse for part in self._statements(stmt)]
+        return node
+
+    def _statements(self, stmt):
+        result = self.visit(stmt)
+        return result if isinstance(result, list) else [result]
+
+    def visit_GeneratorExp(self, node):
+        outer = self.scope
+        for gen in node.generators:
+            gen.iter = self.visit(gen.iter)
+            self.scope = tuple(n.id for n in ast.walk(gen.target) if isinstance(n, ast.Name))
+            gen.ifs = [self.visit(test) for test in gen.ifs]
+        node.elt = self.visit(node.elt)
+        self.scope = outer
+        return node
 
     def visit_Call(self, node):
         self.generic_visit(node)
@@ -195,9 +221,13 @@ class _Instrument(ast.NodeTransformer):
 
     def visit(self, node):
         result = super().visit(node)
-        if node not in self.sites:
-            return result
-        return ast.copy_location(self._read(self.sites[node], result), node)
+        if node in self.sites:
+            result = ast.copy_location(self._read(self.sites[node], result), node)
+        if node in self.candidates and (self.scope or isinstance(self.candidates[node], str)):
+            owners = ast.Tuple([ast.Name(name, ast.Load()) for name in self.scope], ast.Load())
+            args = [ast.Constant(self.candidates[node]), result, owners]
+            result = ast.copy_location(ast.Call(ast.Name("__layout_measure", ast.Load()), args, []), node)
+        return result
 
 
 def _source(draw):
@@ -285,8 +315,8 @@ class _Body:
         return [value for name, value in bound.arguments.items() if name in self.parameters]
 
 
-def _compile(fn, tree, start, sites, rewrite):
-    _Instrument(sites, rewrite).visit(tree)
+def _compile(fn, tree, start, sites, rewrite, candidates, parameters):
+    _Instrument(sites, rewrite, candidates, parameters).visit(tree)
     ast.increment_lineno(ast.fix_missing_locations(tree), start - 1)
     module = compile(tree, fn.__code__.co_filename, "exec")
     code, = (c for c in module.co_consts if isinstance(c, CodeType))
@@ -294,7 +324,9 @@ def _compile(fn, tree, start, sites, rewrite):
 
 
 class _Compiler:
-    def __init__(self, draw, per_item, helpers):
+    def __init__(self, draw, per_item, helpers, visual):
+        self.visual = visual
+        self.sources = []
         self.root = _function(draw)
         self.folder = Path(self.root.__code__.co_filename).parent
         self.per_item = per_item
@@ -336,14 +368,34 @@ class _Compiler:
                 name = f"__layout_call_{len(links)}"
                 links[name] = (_path(node.func), child)
                 rewrite[node] = name, child.fn in self.per_item
-        # Only copy call paths leading to a keyed measurement for live placement.
+        candidates = {}
+        if self.visual:
+            # The same syntax site can run for many rows. Split occurrences at
+            # submission time, keeping a common identity for the measure and paint passes.
+            for node in ast.walk(body):
+                if node in rewrite and not calls[node].draws:
+                    source = calls[node].fn
+                elif node in sites and isinstance(node, ast.Attribute):
+                    source = sites[node]
+                else:
+                    continue
+                candidates[node] = len(self.sources)
+                self.sources.append(source)
         path = {node: binding for node, binding in rewrite.items()
-                if binding[1] or calls[node].placement is not None}
+                if binding[1] or node in candidates or calls[node].placement is not None}
         placement = None
-        if path:
-            plain, changes = deepcopy((tree, path))
-            placement = _compile(fn, plain, start, {}, changes)
-        code = _compile(fn, tree, start, sites, rewrite)
+        parameters = tuple(signature.parameters)
+        if path or candidates:
+            plain, changes, points = deepcopy((tree, path, candidates))
+            placement = _compile(fn, plain, start, {}, changes, points, parameters)
+        if self.visual:
+            # Record the caller of each paint in the same order as the native
+            # tape. Use it to limit derivative queries to the selected group.
+            marks = {"add_rect_filled": "fill", "add_image": "image", "add_text": "text"}
+            for node in ast.walk(body):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in marks:
+                    candidates[node] = marks[node.func.attr]
+        code = _compile(fn, tree, start, sites, rewrite, candidates, parameters)
         result = _Body(fn, owner, fn.__code__, code, placement, signature, params, graph.draws, links)
         self.bodies[key] = result
         return result
@@ -355,6 +407,7 @@ class _Submission:
     def __init__(self, per_item, offsets=None):
         self.per_item = per_item
         self.offsets = offsets
+        self.measure = None
         if offsets is None:
             from meltygui_imgui.layout import Recorder
 
@@ -447,10 +500,12 @@ class _Submission:
             return self.seed(key, name, value)
 
         namespace["__layout_locals"] = locals
+        if self.measure is not None:
+            namespace["__layout_measure"] = self.measure
         if not live:
             namespace.update(__layout_read=read, __layout_field=self.field)
         for name, (_, child) in body.calls.items():
-            if live and child.placement is None and child.fn not in self.per_item:
+            if live and self.measure is None and child.placement is None and child.fn not in self.per_item:
                 continue
             namespace[name] = self.bind(child, copies)
             if child.fn in self.per_item:
@@ -467,7 +522,10 @@ class _Submission:
 class Plan:
     """A caller-owned set of compiled drawing functions. No global cache."""
 
-    def __init__(self, draw, probe, per_item, helpers):
+    def __init__(self, draw, probe, per_item, helpers, visual):
+        if visual and per_item:
+            raise ValueError("Choose visual discovery or explicit item selectors")
+        self.visual = visual
         self.draw = draw
         self.probe = probe
         self.per_item = {_function(f): key for f, key in (per_item or {}).items()}
@@ -475,7 +533,7 @@ class Plan:
         self._build()
 
     def _build(self):
-        compiler = _Compiler(self.draw, self.per_item, self.helpers)
+        compiler = _Compiler(self.draw, self.per_item, self.helpers, self.visual)
         root = compiler.compile(self.draw)
         linked = {}
         pending = [root]
@@ -489,6 +547,7 @@ class Plan:
             names = ", ".join(f.__qualname__ for f in missing)
             raise ValueError(f"No measurement on this drawing path for {names}")
         self.root = root
+        self.sources = tuple(compiler.sources)
         self.bodies = tuple(linked.values())
 
     def _current(self):
@@ -507,6 +566,11 @@ class Plan:
             return self.draw(*args, **kwargs)
         if not self._current():
             self._build()
+        if self.visual:
+            offsets.check(self.root, args, kwargs)
+            run = _Submission({}, {})
+            run.measure = offsets.measure
+            return run.bind(self.root, {}, root=True)(*args, **kwargs)
         changes = {_function(f): values for f, values in offsets.items()}
         for fn in changes:
             if fn not in self.per_item:
@@ -518,7 +582,19 @@ class Plan:
         if not self._current():
             self._build()
         run = _Submission(self.per_item)
+        visual = None
+        if self.visual:
+            from meltygui.core.styling.layout_inverse import Visual
+
+            visual = Visual(self.root, self.sources, args, kwargs)
+            run.measure = visual.recorder(run)
         submit = run.bind(self.root, {}, root=True)
         with run.tape:
             submit(*args, **kwargs)
-        return self.probe(run.tape, run.inputs)
+            if visual is not None:
+                from meltygui import imgui
+
+                imgui.get_cursor_screen_pos()
+        if visual is not None:
+            visual.observations(run)
+        return self.probe(run.tape, run.inputs, visual)

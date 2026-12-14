@@ -403,6 +403,52 @@ rank calculation. To adjust only a bottom margin, choose a spacing helper
 that affects allocation and panel size while leaving the painted card alone.
 See `~/Desktop/cleanslate/layout_calls.py` for this pattern.
 
+### Infer a placement from a visual group
+
+Run `.venv/bin/python examples/layout_inverse.py`. Prepare a plain drawing
+function once, then record an unstyled layout inside an ImGui view. Use
+`style(hierarchy=True)` for the retained paint identities. Choose a record
+from `probe.tape.records`, such as a card's fill or a text leaf inside it.
+
+```python
+plan = prepare(panel, visual=True)
+probe = plan(rows)  # unstyled submission
+move = probe.solve(target_index, bottom=12)
+
+# On the next requested draw, use the same rows and layout.
+if move is not None:
+    plan.place(move, rows)
+else:
+    panel(rows)
+```
+
+The solver asks the native visual hierarchy for the containing face. It
+looks for measured changes that preserve that face and its contents,
+translate subsequent siblings and grow the wrapping background. A size
+change can be requested with `height` or `width`. Use `bottom` or `right`
+for trailing space. All values are signed pixel changes on one axis.
+The result lists row-local source offsets in `changes`. For example,
+`{"Look.gap": 8}` means to add 8 at that row's reads, leaving the shared
+field untouched. Pass the result itself to `place`. Its `records` hold
+the predicted geometry. Unsupported components outside the checked edges
+can be unknown. The recording includes one extra cursor observation at the end.
+
+The experiment links scalar helper calls and numeric field reads through
+shared item objects in arguments and loops. It can follow an item through
+a dictionary wrapper. The native hierarchy groups original paint using
+retained leaf identities when present and local record indices otherwise.
+Text-only groups support spacing. A fixed background can stay still.
+The solver checks signed edge responses, selects a small set of adjustments
+using QR decomposition, and replays
+the whole change to check the geometry. If verification fails, the solver
+returns `None`. Re-record after changes to data, row order, dimensions, layout
+code, or branches. Keep the probe and solution in transient view state
+only while that geometry is current. The explicit selector API remains
+available for ambiguous identities or unsupported layouts. The demo
+`~/Desktop/cleanslate/layout_calls.py` records on initial display, width or
+order changes, then uses the selected label to request a placement on
+subsequent draws. Ordinary margin styling is unchanged.
+
 ## 2. Swap a view while keeping its state
 
 Save as `counter.py`. Press the counter twice, switch to Compact, press again and switch back. The count should read three. The state belongs to the original call's identity. Both renderers declare a field called `count`.

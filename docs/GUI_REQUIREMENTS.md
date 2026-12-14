@@ -2417,6 +2417,10 @@ working example.
   measurements between Python functions. Start with the shared conversation
   height used while measuring a panel and later drawing its rows. Build a
   usable opt-in path for integration in MeltyGUI.
+- **Inverse layout** (2026-12-14). Connect visual ownership to measured
+  responses. Try finding which measurements implement the requested margin
+  or size change from the selected group and its neighbours, without a
+  hand-written mapping from each measurement to a row.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

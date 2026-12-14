@@ -12,14 +12,14 @@ if TYPE_CHECKING:
     from meltygui_imgui.layout import Recorder
 
 
-def prepare(draw, *, per_item=None, helpers=None):
+def prepare(draw, *, per_item=None, helpers=None, visual=False):
     """Compile one drawing path. Call the plan with ordinary arguments inside an ImGui frame.
 
     By default follow source functions in the drawing file's directory. Use
     helpers to select an explicit set instead. A per_item mapping associates a
     scalar helper with a callable that selects a stable key from its caller's locals.
     """
-    return Plan(draw, _Probe, per_item, helpers)
+    return Plan(draw, _Probe, per_item, helpers, visual)
 
 
 def trace(draw, /, *args, **kwargs):
@@ -141,6 +141,13 @@ def _crossings(values, bounds, gaps, slopes):
 class _Probe:
     tape: "Recorder"
     inputs: dict
+    visual: object = None
+
+    def solve(self, record, *, bottom=0, height=0, right=0, width=0):
+        """Find a verified placement for the visual group containing a recorded leaf."""
+        if self.visual is None:
+            raise ValueError("Use prepare(draw, visual=True) to record independent measurements")
+        return self.visual.solve(self.tape, record, bottom, height, right, width)
 
     def explore(self, bounds, measures=None, *, limit=12):
         """Find independent directions for selected edges, including latent switches.
