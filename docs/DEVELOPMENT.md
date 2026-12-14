@@ -147,11 +147,13 @@ MELTY_BENCH=1 .venv/bin/python examples/tensor_live.py
 
 ### The ImGui layout gauntlet
 
-`tests/gauntlet/screens/` holds 30 plain Dear ImGui screens (dialogs, help and manual
-pages, API references, a plot, a flow chart, a chat list), each written by a separate
+`tests/gauntlet/screens/` holds 60 plain Dear ImGui screens (dialogs, invoices, help and
+manual pages, API references, a plot, a flow chart, a chat list), each written by a separate
 author from a measured real layout with no knowledge of Melty's layout analysis. Use them
 to try layout work against code nobody shaped for it. A screen is `TITLE`, `SIZE`, a
-`STATE` of plain values and `draw()`; its `.json` is the layout it reproduces.
+`STATE` of plain values and `draw()`; its `.json` is the layout it reproduces and names
+how it was built (widgets, tables, panes, flow, painted, or panels drawn before or
+measured after their content).
 `tests/gauntlet/gauntlet.py` runs them headless (`Host`, `variants`, `layout`), and
 `tests/test_gauntlet.py` checks each one draws and follows its `STATE`.
 

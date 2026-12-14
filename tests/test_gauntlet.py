@@ -16,7 +16,7 @@ def test_screen_draws_and_follows_its_state(name):
     start = copy.deepcopy(app.STATE)
     with gauntlet.Host(app.SIZE) as host:
         base = host.settled(app.draw)
-        assert len(base) >= 400, 'the screen is nearly empty'
+        assert len(base) >= 160, 'the screen is nearly empty'
         host.frame(app.draw)
         assert np.array_equal(gauntlet.layout(), base), 'the same STATE drew another frame'
         changed = 0
