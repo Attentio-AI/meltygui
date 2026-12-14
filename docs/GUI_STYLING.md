@@ -306,6 +306,58 @@ The sibling demo in `~/Desktop/cleanslate/layout_replay.py` compares a
 recording to live ImGui geometry. Run it with this checkout's Python.
 All queries are opt-in and leave placement and hit testing unchanged.
 
+### Find independent layout inputs
+
+Run `.venv/bin/python examples/layout_basis.py` with the experimental binding.
+The Cleanslate replay demo uses the same analysis on its first submission.
+In an active ImGui window, pass a plain source-backed drawing function.
+Keep its body free of application writes. Tracing runs the body once.
+
+```python
+from meltygui.core.styling.layout_basis import trace
+
+def pair(a, b):
+    with imgui.begin_group():
+        imgui.dummy(40, a)
+        imgui.same_line()
+        imgui.dummy(40, b)
+
+probe = trace(pair, 96, 40)
+height = {"height": ((2, 1), (2, 3))}
+report = probe.explore({"a": (0, 160)}, height)
+# report.steps[0].geometry contains a. The final step contains a and b.
+```
+
+The prototype works backwards from recognized geometry arguments, through
+local assignments and controlling conditions. It seeds numeric arguments,
+named constants and field reads on the path taken. Use simple drawing
+functions with ordinary arithmetic and two-argument numeric min/max.
+Inline literals stay fixed. Helper bodies, loops, mutable aliases, nested
+definitions and general Python data flow are outside this experiment.
+
+Bounds describe the inputs allowed to move during exploration. Other
+discovered inputs still get derivative columns. With no explicit measures
+the analysis uses box sizes and relative offsets in submission order.
+`probe.tape.at().boundaries()` returns signed operand differences and their
+directional derivatives. A key identifies a maximum or a comparison guard in
+this recording only. Pass a sequence of (record index, component) endpoints
+to restrict the search to their dependencies.
+
+The search tries points just past predicted switches along each bounded
+input and the low and high configurations. It keeps up to 12 accepted
+configurations by default. A changed Python guard goes in
+`report.recapture`. Only a fresh submission can tell what that path draws.
+This is a bounded search, so it can miss joint or nonlinear switches.
+
+Each step reports cumulative independent columns for geometry alone and
+with decision boundaries included. Rows with unknown or asymmetric
+one-sided responses are counted separately and excluded from the linear
+fit. QR folds new rows into a small triangular factor. SVD estimates rank
+after column normalization, using a relative cutoff of 1e-8. Pivoted QR
+selects source names, preferring more localized visual effects on ties.
+The full set of inputs stays in `probe.inputs`. A missing column may be
+unobserved or redundant over these probes. No live style is changed.
+
 ## 2. Swap a view while keeping its state
 
 Save as `counter.py`. Press the counter twice, switch to Compact, press again and switch back. The count should read three. The state belongs to the original call's identity. Both renderers declare a field called `count`.

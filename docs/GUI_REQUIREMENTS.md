@@ -2409,6 +2409,10 @@ working example.
   from small to large and through a collapse. Keep alternate constraints in
   one recording and inspect relative responses at each configuration, including
   when two siblings exchange control of the wrapping parent.
+- **Independent measurements** (2026-12-14). Prototype tracing a drawing
+  function backwards from geometry and decisions. Explore branch boundaries
+  with the recorder and use pivoted QR and SVD to find representative inputs
+  across configurations. Keep the original source identities.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

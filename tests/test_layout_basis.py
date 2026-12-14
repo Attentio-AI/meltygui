@@ -92,6 +92,99 @@ def test_static_slice_named_constants_fields_and_aliases():
     assert np.count_nonzero(np.array(step.singular_values) > 1e-8) == 1
 
 
+def test_early_return_is_a_decision_even_without_a_draw():
+    def panel(width, inset):
+        if width <= 2 * inset:
+            return
+        imgui.dummy(100, 30)
+
+    probe = trace(panel, 10, 8)
+    assert set(probe.inputs) == {"width", "inset"}
+    result = probe.explore({"width": (4, 100)})
+    assert len(result.steps[0].basis) == 1
+    assert any(16 < p["width"] < 17 for p in result.recapture)
+
+
+def test_follow_reaching_definitions_and_updates():
+    def tile(stale, width, gap):
+        size = stale
+        size = width
+        size += gap
+        imgui.dummy(size, 20)
+
+    probe = trace(tile, 20, 30, 4)
+    assert probe.inputs == {"width": 30, "gap": 4}
+    assert probe.tape.forward(gap=1)[0].values[2] == 1
+
+    def adjust(height, offset):
+        height += offset
+        imgui.dummy(80, height)
+
+    probe = trace(adjust, 80, -8)
+    assert probe.inputs == {"height": 80, "offset": -8}
+
+
+def test_in_place_literal_increment_and_bound_method():
+    class Panel:
+        height = 16
+
+        def draw(self, width):
+            width += 8
+            imgui.dummy(width, self.height)
+
+    probe = trace(Panel().draw, 36)
+    assert probe.inputs == {"width": 36, "self.height": 16}
+    assert probe.tape.forward(width=1)[0].values[2] == 1
+
+
+def test_increment_constant_is_not_a_second_input():
+    def tile(width):
+        width += 8
+        imgui.dummy(width, 20)
+
+    assert trace(tile, 36).inputs == {"width": 36}
+
+
+def test_probe_between_adjacent_decisions():
+    def thresholds(width):
+        if width > 112:
+            imgui.dummy(40, 20)
+        if width > 152:
+            imgui.dummy(40, 20)
+
+    report = trace(thresholds, 80).explore({"width": (60, 200)})
+    assert any(112 < p["width"] < 152 for p in report.recapture)
+    assert any(p["width"] > 152 for p in report.recapture)
+
+    def narrow(h):
+        imgui.dummy(40, min(30.01, max(30, h)))
+
+    report = trace(narrow, 10).explore({"h": (1, 160)})
+    assert any(30 < s.values["h"] < 30.01 for s in report.steps)
+    assert report.steps[-1].geometry == ("h",)
+
+
+def test_local_effect_wins_a_qr_tie_for_selected_edge():
+    def pair(shared, local):
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(0, 0, shared + local, 20, 0xffffffff)
+        draw.add_rect_filled(0, 50, shared, 70, 0xffffffff)
+
+    probe = trace(pair, 50, 10)
+    assert all(r.leaf is not None for r in probe.tape.records)
+    assert probe.explore({}, {"top": ((0, 0), (0, 2))}).steps[0].basis == ("local",)
+    assert set(probe.explore({}).steps[0].basis) == {"shared", "local"}
+
+
+def test_joint_handoff_when_neither_input_can_cross_alone():
+    def pair(a, b):
+        imgui.dummy(20, max(a, b))
+
+    result = trace(pair, 160, 0).explore({"a": (0, 160), "b": (0, 160)})
+    assert set(result.steps[-1].geometry) == {"a", "b"}
+    assert any(step.values["a"] < step.values["b"] for step in result.steps)
+
+
 def test_a_tie_needs_one_sided_probes_and_both_sides_are_reachable():
     def tile(a, b):
         imgui.dummy(50, max(a, b))
