@@ -217,6 +217,46 @@ For example, add `'Distance': style(weight=lambda: 400)` to the camera table. Di
 
 A literal `inside={...}` **replaces** the surrounding table. `inside={}` clears its rows for that scope. To keep earlier rows, use `inside=lambda parent: parent | {'Distance': style(weight=lambda: 400)}`. The rule receives the surrounding table as a read-only mapping. Returning an existing row unchanged preserves how much of its path matched outside the block. A new row starts matching here. Clearing a table does not undo properties already applied to a surrounding view.
 
+### Trace a layout measurement experimentally
+
+Run `.venv/bin/python examples/layout_derivatives.py` with the local experimental
+ImGui binding. The example submits a half-open row once. One extra pixel of card
+height moves the panel bottom and following cursor by half a pixel. Changing only
+the reserved space moves the cursor alone. The card's paint can also grow alone.
+
+Inside a drawing view, opt in around the calls of interest. Start with zero
+margins. For a retained view, `style(hierarchy=True)` also gives recorded paint
+the corresponding visual leaf ID when the hierarchy accepts it.
+
+```python
+from meltygui_imgui.layout import Recorder
+
+with Recorder() as tape:
+    h = tape.seed("height", 40)
+    imgui.invisible_button("row", 120, h)
+    imgui.dummy(120, 24)
+
+row, following = tape.forward(height=1)
+# row.values == (0, 0, 0, 1), following.values == (0, 1, 0, 1)
+```
+
+`tape.records` holds the submitted values. A directional query returns matching
+`Record` objects with signed changes. Boxes are left, top, right, bottom. Cursor,
+size and available-space reads give pairs. A leaf ID is local to its window and
+paint batch. A query can combine several named directions. It never calls a view.
+
+- Reuse the same seeded value for a shared source. Two equal numbers from
+  independent Python calls have no inferred link. Use `tape.unknown(value)` to
+  mark an opaque source. Ordinary numbers are constants for this experiment.
+- A component of `None` means unknown. `tape.losses` gives record offsets and
+  reasons for detected losses. A cast or a tied Python ordering comparison can
+  invalidate later observations in the affected direction. Native line heights
+  use the directional maximum on a tie. Snapped sizes model whole-pixel steps.
+- Record a fresh submission when a branch, clipping, scroll range or wrapping
+  changes. Results describe that submission only. Rust declarations, cached
+  children, complex widgets, table layout and arbitrary graphics are outside
+  the prototype. Use explicit seeds where a measurement enters the body.
+
 ## 2. Swap a view while keeping its state
 
 Save as `counter.py`. Press the counter twice, switch to Compact, press again and switch back. The count should read three. The state belongs to the original call's identity. Both renderers declare a field called `count`.

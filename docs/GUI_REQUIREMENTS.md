@@ -2401,6 +2401,10 @@ working example.
 - **Layout dependencies** (2026-12-14). Keep the visual hierarchy for grouping.
   Explore automatic differentiation to determine how a change in a measurement
   moves parent edges and siblings. Where to track those derivatives is still open.
+- **Layout recorder experiment** (2026-12-14). Opt in to record selected
+  measurements at the Python and ImGui boundary. Inspect signed responses on
+  original geometry in one submission, without probing by rerunning views or
+  changing placement. See [the example](../examples/layout_derivatives.py).
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."
