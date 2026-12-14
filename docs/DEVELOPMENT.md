@@ -162,6 +162,24 @@ style values, alignment by measuring, or panes with a draggable splitter.
 ```sh
 .venv/bin/python tests/gauntlet/gauntlet.py look            # pictures in /tmp/gauntlet
 .venv/bin/pytest tests/test_gauntlet.py
+.venv/bin/python tests/gauntlet/readout.py recorder         # the layout recorder against real changes
+.venv/bin/python tests/gauntlet/readout.py finder           # the seed finder against real changes
+```
+
+The readouts change a size or an input for real, resubmit the screen and compare with what
+the tape predicted: right, unknown or wrong. Wrong must stay at zero.
+
+Everything needed to write another screen is beside them. `kit.py new NAME DEST` makes the
+folder an author works in: `BRIEF.md` and `API.md` (what every author is told), `TASK.md`
+(the original and the technique for this screen), the target and its picture. `check.py DEST`
+is the author's checker, and `kit.py keep DEST NAME` takes a passing screen into `screens/`.
+Give an author the folder and nothing about what the screens are tested against. Each
+`.json` names its origin (`source`, `key`). Invoice screens hold placeholder contact details
+only and keep no page picture: `url` is the published sample they were measured from.
+
+```sh
+.venv/bin/python tests/gauntlet/kit.py new 05_print /tmp/author/05    # the folder its author had
+.venv/bin/python tests/gauntlet/check.py /tmp/author/05
 ```
 
 ### Start-up

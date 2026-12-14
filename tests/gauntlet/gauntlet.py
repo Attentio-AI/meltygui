@@ -8,7 +8,9 @@ Each screen in screens/ was written by a separate author from a measured real la
     draw()            one frame, inside an open window that fills SIZE
 
 Look at them:   .venv/bin/python tests/gauntlet/gauntlet.py look [name ...]
-Add one:        drop NN_name.py (and its .json) into screens/. tests/test_gauntlet.py picks it up.
+Add one:        kit.py makes the folder an author works in (BRIEF.md, API.md, the target and its picture),
+                check.py checks what they wrote, kit.py keep puts it in screens/. tests/test_gauntlet.py picks it up.
+Measure:        readout.py runs the layout recorder and the seed finder over every screen.
 """
 import collections
 import copy
@@ -32,8 +34,9 @@ def names():
 
 
 def load(name):
-    """A fresh copy of the screen's module, with its starting STATE."""
-    spec = importlib.util.spec_from_file_location(f'gauntlet_{name}', SCREENS / f'{name}.py')
+    """A fresh copy of a screen's module, with its starting STATE: by its name in screens/, or by the path of its file."""
+    path = Path(name) if str(name).endswith('.py') else SCREENS / f'{name}.py'
+    spec = importlib.util.spec_from_file_location(f'gauntlet_{path.parent.name}_{path.stem}', path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -67,7 +70,8 @@ class Host:
         return self
 
     def __exit__(self, *exc):
-        imgui.set_current_context(self.before)
+        if self.before is not None:
+            imgui.set_current_context(self.before)
 
     def frame(self, draw, inside=None):
         """One frame of `draw` in a window filling the display. `inside(draw)` wraps the call, for a recorder."""
@@ -214,6 +218,7 @@ def look(picked, folder):
 if __name__ == '__main__':
     import tempfile
     imgui.create_context()      # a screen may read a colour or the style while it is imported
+    imgui.get_io().ini_file_name = None
     if sys.argv[1:2] != ['look']:
         sys.exit(__doc__)
     look(sys.argv[2:], Path(tempfile.gettempdir()) / 'gauntlet')
