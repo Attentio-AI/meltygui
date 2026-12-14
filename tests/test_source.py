@@ -335,29 +335,29 @@ def uses(tree, lines):
     return refs, calls
 
 
+def _references_one(path):
+    text = path.read_text()
+    try:
+        refs, calls = uses(ast.parse(text), text.split('\n'))
+    except SyntaxError:
+        return 0, 0, 0, 0
+    source = Source(text)
+    source.ask(now=True)
+    assert source.land()
+    got = {(line, column, ''.join(chain.split())) for line, column, chain, _ in source.references(0, 10 ** 9)}
+    found = source.calls(0, 10 ** 9)
+    # A call whose closing bracket is in another block of lines has no argument shape (-1): not compared.
+    shaped = {(line, column, ''.join(chain.split()), positional, tuple(keys), star, more)
+              for line, column, chain, positional, keys, star, more in found if positional >= 0}
+    unshaped = {call[:2] for call in found if call[3] < 0}
+    calls = {call for call in calls if call[:2] not in unshaped}
+    assert len(unshaped) <= len(found) * .05 + 3, path
+    return len(got | refs), len(got ^ refs), len(shaped | calls), len(shaped ^ calls)
+
+
 def test_references_and_calls_agree_with_ast_on_every_file_here():
-    names = wrong = made = miscalled = 0
-    for path in FILES:
-        text = path.read_text()
-        try:
-            refs, calls = uses(ast.parse(text), text.split('\n'))
-        except SyntaxError:
-            continue
-        source = Source(text)
-        source.ask(now=True)
-        assert source.land()
-        got = {(line, column, ''.join(chain.split())) for line, column, chain, _ in source.references(0, 10 ** 9)}
-        names += len(got | refs)
-        wrong += len(got ^ refs)
-        found = source.calls(0, 10 ** 9)
-        # A call whose closing bracket is in another block of lines has no argument shape (-1): not compared.
-        shaped = {(line, column, ''.join(chain.split()), positional, tuple(keys), star, more)
-                  for line, column, chain, positional, keys, star, more in found if positional >= 0}
-        unshaped = {call[:2] for call in found if call[3] < 0}
-        calls = {call for call in calls if call[:2] not in unshaped}
-        made += len(shaped | calls)
-        miscalled += len(shaped ^ calls)
-        assert len(unshaped) <= len(found) * .05 + 3, path
+    results = pmap(_references_one, FILES)
+    names, wrong, made, miscalled = (sum(row[column] for row in results) for column in range(4))
     assert names > 200000 and wrong <= names * .0005, f'{wrong} of {names} references differ from ast'
     assert made > 50000 and miscalled <= made * .0005, f'{miscalled} of {made} calls differ from ast'
 
@@ -843,23 +843,53 @@ def test_calls_into_the_running_process_agree_with_the_oracle_on_every_file_and_
     assert texts > 100 and found > 200 and silent * 100 <= found, (texts, found, silent)
 
 
+def _worker_report_one(task):
+    from meltygui.code import code_checks
+    from meltygui.core.runtime import extensions
+    from meltygui.model import editor_model
+    path, text, remote = task
+
+    def live():
+        return code_checks._module_for(str(path)) is not None or extensions.get('source_diagnostics') is not None
+
+    if remote and live():
+        return None
+    want = {found for found in code_checks.check_source(text, str(path), max_reports=10 ** 9) if not found[1].startswith("name '")}
+    try:
+        compile(text, str(path), 'exec')
+    except (SyntaxError, ValueError):
+        return ()
+    got = set(editor_model.attributes(text, str(path))) | {(line + 1, message) for line, message in live_miscalls(text, str(path))[0]}
+    if remote and live():
+        return None
+    assert got == want, path
+    return got
+
+
 def test_the_worker_reports_what_check_source_did_without_running_its_call_checks():
     """`editor_model.attributes` (the attribute a live module lacks, extensions) and the source's misfitting
     calls are `check_source`'s findings but the undefined names (those are compared above)."""
     from meltygui.code import code_checks
-    from meltygui.model import editor_model
+    from meltygui.core.runtime import extensions
     reported = 0
     lacking = 'import os\nimport os.path\nos.nothing_here\nos.path.nothing(1)\nos.getcwd(1)\nlen()\ntry:\n    os.nowhere\nexcept AttributeError:\n    pass\n'
     texts = [(path, path.read_text()) for path in FILES[::3] + [ROOT / 'meltygui/code/libcst_conversion.py']]
-    for path, text in texts + [(Path(code_checks.__file__), lacking)]:
-        want = {found for found in code_checks.check_source(text, str(path), max_reports=10 ** 9) if not found[1].startswith("name '")}
-        try:
-            compile(text, str(path), 'exec')
-        except (SyntaxError, ValueError):
-            continue
-        got = set(editor_model.attributes(text, str(path))) | {(line + 1, message) for line, message in live_miscalls(text, str(path))[0]}
-        assert got == want, path
+    local, parallel = [], []
+    for path, text in texts:
+        if code_checks._module_for(str(path)) is not None:
+            local.append((path, text, False))
+        else:
+            parallel.append((path, text, True))
+    # Live modules and diagnostic extensions must be checked in this process.
+    for task in local:
+        reported += len(_worker_report_one(task))
+    results = pmap(_worker_report_one, parallel) if parallel and extensions.get('source_diagnostics') is None else [None] * len(parallel)
+    for (path, text, _), got in zip(parallel, results):
+        if got is None or code_checks._module_for(str(path)) is not None or extensions.get('source_diagnostics') is not None:
+            got = _worker_report_one((path, text, False))
         reported += len(got)
+    got = _worker_report_one((Path(code_checks.__file__), lacking, False))
+    reported += len(got)
     assert got == {(3, "module 'os' has no attribute 'nothing_here'"), (4, "module 'posixpath' has no attribute 'nothing'"),
                    (5, 'getcwd() takes 0 positional arguments but 1 were given'), (6, "len() missing required argument: 'obj'")}
     assert reported >= 5
