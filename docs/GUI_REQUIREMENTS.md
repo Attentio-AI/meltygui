@@ -2390,6 +2390,11 @@ working example.
 - **Deduplicate shared visual edges** (2026-12-14). In wrapped Entry Points, the green
   box has one visible right edge at zero margin. Adjusting the right margin should keep
   that edge together when multiple nested scopes describe it.
+- **Try shared boundaries and sibling layout** (2026-12-14). Count aligned edges
+  on each side independently using the geometry before margins. Use the detected
+  sequence direction to place neighbouring groups.
+- **Small controls** (2026-12-14). Keep the existing treatment of margins on icons
+  and small buttons pending discussion of how they should participate.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

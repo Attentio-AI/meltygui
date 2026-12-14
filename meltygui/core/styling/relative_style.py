@@ -50,8 +50,8 @@ widgets alike.
   It is around every view under the style and around every ImGui widget their bodies
   lay out, so two things that follow each other are two margins and ImGui's own spacing apart.
   A view as large as its content is that much larger, and so pushes what follows it; one that
-  fills keeps the margin clear inside the room it was given. Inside captured views, painted
-  groups take their margins inside their allocations. An immediate root has no capture.
+  fills keeps the margin clear inside the room it was given. Painted groups share coincident
+  edges and space successive siblings along their axis. An immediate root has no capture.
   A margin rule says which elements take it by naming `kind`: `'view'` (a view or an ImGui
   widget), `'box'` (a container or inferred group), `'rect'` (a bare painted fill) or `'line'`
   (a thin painted fill), and `depth`, how many margins are around it. It answers
@@ -700,7 +700,7 @@ class style:
     four sides `(left, top, right, bottom)`, a rule on all four sides together or a list of these.
     Negative margins close gaps and can overlap neighbours. A vertical gap includes
     the previous item's bottom margin and the next item's top margin.
-    Groups of draw-list text and images in a capture take their margin inside the group.
+    Groups in a draw list share coincident edges. Margins along a sequence space its siblings.
     `hierarchy=True` outlines these groups by depth, with faint bounds before insets.
     `font_size` is the size of text, in points: a font is relative to the font around it. A rule is
     asked with `parent`, the size in force around it, and `delta`, how much larger the code wrote

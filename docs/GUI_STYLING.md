@@ -169,10 +169,16 @@ with them. The surrounding viewport still clips drawing and input.
 Margin stops advance on views and containing boxes. A four-number **list** gives four successive uniform margins. Use a **tuple** for four sides. The written margin delta is zero on every side.
 The visual hierarchy prototype also applies margins to draw-list cards with text or
 images, and to groups inferred from repeated rows, columns and whitespace. These
-use `kind='box'`. Positive margins inset a painted group within its allocation.
-The rows keep their pitch and their ImGui hit areas. Fills alone keep their
-existing rectangle rules. In a child window, a painted card keeps room for the
-controls it contains. A highlight matching a control keeps that control’s bounds.
+use `kind='box'`. A group and its parent share a side when their original edges
+on that side coincide within one pixel. They receive the margin once. Each side
+counts distinct boundaries independently. For instance, three successively
+indented boxes flush on the right can take three left stops and one right stop.
+
+In a stack of painted rows, top and bottom margins move later rows. Side by side,
+left and right margins move later groups. An outer edge shared with the containing
+row stays attached to it. A child window reserves vertical spacing for wide
+invisible buttons at the line start, even when their contents are scrolled out.
+Fills alone keep their existing rectangle rules. Highlights follow their controls.
 Try `style(margin=[0, 3, 2, 0])` on a view drawing rows of cards. The leading zero leaves the view itself alone. The next two stops
 adjust the rows and the cards where the grouping finds both. See
 `~/Desktop/cleanslate/style_hierarchy_demo.py`. Only the margin pass uses implied
