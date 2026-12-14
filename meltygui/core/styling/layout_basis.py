@@ -1,194 +1,30 @@
-"""Opt-in layout analysis. Only trace() submits a view. All probes use its tape."""
-import ast
-import inspect
-import textwrap
+"""Opt-in layout analysis. Only a submission draws, all subsequent probes use its tape."""
 from collections import defaultdict, deque
 from dataclasses import dataclass
-from numbers import Real
-from types import CodeType, FunctionType
+from typing import TYPE_CHECKING
 
 import numpy as np
-from meltygui_imgui.layout import Recorder
 
 from meltygui import imgui
+from meltygui.core.styling.layout_trace import Plan
 
-# Geometric positional arguments, excluding identifiers, labels and colours.
-_SINKS = {
-    "dummy": (0, 2), "button": (1, 3), "invisible_button": (1, 3), "begin_child": (1, 3),
-    "same_line": (0, 2), "set_cursor_pos": (0, 1), "set_cursor_screen_pos": (0, 1),
-    "set_cursor_pos_x": (0, 1), "set_cursor_pos_y": (0, 1),
-    "add_rect": (0, 4), "add_rect_filled": (0, 4), "add_text": (0, 2), "add_image": (1, 3),
-}
-_COORDS = {"width", "height", "position", "spacing", "x", "y", "local_pos", "screen_pos",
-           "pos_x", "pos_y", "upper_left_x", "upper_left_y", "lower_right_x", "lower_right_y", "a", "b"}
+if TYPE_CHECKING:
+    from meltygui_imgui.layout import Recorder
 
 
-class _Slice(ast.NodeVisitor):
-    """One symbol graph for the whole body, including control dependencies."""
+def prepare(draw, *, per_item=None, helpers=None):
+    """Compile one drawing path. Call the plan with ordinary arguments inside an ImGui frame.
 
-    def __init__(self):
-        self.sources = {}
-        self.origins = {}
-        self.literals = set()
-        self.controls = []
-        self.exits = set()
-        self.roots = set()
-
-    def visit_Name(self, node):
-        if isinstance(node.ctx, ast.Load):
-            self.origins[node] = self.sources.get(node.id, (None,))
-
-    def visit_Return(self, node):
-        self.generic_visit(node)
-        self.exits.update(self.controls)
-
-    def visit_If(self, node):
-        self.visit(node.test)
-        self.controls.append(node.test)
-        before = self.sources.copy()
-        for statement in node.body:
-            self.visit(statement)
-        yes, self.sources = self.sources, before
-        for statement in node.orelse:
-            self.visit(statement)
-        self.controls.pop()
-        for name in yes.keys() | self.sources.keys():
-            left, right = yes.get(name, (None,)), self.sources.get(name, (None,))
-            if left != right:
-                self.sources[name] = tuple(dict.fromkeys(left + right))
-
-    def visit_Call(self, node):
-        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
-        if name in _SINKS:
-            start, stop = _SINKS[name]
-            self.roots.update(node.args[start:stop])
-            self.roots.update(k.value for k in node.keywords if k.arg in _COORDS)
-            self.roots.update(self.controls)
-            self.roots.update(self.exits)
-        self.generic_visit(node)
-
-    def visit_Assign(self, node):
-        self.visit(node.value)
-        for target in node.targets:
-            for part in ast.walk(target):
-                if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store):
-                    self.sources[part.id] = (node.value, *self.controls)
-                    if isinstance(node.value, ast.Constant) and isinstance(node.value.value, Real):
-                        self.literals.add(node.value)
-
-    def visit_AnnAssign(self, node):
-        if node.value is not None:
-            self.visit_Assign(ast.Assign(targets=[node.target], value=node.value))
-
-    def visit_AugAssign(self, node):
-        self.visit(node.value)
-        if isinstance(node.target, ast.Name):
-            name = node.target.id
-            self.origins[node.target] = self.sources.get(name, (None,))
-            self.sources[name] = (node.target, node.value, *self.controls)
-
-    def sites(self):
-        pending, expanded, sites = list(self.roots), set(), {}
-        while pending:
-            expr = pending.pop()
-            if expr in expanded:
-                continue
-            expanded.add(expr)
-            for ref in ast.walk(expr):
-                if (isinstance(ref, ast.Attribute) and isinstance(ref.ctx, ast.Load)
-                        and isinstance(ref.value, (ast.Name, ast.Attribute))):
-                    sites[ref] = ast.unparse(ref)
-                for value in self.origins.get(ref, ()):
-                    if value is None:
-                        sites[ref] = ref.id
-                    elif value in self.literals:
-                        sites[value] = ref.id
-                    else:
-                        pending.append(value)
-        return sites
-
-
-class _Instrument(ast.NodeTransformer):
-    def __init__(self, sites):
-        self.sites = sites
-
-    def _read(self, name, value):
-        read = ast.Name(id="__layout_read", ctx=ast.Load())
-        return ast.Call(read, [ast.Constant(name), value], [])
-
-    def visit_AugAssign(self, node):
-        # The first read of an argument may be implicit, as in height += gap.
-        name = self.sites.pop(node.target, None)
-        self.generic_visit(node)
-        if name is None:
-            return node
-        start = ast.Assign([node.target], self._read(name, ast.Name(name, ast.Load())))
-        return [ast.copy_location(start, node), node]
-
-    def visit(self, node):
-        result = super().visit(node)
-        if node not in self.sites:
-            return result
-        return ast.copy_location(self._read(self.sites[node], result), node)
-
-
-def _instrument(draw, read):
-    source, start = inspect.getsourcelines(draw)
-    tree = ast.parse(textwrap.dedent("".join(source)))
-    body, = tree.body
-    if not isinstance(body, ast.FunctionDef):
-        raise TypeError("Expected a source-backed draw function")
-    unsupported = (ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global, ast.Nonlocal,
-                   ast.Yield, ast.YieldFrom, ast.For, ast.While, ast.comprehension, ast.NamedExpr)
-    if any(isinstance(n, (*unsupported, ast.FunctionDef)) for stmt in body.body for n in ast.walk(stmt)):
-        raise ValueError("Trace a single draw body without loops, nested scopes or global writes")
-    # Bind original defaults once. Compiling the copy must never run a decorator,
-    # annotation or default expression again.
-    body.decorator_list = []
-    body.returns = None
-    args = body.args
-    args.defaults = []
-    args.kw_defaults = [None] * len(args.kwonlyargs)
-    for arg in ast.walk(args):
-        if isinstance(arg, ast.arg):
-            arg.annotation = None
-    graph = _Slice()
-    graph.visit(body)
-    _Instrument(graph.sites()).visit(body)
-    ast.increment_lineno(ast.fix_missing_locations(tree), start - 1)
-    namespace = {**draw.__globals__, **inspect.getclosurevars(draw).nonlocals, "__layout_read": read}
-    module = compile(tree, draw.__code__.co_filename, "exec")
-    code, = (c for c in module.co_consts if isinstance(c, CodeType))
-    return FunctionType(code, namespace)
+    By default follow source functions in the drawing file's directory. Use
+    helpers to select an explicit set instead. A per_item mapping associates a
+    scalar helper with a callable that selects a stable key from its caller's locals.
+    """
+    return Plan(draw, _Probe, per_item, helpers)
 
 
 def trace(draw, /, *args, **kwargs):
-    """Submit one plain Python drawing function in the current ImGui window."""
-    if inspect.ismethod(draw):
-        args = (draw.__self__, *args)
-        draw = draw.__func__
-    bound = inspect.signature(draw).bind(*args, **kwargs)
-    bound.apply_defaults()
-    tape, inputs, seeded = Recorder(), {}, {}
-
-    def read(name, value):
-        if value is max:
-            return tape.maximum
-        if value is min:
-            return tape.minimum
-        if isinstance(value, bool) or not isinstance(value, Real):
-            return value
-        if name not in seeded:
-            inputs[name] = float(value)
-            seeded[name] = tape.seed(name, value)
-        elif inputs[name] != value:
-            raise ValueError(f"{name} changed during layout recording")
-        return seeded[name]
-
-    submit = _instrument(draw, read)
-    with tape:
-        submit(*bound.args, **bound.kwargs)
-    return _Probe(tape, inputs)
+    """Compile and submit once. Reuse prepare(draw) for repeated submissions."""
+    return prepare(draw)(*args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -303,7 +139,7 @@ def _crossings(values, bounds, gaps, slopes):
 
 @dataclass
 class _Probe:
-    tape: Recorder
+    tape: "Recorder"
     inputs: dict
 
     def explore(self, bounds, measures=None, *, limit=12):

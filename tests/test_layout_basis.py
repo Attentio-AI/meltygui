@@ -230,6 +230,287 @@ def test_empty_and_budget():
         probe.explore({"missing": (1, 5)})
 
 
+def test_draw_helpers_propagate_only_geometry_and_execute_once():
+    calls = []
+
+    def size(value):
+        calls.append("measure")
+        return max(value + 4, 30)
+
+    def paint(h, colour):
+        calls.append("paint")
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 80, h, colour)
+
+    def draw(height, ink):
+        paint(colour=ink, h=size(height))
+
+    probe = trace(draw, 32, 0xffffffff)
+    assert probe.inputs == {"height": 32}
+    assert probe.tape.at(height=20).records[0].values[3] == 30
+    assert probe.tape.at(height=39).forward(height=1)[0].values[3] == 1
+    assert set(probe.explore({"height": (10, 90)}).steps[-1].basis) == {"height"}
+    assert calls == ["measure", "paint"]
+
+
+def test_shared_fields_are_joined_by_owner_not_by_spelling_or_value():
+    class Look:
+        def __init__(self):
+            self.pad = 5
+
+    def measure(settings):
+        return settings.pad * 2
+
+    def draw(theme, other):
+        imgui.dummy(100, measure(theme))
+        imgui.dummy(100, theme.pad)
+        imgui.dummy(100, measure(other))
+
+    probe = trace(draw, Look(), Look())
+    assert len(probe.inputs) == 2
+    sizes = []
+    for name in probe.inputs:
+        changes = probe.tape.forward(**{name: 1})
+        sizes.append([r.values[3] - r.values[1] for r in changes])
+    assert sorted(sizes) == [[0, 0, 2], [2, 1, 0]]
+
+
+def test_class_default_is_shared_until_an_instance_overrides_it():
+    class Base:
+        height = 36
+
+    class Look(Base):
+        pass
+
+    def draw(look):
+        imgui.dummy(10, Base.height)
+        imgui.dummy(20, look.height)
+
+    look = Look()
+    probe = trace(draw, look)
+    assert probe.inputs == {"Base.height": 36}
+    assert probe.tape.forward(**{"Base.height": 1})[-1].values[3] == 2
+    look.height = 36
+    assert trace(draw, look).inputs == {"Base.height": 36, "look.height": 36}
+
+
+def test_nested_receiver_and_local_lambda():
+    class Sizer:
+        def size(self, width):
+            return min(30, width)
+
+    class View:
+        def __init__(self):
+            self.sizer = Sizer()
+
+        def draw(self, w):
+            imgui.dummy(self.sizer.size(w), 20)
+
+    probe = trace(View().draw, 28)
+    assert probe.tape.at(w=34).forward(w=1)[0].values[2] == 0
+
+    def drawing(w):
+        imgui.dummy(add_gap(w), 10)
+
+    add_gap = lambda h: h + 5
+    assert trace(drawing, 16).tape.forward(w=1)[0].values[2] == 1
+
+
+def test_method_calls_keyword_defaults_and_live_replacement():
+    from meltygui.core.styling.layout_basis import prepare
+
+    class View:
+        def extent(self, h, *, gap=4):
+            return h + gap
+
+        def draw(self, height):
+            imgui.dummy(100, self.extent(height))
+
+    def twice(self, h, *, gap=6):
+        return h * 2 + gap
+
+    view = View()
+    plan = prepare(view.draw)
+    first = plan(24)
+    assert first.tape.forward(height=1)[0].values[3] == 1
+    View.extent = twice
+    second = plan(20)
+    assert second.tape.forward(height=1)[0].values[3] == 2
+    assert second.tape.records[0].values[3] - second.tape.records[0].values[1] == 46
+    assert first.tape.forward(height=1)[0].values[3] == 1
+
+
+def test_keyed_measurements_drive_prepainted_panel_and_only_the_right_row():
+    from meltygui.core.styling.layout_basis import prepare
+
+    class Look:
+        height = 48
+
+    def tall():
+        return Look.height
+
+    def extent(task):
+        return (tall() + 4) * task["open"]
+
+    def paint(row):
+        h = tall()
+        x, y = imgui.get_cursor_screen_pos()
+        imgui.dummy(100, max(1, (h + 4) * row["open"]))
+        imgui.get_window_draw_list().add_rect_filled(x, y, x + 100, y + h, 0xffffffff)
+
+    def panel(rows):
+        total = 0
+        for task in rows:
+            total += extent(task)
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 120, total + 12, 0xffffffff)
+        for row in rows:
+            paint(row)
+        imgui.get_cursor_screen_pos()
+
+    def key(scope):
+        return (scope["task"] if "task" in scope else scope["row"])["id"]
+
+    plan = prepare(panel, per_item={tall: key})
+    a, b = {"id": "a", "open": 1.0}, {"id": "b", "open": .5}
+    assert not plan([]).tape.losses
+    for rows in ([a, b], [b, a]):
+        probe = plan(rows)
+        assert not probe.tape.losses
+        assert probe.inputs["tall['b']"] == 0
+        assert probe.inputs["Look.height"] == 48
+        point = probe.tape.at(**{"tall['b']": 8})
+        for name, panel_change, heights in [
+            ("Look.height", 1.5, [1, 1]),
+            ("tall['b']", .5, [int(row is b) for row in rows]),
+        ]:
+            changes = point.forward(**{name: 1})
+            panel_box, *cards = [r.values for r in changes if r.kind == "fill"]
+            assert panel_box[3] == panel_change
+            assert [v[3] - v[1] for v in cards] == heights
+            assert cards[1][1] == heights[0] * rows[0]["open"]
+            assert changes[-1].values[1] == panel_change
+        assert point.records[0].values[3] == probe.tape.records[0].values[3] + 4
+        assert point.records[-1].values[1] == probe.tape.records[-1].values[1] + 4
+
+
+def test_live_placement_uses_one_native_draw_and_preserves_caller_inputs():
+    from meltygui_imgui.layout import Recorder
+
+    from meltygui.core.styling.layout_basis import prepare
+
+    calls = []
+
+    def gap():
+        return 6
+
+    def measure(row):
+        return 30 + gap()
+
+    def item(row):
+        height = 30 + gap()
+        imgui.invisible_button(row, 50, max(1, height))
+        return imgui.get_item_rect_size().y
+
+    def draw(rows):
+        calls.append(1)
+        total = 0
+        for row in rows:
+            total += measure(row)
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 80, total, 0xffffffff)
+        result = []
+        for name in rows:
+            result.append(item(name))
+        imgui.get_cursor_screen_pos()
+        return result
+
+    plan = prepare(draw, per_item={gap: lambda scope: scope["row"]})
+    origin = imgui.get_cursor_screen_pos()
+    probe = plan(("first", "second"))
+    for delta in (18, -5, 0):
+        imgui.set_cursor_screen_pos(origin)
+        with Recorder() as oracle:
+            result = plan.place({gap: {"first": delta}}, ("first", "second"))
+        assert result == [36 + delta, 36]
+        predicted = probe.tape.at(**{"gap['first']": delta}).records
+        for live, replay in zip(oracle.records, predicted, strict=True):
+            assert live.kind == replay.kind
+            assert live.values == replay.values
+            if live.kind == "invisible":
+                assert live.scope == replay.scope
+    assert plan.place({}, ("second",)) == [36]
+    assert len(calls) == 5
+    assert gap() == 6
+
+
+def test_generator_sum_matches_the_drawing_loop_across_row_orders():
+    from meltygui.core.styling.layout_basis import prepare
+
+    def height():
+        return 16
+
+    def draw(rows):
+        total = sum(height() * row["part"] for row in rows)
+        imgui.dummy(120, total)
+        for row in rows:
+            imgui.dummy(80, height() * row["part"])
+        return total
+
+    plan = prepare(draw, per_item={height: lambda scope: scope["row"]["id"]})
+    rows = [{"id": "a", "part": 1}, {"id": "b", "part": .5}]
+    for data in (rows, rows[::-1]):
+        probe = plan(data)
+        assert probe.tape.forward(**{"height['b']": 1})[0].values[3] == .5
+        assert plan.place({height: {"b": 8}}, data) == 28
+
+
+def test_placement_skips_selectors_for_helpers_without_changes():
+    from meltygui.core.styling.layout_basis import prepare
+
+    def first():
+        return 24
+
+    def second():
+        return 48
+
+    def draw():
+        imgui.dummy(first(), second())
+
+    def unused(scope):
+        raise AssertionError("unrelated selector ran")
+
+    plan = prepare(draw, per_item={first: lambda scope: 0, second: unused})
+    plan.place({first: {0: 8}})
+    assert imgui.get_item_rect_size() == (32, 48)
+
+
+def test_live_placement_rejects_an_unlinked_measurement():
+    from meltygui.core.styling.layout_basis import prepare
+
+    def unrelated():
+        return 8
+
+    def draw():
+        imgui.dummy(10, 10)
+
+    with pytest.raises(ValueError, match="unrelated"):
+        prepare(draw, per_item={unrelated: lambda scope: 0})
+    with pytest.raises(KeyError):
+        prepare(draw).place({unrelated: {0: 1}})
+
+
+def test_failure_does_not_leak_seeds_or_leave_the_recorder_entered():
+    from meltygui.core.styling.layout_basis import prepare
+
+    def draw(w):
+        imgui.dummy(w, 8)
+        if w < 0:
+            raise ValueError("negative")
+
+    plan = prepare(draw)
+    with pytest.raises(ValueError, match="negative"):
+        plan(-3)
+    assert plan(17).inputs == {"w": 17}
+
+
 def test_entry_points_from_unmodified_draw_body():
     row = run_path(str(Path(__file__).parents[1] / "examples/layout_derivatives.py"))["row"]
     probe = trace(row, .5, 80)

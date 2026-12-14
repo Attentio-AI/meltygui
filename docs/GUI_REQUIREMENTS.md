@@ -2413,6 +2413,10 @@ working example.
   function backwards from geometry and decisions. Explore branch boundaries
   with the recorder and use pivoted QR and SVD to find representative inputs
   across configurations. Keep the original source identities.
+- **Measurements across helpers** (2026-12-14). Follow independent layout
+  measurements between Python functions. Start with the shared conversation
+  height used while measuring a panel and later drawing its rows. Build a
+  usable opt-in path for integration in MeltyGUI.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

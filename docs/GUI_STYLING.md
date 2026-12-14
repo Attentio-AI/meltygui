@@ -332,8 +332,9 @@ The prototype works backwards from recognized geometry arguments, through
 local assignments and controlling conditions. It seeds numeric arguments,
 named constants and field reads on the path taken. Use simple drawing
 functions with ordinary arithmetic and two-argument numeric min/max.
-Inline literals stay fixed. Helper bodies, loops, mutable aliases, nested
-definitions and general Python data flow are outside this experiment.
+Inline literals stay fixed. Simple for loops and generator sums replay
+the items that were submitted. Nested definitions, collection
+comprehensions and general Python control flow are outside this experiment.
 
 Bounds describe the inputs allowed to move during exploration. Other
 discovered inputs still get derivative columns. With no explicit measures
@@ -357,6 +358,50 @@ after column normalization, using a relative cutoff of 1e-8. Pivoted QR
 selects source names, preferring more localized visual effects on ties.
 The full set of inputs stays in `probe.inputs`. A missing column may be
 unobserved or redundant over these probes. No live style is changed.
+
+### Follow a measurement across functions
+
+Run `.venv/bin/python examples/layout_calls.py`. The panel measures every
+conversation before drawing the cards. Both paths call the same height
+helper. Ordinary `trace` follows direct local calls and shares the underlying
+height field. A prepared trace reuses the compiled code across submissions.
+
+```python
+from meltygui.core.styling.layout_basis import prepare
+
+def key(scope):
+    return (scope["task"] if "task" in scope else scope["row"])["id"]
+
+draw = prepare(panel, per_item={tall: key})
+probe = draw(rows)  # once inside the drawing view
+next_layout = probe.tape.at(**{"tall['b']": 8}).records
+```
+
+The extra input is an additive offset at the return of `tall`, in its
+units before zoom or clipping. The selector sees the calling function's
+locals. Return the same key in each pass over the same item, or `None` to
+skip a use. The original height source is still shared. Equal values alone
+never identify items. Plain field reads use the owner and field within a
+submission. Repeated labels get numeric suffixes local to that recording.
+
+By default `prepare` follows direct, source-backed Python calls in the same
+directory, including module attributes and methods on a bound receiver.
+Pass `helpers=(...)` to name an explicit set instead. Listed per-item
+helpers are always eligible. Other calls run normally and their internals
+are not analyzed. Use plain functions without recursion or decorated
+dispatch. Re-submit when rows, ordering, or untracked data change.
+A plan checks the code identities of its helpers and refreshes a changed
+call path. Keep a plan with its owning view and exclude it from saved state.
+Querying a completed tape never patches application code or reruns a body.
+
+For the live path, call `draw.place({tall: {"b": 8}}, rows)` instead of
+recording. It applies an additive change to the keyed result at each
+use, once per call, and returns the original function's result. Unmatched
+items keep their values. An empty mapping calls the original function
+directly. This path runs ordinary Python and ImGui without a recorder or
+rank calculation. To adjust only a bottom margin, choose a spacing helper
+that affects allocation and panel size while leaving the painted card alone.
+See `~/Desktop/cleanslate/layout_calls.py` for this pattern.
 
 ## 2. Swap a view while keeping its state
 
