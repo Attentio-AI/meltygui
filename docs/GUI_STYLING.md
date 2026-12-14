@@ -91,8 +91,8 @@ A rule requests inputs by parameter name. Use `lambda parent, delta: ...` when y
 | `background` | `background=(1, 0, 0, 0.5)` | Sets the first fill. Nested fills keep their written offsets. `background=0.5` means `(0.5, 0.5, 0.5, 1.0)`. RGB defaults to opaque. |
 | `background` | `background=lambda parent, delta: parent + delta` | The rule receives RGBA together. Arithmetic and `.clip()` work channel by channel. Opaque rectangle fills and tints form levels. Thin fills such as carets are marks. Text, lines and translucent marks follow the change in the fill beneath them. |
 | `radius` | `radius=8`, `radius=(12, 12, 0, 0)` | A number sets all four starting corners in pixels. Tuples run clockwise from top left. Nested fills keep their written offsets. Use `radius=lambda: 8` for a fixed radius throughout. |
-| `outline` | `outline=lambda parent, delta: parent + delta + 0.5` | Changes existing rectangular outlines. A number sets the width in pixels. Zero removes the stroke. |
-| `margin` | `margin=(6, 0, 2, 0)` | Left, top, right, bottom. A single number applies to all sides. A rule answers **one side at a time**. |
+| `outline` | `outline=lambda parent, delta: parent + delta + 0.5` | A positive number sets the starting width in pixels. Nested outlines keep their written differences. Zero hides all outlines. Use `outline=lambda: 2` for a fixed width throughout. |
+| `margin` | `margin=(6, 0, 2, 0)` | A number applies to all sides. A tuple gives left, top, right, bottom. A rule gets all four sides together. Use `margin=lambda parent: parent + (4, 0, 0, 0)` to add four pixels on the left. |
 | `font_size`, `weight`, `font` | `font_size=18, weight=700, font='DejaVu Sans'` | Point size, weight from 100 to 900, family or file. A fixed size sets the starting size. `font_size=lambda parent: parent + 2` also grows at each nested opaque fill. Fill steps change glyphs within the existing layout. |
 | `level` | `font_size=[24, 18, 15], level=0` | Lists of font sizes, weights or families are stops. Nested views and opaque fills advance from the first and hold at the last. A fractional level blends sizes and weights and picks the nearer face. |
 
@@ -112,7 +112,17 @@ Read components as `parent.r`, `parent.g`, `parent.b`, `parent.a` or unpack them
 A number or RGB operand preserves alpha. Use `parent * (1, 1, 1, 0.8)` to fade.
 Changing opacity leaves the hierarchy intact, even at zero.
 
-For a selective margin, try `margin=lambda kind: 4.0 if kind == 'box' else None`. The available kinds are `view` (including ImGui widgets), `box` (a containing fill), `rect` and `line`. A margin rule can also ask for `parent` and `depth`. `None` skips that element. Returning zero creates a margin level with zero space.
+Margins and outlines use the same list and `level` syntax. Each list starts where its property takes effect.
+
+```python
+with style(margin=[8, (6, 4, 6, 4), lambda parent: parent / 2],
+           outline=[3, 2, 1], level=lambda parent: parent + 0.5):
+    draw_any(settings)
+```
+
+Margin stops advance on views and containing boxes. A four-number **list** gives four successive uniform margins. Use a **tuple** for four sides. The written margin delta is zero on every side.
+Outline stops advance inside an outlined fill. A fill with no outline consumes no stop. Siblings use the same stop.
+For a selective margin, try `margin=lambda kind: 4.0 if kind == 'box' else None`. The available kinds are `view` (including ImGui widgets), `box` (a containing fill), `rect` and `line`. A margin rule can also ask for `parent` and `depth`. `None` skips that element without advancing the list. Descendants try the same stop again. A fractional step skips the element if either answer skips it. Return zero to reserve no space and advance to the next stop.
 
 Colour rules use extended Rec. 2020 channels with an sRGB transfer curve. Shader calculations use **linear** colour. A 0.5 in one is not the same brightness as a 0.5 in the other.
 

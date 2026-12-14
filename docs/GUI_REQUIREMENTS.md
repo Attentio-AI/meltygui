@@ -1999,7 +1999,13 @@ working example.
   `parent` the same arithmetic as colour and radius, in left, top, right, bottom
   order. For example, `margin=lambda parent: parent + (4, 0, 0, 0)` adds four
   pixels on the left. Keep scalar and four-side results, `kind`, `depth` and
-  the distinction between zero and None. The implementation still asks per side.
+  the distinction between zero and None.
+- **Margin and outline follow background** (2026-12-14). Lukas asked for the
+  same interface as background. Lists mix constants and rules, blend fractional
+  levels and repeat the last stop. Margin rules get all four sides together.
+  A tuple gives the four sides, a list gives successive margins. Outline widths
+  step at existing outlines. A positive starting width preserves nested written
+  offsets and zero still hides outlines.
 - **A pushed style takes a `base`, at any depth** (2026-12-03). "Base
   shouldn't raise, it should work at any depth. That's how we will have
   different styles embedded within one another." `with style(base=...)`

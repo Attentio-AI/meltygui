@@ -40,13 +40,14 @@ widgets alike.
   number: `parent + delta` draws it as written, `parent + delta + 0.5` each outline inside
   another half a pixel wider, `parent + delta * 2` every one twice as wide. An outline that hugs
   its fill is that fill's own, and what is drawn inside the fill measures from it; any other (a
-  focus ring) holds nothing. A number is the width of every outline under the style: `outline=0`
-  draws none. A wider outline keeps its outer edge where it was written and grows inward, one
+  focus ring) holds nothing. A positive number sets the starting width. Nested outlines keep their
+  written offsets. A list steps through widths and rules. `outline=0` draws none.
+  A wider outline keeps its outer edge where it was written and grows inward, one
   under a pixel is a fainter pixel. Lines, circles and other strokes keep their width, and a
   shape written with no outline gets none.
-- `margin` is room, in pixels: a number, four sides `(left, top, right, bottom)`, or a rule asked
-  for each side, with `parent` the margin of the view around it (`delta` is 0: no code writes a
-  margin). It is around every view under the style and around every ImGui widget their bodies
+- `margin` is room in pixels. Give a number, four sides `(left, top, right, bottom)`, a rule
+  or a list of these. A rule gets all four sides together as `parent` and four zeros as `delta`.
+  It is around every view under the style and around every ImGui widget their bodies
   lay out, so two things that follow each other are two margins and ImGui's own spacing apart.
   A view as large as its content is that much larger, and so pushes what follows it; one that
   fills keeps the margin clear inside the room it was given. Not given one: what an immediate
@@ -308,22 +309,12 @@ def named(rule):
     return None if arguments is None else arguments(rule)
 
 
-def sides(margin):
-    """A margin as the binding takes it: a rule, or four sides in pixels (left, top, right,
-    bottom). A number is all four."""
-    if margin is None:
-        return None
-    if callable(margin):
-        named(margin)
-        return kept(margin)
-    try:
-        four = (float(margin),) * 4 if isinstance(margin, (int, float)) else tuple(float(side) for side in margin)
-    except (TypeError, ValueError):
-        four = ()
-    if len(four) != 4 or not all(0.0 <= side < float('inf') for side in four):
-        raise TypeError('style(margin=...) takes pixels, four sides of them (left, top, right, bottom) '
-                        'or a function of the arguments it names (parent, kind, depth)')
-    return four
+def sides(margin, level=None):
+    return _fills(margin, level, _sides)
+
+
+def _sides(value):
+    return _four(value, 'margin', 'sides (left, top, right, bottom)')
 
 
 def number(value):
@@ -339,11 +330,23 @@ def colour(value):
 
 
 def corners(value):
+    return _four(value, 'radius', 'corner radii')
+
+
+def _four(value, name, parts):
     if number(value):
         value = (value,) * 4
     if isinstance(value, tuple) and len(value) == 4 and all(number(c) and 0 <= c < float('inf') for c in value):
         return value
-    raise TypeError('style(radius=...) takes nonnegative pixels, four corner radii, a rule, or a list of these')
+    raise TypeError(f'style({name}=...) takes nonnegative pixels, four {parts}, a rule, or a list of these')
+
+
+def _arguments(rule):
+    names = named(rule)
+    if names is None:
+        from inspect import signature, Parameter
+        names = tuple(p.name for p in signature(rule).parameters.values() if p.default is Parameter.empty)
+    return names
 
 
 def channels(rule, convert):
@@ -351,15 +354,27 @@ def channels(rule, convert):
     if not callable(rule):
         return convert(rule)
     rule = kept(rule)
-    names = named(rule)
-    if names is None:
-        from inspect import signature, Parameter
-        names = tuple(p.name for p in signature(rule).parameters.values() if p.default is Parameter.empty)
+    names = _arguments(rule)
     if names == ('parent', 'delta'):
         return rule
     if any(name not in ('parent', 'delta') for name in names):
-        raise TypeError('a background or radius stop takes parent and delta')
+        raise TypeError('a background, radius or outline stop takes parent and delta')
     return kept(lambda parent, delta: rule(*[parent if name == 'parent' else delta for name in names]))
+
+
+def _margin_stop(stop):
+    """Only a stop that names kind can give a margin to a bare rectangle or line."""
+    if not callable(stop):
+        return _sides(stop)
+    rule = kept(stop)
+    names = _arguments(rule)
+    indices = tuple(('parent', 'delta', 'depth', 'kind').index(name) for name in names)
+
+    def answer(parent, delta, depth, kind):
+        values = parent, delta, depth, kind
+        return rule(*(values[i] for i in indices))
+
+    return kept(answer)
 
 
 def colours(value, level):
@@ -371,20 +386,24 @@ def _radius(value, level):
 
 
 def _fills(value, level, convert):
-    """A starting value keeps written offsets inside it. A list supplies a stop per fill."""
+    """A starting value keeps written offsets inside it. Lists step at each nested level."""
     if callable(value):
         named(value)
         return kept(value)
     if not isinstance(value, list):
         start = convert(value)
+        if convert is _sides or convert is _width:
+            return start  # The binding handles constant margins and outline offsets directly.
         return kept(lambda parent, delta, depth: start if not depth else parent + delta)
     if not value:
-        name = 'radius' if convert is corners else 'background'
+        name = {corners: 'radius', colour: 'background', _sides: 'margin', _width: 'outline'}[convert]
         raise TypeError(f'{name} needs at least one stop')
-    stops = tuple(channels(stop, convert) for stop in value)
+    margin = convert is _sides
+    stops = tuple(_margin_stop(stop) if margin else channels(stop, convert) for stop in value)
+    kinds = tuple(callable(stop) and 'kind' in _arguments(stop) for stop in value) if margin else ()
     step = channels(level, convert) if callable(level) else None
 
-    def palette(parent, delta, depth):
+    def palette(parent, delta, depth, kind=None):
         last = len(stops) - 1
         if step is None:
             at = min(last, max(0, (level or 0) + depth))
@@ -393,14 +412,31 @@ def _fills(value, level, convert):
             for _ in range(int(depth)):
                 at = min(last, max(0, step(at, 0)))
         index = int(at)
-        lower = stops[index]
-        low = lower(parent, delta) if callable(lower) else lower
+
+        def answer(i):
+            stop = stops[i]
+            if margin:
+                if kind in ('rect', 'line') and not kinds[i]:
+                    return None
+                return stop(parent, delta, depth, kind) if callable(stop) else stop
+            return stop(parent, delta) if callable(stop) else stop
+
+        low = answer(index)
         if at == index:
             return low
-        upper = stops[index + 1]
-        high = upper(parent, delta) if callable(upper) else upper
+        high = answer(index + 1)
+        if convert is _width:
+            a = parent + delta if low is None else max(0, low)
+            b = parent + delta if high is None else max(0, high)
+            return a + (b - a) * (at - index)
 
         def components(answer):
+            if margin:
+                # Match Style::room before blending. A skipped element has no margin level.
+                values = (answer,) * 4 if answer is None or number(answer) else tuple(answer)
+                if None in values:
+                    return None
+                return _sides(tuple(max(0, side) for side in values))
             if answer is None:
                 return parent + delta
             if not number(answer):
@@ -410,21 +446,28 @@ def _fills(value, level, convert):
                     answer = tuple(relative[i] if c is None else c for i, c in enumerate(answer))
             return convert(answer)
 
-        return tuple(a + (b - a) * (at - index) for a, b in zip(components(low), components(high)))
+        left, right = components(low), components(high)
+        if left is None or right is None:
+            return None
+        return tuple(a + (b - a) * (at - index) for a, b in zip(left, right))
 
-    return kept(palette)
+    result = kept(palette)
+    if margin:
+        if any(kinds):
+            palette_rule = result
+            result = kept(lambda parent, delta, depth, kind: palette_rule(parent, delta, depth, kind))
+        result._margin_stops = True
+    return result
 
 
-def stroke(outline):
-    """An `outline` as the binding takes it: a rule, or the width of every outline in pixels."""
-    if outline is None:
-        return None
-    if callable(outline):
-        named(outline)
-        return kept(outline)
-    if not number(outline) or not 0.0 <= outline < float('inf'):
-        raise TypeError('style(outline=...) takes nonnegative finite pixels or a function of parent and delta')
-    return float(outline)
+def _width(value):
+    if not number(value) or not 0.0 <= value < float('inf'):
+        raise TypeError('style(outline=...) takes nonnegative finite pixels, a rule, or a list of these')
+    return float(value)
+
+
+def stroke(outline, level=None):
+    return _fills(outline, level, _width)
 
 
 def scalar(name, value, stops=True):
@@ -619,11 +662,10 @@ class style:
     A constant sets the first fill and preserves relative offsets inside it.
     `outline(parent, delta)` returns an outline's width in pixels: `parent` the width of the
     outline of the fill it is drawn on, `delta` its own as written less that one's, each a number.
-    A number is the width of every outline under the style.
+    A positive number sets the starting width. Zero hides all outlines. Lists step by outline.
     A rule takes the arguments it names (`named`): both, one or none of them, in any order.
     `margin` is the room around every view and ImGui widget under the style, in pixels: a number,
-    four sides `(left, top, right, bottom)`, or a rule asked for each side with `parent` the
-    margin of the view around it.
+    four sides `(left, top, right, bottom)`, a rule on all four sides together or a list of these.
     `font_size` is the size of text, in points: a font is relative to the font around it. A rule is
     asked with `parent`, the size in force around it, and `delta`, how much larger the code wrote
     this font (0 unless it pushed one): as a view begins, as a block opens, on opaque fills and for each
@@ -650,8 +692,8 @@ class style:
         self.level = None if level is None else _checked(scalar, 'level', level, False)
         self.background = None if background is None else _checked(colours, background, level if self.level is not None else None)
         self.radius = None if radius is None else _checked(_radius, radius, self.level)
-        self.outline = None if outline is None else _checked(stroke, outline)
-        self.margin = None if margin is None else _checked(sides, margin)
+        self.outline = None if outline is None else _checked(stroke, outline, self.level)
+        self.margin = None if margin is None else _checked(sides, margin, self.level)
         self.font_size = None if font_size is None else _checked(scalar, 'font_size', font_size)
         self.weight = None if weight is None else _checked(scalar, 'weight', weight)
         self.font = None if font is None else _checked(faced, font)

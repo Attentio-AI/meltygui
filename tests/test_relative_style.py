@@ -255,6 +255,88 @@ def test_radius_constants_and_stops():
             style(radius=invalid)
 
 
+def test_outline_stops_mix_widths_and_rules():
+    ramp = style(outline=[8, 4, lambda parent, delta: parent + delta],
+                 level=lambda parent: parent + 0.5).outline
+    assert ramp(0, 1, 0) == 8
+    assert ramp(8, 0, 1) == 6
+    assert ramp(4, -1, 3) == 3.5
+    assert ramp(4, -1, 8) == 3
+    assert style(outline=[4, 0], level=0.25).outline(0, 1, 0) == 3
+    for invalid in ([], [False], [2, -1], [(1, 2)], [float('inf')]):
+        with pytest.raises(TypeError, match='outline'):
+            style(outline=invalid)
+
+
+def test_margin_stops_mix_sides_and_rules():
+    import meltygui_imgui as imgui
+    parent = imgui.StyleValue((8, 4, 2, 0))
+    delta = imgui.StyleValue((0,) * 4)
+    look = style(margin=[8, (4, 2, 0, 0), lambda parent: parent + (4, 0, 0, 0)],
+                 level=lambda parent: parent + 0.5)
+    assert look.margin(parent, delta, 1) == (6, 5, 4, 4)
+    assert look.margin(parent, delta, 3) == (8, 3, 1, 0)
+    assert look.margin(parent, delta, 6) == (12, 4, 2, 0)
+    assert style(margin=[1, 2, 3, 4]).margin(parent, delta, 2) == (3,) * 4
+    for invalid in ([], [True], [2, -1], [(1, 2)], [float('inf')]):
+        with pytest.raises(TypeError, match='margin'):
+            style(margin=invalid)
+
+
+def test_margin_stops_keep_kind_and_skip():
+    import meltygui_imgui as imgui
+    zero = imgui.StyleValue((0,) * 4)
+    rule = lambda kind, depth, parent: parent + depth if kind == 'box' else None
+    ramp = style(margin=[4, rule]).margin
+    assert ramp(zero, zero, 1, 'box') == (1,) * 4
+    assert ramp(zero, zero, 1, 'line') is None
+    assert ramp(zero, zero, 0, 'rect') is None
+
+
+def test_fractional_spacing_blends_drawn_widths_and_keeps_skips():
+    import meltygui_imgui as imgui
+    parent = imgui.StyleValue((8, 4, 2, 0))
+    delta = imgui.StyleValue((0,) * 4)
+    look = style(margin=[8, lambda parent: parent - 4], outline=[6, lambda: -2], level=0.5)
+    assert look.margin(parent, delta, 0) == (6, 4, 4, 4)
+    assert look.outline(0, 1, 0) == 3
+    for skipped in (None, (None, 2, None, 2)):
+        assert style(margin=[8, lambda: skipped], level=0.5).margin(parent, delta, 0) is None
+    assert style(margin=[8, lambda: 0], level=0.5).margin(parent, delta, 0) == (4,) * 4
+
+
+def test_margin_stops_restart_inside_another_margin_and_continue_on_replay():
+    import meltygui_imgui as imgui
+    from conftest import begin_frame, end_frame
+    begin_frame()
+    imgui.begin('margin stops')
+    outer, card, inner = [imgui.DrawCapture(name) for name in ('outer', 'card', 'inner')]
+    try:
+        outer.remargin(style(margin=1).margin)
+        ramp = style(margin=[4, lambda parent: parent + (2, 1, 0, 0)]).margin
+        card.remargin(ramp)
+        inner.remargin(ramp)
+        outer.begin_view(300, 300, 0, 0, b'outer')
+        card.begin_view(200, 200, 2, 2, b'card')
+        start = imgui.get_cursor_screen_pos()
+        inner.begin_view(100, 100, 10, 10, b'inner')
+        nested = imgui.get_cursor_screen_pos()
+        inner.end_view(True)
+        card.end_view(True)
+        outer.end_view(True)
+        inner.surround(card)
+        inner.begin_view(100, 100, 10, 10, b'inner')
+        alone = imgui.get_cursor_screen_pos()
+        inner.end_view(True)
+        assert start == (7, 7)
+        assert nested == alone == (8, 6)
+    finally:
+        for capture in (inner, card, outer):
+            capture.close()
+        imgui.end()
+        end_frame()
+
+
 def test_fractional_stops_keep_unspecified_components_relative():
     import meltygui_imgui as imgui
     parent = imgui.StyleValue((8, 8, 4, 4))
