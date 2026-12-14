@@ -34,6 +34,12 @@ def check_body(body, calls):
                 name = getattr(node.func, "attr", getattr(node.func, "id", None))
                 if name not in _CALLS:
                     raise TypeError("Not a plain geometry call")
+                if name in ("min", "max") and (len(node.args) != 2 or node.keywords):
+                    raise TypeError("Only binary comparisons can be replayed")
+            if isinstance(node, ast.operator) and not isinstance(node, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+                raise TypeError("Arithmetic is outside the layout recorder")
+            if isinstance(node, ast.Invert):
+                raise TypeError("Bitwise operations are outside the layout recorder")
             if isinstance(node, (ast.Attribute, ast.Subscript)) and not isinstance(node.ctx, ast.Load):
                 raise TypeError("A layout trace cannot write to application data")
             if isinstance(node, (ast.Import, ast.ImportFrom, ast.Delete, ast.Raise, ast.Assert)):

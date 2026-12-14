@@ -304,6 +304,25 @@ def chip(row):
     imgui.same_line(spacing=spacing())
 
 
+def test_unsupported_arithmetic_stays_on_the_original_body():
+    @style(margin=[0, (0, 0, 0, 3)])
+    @gui(height=None)
+    def split(input_value: tuple, width=0.):
+        half = width // 2
+        for row in input_value:
+            x, y = imgui.get_cursor_screen_pos()
+            imgui.get_window_draw_list().add_rect_filled(x, y, x + half, y + 40, 0xff334455)
+            imgui.dummy(half, 40 + spacing())
+        return True, half
+
+    host = Host(lambda: split(ROWS, width=190))
+    try:
+        assert host.result == (True, 95)
+        assert not host.cache.graph.windows()
+    finally:
+        host.close()
+
+
 def test_horizontal_stops_and_nested_style():
     @gui(height=60)
     def strip(input_value: tuple):
