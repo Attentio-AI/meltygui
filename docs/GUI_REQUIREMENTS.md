@@ -2411,6 +2411,10 @@ working example.
   - `style_font_inside` is removed with every view that predicts a child's font
     (`value_view.row(1)`, `dict_view.pitch(1)` and the others): "agreed".
   - A test that fails when a common view talks to the styling system: "don't do that."
+- **A class is a live style** (2026-12-14). Lukas wants `style(EntryStyle)`
+  to read matching class attributes. A plain assignment such as
+  `EntryStyle.radius = 5` updates blocks, stored styles and decorated views.
+  Plain classes work too. Persistence and hot swapping are independent.
 - **Measure labels in the font they draw with** (2026-12-14). Lukas asked
   to fix the cropped keys and fields and overlapping enum labels seen while
   dragging Font size in the theming lab. Resolve metrics before assigning row

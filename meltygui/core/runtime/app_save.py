@@ -232,9 +232,11 @@ class Kept(str):
     __slots__ = ()
 
 
-def given(text, owner):
-    """The value the source `text` gives in the body of the class `owner`."""
-    return eval(text, vars(sys.modules[owner.__module__]), dict(vars(owner)))
+def given(text, owner, target=None):
+    """Evaluate a class assignment before its target shadows a global such as effect."""
+    namespace = dict(vars(owner))
+    namespace.pop(target, None)
+    return eval(text, vars(sys.modules[owner.__module__]), namespace)
 
 
 def places(value, branch, key, start, lost, out):
@@ -352,7 +354,7 @@ def _tree_edit(file, keys, name, text):
         break
     for owner, saved in owners.items():
         try:
-            value = given(text, owner)
+            value = given(text, owner, name)
             if saved:
                 literal = spelled(value)
             setattr(owner, name, value)

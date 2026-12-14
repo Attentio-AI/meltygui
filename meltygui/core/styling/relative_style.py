@@ -249,7 +249,8 @@ from contextvars import ContextVar
 from threading import get_ident
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
-from meltygui.core.styling import effect as effects, style_calls
+from meltygui.core.styling import class_style, effect as effects, style_calls
+from meltygui.core.styling.class_style import MISSING
 from meltygui.core.styling.style_table import EMPTY
 
 # What a style can give, each found by itself (`Levels.rule`): a rule, or the value `style` reads
@@ -654,6 +655,8 @@ class style:
     """Rules for what is drawn: above a view (`@style(...)` over `@gui` or `@os_window`) for that
     view and every view inside it, or around a part of a body (`with style(...):`, or `push()`
     and `pop()`) for what is drawn there and the views called there.
+    `style(MyClass)` reads style attributes from the class. Assigning one updates blocks
+    and decorated views. Explicit keywords override the class, including None.
     `background(parent, delta)` returns a fill's colour: `parent` is the colour of the fill it is
     drawn on, `delta` its own offset from it as the code wrote it, each `(r, g, b, a)` with arithmetic
     per channel (`parent + delta + 0.03`, `(parent + delta) * (1.0, 0.9, 0.8)`). It answers RGB,
@@ -685,24 +688,38 @@ class style:
     `Shaped`, or a tuple of them, outermost first). A dict is the table as written; a rule is
     asked with the table around it (`parent`) and answers one: `lambda parent: parent | {...}`.
     `view` is what draws a thing in place of the function the code called: in a row of a table."""
-    __slots__ = PROPERTIES + ('inside', 'effect', 'view', 'same', 'rules', 'drawn', 'given', 'gives')
+    __slots__ = PROPERTIES + ('inside', 'effect', 'view', 'same', 'rules', 'drawn', 'given', 'gives', '_source')
 
-    def __init__(self, *, background=None, radius=None, outline=None, margin=None, font_size=None,
-                 weight=None, font=None, level=None, inside=None, effect=None, view=None):
-        self.level = None if level is None else _checked(scalar, 'level', level, False)
-        self.background = None if background is None else _checked(colours, background, level if self.level is not None else None)
-        self.radius = None if radius is None else _checked(_radius, radius, self.level)
-        self.outline = None if outline is None else _checked(stroke, outline, self.level)
-        self.margin = None if margin is None else _checked(sides, margin, self.level)
-        self.font_size = None if font_size is None else _checked(scalar, 'font_size', font_size)
-        self.weight = None if weight is None else _checked(scalar, 'weight', weight)
-        self.font = None if font is None else _checked(faced, font)
+    def __init__(self, source=MISSING, /, *, background=MISSING, radius=MISSING, outline=MISSING,
+                 margin=MISSING, font_size=MISSING, weight=MISSING, font=MISSING, level=MISSING,
+                 inside=MISSING, effect=MISSING, view=MISSING):
+        self._source = None
+        if source is not MISSING or (isinstance(inside, dict) and
+                                     any(type(item) is style and item._source is not None for item in inside.values())):
+            args = locals()
+            names = GIVEN + ('view',)
+            overrides = {key: args[key] for key in names if args[key] is not MISSING}
+            self._source = class_style.Source(source, overrides, names, style)
+            return
+        self.level = None if level is MISSING or level is None else _checked(scalar, 'level', level, False)
+        self.background = None if background is MISSING or background is None else _checked(colours, background, level if self.level is not None else None)
+        self.radius = None if radius is MISSING or radius is None else _checked(_radius, radius, self.level)
+        self.outline = None if outline is MISSING or outline is None else _checked(stroke, outline, self.level)
+        self.margin = None if margin is MISSING or margin is None else _checked(sides, margin, self.level)
+        self.font_size = None if font_size is MISSING or font_size is None else _checked(scalar, 'font_size', font_size)
+        self.weight = None if weight is MISSING or weight is None else _checked(scalar, 'weight', weight)
+        self.font = None if font is MISSING or font is None else _checked(faced, font)
         # A table as written (style_table.py: Table), or a rule of the table around it.
-        self.inside = None if inside is None else _checked(kept if callable(inside) else style_calls.written, inside)
-        self.view = None if view is None else _checked(_view, view)
-        self.effect = None if effect is None else _checked(effects.looked, effect)
+        self.inside = None if inside is MISSING or inside is None else _checked(kept if callable(inside) else style_calls.written, inside)
+        self.view = None if view is MISSING or view is None else _checked(_view, view)
+        self.effect = None if effect is MISSING or effect is None else _checked(effects.looked, effect)
         self.same = None        # what tells it from another style as a row of a table (style_calls.py: `check`)
         self.told()
+
+    def __getattr__(self, name):
+        if name in style.__slots__ and name != '_source' and self._source is not None:
+            return getattr(self._source.resolve(), name)
+        raise AttributeError(name)
 
     def told(self):
         """What a push looks at each time, found once: `rules`, the rules it gives (asked again as it
@@ -720,14 +737,19 @@ class style:
                                    or self.level is not None) else 0)
                       | (LOOKS if self.effect is not None else 0))
 
-    def __call__(self, view):
-        if not getattr(view, '__gui__', False):
-            raise TypeError('@style goes above @gui or @os_window')
-        row = STYLES[_renderer_name(view.__gui_definition__[0])] = {name: getattr(self, name) for name in PROPERTIES}
+    def _row(self):
+        row = {name: getattr(self, name) for name in PROPERTIES}
         if self.inside is not None:
             row['inside'] = self.inside
         if self.effect is not None:
             row['effect'] = self.effect
+        return row
+
+    def __call__(self, view):
+        if not getattr(view, '__gui__', False):
+            raise TypeError('@style goes above @gui or @os_window')
+        name = _renderer_name(view.__gui_definition__[0])
+        STYLES[name] = class_style.Decoration(self._source) if self._source is not None else self._row()
         EDITS[0] += 1
         return view
 
@@ -737,6 +759,12 @@ class style:
 
     def open(self, levels):
         """`push`, by a caller that knows the surface whose view is running (`levels`; None: none is)."""
+        if self._source is not None:
+            current = class_style.applied(self._source, levels.owner if levels is not None else style_calls.drawing())
+            current.open(levels)
+            stack = levels.stacks[levels.owner.stack[-1]] if levels is not None else LOOSE.get()
+            stack[-1]['template'] = self
+            return
         if self.rules:
             node = levels.owner.stack[-1] if levels is not None else 0
             for rule in self.rules:
@@ -785,6 +813,11 @@ class style:
     def shut(self, levels, strict):
         """`pop` (or the end of a block: not `strict`), by a caller that knows the surface as `open` does."""
         stack = LOOSE.get() if levels is None else levels.stacks.get(levels.owner.stack[-1], ())
+        if self._source is not None:
+            for row in reversed(stack):
+                if row.get('template') is self:
+                    return row['by'].shut(levels, strict)
+            raise RuntimeError('style.pop: this style is not pushed here')
         if not stack or stack[-1]['by'] is not self:
             if not any(row['by'] is self for row in stack):
                 raise RuntimeError('style.pop: this style is not pushed here')
@@ -903,6 +936,7 @@ def joined(styles):
         setattr(made, name, value)
         given = given or value is not None
     made.view = made.same = None
+    made._source = None
     made.told()
     return made if given else None
 
@@ -966,6 +1000,11 @@ def recorder(base):
 
         def begin_view(self, width, height, x, y, label):
             levels = self.levels()
+            if levels.classes:
+                levels.classes.pop(self.node, None)
+            decoration = STYLES.get(self.name)
+            if type(decoration) is class_style.Decoration:
+                decoration.read(levels, self.node)
             if self.node in levels.fresh:
                 levels.close(self.node, False)
             if levels.telling and self.node in levels.telling:
@@ -1145,12 +1184,14 @@ class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
     __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'full', 'fresh', 'spans', 'held',
                  'lettered', 'asking', 'calling', 'moving', 'programs', 'live', 'thread', 'glass', 'backdrops', 'demote',
-                 'next_trim', 'checked', '__weakref__')
+                 'next_trim', 'checked', 'classes', 'changed', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
         self.thread = get_ident()
         self.edits = EDITS[0]
+        self.classes = {}
+        self.changed = set()
         # `refresh` waits: 2 since a view pushed the app's first style, until the next frame begins
         # (RetainedGui._take_later, or `frame` for a host with no input pass).
         self.held = 0
@@ -1198,6 +1239,9 @@ class Levels:
         the styles and rules they hold, and it keeps its surface no longer. Nothing of it waits
         for a collection: a surface and its Levels hold each other until here."""
         SURFACES.discard(self)
+        class_style.SURFACES.discard(self)
+        self.classes.clear()
+        self.changed.clear()
         for kept in (self.stacks, self.pushed, self.fresh, self.spans, self.moving, self.lettered,
                      self.blocks, self.spacing, self.telling, self.full, self.asking, self.programs,
                      self.glass, self.backdrops, self.demote):
@@ -1276,6 +1320,8 @@ class Levels:
         with it. True when one was: `leave` ends it."""
         name = self.owner.imgui_input.root
         row = STYLES.get(name) if name else None
+        if type(row) is class_style.Decoration:
+            row.read(self, 0)
         if row is None or all(row.get(name) is None for name in LETTERS):
             return False
         binding = self.owner.imgui
@@ -1307,6 +1353,8 @@ class Levels:
         It is asked where the frame's input pass begins, so a view the input runs has the rules as
         edited and a recorder that takes them; an edit after that is the next frame's."""
         owner = self.owner
+        if self.classes and owner.hosted is tree and not owner.stack:
+            class_style.refresh(self)
         if self.checked and owner.hosted is tree and not owner.stack:
             self.checked.clear()
         if self.live and owner.hosted is tree and not owner.stack:

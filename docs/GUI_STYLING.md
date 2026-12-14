@@ -82,6 +82,28 @@ def app():
 
 Ordinary rules such as `background` and `radius` continue inside child views until overridden, one property at a time. A new radius can coexist with an outer colour rule. **`effect` is local.** A block gives an effect to the fills it draws and the views it calls directly. Those views' own children need their own match. For example, to give every view under a block a dimming effect, use `style(inside={object: style(effect='return color * 0.8;')})`. That selector does not intercept individual draw-list primitives.
 
+### Use a class as a live style
+
+```python
+class EntryStyle:
+    radius = 8
+    font_size = 18
+    margin = (4, 2, 4, 2)
+
+raised = style(EntryStyle)
+EntryStyle.radius = 5
+with raised:
+    draw_any(settings)
+```
+
+`with style(EntryStyle):` and `@style(EntryStyle)` use the same class attributes.
+The class can inherit values and supply rules, effects or an `inside` table.
+Only style keywords are read. Explicit keywords win, including zero and
+`None` (`style(EntryStyle, margin=None)` leaves margin to the surrounding style).
+Reassign a list or mapping to signal an edit. Changing its contents in place
+doesn't change the class attribute. CPython 3.12 and later can wake an idle
+window on assignment. On 3.11, changes are picked up on the next frame.
+Use `@save(to_code=True)` to keep literal edits in the class's source.
 ### Write relative rules
 
 A rule requests inputs by parameter name. Use `lambda parent, delta: ...` when you need both or `lambda: ...` for a constant. For a fill, `parent` is the styled value beneath it and `delta` is the difference between the two original values. A child written at 0.25 on a parent written at 0.20 has a delta of 0.05. If the parent becomes 0.30, `parent + delta` gives 0.35. Adding another 0.03 at each level compounds as the nesting deepens.

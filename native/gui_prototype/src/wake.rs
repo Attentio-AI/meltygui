@@ -101,6 +101,11 @@ impl Wakes {
                                        |handle: Handle, _| unsafe { (handle.free)(handle.data) })
     }
 
+    /// Watch a style class while a surface uses it. A zero token stops the watch.
+    #[cfg(Py_3_12)]
+    fn _watch_class(&self, class: &Bound<'_, pyo3::types::PyType>, token: u64) -> PyResult<()> {
+        classes::watch(class, &self.inner, token)
+    }
     /// Queue `token` as a thread without the interpreter would (tests).
     fn wake(&self, token: u64) {
         unsafe { wake(Arc::as_ptr(&self.inner) as *const c_void, token) }
@@ -109,5 +114,60 @@ impl Wakes {
     /// The tokens queued since the last call, each once: for the frame loop.
     fn take(&self) -> Vec<u64> {
         std::mem::take(&mut *self.inner.tokens.lock().unwrap())
+    }
+}
+
+// CPython notifies before the assignment. Queue a single wake for the render
+// thread, where it is safe to read the new values and compare dependencies.
+#[cfg(Py_3_12)]
+mod classes {
+    use super::*;
+    use pyo3::{ffi, types::PyType};
+    use std::ffi::c_int;
+    use std::sync::{OnceLock, Weak};
+
+    type Callback = unsafe extern "C" fn(c_int, *mut ffi::PyObject, *mut ffi::PyObject, *mut ffi::PyObject) -> c_int;
+    extern "C" {
+        fn PyDict_AddWatcher(callback: Callback) -> c_int;
+        fn PyDict_Watch(id: c_int, dict: *mut ffi::PyObject) -> c_int;
+        fn PyDict_Unwatch(id: c_int, dict: *mut ffi::PyObject) -> c_int;
+    }
+
+    static ID: OnceLock<c_int> = OnceLock::new();
+    // All classes use the same process-wide frame queue and listener.
+    static TARGET: Mutex<Option<(Weak<Inner>, u64)>> = Mutex::new(None);
+
+    unsafe extern "C" fn changed(_: c_int, _: *mut ffi::PyObject, _: *mut ffi::PyObject, _: *mut ffi::PyObject) -> c_int {
+        if let Some((queue, token)) = TARGET.lock().unwrap().as_ref() {
+            if let Some(inner) = queue.upgrade() {
+                wake(Arc::as_ptr(&inner).cast(), *token);
+            }
+        }
+        0
+    }
+
+    pub(super) fn watch(class: &Bound<'_, PyType>, queue: &Arc<Inner>, token: u64) -> PyResult<()> {
+        // Called with the GIL. CPython owns the dictionary and the watcher bit.
+        unsafe {
+            let id = match ID.get() {
+                Some(id) => *id,
+                None => {
+                    let id = PyDict_AddWatcher(changed);
+                    if id < 0 { return Err(PyErr::fetch(class.py())); }
+                    let _ = ID.set(id);
+                    id
+                }
+            };
+            let dict = ffi::PyType_GetDict(class.as_ptr().cast());
+            if dict.is_null() { return Err(PyErr::fetch(class.py())); }
+            let result = if token == 0 {
+                PyDict_Unwatch(id, dict)
+            } else {
+                *TARGET.lock().unwrap() = Some((Arc::downgrade(queue), token));
+                PyDict_Watch(id, dict)
+            };
+            if result < 0 { return Err(PyErr::fetch(class.py())); }
+        }
+        Ok(())
     }
 }

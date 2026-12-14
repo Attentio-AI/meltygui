@@ -392,6 +392,8 @@ class RetainedGui:
         previous = self.root_ids.copy()
         self.frame_roots = set()
         # The font an immediate root's `@style` gives, for the text its body draws.
+        if self.levels.classes:
+            self.levels.classes.pop(0, None)
         lettered = bool(relative_style.STYLES) and self.levels.enter()
         try:
             yield self
@@ -1340,6 +1342,8 @@ class RetainedGui:
             self.fresh.discard(node)
             self.root_ids.discard(node)
             self.levels.lettered.pop(node, None)
+            self.levels.classes.pop(node, None)
+            self.levels.changed.discard(node)
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""

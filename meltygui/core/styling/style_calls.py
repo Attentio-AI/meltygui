@@ -101,6 +101,8 @@ def check(found, key):
     relative = RELATIVE
     if found.__class__ is not relative.style:
         raise TypeError(f'style(inside=...): the row of {key!r} is {found!r}, not a style')
+    if found._source is not None:
+        found = found._source.resolve()
     same = found.same
     if same is None:
         same = tuple(getattr(found, name) for name in relative.GIVEN) + (found.view,)
@@ -134,6 +136,11 @@ def answer(inside, around):
     if not hasattr(result, 'items'):
         raise TypeError(f'a rule of style(inside=...) answers a table, {{path: style}}, not {result!r}')
     paths, styles = tuple(result), tuple(result.values())
+    if any(type(item) is RELATIVE.style and item._source is not None for item in styles):
+        cache = drawing()
+        styles = tuple(RELATIVE.class_style.applied(item._source, cache) if type(item) is RELATIVE.style and item._source is not None else item
+                       for item in styles)
+        result = dict(zip(paths, styles))
     answers = around.answers
     try:
         last = answers.get(inside) if answers is not None else None

@@ -713,6 +713,24 @@ def test_source_tree_updates_the_live_class_and_checkpoint_default(tmp_path, mon
     assert not capsys.readouterr().err
 
 
+def test_source_tree_rebuilds_same_named_effect(tmp_path, monkeypatch):
+    from meltygui.model.source_file_model import flush
+    mod, path = module(tmp_path, monkeypatch, """from meltygui import save, effect
+@save(to_code=True)
+class EntryStyle:
+    radius = 0.0
+    effect = effect('return vec4(0.0);', reach=28.56)
+""")
+    look = mod.EntryStyle
+    tree = meltygui.Source(look).tree
+    tree['effect']['reach'] = 32.5
+    assert look.effect.reach == 32.5
+    tree['radius'] = 5
+    assert look.radius == 5
+    flush()
+    assert 'reach=32.5' in path.read_text()
+
+
 @pytest.mark.parametrize('saved', [True, False])
 def test_source_tree_rebuilds_the_edited_field_in_its_class(tmp_path, monkeypatch, capsys, saved):
     from meltygui.model.source_file_model import flush

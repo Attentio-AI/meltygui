@@ -152,6 +152,207 @@ def test_style_writes_a_row_by_view_name():
         style(background=rule)(lambda: None)
 
 
+def test_class_style_reads_only_supported_names_and_keeps_overrides(rules):
+    from meltygui import effect
+    from meltygui.core.styling.style_calls import check
+
+    class Base:
+        margin = (22, 15, 4, 0)
+        font_size = 63
+        ignored = 'not a property'
+
+    class Look(Base):
+        background = (.12, .13, .14)
+        radius = 0.
+        outline = 74
+        weight = lambda parent: parent + 100
+
+    Look.effect = effect('return vec4(0.0);', reach=28.56)
+    explicit = style(font_size=63, margin=Base.margin, background=Look.background, radius=0,
+                     outline=74, weight=Look.weight, effect=Look.effect)
+    assert check(style(Look), None) == check(explicit, None)
+    look = style(Look, margin=None, outline=0)
+    assert look.margin is None and look.outline == 0
+    assert look.weight(400) == 500 and look.effect is explicit.effect
+    with pytest.raises(TypeError):
+        style(Look())
+    with pytest.raises(TypeError):
+        style(None)
+    with pytest.raises(TypeError):
+        style(Look, bogus=1)
+
+
+def test_class_style_reused_outside_a_view_refreshes_on_each_push(rules):
+    class Look:
+        pass
+
+    saved = style(Look)
+    Look.radius = 5
+    with saved:
+        assert relative_style.LOOSE.get()[-1]['radius'](0, 0, 0) == (5,) * 4
+    del Look.radius
+    saved.push()
+    try:
+        assert relative_style.LOOSE.get()[-1]['radius'] is None
+    finally:
+        saved.pop()
+
+
+@pytest.mark.parametrize('mode', ['inline', 'stored', 'decorator', 'inside', 'rule'])
+def test_class_style_assignment_wakes_only_its_cached_users(mode, rules, typeface):
+    import sys
+    import meltygui_imgui as imgui
+    from meltygui.core.rendering.gui_prototype import gui
+    from meltygui.core.windowing import glfw_utils
+
+    class Base:
+        margin = 2
+
+    class Look(Base):
+        outline = 1
+
+    saved = style(Look, outline=0)
+    runs = []
+
+    @gui(height=None)
+    def field(input_value: str):
+        runs.append((input_value, imgui.get_cursor_screen_pos().x))
+        imgui.dummy(20, 10)
+
+    @gui(height=None)
+    def panel():
+        if mode == 'decorator':
+            field('styled', name='child', height=40)
+        else:
+            with style(Look, outline=0) if mode == 'inline' else saved:
+                field('styled', name='child', height=40)
+
+    if mode == 'decorator':
+        saved(panel)
+    if mode == 'inside':
+        saved = style(inside={'child': saved})
+    if mode == 'rule':
+        child = saved
+        saved = style(inside=lambda parent: parent | {'child': child})
+
+    def app():
+        panel(name='panel', width=180, height=80)
+        field('other', name='other', width=180, height=40)
+
+    host = typeface(app)
+    for _ in range(4):
+        host.step()
+    assert any(name == 'styled' for name, _ in runs)
+    runs.clear()
+    wakes = []
+    host.cache.request_frame = lambda: wakes.append(True)
+    Look.ignored = 42
+    Look.outline = 3
+    glfw_utils.drain_wakes()
+    host.step()
+    assert not runs
+    Base.margin = 8
+    glfw_utils.drain_wakes()
+    if sys.version_info >= (3, 12):
+        assert wakes
+    host.step()
+    assert len(runs) == 1 and runs[0][0] == 'styled' and runs[0][1] >= 8
+    runs.clear()
+    host.step()
+    assert not runs
+    Look.margin = 0
+    host.step()
+    assert runs == [('styled', 0)]
+    runs.clear()
+    del Look.margin
+    host.step()
+    assert len(runs) == 1 and runs[0][1] >= 8
+
+
+def test_class_style_unchanged_values_and_retired_block_do_not_wake(rules, typeface):
+    from meltygui import gui, imgui
+    from meltygui.core.windowing import glfw_utils
+
+    class Look:
+        margin = (3, 4, 0, 1)
+
+    @gui
+    def card(input_value: bool):
+        if input_value:
+            with style(Look):
+                imgui.text('active')
+
+    host = typeface(lambda active=True: card(active, name='card'))
+    host.settle()
+    host.step()
+    frames = []
+    host.cache.request_frame = lambda: frames.append(1)
+    Look.margin = tuple([3, 4, 0, 1])
+    glfw_utils.drain_wakes()
+    assert not frames
+    host.step(active=False)
+    host.step()
+    frames.clear()
+    Look.margin = 10
+    glfw_utils.drain_wakes()
+    assert not frames
+
+
+def test_class_style_wakes_immediate_host(rules, typeface):
+    import sys
+    from meltygui import imgui
+    from meltygui.core.windowing import glfw_utils
+
+    class Look:
+        font_size = 18
+
+    seen = []
+    def app():
+        with style(Look):
+            seen.append(imgui.get_font_size())
+
+    host = typeface(app)
+    host.settle()
+    frames = []
+    host.cache.request_frame = lambda: frames.append(1)
+    Look.font_size = 23
+    glfw_utils.drain_wakes()
+    if sys.version_info >= (3, 12):
+        assert frames
+    host.settle()
+    assert seen[-1] == 23
+
+
+def test_class_style_font_change_runs_each_body_once_per_frame(rules, typeface):
+    from meltygui import gui, imgui
+
+    class Look:
+        font_size = 18
+
+    raised = style(Look)
+
+    @gui(height=60)
+    def text(input_value: str):
+        RAN.append(input_value)
+        SEEN[input_value] = imgui.get_font_size()
+        imgui.text(input_value)
+
+    @gui
+    def panel():
+        with raised:
+            text('styled', name='styled')
+        text('sibling', name='sibling')
+
+    host = typeface(lambda: panel(name='panel'))
+    host.settle()
+    for size in (24, 18, 24):
+        Look.font_size = size
+        assert host.step() == ['styled']
+        host.settle()
+        assert SEEN == {'styled': size, 'sibling': 18}
+        assert host.step() == []
+
+
 def test_style_takes_an_outline_rule_or_pixels():
     assert style(outline=2).outline == 2.0 and style(outline=0).outline == 0.0
     assert callable(style(outline=lambda parent, delta: parent + delta + 0.5).outline)

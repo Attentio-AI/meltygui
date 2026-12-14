@@ -530,6 +530,15 @@ host that runs its root on every frame has nothing recorded and gets a frame
 request, as before. Without it a cached root keeps passing the value it read
 on its last run ([test_gui_readers.py](../tests/test_gui_readers.py)).
 
+### Class styles
+
+A class supplies the raw inputs of a style. A block keeps its normalized
+snapshot until the next push, so changing the class inside a block leaves the
+current push and pop paired. A decorator records the class with its style row.
+The native frame queue watches class namespaces on CPython 3.12 and later.
+The callback only queues a token. On the render thread, `class_style.py`
+compares inputs and marks affected blocks or decorated subtrees for redraw.
+On 3.11 this comparison takes place at the start of an existing frame.
 ### Relative fonts: `style(font_size=...)`, `style(weight=...)`
 
 A font is relative to the font around it ([the interface](GUI_VIEW_GUIDE.md#10-drawing),
