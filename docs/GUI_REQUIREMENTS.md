@@ -2384,6 +2384,9 @@ working example.
   content, including the conversations in the wrapped Entry Points app.
 - **Draw the visual hierarchy as rectangles** (2026-12-14). Lukas wants to see which
   groups receive a margin while adjusting the left and top sides in wrapped Entry Points.
+- **Margins must account for siblings** (2026-12-14). After trying the visual hierarchy
+  prototype, Lukas clarified that keeping a parent's bounds fixed must still allow a
+  margin to push following siblings. Shrinking each painted group in place misses this.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."
