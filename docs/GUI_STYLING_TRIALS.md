@@ -1,30 +1,47 @@
-# Twelve experiments in relative styling
+# Two waves of relative styling experiments
 
-**15 December 2026. Proposed work for four Astra 6.3 and eight Fable 5.2 agents.**
+**15 December 2026. Design plan only.** The budget is four Astra 6.3 and eight Fable 5.2 agents at a time. A and F identify the model. The numbers identify assignments, not additional concurrent seats. All twelve original briefs keep their IDs.
 
-The test is whether someone can take an existing interface, predict the effect of a small edit, drag through it, stop anywhere and keep working. Use the same caller in different worktrees. Start with **six comparisons**. Each gets the current build and two independent attempts. The current build can win.
+The test is whether someone can take an existing interface, predict the effect of a small edit, drag through it, stop anywhere and keep working. Compare two independent approaches to the same gesture with the current build as a reference. The current build can win. When the current interface cannot express a request, show the plain UI and label that limit.
 
-| Question | First attempt | Second attempt | Look here first |
+## Wave one
+
+**Try sizing, disclosure and procedural materials alongside Fit.** Fit is the original comparison I would run first. It tells us whether explicit wrap and fill actually help a user when the font changes. Keep Fit independent so we can distinguish a better default from an explicit style override.
+
+| Comparison | First attempt | Second attempt | Look here first |
+| --- | --- | --- | --- |
+| [Size](#size) | A5 Resolve the requested mode first | F9 Resolve the available span first | Change a fixed inspector into a wrapping one and resize its parent |
+| [Structure](#structure) | A6 Decorate an identified widget | F10 Describe a group at the parent | Hide one row and fold two others under a single control |
+| [Disclosure](#disclosure) | F11 Keep the existing header locked | F12 Replace the affordance while forced | Try to toggle a forced branch, then remove the override |
+| [Texture values](#texture-values) | A7 Signed contributions | F13 Bounded coverage | Add 0.4 of SOURCE_CODE twice, then take it away |
+| [Texture rendering](#texture-rendering) | F14 Mix finished procedural appearances | F15 Mix material properties before shading | Watch the midpoint of a metal-to-glass sweep |
+| [Fit](#fit) | A2 Let content resize its container | F2 Spend available padding first | The bottom of a room card and the tags in a mail row |
+
+This uses **4 Astra and 8 Fable**. All six comparisons can start independently. Structure and Disclosure share a set of user actions. Texture values and Texture rendering share a five-coordinate test strip. Neither pair waits for a partner's implementation.
+
+**The handoff between waves.** Review one ten-second live edit and one ten-second transfer per pair. Retain the smallest convincing result, its failure case and the unchanged reference. Decide which sizing behavior, branch syntax, override behavior and texture interpretation to carry forward. Mark unresolved choices explicitly. No selection is implied by the examples below.
+
+## Wave two
+
+Run the five remaining original pairs on the same reference. Keep their first comparison independent of wave-one changes. Then try the finalists with the selected wave-one versions. A failed prototype cannot block a pair.
+
+| Comparison | First attempt | Second attempt | Look here first |
 | --- | --- | --- | --- |
 | [Type](#type) | A1 Fractional text metrics | F1 Finer font steps | A price label, then the paragraph over the products |
-| [Fit](#fit) | A2 Let content resize its container | F2 Spend available padding first | The bottom of a room card and the tags in a mail row |
 | [Space](#space) | A3 Adjust the layout's own measurements | F3 Move a sequence in the native layout | The fifth chat and the column beside it |
 | [Grouping](#grouping) | A4 Keep the original relationships during an edit | F4 Remember only a local split | One longer label and the untouched rows below it |
 | [Light](#light) | F5 Attenuate through parents | F6 Scale by the size of the surface | A calendar cell, an event chip and a meter |
 | [Authoring](#authoring) | F7 Explicit lists of stops | F8 Local rules | One density dial across a feed, a form and a dictionary |
 
-A1–A4 are Astra. F1–F8 are Fable. The first four pairs contrast a change that crosses subsystem boundaries with a smaller alternative. The last two test how far an author can already get with ordinary style code. **All twelve can start together.** No agent needs a sibling's work. Compare designs, never model scores.
-
-**First thing to try live.** Open Smart Home at its original size. Sweep the [type factor](#type) down, up and back. Stop halfway, toggle Power and drag the room slider. Then try the same edit on Inbox and a nested dictionary. A version that looks smooth but loses a word, a click or a relationship has told us where to look next.
-
-**Where to start.** Get all six comparisons moving. Watch [Fit](#fit) and [Space](#space) first. Better typography exposes both problems, and neither can be judged from a still. [Review and convergence](#review-and-convergence) describes what to combine and what to discard.
+This uses **3 Astra and 7 Fable**. Reserve the remaining Astra and Fable seats for A2 and F2 to try the [combined inspector](#combined-inspector) in parallel with wave two. These are follow-ups on the same slots. No extra implementation wave. Keep the original [combination checks](#review-and-convergence) for the end of wave two.
 
 ## Common setup
 
+- For a manual comparison through Entry Points, use **Gear → Package overrides** and **Check imports**. The selection is shared across projects. Keep it under the operator’s control. Concurrent agents use isolated launch environments. The Grid can show the reserved desktops side by side. Its previews are read-only, so try input in the actual candidate.
 - Give each slot its own MeltyGUI worktree and environment. For a binding change, use a private sibling `meltygui-imgui` and build there. A practical layout is `<slot>/meltygui` beside `<slot>/meltygui-imgui`, with the same unchanged `melty-meta` dependency. Keep a separate unchanged reference. Use the runner's paths where they differ. Keep one base snapshot of each dependency for this round. Reserve different output folders even for two runs of the same screen. Do not let a cached comparison keyed only on the test script stand in for a new build.
 - **Check what the runner actually loads from outside the repository.** Record the Python executable, `meltygui.__file__`, `meltygui_imgui.core.__file__` and the resolved `_gui_native` and `_source_native` paths. Check the binding build after header edits. Restart the comparison process for a new native binary. Two different Python paths can still load the same editable extension. [Development setup](DEVELOPMENT.md#the-imgui-binding) describes why. Avoid relinking other projects.
 - Use separate processes, session and save directories, font caches and outputs. Use the same starting data, font files, scale, view dimensions, renderer and input sequence. Restore an isolated copy of saved state for each independent run. Keep state between steps of a drag. Leave the shared runner, source-backed settings and the screens untouched.
-- Each build should work by switching the selected worktree. Use the same style calls for A1–A4 and F1–F4. F5–F8 compare **caller code**. Give the coordinator a small, separate recipe with the same input dial and a working invocation. Apply it around the unchanged draw call in an isolated copy if the runner only switches trees. No hidden global substitution, new public arguments, screen-specific detection or view edits.
+- Each build should work by switching the selected worktree. Use the same style calls for A1–A4 and F1–F4. F5–F8 compare **caller code**. Give the coordinator a small, separate recipe with the same input dial and a working invocation. Apply it around the unchanged draw call in an isolated copy if the runner only switches trees. Keep those twelve briefs on the current interface. The five new pairs may try the requested interface sketches privately. Use the same intent and control values if syntax differs. Keep the test views unchanged and avoid global substitution or screen-specific rules.
 - Record the route. A retained `@gui` body, a direct child, a `gui_module` guest and a plain ImGui reference can take different paths. The [host workaround](DEVELOPMENT.md#the-imgui-layout-gauntlet) for `with imgui.begin_child` is diagnostic. If used, label both sides and check ordinary hosting separately. Use a Melty font manager. A broken host or missing face is an unobserved case.
 - When comparing real edits, submit the new style through the caller. Track **requested, resolved, drawn** values separately. Avoid pre-invalidating the guest, measuring by inserting widget calls, or running the body again to discover a layout. Capture only on request. Check live presentation without capture or other timing jobs.
 
@@ -32,13 +49,150 @@ See [the design decisions](GUI_REQUIREMENTS.md#local-style-decisions), [current 
 
 ## How to run a pair
 
-1. **Predict.** State what should change, what must stay put and one observation that would make you abandon the idea. Capture the reference on the current runner. Inspect stock without a style, stock with the requested edit, and your build with the identical edit. Also remove the style on your build.
+1. **Predict.** State what should change, what must stay put and one observation that would make you abandon the idea. Capture the reference on the current runner. Inspect stock without a style, stock with the closest available edit, and your build with the requested edit. Identify any difference in the requests. Also remove the style on your build.
 2. **Explore.** Make the smallest working version on the hard case. Try a restrained and an exaggerated setting. Then vary one decision at a time. Keep one losing example with its reason. Remove the new part once to show it caused the difference. Stop tuning when the next fix would need a special case for this screen.
 3. **Reverse.** Drive the control to a named intermediate value from both sides, reverse before reaching the end and compare a fresh start at that value. Capture the first visible frame, the moving result and the settled result. Distinguish a legitimate wrap or column change from flicker, lag or a different final layout. Check the no-op, an empty value, a prior saved state and a repeated unchanged input.
 4. **Transfer.** Freeze the candidate before opening the pair's transfer case. Use the same rule and values. Record the first surprise before tuning anything. These are withheld from tuning this round. Many have already appeared in earlier studies. Save a genuinely new caller for the combined design.
 5. **Handoff.** Leave one comparison build per slot. Supply the runner target, build and launch instructions, exact style, settings tried, what won and what failed. Include one short, time-aligned comparison or a reproducible live gesture, one revealing failure, a transfer result and input/performance evidence. Give the first divergent frame or value and the likely cause separately. Keep any unsupported paths explicit.
 
 A clean negative result is useful. If the intended edit cannot be expressed, show the smallest example of what is missing and the closest honest result. Do not spend the round improving a proxy.
+
+## Size
+
+**Question.** Can I start with somebody else's fixed panel, add 12 px, wrap its contents or fill the remaining space using the same style vocabulary? The unit is a logical pixel on each axis. Use the [existing sizing convention](GUI_VIEW_GUIDE.md#3-place-and-size). These are proposed style calls, not a change to how direct view arguments work.
+
+```python
+style(width=0, height=0)                         # Keep both requests, even across a resize
+style(width=12, height=-4)                       # Signed offsets
+style(width=1e8, height=None)                    # Fill across and wrap down
+style(width=lambda parent, delta: parent + delta,
+      height=lambda: None)
+```
+
+**Compare the same cases.** Omission leaves the surrounding rule in place. An explicit zero offset is neutral. An explicit `None` requests wrap, including when returned by a sizing rule. Use the existing large finite fill range, including `1e8`. Keep width and height independent. Test a literal, a rule, stops, an `inside` selection and a live style class. For a finite rule result try the existing convention of returning a resolved value. Show how returning zero differs from a literal zero offset. In particular, never interpret the fill sentinel as a pixel count or do arithmetic on `None`.
+
+Use a 320 × 200 content area with a child at (40, 20), initially 120 × 36, with a 96 × 24 intrinsic reservation. With no extra insets or minima, expect 120 × 36 at neutral, 132 × 32 at (+12, −4), 96 × 24 at wrap and 280 × 180 at fill. Widen the parent to 400. A filling child should become 360 wide. A fixed child with zero offset stays 120. Exercise the transposed case. Then replace the reservation with wrapping text, add a following button, and try a filling child inside a wrapping parent. Preserve the existing wrap fallback when the parent has no definite span.
+
+### A5 — Resolve the requested mode first
+
+Carry the original fixed, wrap or fill request to the normal layout decision. Give explicit style modes the same behavior as a hand-written view request. Keep a finite offset relative to its source mode as content and room change. Resolve width before taking the resulting line breaks for height. Compare `width=1e8` followed by an inner −12 with `width=None` followed by +12. Look for growth fed back from the previous frame. Reject any design that needs an extra view execution to know the size.
+
+### F9 — Resolve the available span first
+
+Use the finite extent the original request would get in this layout, including the room remaining at its origin. Apply the offset or rule to that span each time its inputs change. Route wrap and fill answers back through normal sizing. Test the same two nested edits as A5. Preserve the original mode at neutral and never use a previous styled extent as a new baseline. Reject stale first draws or a fixed result that stops tracking its parent.
+
+**Decide.** Drag the parent while holding the style still. Then edit only the parent through style. With a 320 px parent and a 120 px child the entering difference is −200. A parent styled to 360 gives 160 under `parent + delta`, while a literal zero offset preserves the child's 120. Repeat with an inset, a minimum, zero room and a nested override removed. Record what the lambda actually saw, which mode survived and the realized rectangle. The example tests a proposed meaning for resolved spans. The user has fixed the zero, wrap and fill conventions. The treatment of offsets on an unbounded span remains open. Transfer to `cleanslate/style_flow_demo.py`, 138 Editor and a child in 169 Smart Home. Report the boundary between a retained view and a hosted child or absolute drawing. Never pin a user's window.
+
+**Start in** `meltygui/core/rendering/gui_size.py`, `retained_gui_prototype.py`, `meltygui/core/styling/relative_style.py` (`style.__init__`, `told`, `_layer`) and `native/gui_prototype/src/declare.rs`. Current styles often discard `None`. Preserve missing versus explicit wrap through matching, caching and removal. Check `tests/test_retained_gui_layout.py` and `tests/test_layout_axes.py`.
+
+## Structure
+
+**Question.** Can I remove a widget from layout or give existing content a new expand/collapse control without editing the original view? Work on the [Camera example](GUI_STYLING.md#1-style-an-editable-dictionary) and on two ordinary named sibling calls. Try both a single widget and a contiguous group. The spellings below compete for the same behavior. They are sketches only.
+
+```python
+# Target the existing calls or rows
+style(inside={"Exposure": style(hidden=True),
+              "Aperture": style(branch="Lens"),
+              "Focus": style(branch="Lens")})
+
+# Alternatively, describe the change at the enclosing scope
+style(hide=("Exposure",), branches={"Lens": ("Aperture", "Focus")})
+```
+
+Use two inspectors with the same labels and different identities. Hide Exposure in one. Make the existing Aperture and Focus rows a single Lens branch, close it, reopen, edit Distance and remove the style. Repeat with one widget alone. Reorder, scroll, reload and insert another row while closed. Also try hiding the whole Camera branch, its last visible child, an active text field and a control with a popup. Distinguish hiding the contents from keeping a collapsed header. Neither hidden content nor an empty gap should take a hit.
+
+### A6 — Decorate an identified widget
+
+Use existing path and name matching. Try single-target injection first. For several targets compare grouping adjacent matching siblings under a local key with a real wrapper around a named subview. Reuse the existing disclosure control. Show how repeated labels, different parents and two copies of the same group stay independent. Reject a solution that needs to fake an input edit, loses the key or label, or depends on scanning text painted after the fact.
+
+### F10 — Describe a group at the parent
+
+Try an explicit ordered set of children selected at their owner. Keep source order, avoid duplicating values and define the visible result when one member is missing, hidden or already a branch. Compare a short parent description with repeating the same decision on every row. Stress a noncontiguous selection. Explain a refusal or ambiguous case rather than silently moving unrelated rows. Reject if every new data item needs a manual rewrite or the original editor loses identity.
+
+**Decide.** Prefer the spelling with which an author can predict the header's position and remove it cleanly. Test named calls separately from flattened dictionary rows. A hidden row loses its label, editor, allocation and navigation. A collapsed branch retains one operable header. Existing data, focus validity, the surviving scroll anchor and the view's return contract matter. Keep user choices by local identity across a reload and separate them from the application value. Test hide winning over an open request and the reverse transition. Transfer to the nested dictionary in `tile-view/theming_lab.py` and an ordinary widget in 170 Project Settings. Name the first unsupported scope. Do not infer arbitrary Python control flow from painted rectangles.
+
+**Start in** `style_table.py`, `style_calls.py` and `relative_style.py` in `meltygui/core/styling/`, `meltygui/view/common/dict_view.py` (`Rows.window`, `Rows.flip`, `branch`, `draw_collection`) and `meltygui/core/rendering/keyed.py`. A collection paints its own labels and branches. Suppressing a leaf call alone leaves a hole. Check `tests/test_gui_any_view.py`, `tests/test_style_inside.py` and `tests/test_style_table.py`.
+
+## Disclosure
+
+**Question.** How should a style keep an existing branch always open or always closed, and what should the user see? Both approaches must work on an existing disclosure without adding a second one. Use a preexisting branch as the stand-in for an injected branch so this comparison can run independently of Structure.
+
+Try a scoped `style(expanded=True)`, `style(expanded=False)` and removal as a provisional interface. Compare against the existing `expand=` initial default. Start with both possible stored choices. While forced, click the header and try the keyboard action. Change a sibling, switch forced direction, remove the style and reopen the window. Test an app changing the underlying choice while the override is active. Keep a distinction between the user's saved choice, what the app asks for and what is displayed.
+
+### F11 — Keep the header locked
+
+Keep the existing label, geometry and open indicator. Use the existing disabled treatment. Force the effective value where the open decision is made. Demonstrate that toggling via mouse, keyboard or a repeated app request cannot escape the forced state. Check whether users still mistake the header for a working button. Reject a one-time default, an invisible click target or a style that overwrites the saved choice.
+
+### F12 — Remove the affordance while forced
+
+Keep a plain section label for a forced-open group and a compact closed summary for a forced-closed group. Compare with removing the forced-open header while retaining its contents. Reuse existing text and layout paths. Verify stable identity, selection, indentation and keyboard order as the affordance returns. Reject if a group becomes impossible to identify, a second control appears or a sibling receives the override.
+
+**Decide.** Compare `draw_collection` with 136 Tasks (`collapsing_header`) and 165 File Explorer (`tree_node`). Transfer to 166 Outliner with Expand all and Collapse all, and 118 Settings. A guest can assign the returned open bit straight back to its model. Trace that assignment, a subsequent external edit and removal. Show both the effective result and the model before and after. If a non-destructive override cannot be offered at that boundary, mark the case unsupported. Preserve balanced tree pushes/pops, leaf behavior, normal selection and unrelated buttons. Blanket suppression of events is a failure.
+
+**Start in** `dict_view.py` (`Tree.flipped`, `Rows.grow`), `meltygui/core/rendering/gui_module.py`, `binding/core.pyx` (`set_next_item_open`, `tree_node`, `collapsing_header`) and `tests/test_gui_module.py`. Include a handwritten Python `if` as a scope boundary.
+
+## Texture values
+
+**Question.** Can texture feel like color with a user-defined number of coordinates? Both candidates use exactly this proposed caller. These names stand for procedural generators. Their visual definitions can evolve independently.
+
+```python
+style(
+    textures=(METAL, GLASS, SOURCE_CODE, DISK, MEMORY),
+    texture=lambda parent, delta: parent + delta + (0, 0, 0.4, 0, 0)
+)
+```
+
+**Shared contract.** `textures` binds an ordered basis in the current scope. `texture` operates on float coordinates in that basis. Adding plain Python tuples concatenates them. Provide componentwise arithmetic with a tuple operand and an unpackable result so this expression produces five values, including a genuine fifth channel. Exercise one, five and seven dimensions. Keep the signed vector through inheritance and layers. Resolve appearance at the end. Never use a texture coordinate as the background alpha channel.
+
+Use zero for an untextured background. As with color, take the resolved parent in this layer and the child's entering vector minus the entering parent. With a parent of 0.2 metal styled to 0.5 and a child entering at 0.3, the child should get 0.6 metal and another 0.4 SOURCE_CODE. When the additive rule is applied at three successive zero-difference levels, inspect 0.4, 0.8 and 1.2 before mapping to pixels. Subtracting 0.4 should recover 0.8. Distinguish binding the palette once from adding a contribution at each level. Try changing just one named child as well.
+
+### A7 — Signed contributions
+
+Start with the ordinary background and add each weighted difference between a generated appearance and that background in linear light. Compare unrestricted signed contributions with a soft limit at display. Let moving one channel leave the coefficients of all others unchanged. Check cancellation, bright regions, negative values and the amount of still-visible base color. Reject a change to the stored vector just to make the preview look better.
+
+### F13 — Bounded coverage
+
+Keep exactly the same arithmetic until shading. For a visual alternative take positive weights, reserve spare coverage for the ordinary background, and normalize only when their sum exceeds one. Thus (0, 0, 0.4, 0, 0) must look weaker than the full channel. Show what users lose for negative inputs and above total weight one. Reject a sudden jump, normalizing every nonzero input to full strength, or allowing a visual limit to leak into the next layer.
+
+**Decide.** Use the same five plain procedural signals for the first comparison. Test zero, one channel at a time, two at once, a total passing through one, overshoot, cancellation and reversal. Inspect the fifth coordinate alone. Compare two sibling palettes in opposite orders. A simultaneous permutation of bindings and coordinates should preserve the picture. With a different local basis, test mapping shared identities versus resetting the local vector. Never quietly reinterpret a disk as memory. Show a length mismatch, an empty basis, duplicate entries, a missing generator and a corrected edit. Compare a class edit with a direct rule. Transfer from 128 Palette Manager and nested colored cards to 130 Dashboard and the Camera dictionary.
+
+**Start in** `meltygui/core/styling/relative_style.py`, `class_style.py`, `effect.py`, `binding/core.pyx` (`StyleValue`), `binding/relative_style.h` and `native/gui_prototype/src/texture.rs`. Existing style values and individual effect arguments are limited to four components. A look row currently holds 32 floats across arguments. Test a logical vector carried in multiple uniforms before redesigning storage. Record limits and interaction with an existing effect. Check `tests/test_relative_style.py`, `tests/test_style_effect.py` and the binding's `test_relative_style.py`. Coefficient motion should not compile a shader per value.
+
+## Texture rendering
+
+**Question.** At the midpoint of two textures, does the surface look like a convincing material? Test the same paths through the continuous vector space with two different ways to generate the pixels. Use fixed coefficients supplied directly to a private shader fixture. This pair does not need to wait for the new lambda implementation.
+
+| Basis | Procedural cue |
+| --- | --- |
+| METAL | Fine directional grain and a broad highlight |
+| GLASS | Soft translucent color and a narrow analytic rim |
+| SOURCE_CODE | Rows of short and long aligned strokes with changing indent |
+| DISK | Concentric tracks and occasional sectors |
+| MEMORY | Banks of fine rectangular cells with sparse activity |
+
+Generate everything from coordinates, math and deterministic seeds. No images, sampled screenshots, font atlases, source files or live machine data as texture inputs. Keep the backdrop, lighting, seed and scale identical for both candidates. For GLASS, generate the appearance procedurally even when no backdrop is available. Hold text, radius and geometry fixed while mixing. Reserve the all-zero vector for the existing background.
+
+### F14 — Blend appearances
+
+Evaluate the contributing procedural appearances at a common sample point and combine them in linear premultiplied color. Use a fixed program with moving weights. Establish a clean reference at each pure endpoint, then look for doubled patterns, contrast loss and a midpoint that looks like a crossfade. Compare cost at one and five active coordinates without compiling per frame.
+
+### F15 — Blend fields before shading
+
+Have each generator contribute common quantities such as relief, roughness and tint. Combine those quantities continuously, then light the surface once. Use the same single-channel targets as F14. Avoid switching functions at the largest weight. Check whether opposing patterns lose all structure or an almost-zero coefficient abruptly changes orientation. Reject visible seams on reversal and any improvement that exists only while moving.
+
+**Decide.** Start with a common strip of five endpoints, then metal → glass, code → memory and a loop through three channels. Use equal positive weights summing to one to isolate rendering from the signed-versus-bounded choice. Show all ten pairwise midpoints and a five-way mixture. Compare native-size text on 126 Calendar and 152 Weather. Transfer to 154 Node Graph and a scrolling card. Move and resize the same object. Compare coordinates attached to the card with a common field shared by adjacent panels, separately from the mixing test. Inspect seams, aliasing at two display scales, legibility, idle and cost. A continuous texture space need not imply a single spatial origin.
+
+**Start in** `meltygui/view/common/texture_view.py` for procedural references and [the existing effect interface](GUI_STYLING.md#what-a-fragment-can-read) for the fixture. Reuse the same generated primitives or equations on both sides. Compare with a neutral background and a simple two-color gradient. Check `tests/test_texture_view.py`, `tests/test_style_effect.py` and `tests/benchmark_style_effect.py`. Keep `draw_texture` working independently.
+
+## Combined inspector
+
+During wave two, A2 assembles the smallest selected combination in a private comparison tree. F2 independently checks where it fails. The lead judges it live. No other pair depends on this tree. If a design is unresolved, keep the reference for that part and identify the missing comparison.
+
+1. Start with the ordinary Camera dictionary in a fixed-width inspector, an independent second copy and a following button. Verify baseline, an empty style and zero offsets.
+2. Fill width and wrap height. Hide Exposure. Close Lens over Aperture and Focus. The following button should move up once and remain clickable. Restore Lens and verify that Distance, focus behavior and independent branch choices survived.
+3. Force Focus open, then closed. Resize while closed. Remove the override and inspect the user's choice. A parent forced shut must hide a forced-open descendant until its parent reopens.
+4. Sweep SOURCE_CODE from 0 to 0.4 and back, mix metal with glass, scroll and toggle the branch. The texture should not resize the inspector. Resize the inspector again and check the texture stays attached. Repeat with a real font edit using the selected Fit behavior.
+5. Remove all styles, then repeat in a different order. Compare visible geometry, scroll position, hits, persisted preferences, idle and frame cost with the reference. Repeat on a new caller. Keep each failure tied to the smallest combination that produces it.
 
 ## Type
 
@@ -173,11 +327,11 @@ A separate Linux OSMesa capture check on 156 and 169 held the same caller, warme
 
 ## Review and convergence
 
-**First review, about two minutes of motion.** For each pair, show three synchronized panes in shuffled order with one shared dial. Include the stock styled version. For Light the reference is uniform strength. For Authoring use one flat set of signed offsets calibrated on the reference, plus the two candidate recipes. Keep a plain reference available. Show a ten-second edit on the development case and ten seconds on transfer, then stop. Swap positions on a close call. Use the 30-screen wall to spot common pulses, followed by the live, readable layouts to make the decision.
+**Review each wave.** Allow two minutes of motion for wave one and one minute forty for wave two, plus hands-on review. For each pair, show three synchronized panes in shuffled order with one shared dial. Include the stock styled version. For Light the reference is uniform strength. For Authoring use one flat set of signed offsets calibrated on the reference, plus the two candidate recipes. Keep a plain reference available. Show a ten-second edit on the development case and ten seconds on transfer, then stop. Swap positions on a close call. Use the 30-screen wall to spot common pulses, followed by the live, readable layouts to make the decision.
 
 Ask **which one would you keep dragging, and where did it first surprise you?** Record the choice, tie or neither and the moment. Then show the caller code. Can the reviewer identify which value to edit, predict the next move and change just that property? Separate this answer from visual preference. A surprise in a transfer case gets a second look. Prefer stock on a tie with stock, then the simpler explanation on a tie between improvements. Keep a result that only works in one context labeled that way. No pooled score.
 
-**Second pass, reuse the same slots.** Only combine candidates that showed a visible benefit. Use fresh comparison trees. Keep each first-round result reproducible. Each combination has one implementation owner. The lead personally tries the interactions and judges the live design in context. The second agent looks for counterexamples. Start with the reference, each single winner and the combination. If the combination loses, remove one change at a time. Compare these combinations independently before assembling a final candidate.
+**At the end of wave two, reuse the same slots.** Only combine candidates that showed a visible benefit. Use fresh comparison trees. Keep each individual result reproducible. A2 and F2 finish their inspector check before taking the Fit × Space comparison. Each combination has one implementation owner. The lead personally tries the interactions and judges the live design in context. The second agent looks for counterexamples. Start with the reference, each single winner and the combination. If the combination loses, remove one change at a time. Compare these combinations independently before assembling a final candidate.
 
 | Owner | Combine or challenge | Give it a reason to fail |
 | --- | --- | --- |

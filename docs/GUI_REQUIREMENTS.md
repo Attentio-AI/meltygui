@@ -2467,10 +2467,20 @@ is a proposal. The review leaves the placement algorithm open.
 
 <a id="local-style-decisions"></a>
 
-- **Compare the feel of live edits** (2026-12-15). Lukas wants parallel
-  experiments he can try with the same test script across worktrees. The
-  [twelve proposed experiments](GUI_STYLING_TRIALS.md) are alternatives to
-  compare. The public interface stays open for discussion.
+- **Two waves of live comparisons** (2026-12-15). Keep all twelve original
+  assignments. Try relative dimensions, widget visibility and branching,
+  and procedural texture mixing alongside one original favorite first.
+  Follow with the remaining original comparisons. The [plan](GUI_STYLING_TRIALS.md)
+  selects Fit for wave one. Lukas wants to compare worktrees with the same
+  test script. The experiments are proposals.
+- **Relative width and height** (2026-12-15). Try the same style interface
+  as other attributes on both axes. A zero offset keeps the size. Use
+  `None` for wrap children and `1e8` or the existing large-number convention
+  for fill parent. An omitted style leaves the existing request alone.
+- **Widget visibility and branching** (2026-12-15). Explore how a style can
+  hide a widget, inject an expand/collapse control around content, or keep
+  an existing branch always expanded or always collapsed. Compare the
+  interfaces before choosing names or how a forced state is presented.
 - **What makes styling successful** (2026-12-15). Make it easy to get from
   an existing design to the one the user wants through a simple, flexible,
   consistent interface. Lukas built the test layouts primarily to watch
@@ -2931,6 +2941,14 @@ is a proposal. The review leaves the placement algorithm open.
   Not built.
 
 ## 19. Procedural textures
+
+- **Texture as a continuous style value** (2026-12-15). Lukas wants
+  entirely procedural backgrounds with an ordered binding such as
+  `textures=(METAL, GLASS, SOURCE_CODE, DISK, MEMORY,)`. Explore
+  `texture=lambda parent, delta: parent + delta + (0, 0, 0.4, 0, 0)`.
+  Treat the coordinates like a color with more dimensions. Addition is
+  componentwise. The [mixing experiments](GUI_STYLING_TRIALS.md#texture-values)
+  leave the mapping from coordinates to pixels open.
 
 - **Textures for UI backgrounds are a public view** (2026-12-03). "I'd like to
   create a prototype procedural texture generator. I'll be using this to
