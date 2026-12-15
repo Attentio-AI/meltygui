@@ -1,5 +1,9 @@
 # MeltyGUI structure map: wiring, renderers, and data adapters
 
+For current `@gui` code and focused tests, see [Chat symptoms](repo-map.md#chat-symptoms).
+It covers hosted scrolling, window drags, tile and style double renders, editor input,
+color pickers and `@save` write-back.
+
 The contribution standard is [Contributing](../CONTRIBUTING.md); the current
 review of remaining coupling is [Architecture gaps](ARCHITECTURE_DEBT.md).
 This document retains the initial dependency inventory and relocation history,

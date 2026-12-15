@@ -6,6 +6,8 @@ These rules reduce boilerplate and maximize reuse of views and models.
 Full design: [CONTRIBUTING.md](CONTRIBUTING.md). Existing code is not always the
 intended pattern; see [known gaps](docs/ARCHITECTURE_DEBT.md).
 
+For bug reports, start with [Chat symptoms](docs/repo-map.md#chat-symptoms) to find the code and focused test.
+
 **All development is on `@gui`; `@render_func` is deprecated** (2026-11-25).
 Assume every request, in every chat, is about `@gui` unless Lukas names
 `@render_func` or the legacy code. Build new views, fixes and features in `@gui`;
