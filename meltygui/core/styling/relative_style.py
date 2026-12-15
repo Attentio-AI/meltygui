@@ -264,7 +264,7 @@ PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight'
 # The font properties that take stops.
 STOPPED = ('font_size', 'weight', 'font')
 # All a style gives the things under it: those, and what is no rule of a shape or a font (`over`, `joined`).
-GIVEN = PROPERTIES + ('inside', 'effect')
+GIVEN = PROPERTIES + ('inside', 'effect', 'hidden', 'branch')
 # view name (`_renderer_name`) -> what its `@style` gave: {property: its rule or value, or None}
 STYLES = {}
 # How many rows were written (`style`). A surface that sees another count runs its views again.
@@ -674,6 +674,18 @@ def _hierarchy(value):
         raise TypeError('style(hierarchy=...) takes True or False')
     return value
 
+def _hidden(value):
+    if type(value) is not bool:
+        raise TypeError('style(hidden=...) takes True or False')
+    return value
+
+
+def _branch(value):
+    if type(value) is not str:
+        raise TypeError('style(branch=...) takes a title')
+    return value
+
+
 def _view(view):
     if not callable(view):
         raise TypeError(f'style(view=...) takes what draws the thing: a view, or anything that can be called, not {view!r}')
@@ -721,11 +733,11 @@ class style:
     `Shaped`, or a tuple of them, outermost first). A dict is the table as written; a rule is
     asked with the table around it (`parent`) and answers one: `lambda parent: parent | {...}`.
     `view` is what draws a thing in place of the function the code called: in a row of a table."""
-    __slots__ = PROPERTIES + ('inside', 'effect', 'view', 'same', 'rules', 'drawn', 'given', 'gives', '_source')
+    __slots__ = GIVEN + ('view', 'same', 'rules', 'drawn', 'given', 'gives', '_source')
 
     def __init__(self, source=MISSING, /, *, background=MISSING, radius=MISSING, outline=MISSING,
                  margin=MISSING, font_size=MISSING, weight=MISSING, font=MISSING, level=MISSING,
-                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING):
+                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING, hidden=MISSING, branch=MISSING):
         self._source = None
         if source is not MISSING or (isinstance(inside, dict) and
                                      any(type(item) is style and item._source is not None for item in inside.values())):
@@ -746,6 +758,8 @@ class style:
         # A table as written (style_table.py: Table), or a rule of the table around it.
         self.inside = None if inside is MISSING or inside is None else _checked(kept if callable(inside) else style_calls.written, inside)
         self.view = None if view is MISSING or view is None else _checked(_view, view)
+        self.hidden = None if hidden is MISSING or hidden is None else _checked(_hidden, hidden)
+        self.branch = None if branch is MISSING or branch is None else _checked(_branch, branch)
         self.effect = None if effect is MISSING or effect is None else _checked(effects.looked, effect)
         self.same = None        # what tells it from another style as a row of a table (style_calls.py: `check`)
         self.told()
@@ -1063,6 +1077,7 @@ def recorder(base):
         looks_run = None    # the looks told in its last run, each as it was told: what moves with no body run (`Levels.move`)
         inside = EMPTY      # the table in force for what it draws (`Levels.table`)
         ran = EMPTY         # the one its last run began under
+        siblings = None     # consecutive named calls in this run only
         walked = None       # the rows of the views this run called for items of its value, in order (style_calls.py:
         walks = None        # `walk`), and those of its last run: a call whose row is another one is told anew
         tabled = None       # the rule of its own @style that answered it, and the table it was asked with
@@ -1153,6 +1168,8 @@ def recorder(base):
                 self.ran = self.inside
                 levels.telling.add(self.node)
                 levels.full.add(self.node)
+            if self.siblings is not None:
+                self.siblings = None
             if self.walked is not None or self.walks is not None:
                 self.walks, self.walked = self.walked, None
             if self.inside is not style_calls.TABLE.get():

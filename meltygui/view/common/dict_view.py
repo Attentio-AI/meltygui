@@ -52,7 +52,8 @@ from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, keyed
-from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
+from meltygui.core.styling import style_calls
+from meltygui.view.common.value_view import FLOAT, PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
 GAP = 2.                         # space above and below a row's value
 ROW = FIELD + 2. * GAP           # what `pitch()` is at the UI font (18): a body asks `pitch()`, which follows the font
@@ -124,6 +125,8 @@ class Node:
 
     def item(self, key):
         """The value under `key`, or MISSING when the key is gone."""
+        if type(key) is Header:
+            return key
         try:
             return self.keyed.get(self.value, key)
         except (LookupError, AttributeError):
@@ -258,6 +261,115 @@ class Rows:
         node.measure()
 
 
+class Header:
+    """Visible only in the row index. The editor's key and owner stay unchanged."""
+    def __init__(self, token, opened):
+        self.token = token
+        self.opened = opened
+        self.count = 0
+
+    def __str__(self):
+        return self.token[1]
+
+
+class Visible(Node):
+    __slots__ = ('hidden',)
+
+
+class StyledRows(Rows):
+    def __init__(self, value, expand, flipped, table, folds):
+        self.table = table
+        self.folds = set(map(tuple, folds))
+        super().__init__(value, expand, flipped)
+
+    def grow(self, value, path, name, parent=None, table=None):
+        node = Visible(value, path, name, parent)
+        node.hidden = 0
+        if table is None:
+            table = self.table
+        keys = node.keys
+        slots = range(len(keys))
+        # A name-only edit at a closed level touches just those keys and manually opened children.
+        if (len(path) + 1 >= self.expand and isinstance(value, dict)
+                and all(type(row.path[-1]) is str for row, _ in table.rows)):
+            names = table.names.union(child[-1] for child in self.flipped if child[:-1] == path)
+            slots = sorted(keys.index(key) for key in names if key in value)
+            if not slots:
+                node.measure()
+                return node
+        node.keys = []
+        runs = style_calls.Runs()
+        cursor = 0
+        for slot in slots:
+            if slot > cursor:
+                node.keys.extend(keys[cursor:slot])
+                runs.next(None)
+            cursor = slot + 1
+            key = keys[slot]
+            item = node.item(key)
+            if item is MISSING:
+                continue
+            view = default_for(item, key)
+            nested = view is draw_collection and keyed(type(item)) is not None
+            rule, inside = style_calls.item(table, None if nested else view, key, item)
+            if rule is not None and rule.hidden:
+                node.hidden += 1
+                continue
+            label = rule.branch if rule is not None else None
+            start = runs.next(label)
+            if label:
+                if start is not None:
+                    token = (name, *start)
+                    header = Header(token, token not in self.folds)
+                    node.keys.append(header)
+                header.count += 1
+                if not header.opened:
+                    continue
+            index = len(node.keys)
+            node.keys.append(key)
+            if nested:
+                child = path + (key,)
+                opened = len(child) < self.expand
+                if child in self.flipped:
+                    opened = not opened
+                if opened:
+                    node.open[index] = self.grow(item, child, named(name, key), node, inside)
+        if cursor < len(keys):
+            node.keys.extend(keys[cursor:])
+        node.measure()
+        return node
+
+    def flip(self, row):
+        _, node, index = self.window(row, 1)[0]
+        key = node.keys[index]
+        if type(key) is Header:
+            self.folds.symmetric_difference_update((key.token,))
+        else:
+            self.flipped.symmetric_difference_update((node.path + (key,),))
+        self.top = self.grow(self.top.value, (), '')
+
+
+def anchor(old, rows, first, count):
+    """Keep the first surviving visible key on its line, including across rule removal."""
+    for row, owner, index in old.window(first, count):
+        key = owner.keys[index]
+        if type(key) is Header:
+            continue
+        node = rows.top
+        position = 0
+        try:
+            for part in owner.path:
+                slot = node.keys.index(part)
+                position += node.starts[node.order.index(slot)] + 1
+                node = node.open[slot]
+            slot = node.keys.index(key)
+        except (ValueError, KeyError):
+            continue
+        position += slot + sum(child.rows for i, child in node.open.items() if i < slot)
+        return position - row
+    return 0
+
+
 @no_save_exclude('rows')
 class Tree(DictConversion):
     """Which branches of one collection are open: `flipped` holds the paths (tuples of keys) whose
@@ -266,6 +378,7 @@ class Tree(DictConversion):
     def __init__(self):
         super().__init__()
         self.flipped = []
+        self.folds = []
         self.rows = None
 
 
@@ -293,6 +406,16 @@ def branch(input_value: bool, height=0.0, event=None):
     return pressed, opened
 
 
+@gui(height=None)
+def disclosure(input_value: bool = True, title='', width=0.0):
+    """One real branch control in the caller's flow. Its bool belongs to this header."""
+    line = pitch()
+    size = imgui.core._box_text(title)
+    imgui.dummy(min(width, size.x + ARROW + 2 * PAD), line)
+    imgui.get_window_draw_list().add_text(PAD + ARROW, (line - size.y) * 0.5, look(FLOAT).text, title)
+    return branch(input_value, left=PAD, top=0.0, width=min(width, ARROW + size.x + PAD), height=line)
+
+
 def box(draw_list, left, top, right, bottom):
     """The background of one dict: the collection's own, and that of every dict among its rows."""
     draw_list.add_rect_filled(left, top, right, bottom, BACK)
@@ -309,10 +432,17 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     # Asked on every run: a scroll then runs this view, which declares the rows that came into sight.
     scrolled = event.scrolled()
     rows = tree.rows
-    if rows is None or rows.value is not input_value or rows.expand != expand:
+    active = style_calls.TABLE.get()
+    styled = style_calls.structure(active)
+    prior = rows
+    if styled:
+        if (not scrolled or not isinstance(rows, StyledRows) or rows.table is not active
+                or rows.value is not input_value or rows.expand != expand):
+            rows = tree.rows = StyledRows(input_value, expand, map(tuple, tree.flipped), active,
+                                          getattr(tree, 'folds', ()))
+    elif rows is None or isinstance(rows, StyledRows) or rows.value is not input_value or rows.expand != expand:
         rows = tree.rows = Rows(input_value, expand, map(tuple, tree.flipped))
     elif not scrolled:
-        # No scroll brought this run: the dict may have changed outside.
         rows.top = rows.check(rows.top)
     top = scroll_offset[1]
     table, draw_list = look(SLATE), imgui.get_window_draw_list()
@@ -325,6 +455,13 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     arrow = ARROW * line / ROW
     changed = False
     first, count = int(top // line), int(height // line) + 2
+    if (first and prior is not None and prior is not rows and prior.value is input_value
+            and (styled or isinstance(prior, StyledRows)) and 'scroll_offset' not in cache.caller_keys[cache.current]):
+        shift = anchor(prior, rows, first, count)
+        if shift:
+            top = max(0.0, min(top + shift * line, rows.count * line - height))
+            cache.states[cache.current].scroll_offset = (scroll_offset[0], top)
+            first = int(top // line)
     shown = rows.window(first, count)
     items = [node.item(node.keys[index]) for _, node, index in shown]
     if any(item is MISSING for item in items):
@@ -342,20 +479,28 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         if value is MISSING:
             continue
         key = node.keys[index]
-        view = default_for(value, key)
+        synthetic = type(key) is Header
+        view = None if synthetic else default_for(value, key)
         inner = keyed(value.__class__) if view is draw_collection else None
-        label, name = str(key)[:LABEL], named(node.name, key)
+        label = str(key)[:LABEL]
+        name = key.token if synthetic else named(node.name, key)
         y, x = row * line - top, PAD + node.depth * INDENT
-        if inner is not None:
+        if synthetic or inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
             size = imgui.core._box_text(label, node.depth + 2)
             text_y = (line - size.y) * .5
             wide_key = min(arrow + size.x + PAD, max(split - PAD - x, 1.))
-            flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=line)
+            opened = key.opened if synthetic else index in node.open
+            flipped, _ = branch(opened, key=name, left=x, top=row * line, width=wide_key, height=line)
             if flipped:
                 # A flip moves only the rows below this one: they are read again, and this same
                 # run declares them where they are now.
                 rows.flip(row)
+                if synthetic:
+                    tree.folds = sorted(rows.folds)
+                if styled:
+                    _, node, index = rows.window(row, 1)[0]
+                    key = node.keys[index]
                 if _pitch(rows.top.deepest) != line:
                     cache.wake_next(cache.current)
                 tree.flipped = sorted(rows.flipped, key=repr)
@@ -366,10 +511,12 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             below = node.open[index].rows if index in node.open else 0
             box(draw_list, node.depth * INDENT, y, width, y + (1 + below) * line)
             draw_list.push_clip_rect(0., y, x + wide_key, y + line, True)
-            draw_list.add_text(x + arrow, y + text_y, table.text, label)
+            draw_list.add_text(x + arrow, y + text_y, look(FLOAT).text if synthetic else table.text, label)
             draw_list.pop_clip_rect()
-            held = inner.count(value)
-            draw_list.add_text(split + PAD, y + text_y, table.dim, f'{held} item{"s" * (held != 1)}')
+            held = key.count if synthetic else inner.count(value)
+            hidden = node.open[index].hidden if styled and index in node.open else 0
+            count_text = f'{held - hidden} shown' if hidden else f'{held} item{"s" * (held != 1)}'
+            draw_list.add_text(split + PAD, y + text_y, table.dim, count_text)
             continue
         # A leaf's key, painted here in view coordinates: the body runs for every scroll.
         text_y = (line - imgui.core._box_text('', node.depth + 1).y) * .5
@@ -382,7 +529,8 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         if edited and editable and node.writable:
             node.put(key, value)
             changed = True
-    end(None, name='end', left=0., top=max(rows.count - 1, 0) * line, width=1., height=line)
+    if rows.count or not styled:
+        end(None, name='end', left=0., top=max(rows.count - 1, 0) * line, width=1., height=line)
     reach = rows.count * line - height
     if reach > 0:
         # The scroll thumb: where the rows in view are among all of them.

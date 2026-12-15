@@ -170,7 +170,7 @@ def arm(table):
             last = found.path[-1]
             if found.style.view is not None and found.kinds[-1] == style_table.FUNCTION and not last.__dict__.get('__gui__'):
                 dispatch.instrument(last, FUNCTIONS, written=True)
-        if table.general:
+        if table.general or structure(table):
             watch()
     return table
 
@@ -433,6 +433,90 @@ class Scoped:
         return TABLE.get() is not EMPTY
 
 
+def structure(table):
+    """Only tables with a structural edit need a row projection or a sibling cursor."""
+    if table is EMPTY:
+        return False
+    found = table.steps.get(structure)
+    if found is None:
+        found = table.steps[structure] = any(
+            row.style.hidden is not None or row.style.branch is not None
+            or (type(row.style.inside) is Table and structure(row.style.inside)) for row, _ in table.rows)
+    return found
+
+
+def item(table, function, key, value):
+    """Use the same path matcher for a row before it takes space as for its editor."""
+    name = key if type(key) is str else None
+    kind = type(value)
+    told = table.told(function, kind, name, value)
+    step = table.steps.get(told)
+    if step is None:
+        step = table.steps[told] = make(table, function, kind, name, value, function is not None)
+    inside = table if step is PLAIN else step.table
+    if step.asks:
+        inside = answer(step.block.inside, inside)
+    return step.block, inside
+
+
+class Runs:
+    """One pass over immediate siblings. Hidden items don't break adjacency."""
+    def __init__(self):
+        self.counts = {}
+        self.previous = None
+        self.opened = True
+
+    def next(self, label):
+        if label == self.previous:
+            return None
+        self.previous = label
+        if not label:
+            return None
+        index = self.counts.get(label, 0)
+        self.counts[label] = index + 1
+        return label, index
+
+
+def visible(block, name, value, kwargs):
+    """Only an identified call with a value can be skipped without guessing its return."""
+    cache = drawing()
+    parent = cache.captures.get(cache.current) if cache is not None and cache.stack else None
+    if not name or value is ABSENT:
+        block = None
+    if block is not None and block.hidden:
+        return False
+    label = block.branch if block is not None else None
+    if parent is None:
+        return True
+    if type(parent) is cache.levels.kind:
+        runs = parent.siblings
+        if runs is None:
+            if not label:
+                return True
+            runs = parent.siblings = Runs()
+    else:
+        # The first style push still draws into a plain native recorder.
+        rows = cache.levels.fresh.get(cache.current)
+        if not rows:
+            return True
+        runs = rows[0].get('siblings')
+        if runs is None:
+            runs = rows[0]['siblings'] = Runs()
+    token = runs.next(label)
+    if not label:
+        return True
+    if token is not None:
+        if 'key' in kwargs:
+            token = (label, 'key', kwargs['key'])
+        from meltygui.view.common.dict_view import disclosure
+        before = TABLE.set(EMPTY)
+        try:
+            _, runs.opened = disclosure(title=label, key=token, width=kwargs.get('width', 1e8))
+        finally:
+            TABLE.reset(before)
+    return runs.opened
+
+
 class Views(Scoped):
     """What the dispatcher of a view asks while a table is in force. The thing is the view, the
     type of the value it is called with (`object` when it is passed none) and its name.
@@ -466,6 +550,8 @@ class Views(Scoped):
         step = table.steps.get(told)
         if step is None:
             step = table.steps[told] = make(table, function, thing, name, value)
+        if steps is None and structure(start) and not visible(step.block, name, value, kwargs):
+            return (False, value, None) if kwargs.get('return_extras') else (False, value)
         walk = steps is not None or bool(start.shapes)
         if not walk and step is PLAIN:
             return record.original(*args, **kwargs)
