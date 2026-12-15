@@ -2443,6 +2443,10 @@ working example.
   work is generality, beyond Entry Points. The order is Astra's roadmap:
   construct the full system first and keep code complexity low while doing
   it. "I like to build the house first before painting the mailbox."
+- **Shared layout representation** (2026-12-15). Establish a common
+  representation for visual groups, measurements and edge responses before
+  adding more layout cases. Use inferred containment first to check a proposed
+  placement. The hierarchy alone cannot tell us which edge will move.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

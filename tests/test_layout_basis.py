@@ -252,6 +252,81 @@ def test_draw_helpers_propagate_only_geometry_and_execute_once():
     assert calls == ["measure", "paint"]
 
 
+_SPACE = 18
+
+
+def _unlinked():
+    imgui.dummy(64, _SPACE)
+
+
+def test_opaque_reader_marks_only_the_affected_direction():
+    class Labels:
+        @staticmethod
+        def draw(space):
+            assert type(space) is int
+            imgui.dummy(80, space)
+
+    def draw(width, show):
+        imgui.dummy(width, _SPACE)
+        if show:
+            Labels.draw(_SPACE)
+
+    from meltygui.core.styling.layout_basis import prepare
+
+    plan = prepare(draw, helpers=())
+    probe = plan(40, True)
+    assert probe.tape.forward(_SPACE=1)[0].values[-1] == 1
+    assert probe.tape.forward(_SPACE=1)[1].values[-1] is None
+    assert probe.tape.at(_SPACE=24).records[1].values[-1] is None
+    assert probe.tape.forward(width=1)[1].values[-1] == 0
+    assert not plan(40, False).tape.losses
+
+
+def test_callback_uses_the_same_global_before_a_direct_read():
+    def invoke(paint):
+        paint()
+
+    def draw():
+        invoke(_unlinked)
+        imgui.dummy(70, _SPACE)
+
+    probe = trace(draw)
+    assert probe.tape.forward(_SPACE=1)[0].values[-1] is None
+    assert probe.tape.at(_SPACE=21).records[0].values[-1] is None
+
+
+def test_draw_returning_a_measurement_to_application_state_keeps_an_int():
+    def choose(picked):
+        imgui.dummy(64, 24)
+        return picked
+
+    def draw(state):
+        state["selected"] = choose(state["selected"])
+
+    state = {"selected": -1}
+    probe = trace(draw, state)
+    assert type(state["selected"]) is int and state["selected"] == -1
+    assert probe.tape.records[0].kind == "dummy"
+
+
+def test_integer_source_round_trips():
+    def draw():
+        imgui.dummy(40, _SPACE)
+
+    probe = trace(draw)
+    assert type(probe.inputs["_SPACE"]) is int
+    assert probe.tape.at(_SPACE=22).records[0].values[-1] == 22
+
+
+def test_ordinary_max_with_default_keeps_its_call_signature():
+    def draw(width):
+        available = max((v for v in (width,)), default=0)
+        imgui.dummy(available, 20)
+
+    probe = trace(draw, 35)
+    assert probe.tape.records[0].values[2] == 35
+
+
 def test_shared_fields_are_joined_by_owner_not_by_spelling_or_value():
     class Look:
         def __init__(self):

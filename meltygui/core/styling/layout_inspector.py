@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from math import isfinite
 
 from meltygui import imgui
+from meltygui.core.styling.layout_relations import Direction, Rates
 
 _NEAR = 6.0
 _SIDES = ("left", "top", "right", "bottom")
@@ -53,25 +54,18 @@ def _rate(response, edge):
     return response[i].values[side]
 
 
-@dataclass(slots=True)
-class _Offset:
-    weights: dict
-
-
 def _measurements(probe):
     """Expose the solver's shared helper and field offsets, in paint order."""
     visual = probe.visual
     if visual is None or not visual.uses:
         return probe.inputs
 
-    from meltygui.core.styling.layout_trace import _Delta
-
-    # The sizing pass can run backwards. A row is the recorded owner, never
-    # the position of a seed in that pass or a match on its numeric value.
-    rows = {token: [] for paints in visual.paint.values() for owners in paints for token in owners}
-    for (source, token), weights in visual._directions(probe.tape.records, ()).items():
-        if len(weights) > 1 and not isinstance(source, _Delta):
-            rows.setdefault(token, []).append((visual.names[source], weights))
+    # A sizing pass can run backwards. Label paired offsets in paint order.
+    measured = visual.measurements
+    rows = {token: [] for owners in measured.owners.values() for token in owners}
+    for (source, token), direction in measured.local():
+        if len(direction.weights) > 1 and direction.shared:
+            rows.setdefault(token, []).append((visual.names[source], direction))
 
     inputs = probe.inputs.copy()
     for index, (token, fields) in enumerate((item for item in rows.items() if item[1]), 1):
@@ -80,20 +74,20 @@ def _measurements(probe):
         tag = str(key) if type(key) in (str, int) else ""
         if not tag or len(tag) > 16 or not tag.isprintable():
             tag = f"row {index}"
-        for name, weights in sorted(fields, key=lambda field: field[0]):
+        for name, direction in sorted(fields, key=lambda field: field[0]):
             label = f"{name} [{tag}]"
             unique = label
             suffix = 1
             while unique in inputs:
                 suffix += 1
                 unique = f"{label}#{suffix}"
-            inputs[unique] = _Offset(weights)
+            inputs[unique] = direction
     return inputs
 
 
 def _weights(inputs, name):
     value = inputs[name]
-    return value.weights if isinstance(value, _Offset) else {name: 1}
+    return value.weights if isinstance(value, Direction) else {name: 1}
 
 
 def _controllers(tape, inputs, edge):
@@ -105,15 +99,15 @@ def _controllers(tape, inputs, edge):
     # direction needs a complete set of rectangles for paint.
     at = i, side
     measures = {"edge": (None, at), "span": ((i, _OPPOSITE[side]), at)}
-    rates = tape.sweep([{}], measures, {name: _weights(inputs, name) for name in inputs})
+    rates = Rates(tape, measures, {name: _weights(inputs, name) for name in inputs})
     for name in inputs:
-        rate = rates.get(("edge", name))
+        rate = rates["edge", name]
         if rate is None:
-            continue  # A zero rate is absent from the sparse result.
-        if rate[0] is None:
             uncertain = True
-        else:
-            matches.append((name, ("span", name) not in rates))
+        elif rate:
+            span = rates["span", name]
+            uncertain |= span is None
+            matches.append((name, not span))
     return [name for name, _ in sorted(matches, key=lambda match: match[1])], uncertain
 
 
@@ -123,13 +117,13 @@ def _anchor(records, response, edges):
         i, side, kind = edge
         other = _OPPOSITE[side]
         change = response[i].values
-        gain = 0.0
+        gain = None
         if change[other] is not None:
             gain = change[side] - change[other]
             if side < 2:
                 gain = -gain
         box = records[i].values
-        return (kind not in ("fill", "outline", "image"), gain != 1, gain <= 0, gain == 0,
+        return (kind not in ("fill", "outline", "image"), gain is None, gain != 1, not gain or gain < 0, gain == 0,
                 side < 2, abs(box[side] - box[other]))
 
     return min((edge for edge in edges if _rate(response, edge)), key=rank, default=None)
@@ -212,7 +206,7 @@ class _Reading:
     @property
     def amount(self):
         value = self.inputs[self.selection[0]]
-        return "offset +1" if isinstance(value, _Offset) else f"{value:g}  + 1"
+        return "offset +1" if isinstance(value, Direction) else f"{value:g}  + 1"
 
     def choose(self, source):
         state = (source, None, 0, 0, False)

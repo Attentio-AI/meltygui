@@ -210,6 +210,11 @@ class _Edits:
         self.parts.append((start, 1, -end, start, prefix.encode()))
         self.parts.append((end, 0, -start, end, suffix.encode()))
 
+    def store(self, start, end):
+        # The write boundary encloses any measurement of the whole expression.
+        self.parts.append((start, 0, 0, start, b"__layout_store(("))
+        self.parts.append((end, 1, 0, end, b"))"))
+
     def enter(self, text, start, names):
         # Preserve the original line when possible, including one-line loops.
         indent = text[text.rfind(b"\n", 0, start)+1:start]
@@ -297,6 +302,22 @@ def _expressions(fn, text):
                 yield op, starts[line-first]+left, starts[end-first]+right
 
 
+def _untraced(name, namespace):
+    """Numeric globals a plain read or an uninstrumented callback can see."""
+    pending = [name]
+    seen = set()
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        value = namespace.get(key)
+        if type(value) in (int, float):
+            yield key
+        elif type(value) is FunctionType and value.__globals__ is namespace:
+            pending.extend(value.__code__.co_names)
+
+
 class _Compiler:
     def __init__(self, draw, per_item, helpers, visual, automatic):
         self.automatic = automatic
@@ -307,6 +328,7 @@ class _Compiler:
         self.per_item = per_item
         self.helpers = helpers
         self.bodies = {}
+        self.external = set()
 
     def local(self, target):
         fn = _function(target)
@@ -341,6 +363,10 @@ class _Compiler:
             elif self.automatic and path.rsplit(".", 1)[-1] not in _CALLS:
                 raise TypeError("Not a plain geometry call")
         graph = _Slice(text, statements, calls, reads, helpers, fn is not self.root)
+        # Only the binary overload has a tape equivalent.
+        for start, stop, _, name, args, _ in calls:
+            if name in ("min", "max") and (len(args) != 2 or any(kw for kw, _, _ in args)):
+                graph.sites.pop((start, stop), None)
         if self.automatic and "range" in fn.__code__.co_names:
             # Changing a loop bound changes the set of submitted items. Preserve
             # integer semantics when a geometric value is also an iteration count.
@@ -368,6 +394,25 @@ class _Compiler:
                 edits.replace(start, name_end, name)
                 if keyed:
                     edits.wrap(start, end, name + "_item(", ", __layout_locals())")
+
+        if not safe:
+            for _, start, end, kind, rhs, *_ in statements:
+                if kind in ("=", "+=", "-=", "*=", "/="):
+                    target = text[start:rhs]
+                    if b"[" in target or b"." in target:
+                        trace.store(rhs, end)
+
+        # One global can feed both traced arithmetic and an opaque operation.
+        # Pass the original object through the latter and guard only its direction.
+        namespace = fn.__globals__
+        for start, end, name, _, _ in reads:
+            if (start in graph.used or name not in namespace or name in fn.__code__.co_varnames
+                    or name in fn.__code__.co_freevars):
+                continue
+            if (start, end) in graph.sites:
+                self.external.add((id(namespace), name))
+            elif keys := tuple(_untraced(name, namespace)):
+                trace.wrap(start, end, "__layout_opaque(", f", {keys!r})")
 
         for (start, end), (name, split, loop) in graph.sites.items():
             if start == end:
@@ -465,6 +510,7 @@ class _Submission:
             self.seeds = {}
             self.suffixes = {}
             self.owners = {}
+            self.lost = set()
 
     def seed(self, key, name, value):
         if key in self.seeds:
@@ -478,7 +524,7 @@ class _Submission:
             suffix += 1
             label = f"{name}#{suffix}"
         self.suffixes[name] = suffix
-        self.inputs[label] = float(value)
+        self.inputs[label] = value if type(value) is int else float(value)
         seed = self.tape.seed(label, value)
         self.seeds[key] = label, seed
         return seed
@@ -519,6 +565,15 @@ class _Submission:
 
         return apply
 
+    @staticmethod
+    def store(value):
+        from meltygui_imgui.layout import _Scalar
+
+        if isinstance(value, _Scalar):
+            value.tape.lost(value.node, "measurement written to application state")
+            return value.value
+        return value
+
     def pair(self, site, value, scope):
         x, y = value
         return self.measure(site, x, scope), self.measure(site+1, y, scope)
@@ -533,6 +588,11 @@ class _Submission:
         cells = _closure(fn)
         namespace = fn.__globals__.copy()
         namespace.update((name, cell.cell_contents) for name, cell in cells.items())
+
+        def external(name, value):
+            token = id(fn.__globals__)
+            self.owners[token] = fn.__globals__
+            return self.seed(("field", token, name, False), name, value)
 
         def read(name, value):
             if value is max:
@@ -549,8 +609,17 @@ class _Submission:
                     return value
                 key = ("local", fn, name)
             else:
-                key = ("field", id(fn.__globals__), name, False)
+                return external(name, value)
             return self.seed(key, name, value)
+
+        def opaque(value, keys):
+            for name in keys:
+                key = id(fn.__globals__), name
+                if key in self.external and key not in self.lost and type(namespace.get(name)) in (int, float):
+                    seed = external(name, namespace[name])
+                    self.tape._tape.lost(seed.node, f"untraced read of {name}")
+                    self.lost.add(key)
+            return value
 
         namespace["__layout_locals"] = locals
         if self.measure is not None:
@@ -558,7 +627,8 @@ class _Submission:
             namespace["__layout_pair"] = self.pair
             namespace["__layout_index"] = _index
         if not live:
-            namespace.update(__layout_read=read, __layout_field=self.field)
+            namespace.update(__layout_read=read, __layout_field=self.field, __layout_opaque=opaque,
+                             __layout_store=self.store)
         for name, (_, child) in body.calls.items():
             if live and self.measure is None and child.placement is None and child.fn not in self.per_item:
                 continue
@@ -614,6 +684,7 @@ class Plan:
             raise ValueError(f"No measurement on this drawing path for {names}")
         self.root = root
         self.sources = tuple(compiler.sources)
+        self.external = compiler.external
         self.bodies = tuple(linked.values())
         self.viewport = any({"get_content_region_available", "get_window_size"}.intersection(b.original.co_names)
                             for b in self.bodies)
@@ -654,6 +725,7 @@ class Plan:
         if not self._current():
             self._build()
         run = _Submission(self.per_item)
+        run.external = self.external
         visual = None
         if self.visual:
             from meltygui.core.styling.layout_inverse import Visual

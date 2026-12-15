@@ -335,7 +335,7 @@ class Children:
             return build(span)
         from meltygui_imgui.layout import Recorder, _Scalar
 
-        from meltygui.core.styling.layout_axes import distributed
+        from meltygui.core.styling.layout_axes import allocation
         from meltygui.core.styling.layout_style import _plain
 
         with Recorder() as tape:
@@ -350,17 +350,16 @@ class Children:
             return _plain(slots, {})
         amount = -gap * (len(slots)-1)
         point = tape.at(span=span+amount)
-        result, motion = [], []
-        previous = float("-inf")
+        result, original, placed = [], [], []
         for n, (key, x, size) in enumerate(slots):
-            old_x, left = (x.value, point._value(x)) if type(x) is _Scalar else (x, x)
-            old_w, width = (size.value, point._value(size)) if type(size) is _Scalar else (size, size)
-            if width <= 0 or old_w <= 0 or old_x < previous-.001:
+            old_x, left = (x.value, point._known_value(x)) if type(x) is _Scalar else (x, x)
+            old_w, width = (size.value, point._known_value(size)) if type(size) is _Scalar else (size, size)
+            if left is None or width is None:
                 return _plain(slots, {})
-            previous = old_x + old_w
-            motion.append((left-old_x, left-old_x+width-old_w))
+            original.append((old_x, old_x + old_w))
+            placed.append((left, left + width))
             result.append((key, left+n*gap, width))
-        if not distributed(motion, amount) or any(kind == "guard" for kind, _ in point.boundaries()):
+        if not allocation(original, placed, amount) or any(kind == "guard" for kind, _ in point.boundaries()):
             return _plain(slots, {})
         self.partitions += 1
         return result
@@ -395,7 +394,8 @@ class Children:
             end = measure(operands)
         if not isinstance(end, _Scalar):
             return end
-        if all(abs(tape.at(advance=d)._value(end) - end.value - d) < 1e-5 for d in (-1., 1.)):
+        if all((value := tape.at(advance=d)._known_value(end)) is not None
+               and abs(value - end.value - d) < 1e-5 for d in (-1., 1.)):
             self.wrapping = end.value
         return end.value
 

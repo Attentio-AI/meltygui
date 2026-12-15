@@ -1,16 +1,22 @@
 """Solve a local size or trailing-margin request on an unstyled layout tape."""
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import cached_property
+from math import isfinite
 from numbers import Real
 
 import numpy as np
 
 from meltygui import imgui
-
-_PAINT = ("text", "image", "fill", "line", "graphic")
-_ITEMS = ("invisible", "button", "child")
-_CHECKED = (*_PAINT, *_ITEMS, "outline")
-_TOL = 1e-3
+from meltygui.core.styling.layout_axes import Budget, anchored, siblings
+from meltygui.core.styling.layout_relations import (
+    ITEMS,
+    TOL,
+    Elements,
+    Measurements,
+    Rates,
+    contains,
+)
 
 
 def _identity(args, kwargs):
@@ -88,45 +94,11 @@ class _Placement:
         return value
 
 
-def _contains(a, b):
-    return a[0] <= b[0]+1 and a[1] <= b[1]+1 and a[2] >= b[2]-1 and a[3] >= b[3]-1
-
-
-def _group(records, target):
-    """Join visual leaves to tape indices and walk up to the first enclosing face."""
-    window = records[target].window
-    paint = [i for i, r in enumerate(records) if r.window == window and r.kind in _PAINT]
-    if target not in paint:
-        return None
-    linked = records[target].leaf is not None
-    if linked:
-        paint = [i for i in paint if records[i].leaf is not None]
-    leaves = [(records[i].leaf if linked else i, _PAINT.index(records[i].kind), *records[i].values)
-              for i in paint]
-    _, members = imgui.core._visual_groups(leaves)
-    groups = [{paint[j] for j in group} for group in members]
-    path = sorted((g for g in groups if target in g), key=len)
-    face = target
-    group = {face}
-    if path and not any(records[i].kind == "fill" for i in path[0]):
-        group = path[0]
-    else:
-        for g in path:
-            fills = [i for i in g if records[i].kind == "fill" and
-                     all(_contains(records[i].values, records[j].values) for j in g)]
-            if fills and (records[target].kind != "fill" or target in fills):
-                face, group = fills[0], g
-                break
-    ancestors = {i for g in path if group < g for i in g - group if records[i].kind == "fill"
-                 and _contains(records[i].values, records[face].values)}
-    return face, group, ancestors, paint
-
-
 def _goal(records, info, axis, resize):
     """Signed edge movement, protecting the selected face and existing hit boxes."""
-    face, group, ancestors, paint = info
+    face, group, ancestors, paint = info.index, info.members, info.parents, info.paint
     row = records[face]
-    box = row.values
+    box = info.bounds
     end, cross = axis+2, 1-axis
     first = last = face
     if row.kind != "fill":
@@ -135,25 +107,17 @@ def _goal(records, info, axis, resize):
         # An implied row has no face. Its extreme leaves define its edges.
         first = min(group, key=lambda i: records[i].values[axis])
         last = max(group, key=lambda i: records[i].values[end])
-        box = tuple((min if k < 2 else max)(records[i].values[k] for i in group) for k in range(4))
     # Coefficients of (additional gap, additional size) for each observed edge.
     fixed, grow, advance = (0., 0.), (0., 1.), (1., 1.)
     rows = []
     later = []
-    hits = [i for i, r in enumerate(records) if r.kind in _ITEMS and r.window == row.window]
-    # An opening row paints at full height behind a shorter allocation.
-    bounds = [i for i in hits if records[i].kind == "invisible"
-              and abs(records[i].values[axis] - box[axis]) <= _TOL
-              and records[i].values[cross] <= box[cross] + 1
-              and records[i].values[cross+2] >= box[cross+2] - 1]
-    limit = box[end]
-    if len(bounds) == 1:
-        limit = min(limit, records[bounds[0]].values[end])
-        if limit < box[end]:
-            visible = list(box)
-            visible[end] = limit
-            ancestors.update(i for i in paint if i not in group and records[i].kind == "fill"
-                             and _contains(records[i].values, visible))
+    hits = [i for i, r in enumerate(records) if r.kind in ITEMS and r.window == row.window]
+    limit, reserved = info.allocation(records, hits, axis)
+    if limit < box[end]:
+        visible = list(box)
+        visible[end] = limit
+        ancestors.update(i for i in paint if i not in group and records[i].kind == "fill"
+                         and contains(records[i].values, visible))
     strokes = [i for i, r in enumerate(records) if r.kind == "outline" and r.window == row.window]
     for i in paint + hits + strokes:
         r = records[i]
@@ -169,21 +133,18 @@ def _goal(records, info, axis, resize):
                 # Labels may move inside a resized face. Preserve their size.
                 rows.append(((i, axis), (i, end), fixed))
                 near = far = None
-        elif overlap > 0 and v[axis] >= limit - _TOL:
+        elif overlap > 0 and v[axis] >= limit - TOL:
             near = far = advance
             later.append(i)
-        elif r.kind in _ITEMS and overlap > 0 and abs(v[axis] - box[axis]) <= 1:
+        elif r.kind in ITEMS and overlap > 0 and abs(v[axis] - box[axis]) <= 1:
             # An allocation can include its trailing gap, unlike a tight hit box.
-            short = i in bounds and limit < box[end]
-            separate = short and any(d.kind == "dummy" and d.window == row.window
-                                     and abs(d.values[axis] - limit) < _TOL for d in records)
-            far = advance if v[end] > box[end] + 1 or (short and not separate) else grow
+            far = advance if v[end] > box[end] + 1 or i == reserved else grow
         for edge, delta in ((axis, near), (end, far), (cross, fixed), (cross+2, fixed)):
             if delta is not None:
                 rows.append((None, (i, edge), delta))
 
     cursor = len(records)-1
-    if axis == 1 and records[cursor].window == row.window and records[cursor].values[1] >= limit - _TOL:
+    if axis == 1 and records[cursor].window == row.window and records[cursor].values[1] >= limit - TOL:
         rows.append((None, (cursor, axis), advance))
         later.append(cursor)
     measures = {"size": ((first, axis), (last, end))}
@@ -225,7 +186,7 @@ def _solve(matrix, goal):
         q, r = np.linalg.qr(basis, mode="reduced")
         delta = np.linalg.lstsq(r, q.T @ goal, rcond=1e-9)[0]
         residual = goal - basis @ delta
-        if np.max(np.abs(residual)) < _TOL:
+        if np.max(np.abs(residual)) < TOL:
             return [(i, float(d)) for i, d in zip(chosen, delta, strict=True) if abs(d) > 1e-10]
     return None
 
@@ -237,47 +198,109 @@ def _prefer(matrix, goal, shared):
     return _solve(matrix, goal)
 
 
-def _anchors(records, rows, matrix, keys, goal, axis, ancestors, face, curves):
-    """Measure edge response per pixel of relative gap or size. Moving the
-    parent origin shifts its contents too, even when the far edge is fixed."""
-    from meltygui.core.styling.layout_trace import _Delta
+def leading(offsets):
+    """Move the cursor before reading an item's geometry."""
+    def enter(fn, args, kwargs):
+        for axis, values in enumerate(offsets):
+            if values:
+                for owner in _owners((*args, *kwargs.values())):
+                    amount = values.get((fn, id(owner)))
+                    if amount:
+                        point = list(imgui.get_cursor_screen_pos())
+                        point[axis] += amount
+                        imgui.set_cursor_screen_pos(point)
+                        break
+    return enter if any(offsets) else None
 
-    near = next((n for n, (a, b, _) in enumerate(rows) if a is None and b == (face, axis)), None)
-    if near is None:
+
+class Fit:
+    """Only the requested edge differences and eligible local directions enter QR."""
+
+    def __init__(self, tape, rows, directions):
+        self.rows = rows
+        self.original = _vector(tape.records, rows)
+        self.matrix, self.directions = self._columns(tape, directions)
+
+    def _columns(self, tape, directions, negative=()):
+        measures = {i: (a, b) for i, (a, b, _) in enumerate(self.rows)}
+        inputs = {d: d.weights for d in directions}
+        for d in negative:
+            inputs[d] = {label: -v for label, v in d.weights.items()}
+        rates = Rates(tape, measures, inputs)
+        # Materialize only usable, nonzero columns of this request.
+        active = {d for _, d in rates.curves}
+        active.difference_update(d for (_, d), (v,) in rates.curves.items() if v is None or not isfinite(v))
+        selected = [d for d in directions if d in active]
+        indices = {d: j for j, d in enumerate(selected)}
+        matrix = np.zeros((len(self.rows), len(indices)))
+        for (i, d), (value,) in rates.curves.items():
+            if d in indices:
+                matrix[i, indices[d]] = -value if d in negative else value
+        return matrix, selected
+
+    def place(self, tape, visual, goal, expected, *, local=False, reverse=False):
+        matrix, directions = self.matrix, self.directions
+        if reverse:
+            # At a clamp the two one-sided responses can differ.
+            negative = {directions[j] for j in np.flatnonzero(matrix.T @ goal < 0)}
+            if negative:
+                matrix, directions = self._columns(tape, directions, negative)
+        if not directions:
+            return
+        shared = [j for j, d in enumerate(directions) if d.shared]
+        solved = _prefer(matrix, goal, shared)
+        if not solved:
+            return
+        adjustments, changes, shifts = {}, {}, {}
+        entries = {}, {}
+        for j, delta in solved:
+            d = directions[j]
+            if shifts.keys() & d.weights.keys():
+                return
+            shifts.update((name, weight * delta) for name, weight in d.weights.items())
+            if d.entry is not None:
+                entries[d.entry].update((k, v * delta) for k, v in d.offsets.items())
+                continue
+            for (site, token), weight in d.offsets.items():
+                if local and site in adjustments:
+                    return
+                adjustments.setdefault(site, {})[token] = (visual.owners[token], weight * delta)
+            changes[visual.names[d.source]] = delta
+        point = tape.at(**shifts)
+        predicted = point.records
+        # The closing cursor carries decisions made after the final leaf.
+        if None in predicted[-1].values or not np.allclose(
+                _vector(predicted, self.rows) - self.original, expected, rtol=0., atol=TOL):
+            return
+        return _Placement(visual.root, visual.signature, visual.fields, adjustments, changes,
+                          predicted[:-1] if local else predicted, leading(entries), point)
+
+
+def _anchors(records, fit, goal, axis, ancestors, face, rates):
+    """A resize may also drive a perpendicular sibling with the same span."""
+    edges = [n for n, (a, b, _) in enumerate(fit.rows) if a is None and b[1] % 2 == axis]
+    refs = [fit.rows[n][1] for n in edges]
+    if (face, axis) not in refs:
         return
-    edges = [n for n, (a, b, _) in enumerate(rows) if a is None and b[1] % 2 == axis]
-    panels = [n for n in edges if rows[n][1][0] in ancestors]
-    # A perpendicular neighbour can share both of the face's edges. Only
-    # allow its extent to follow when the measurement also proves the link.
+    origin = refs.index((face, axis))
+    panels = [n for n, (i, _) in enumerate(refs) if i in ancestors]
     span = records[face].values[axis::2]
-    aligned = {n for n in edges if rows[n][1][1] == axis+2
-               and records[rows[n][1][0]].values[axis::2] == span}
-    summaries = [matrix[:, j] for j, (source, _) in enumerate(keys)
-                 if isinstance(source, _Delta) and source.contribution and matrix[panels, j].any()
-                 and all(abs(matrix[n, j]-matrix[near, j]) < _TOL for n in edges if n not in panels)]
-    for k in (0, 1):
-        responses = []
-        for j, key in enumerate(keys):
-            if isinstance(key[0], _Delta) or (k == 0 and not matrix[panels, j].any()):
-                continue
-            gains = [curves.get(((axis, name), key), (0.,))[0] for name in ("space", "size")]
-            if None in gains or abs(gains[k]) < _TOL or abs(gains[1-k]) > _TOL:
-                continue
-            column = matrix[:, j] / gains[k]
-            # Compare in the selected face's moving frame. Its external
-            # anchor may be fractional and may differ on the other axis.
-            relative = column - column[near]
-            if all(abs(relative[n] - goal[n, 2*axis+k]) < _TOL
-                   or (k == 1 and n in aligned and abs(relative[n]-1) < _TOL)
-                   for n in edges if n not in panels):
-                responses.append(column[edges])
-        if responses and np.ptp(responses, axis=0).max() < _TOL:
-            goal[edges, 2*axis+k] = responses[0]
-        elif not responses and summaries and np.ptp(summaries, axis=0).max() < _TOL:
-            # An independent sum is in contribution units. Keep its signed
-            # parent gain, adding only its translation to the ordinary flow.
-            goal[edges, 2*axis+k] += summaries[0][edges]
-            goal[panels, 2*axis+k] = summaries[0][panels]
+    aligned = {n for n, (i, k) in enumerate(refs) if k == axis+2 and records[i].values[axis::2] == span}
+
+    def columns(name, other):
+        for j, direction in enumerate(fit.directions):
+            gain = rates[(axis, name), direction]
+            if (axis, other) in rates.measures:
+                cross = rates[(axis, other), direction]
+                if cross is None or abs(cross) > TOL:
+                    gain = None
+            yield direction, gain, fit.matrix[edges, j]
+
+    for k, (name, other) in enumerate((("space", "size"), ("size", "space"))):
+        if (axis, name) in rates.measures:
+            col = 2*axis+k
+            goal[edges, col] = anchored(columns(name, other), goal[edges, col], origin, panels,
+                                        sizing=bool(k), aligned=aligned if k else ())
 
 
 class Visual:
@@ -299,6 +322,7 @@ class Visual:
         self.fields = ()
 
     def observations(self, run):
+        self.elements = Elements(run.tape.records)
         # Keep only actual numeric reads. Do not run properties or application
         # code again to validate a placement.
         fields = []
@@ -345,41 +369,16 @@ class Visual:
 
         return measure
 
-    def _directions(self, records, group):
-        # Only trust a paint-to-frame join if every submitted leaf of that
-        # kind is accounted for. Derivatives still have to prove the effect.
-        local = set()
-        for kind, owners in self.paint.items():
-            leaves = [i for i, r in enumerate(records) if r.kind == kind]
-            if len(leaves) == len(owners):
-                for i, tokens in zip(leaves, owners, strict=True):
-                    if i in group:
-                        local.update(tokens)
-        directions = {}
-        aliases = {}
-        for key, uses in self.uses.items():
-            # A drawing helper may receive only coordinates and a label.
-            # Keep the caller's actual numeric field reads in that case,
-            # without making unrelated rows or synthetic offsets eligible.
-            source, owner = key
-            if local and owner not in local and not (isinstance(source, int) and owner in self.arguments):
-                continue
-            if len({i for i, _ in uses}) != len(uses):
-                continue
-            labels = tuple(label for _, label in uses)
-            if labels not in aliases:
-                directions[key] = dict.fromkeys(labels, 1.)
-                aliases[labels] = key
-        return directions
+    @cached_property
+    def measurements(self):
+        return Measurements(self.elements.records, self)
 
     def _project(self, tape, target, axes):
-        from meltygui.core.styling.layout_axes import Budget, siblings
-
         records = tape.records
-        faces = _group(records, target)
+        faces = self.elements.face(target)
         if faces is None:
             return
-        face, group, ancestors, _ = faces
+        face, ancestors = faces.index, faces.parents
         rows, measures, spans, budgets = [], {}, {}, {}
         for axis, resize in axes:
             objective = _goal(records, faces, axis, resize)
@@ -397,30 +396,23 @@ class Visual:
                 if budget:
                     budgets[axis] = budget
 
-        directions = self._directions(records, group)
+        directions = dict(self.measurements.local(faces.members))
         for budget in budgets.values():
-            directions.update(budget.sources(tape, self))
-        curves = tape.sweep([{}], measures, directions)
-        columns, keys = [], []
-        for key, weights in directions.items():
-            if not budgets and not any((m, key) in curves for m in measures):
-                continue
-            column = _vector(tape.forward(**weights), rows)
-            if np.isfinite(column).all() and np.any(column):
-                columns.append(column)
-                keys.append(key)
-        if not columns:
+            directions.update(budget.sources(tape, self.measurements))
+        rates = Rates(tape, measures, {d: d.weights for d in directions.values()})
+        active = {d for _, d in rates.curves}
+        fit = Fit(tape, rows, [d for d in directions.values() if budgets or d in active])
+        if not fit.directions:
             return
-        matrix = np.column_stack(columns)
         goal = np.array([d for _, _, d in rows])
-        for j, (_, (index, edge), _) in enumerate(rows):
-            if index in ancestors and not matrix[j].any():
+        for j, (_, (index, _), _) in enumerate(rows):
+            if index in ancestors and not fit.matrix[j].any():
                 goal[j] = 0
         for axis, resize in axes:
             if axis not in budgets and (ancestors or resize):
-                _anchors(records, rows, matrix, keys, goal, axis, ancestors, face, curves)
+                _anchors(records, fit, goal, axis, ancestors, face, rates)
         spaces = {axis for axis, name in measures if name == "space"}
-        return rows, goal, matrix, keys, spans, budgets, face, spaces, _vector(records, rows)
+        return fit, goal, spans, budgets, face, spaces
 
     def solve(self, tape, target, bottom, height, right, width):
         if not 0 <= target < len(tape.records)-1:
@@ -437,7 +429,7 @@ class Visual:
             self.selection = selection
         if self.projection is None:
             return
-        rows, coefficients, matrix, keys, spans, budgets, face, spaces, original = self.projection
+        fit, coefficients, spans, budgets, face, spaces = self.projection
         if any(request[axis*2] and axis not in spaces for axis in spans):
             return
         if any(span + request[axis*2+1] <= 0 for axis, span in spans.items()):
@@ -451,39 +443,7 @@ class Visual:
                 motion = budget.motion(tape, offsets, gap, linear=linear)
                 if motion is None:
                     return
-                for j, (a, (index, edge), _) in enumerate(rows):
+                for j, (a, (index, edge), _) in enumerate(fit.rows):
                     if a is None and edge % 2 == axis:
                         out[j] = motion.get(index, (0., 0.))[edge//2]
-        from meltygui.core.styling.layout_trace import _Delta
-
-        shared = [i for i, (source, _) in enumerate(keys) if not isinstance(source, _Delta)]
-        if budgets:
-            # At a clamp the two one-sided columns can differ. Query the
-            # direction toward the request without changing the cached fit.
-            reverse = np.flatnonzero(matrix.T @ goal < 0)
-            if reverse.size:
-                matrix = matrix.copy()
-                for j in reverse:
-                    weights = {label: -1. for _, label in self.uses[keys[j]]}
-                    direction = _vector(tape.forward(**weights), rows)
-                    if np.isfinite(direction).all():
-                        matrix[:, j] = -direction
-        solved = _prefer(matrix, goal, shared)
-        if not solved:
-            return
-        adjustments, changes, shifts = {}, {}, {}
-        for index, delta in solved:
-            source, token = key = keys[index]
-            for site, label in self.uses[key]:
-                if site in adjustments:
-                    return
-                adjustments[site] = {token: (self.owners[token], delta)}
-                shifts[label] = delta
-            changes[self.names[source]] = delta
-        point = tape.at(**shifts)
-        predicted = point.records
-        # The closing cursor also carries decisions made after the final leaf.
-        if None in predicted[-1].values or not np.allclose(
-                _vector(predicted, rows) - original, expected, rtol=0., atol=_TOL):
-            return
-        return _Placement(self.root, self.signature, self.fields, adjustments, changes, predicted[:-1], point=point)
+        return fit.place(tape, self, goal, expected, local=True, reverse=bool(budgets))

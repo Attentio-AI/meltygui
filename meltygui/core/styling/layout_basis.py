@@ -1,11 +1,11 @@
 """Opt-in layout analysis. Only a submission draws, all subsequent probes use its tape."""
-from collections import defaultdict, deque
+from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from meltygui import imgui
+from meltygui.core.styling.layout_relations import Elements
 from meltygui.core.styling.layout_trace import Plan
 
 if TYPE_CHECKING:
@@ -75,19 +75,6 @@ class _QR:
             work[:, pivot] = 0
         return tuple(chosen), tuple(map(float, spectrum))
 
-
-def _regions(records):
-    """Use the original visual groups as a locality preference, never as proof of dependence."""
-    windows = defaultdict(list)
-    kinds = ("text", "image", "fill", "line", "graphic")
-    for i, r in enumerate(records):
-        if r.leaf is not None and r.kind in kinds:
-            windows[r.window].append((i, kinds.index(r.kind), *r.values))
-    groups = []
-    for leaves in windows.values():
-        _, members = imgui.core._visual_groups(leaves)
-        groups.extend({leaves[i][0] for i in group} for group in members)
-    return groups
 
 
 def _features(records, measures):
@@ -164,7 +151,7 @@ class _Probe:
         if not names:
             return _Report((_Step({}, (), (), (), 0, 0),), ())
         edges = None if measures is None else [end for pair in measures.values() for end in pair]
-        groups = _regions(self.tape.records)
+        groups = tuple(Elements(self.tape.records).groups())
         affected = [set() for _ in names]
 
         def locality(i):

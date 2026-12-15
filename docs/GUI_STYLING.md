@@ -295,6 +295,31 @@ allocations each time the view runs, including changes in order or animation.
 Unsupported source, ambiguous measurements, tables and inline controls
 retain native placement.
 
+### What the solver and inspector share
+
+The [layout relations](../meltygui/core/styling/layout_relations.py) use the
+original recording. An element is addressed by its record index. The renderer
+groups painted elements within each window. A card can paint its full height,
+offer a shorter hit area and reserve extra space with a dummy. Those are
+three different observations. None establishes a clip rectangle.
+
+The solver and edge inspector match measurements to the objects that supplied
+them. They can ask how a particular edge, width or gap responds to a change.
+A measured zero means the value stayed fixed. A missing measurement or a lost
+dependency means the response is unknown. A candidate needs a successful
+replay at the requested size, even when its local derivative looks right.
+
+For example, when two panels share a fixed width, the retained and hosted
+paths first check that each allocation fits the remaining span. They then
+apply the signed gaps. This order preserves intentional negative spacing.
+An existing overflow gives no evidence for a new containment rule. Native
+clip pushes are still outside the recording.
+
+If the solver cannot verify a placement, native margins apply. In a view
+with a fixed height and no scrolling, native layout keeps containers in
+their original positions if a positive margin would push one past the
+bottom. This can make a gap disappear when the view becomes shorter.
+
 ### Anchoring and shared space
 
 Consider two flexible lists separated by a fixed-width Dock. Both lists
@@ -424,6 +449,11 @@ paint batch. A query can combine several named directions. It never calls a view
   reasons for detected losses. A cast or a tied Python ordering comparison can
   invalidate later observations in the affected direction. Native line heights
   use the directional maximum on a tie. Snapped sizes model whole-pixel steps.
+- A numeric condition such as `if gap:` takes the original branch. A replay
+  that crosses its guard loses later predictions. If a numeric global also
+  reaches an untraced callback, the tracer can lose that direction at the
+  read. Earlier independent observations remain usable. A child scrollbar
+  change can invalidate available space from its first read in that child.
 - Record a fresh submission when the submitted items, clipping, scroll range
   or text wrapping change. Rust declarations, cached children, complex
   widgets, table layout and arbitrary graphics are outside the prototype.

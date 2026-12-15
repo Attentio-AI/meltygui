@@ -509,6 +509,53 @@ def test_first_measurement_matches_warm_frame_even_on_reorder(margin):
         host.close()
 
 
+_GAP = 8
+
+
+@pytest.mark.parametrize("first,second", [(8, 0), (0, 8)])
+def test_global_gap_guard_rechecks_the_same_rows(monkeypatch, first, second):
+    def guarded(input_value: tuple):
+        imgui.push_style_var(imgui.STYLE_ITEM_SPACING, (0., 0.))
+        try:
+            draw = imgui.get_window_draw_list()
+            for row in input_value:
+                h = row["height"] or 40
+                x, y = imgui.get_cursor_screen_pos()
+                imgui.invisible_button(row["name"], 160, h)
+                draw.add_rect_filled(x, y, x + 160, y + h, 0xff334455)
+                draw.add_text(x + 8, y + 4, 0xffffffff, row["name"])
+                if _GAP:
+                    imgui.dummy(0, _GAP)
+            imgui.dummy(0, 8)
+        finally:
+            imgui.pop_style_var()
+        return False, input_value
+
+    view = gui(height=None)(guarded)
+    rows = tuple({"name": name, "height": h} for name, h in zip("abcd", (0, 30, None, 50)))
+
+    def app():
+        with style(margin=[0, (0, 0, 0, 6)]):
+            view(rows, width=190)
+
+    monkeypatch.setitem(globals(), "_GAP", first)
+    host = Host(app)
+    try:
+        node, scope = scope_of(host, guarded)
+        assert host.cache.graph.rect(node)[3] == 192 + 4 * first
+        old = scope.layout.probe
+        monkeypatch.setitem(globals(), "_GAP", second)
+        host.cache.invalidate(guarded)
+        host.frame()
+        assert scope.layout.probe is not old
+        assert host.cache.graph.rect(node)[3] == 192 + 4 * second
+        host.cache.invalidate(guarded)
+        host.frame()
+        assert host.cache.graph.rect(node)[3] == 192 + 4 * second
+    finally:
+        host.close()
+
+
 def test_measurements_do_not_escape_into_app_state():
     @style(margin=[0, (0, 0, 0, 4)])
     @gui(height=None)
