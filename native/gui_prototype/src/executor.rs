@@ -235,7 +235,10 @@ impl Executor {
             buffers = listed.extract()?;
             content_height = Some(measured_h);
             if let Some(room) = wrap_width {
-                w = measured_w.clamp(1., room.max(1.));
+                // Relative wrap offsets apply to this capture, never to the previous rectangle.
+                let offset = arguments.get_item(intern!(py, "_width_shift"))?
+                    .map(|value| value.extract::<f64>()).transpose()?.unwrap_or(0.);
+                w = (measured_w + offset).clamp(1., room.max(1.));
                 // A window's smallest and largest width hold for one that wraps too.
                 for (name, least) in [(intern!(py, "min_width"), true), (intern!(py, "max_width"), false)] {
                     if let Some(bound) = arguments.get_item(name)? {
@@ -256,7 +259,8 @@ impl Executor {
         }
         let mut measured_h = if !auto_height { requested_h } else {
             match content_height {
-                Some(height) => height,
+                Some(height) => height + arguments.get_item(intern!(py, "_height_shift"))?
+                    .map(|value| value.extract::<f64>()).transpose()?.unwrap_or(0.),
                 None => state.borrow().at(SLOT_HEIGHT).and_then(Value::number).unwrap_or(0.),
             }
         };

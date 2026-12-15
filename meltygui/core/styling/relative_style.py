@@ -260,7 +260,8 @@ from meltygui.core.styling.style_table import EMPTY
 # it as (`margin` four sides, `outline` a width, `font_size` and `weight` a number or
 # stops, `font` a family number or stops of them, `level` a number). One more is its name here,
 # its keyword and check in `style`, and where the binding is told it (`recorder`).
-PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level', 'hierarchy')
+SIZES = ('width', 'height')
+PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level', 'hierarchy') + SIZES
 # The font properties that take stops.
 STOPPED = ('font_size', 'weight', 'font')
 # All a style gives the things under it: those, and what is no rule of a shape or a font (`over`, `joined`).
@@ -680,6 +681,20 @@ def _view(view):
     return view
 
 
+def _size(value):
+    """Each entry advances one retained level. Keep the tail stable for native memoization."""
+    if value is MISSING:
+        return None
+    tail = None
+    for stop in reversed(value if isinstance(value, (list, tuple)) else (value,)):
+        if callable(stop):
+            stop = channels(stop, float)
+        elif stop is not None and not number(stop):
+            raise TypeError('a size is a pixel offset, None, a rule or a list of stops')
+        tail = (stop,), tail
+    return tail
+
+
 class style:
     """Rules for what is drawn: above a view (`@style(...)` over `@gui` or `@os_window`) for that
     view and every view inside it, or around a part of a body (`with style(...):`, or `push()`
@@ -696,6 +711,8 @@ class style:
     outline of the fill it is drawn on, `delta` its own as written less that one's, each a number.
     A number offsets each written width. Zero keeps the width. Lists step by outline.
     A rule takes the arguments it names (`named`): both, one or none of them, in any order.
+    `width` and `height` on a retained call offset pixels, switch to wrap (None) or fill (1e8).
+    A rule returns a request. A list gives one stop per retained depth, starting at this call.
     `margin` is the room around every view and ImGui widget under the style, in pixels: a number,
     four sides `(left, top, right, bottom)`, a rule on all four sides together or a list of these.
     Negative margins close gaps and can overlap neighbours. A vertical gap includes
@@ -725,7 +742,7 @@ class style:
 
     def __init__(self, source=MISSING, /, *, background=MISSING, radius=MISSING, outline=MISSING,
                  margin=MISSING, font_size=MISSING, weight=MISSING, font=MISSING, level=MISSING,
-                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING):
+                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING, width=MISSING, height=MISSING):
         self._source = None
         if source is not MISSING or (isinstance(inside, dict) and
                                      any(type(item) is style and item._source is not None for item in inside.values())):
@@ -734,6 +751,7 @@ class style:
             overrides = {key: args[key] for key in names if args[key] is not MISSING}
             self._source = class_style.Source(source, overrides, names, style)
             return
+        self.width, self.height = _checked(_size, width), _checked(_size, height)
         self.level = None if level is MISSING or level is None else _checked(scalar, 'level', level, False)
         self.background = None if background is MISSING or background is None else _checked(colours, background, level if self.level is not None else None)
         self.radius = None if radius is MISSING or radius is None else _checked(_radius, radius, self.level)
@@ -773,7 +791,7 @@ class style:
                       | (LOOKS if self.effect is not None else 0))
 
     def _row(self):
-        row = {name: getattr(self, name) for name in PROPERTIES}
+        row = {name: getattr(self, name) for name in PROPERTIES if name not in SIZES or getattr(self, name) is not None}
         if self.inside is not None:
             row['inside'] = self.inside
         if self.effect is not None:
@@ -922,6 +940,8 @@ def _layer(name, outer, inner):
     """Sum explicit offsets once. A rule supplies a result instead of an offset."""
     if outer is None or inner is None:
         return inner if outer is None else outer
+    if name in SIZES:
+        return outer[0] + inner[0], _layer(name, outer[1], inner[1])
     if name not in SHAPES:
         return inner  # FontRun carries font offsets across scopes.
     add = getattr(inner, '_offset', None) if callable(inner) else inner
@@ -1484,6 +1504,27 @@ class Levels:
                 return result
             node = owner.graph.parent(node)
             name = _renderer_name(owner.records[node][2]) if node else owner.imgui_input.root
+
+    def sizes(self, parent, name):
+        """Read the same push or selector as tell(), before the declaration is cached."""
+        if self.calling is not None and self.calling[0] == parent:
+            row = self.calling[1]
+        else:
+            stack = self.stacks.get(parent) if parent else LOOSE.get()
+            row = stack[-1] if stack else NOTHING
+        own = STYLES.get(name)
+        if type(own) is class_style.Decoration:
+            current = class_style.applied(own.source, self.owner)
+            own = current._row()
+        width, height = row.get('width'), row.get('height')
+        if own:
+            width = _layer('width', width, own.get('width'))
+            height = _layer('height', height, own.get('height'))
+        if parent:
+            above = self.owner.invocations[parent][1]
+            width = _layer('width', above.get('_width_stops'), width)
+            height = _layer('height', above.get('_height_stops'), height)
+        return width, height
 
     def around(self, node):
         """The table in force where a view is called: the one of the block its call stands in (a

@@ -15,7 +15,7 @@ import math
 import inspect
 import time
 
-from meltygui.core.rendering.gui_size import FILL, FILL_FROM, UNBOUNDED, canvas as _canvas
+from meltygui.core.rendering.gui_size import FILL, FILL_FROM, UNBOUNDED, canvas as _canvas, styled
 from meltygui.core.rendering.gui_prototype import (
     _bind_native, _new_native, _renderer_name, _check_position_arguments, ABSENT, VIEWS, positional, bind_positional)
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
@@ -487,6 +487,7 @@ class RetainedGui:
                 if left is None or top is None:
                     parent = self.graph.parent(node)
                     if parent: self.graph.invalidate_node(parent)
+        style_name = _renderer_name(func)
         renderer_id = self.identities.renderer(_renderer_name(func, state_id))
         definition = [func, func.__code__, refresh_positions]
         self.renderers.append(definition)
@@ -568,6 +569,20 @@ class RetainedGui:
             # A layout cell concerns the views its owner declares in it, and a binding the view
             # that is bound: every other declaration may finish natively.
             scope = geometry.cell_scope
+            if ((relative_style.OPEN[0] or levels.pushed or relative_style.STYLES)
+                    and not kwargs.get('melty_window') and 'popup' not in kwargs
+                    and (scope is None or scope[0].owner != parent)):
+                wide, tall = levels.sizes(parent, style_name)
+                if wide or tall:
+                    above = self.invocations[parent][1] if parent else NOTHING
+                    room = (graph.constraints(parent) if parent else
+                            imgui.get_content_region_available() if graphics else UNSIZED)
+                    if wide:
+                        span = above.get('wrap_width', room[0])
+                        styled(kwargs, 'width', wide, width, span, above.get('_width_base', span))
+                    if tall:
+                        span = above.get('wrap_height', room[1])
+                        styled(kwargs, 'height', tall, height, span, above.get('_height_base', span))
             outcome = declared.declare(parent, renderer_id, keyed, key, kwargs.get('name', decoration_name),
                                        stamp,
                                        (scope is None or scope[0].owner != parent) and not (telling and parent in telling),
@@ -607,7 +622,10 @@ class RetainedGui:
                 # (Only where no cursor is read, without a host: a flowed axis starts at the parent's corner.)
                 for name in ('left', 'top'):
                     if name in kwargs and kwargs[name] is None: caller[name] = 0.
-                w, h = _sized(func, state, kwargs.get('width', w), kwargs.get('height', h), auto_height)
+                requested = kwargs.get('width', w)
+                if '_width_base' in kwargs:
+                    requested = max(requested, arguments.get('min_width', MIN_WIDTH))
+                w, h = _sized(func, state, requested, kwargs.get('height', h), auto_height)
                 if 'width' in caller: caller['width'] = w
                 if 'height' in caller: caller['height'] = h
                 x, y, w, h = _settle(func, state, caller, kwargs.get('initial', decoration.get('initial', NOTHING)),
@@ -712,6 +730,9 @@ class RetainedGui:
                         wrap_width = span
                     else:
                         w = span
+                        if '_width_shift' in kwargs:
+                            room = max(0., room - (x if edge is None else edge))
+                            w = min(8192., room + kwargs['_width_shift'])
                 if hosted and (h is None or _fills(h)):
                     room = graph.constraints(parent)[1] if parent else imgui.get_content_region_available()[1] + y
                     edge = kwargs.get('top')
@@ -719,13 +740,15 @@ class RetainedGui:
                     span = max(room - (y if edge is None else edge), 0.)
                     if h is not None:
                         automatic_height = room - y
-                        h = None if parent and room < 0 else span
+                        h = None if parent and room < 0 else span + kwargs.get('_height_shift', 0.)
                     elif not (parent and (room < 0 or graph.is_scrollable(parent))):
                         # Wrapping in a parent with a height of its own: that room. In a scroll
                         # view, or a parent that wraps too, nothing bounds it (UNBOUNDED).
                         automatic_height = room - y
                         wrap_height = span
                 auto_height = h is None
+                if wrap_width is None and ('_width_base' in kwargs or '_width_shift' in kwargs):
+                    w = max(w, kwargs.get('min_width', decoration.get('min_width', MIN_WIDTH)))
                 if wrap_width is not None:
                     # Until it is measured (and where it is not: no host), the width measured last.
                     w = min(state.get('width', 0.) or wrap_width, wrap_width)

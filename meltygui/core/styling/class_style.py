@@ -63,14 +63,14 @@ class Source:
         self.resolve()
 
     def read(self):
-        values = {name: getattr(self.cls, name, None) for name in self.names}
+        values = {name: getattr(self.cls, name, MISSING) for name in self.names}
         values.update(self.overrides)
         return values
 
     def changed(self):
         for name in self.names:
             before = self.values[name]
-            after = getattr(self.cls, name, None)
+            after = getattr(self.cls, name, MISSING)
             if not same(before, after):
                 return True
         return any(source.current is not used or source.changed() for source, used in self.children)

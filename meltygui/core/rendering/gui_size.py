@@ -5,6 +5,8 @@
 The plain values need no import and mean the same; the names are for a call that
 reads better with them. Resolved in `RetainedGui.gui` (retained_gui_prototype.py).
 """
+import math
+
 # Any very large number: from the view's left / top edge to its parent's right / bottom one.
 # Also what a view is given when neither the call nor its definition gives a size.
 # Lever: `FILL_FROM`, the smallest number that fills. No view is that large (the largest is 8192
@@ -17,6 +19,34 @@ WRAP = None
 # A wrapped height where nothing bounds it (a scroll view's content, a parent that wraps too):
 # the body is given this much to lay out in, the tallest a view can be.
 UNBOUNDED = 8192.
+
+
+def styled(kwargs, axis, layers, default, parent, before):
+    """Fold modes before layout. Only a measured or filling axis defers its offset."""
+    source = request = kwargs.get(axis, default)
+    shift = 0.
+    for layer in layers[0]:
+        if callable(layer):
+            # A mode has no fixed difference. Its rule starts level with its parent.
+            delta = source - before if source is not None and source < FILL_FROM else 0.
+            request, shift = layer(parent, delta), 0.
+            if request is not None and not math.isfinite(request):
+                raise ValueError(f'style({axis}=...) returned {request!r}')
+        elif layer is None or layer >= FILL_FROM:
+            request, shift = layer, 0.
+        else:
+            shift += layer
+    if layers[1]:
+        kwargs['_' + axis + '_stops'] = layers[1]
+    if request is not None and request < FILL_FROM:
+        if shift:
+            request = min(UNBOUNDED, request + shift)
+    elif shift:
+        kwargs['_' + axis + '_shift'] = shift
+    if request != source:
+        kwargs[axis] = request
+        if source is not None and source < FILL_FROM:
+            kwargs['_' + axis + '_base'] = source
 
 
 class Canvas:
