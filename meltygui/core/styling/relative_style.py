@@ -1247,6 +1247,9 @@ def recorder(base):
                 self.before = None
             if self.moved:
                 levels.settle(self)
+            if getattr(self, 'refit', False):
+                # Trial F2: a fixed child's content came out another height than its fit was made for.
+                levels.owner.wake_next(self.node)
             if cascades and self.cascaded != self.flowing:
                 # Its containers moved what it laid out, or no longer do: the graph asks this
                 # capture where a child is drawn and what is under the pointer (`remap`, `unmap`).
