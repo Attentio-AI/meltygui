@@ -52,10 +52,10 @@ When Lukas decides something about `@gui` in chat, add a dated line to
 
 ## Composing views
 
-- Always use `meltygui.Source` for code. Keep one per open document and pass it
-  directly to `draw_editor`. Use `Source(path)` for live files. For explicit Save
-  and Discard use `Source(text, str(path))` from the moment you load the draft.
-  See `docs/NATIVE_EDITOR.md` in MeltyGUI for both workflows.
+- Use `meltygui.Source` for all code rendering and editing. For a file, pass
+  `Source(path)` directly to `draw_editor`. Source owns all code file I/O.
+  Keep specs and apps within its capabilities. Leave out manual loading,
+  saving, draft copies and unsaved-change prompts.
 - Call public views directly. For a toolbar use `draw_button("Open", width=None)`
   and `imgui.same_line()`. Keep styling around the calls. Avoid local wrappers
   that measure labels, move a shared cursor or hide a single view call.

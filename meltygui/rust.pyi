@@ -77,8 +77,7 @@ def draw_dropdown(input_value=..., choices=(), label=..., *, name: str = ..., ke
 def draw_editor(input_value: Source | Scope | str = '', state: EditorState = None, editable=True, single_line=False, line_numbers=True, language='python', widgets=True, scopes=True, fold_defaults=True, first_line=1, file_tint=None, folds=None, search='', errors=None, imports=None, tints=None, live=None, breakpoints=None, paused=None, marks=None, path=None, complete=True, completion_source=None, ghost='', on_submit=None, roster=None, on_open=None, focus=False, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """Edit `input_value`; returns `(changed, value)`.
     
-    Always pass a Source for code. For Save and Discard, create a private
-    Source(text, str(path)) once on open and write source.text on Save.
+    Always pass a Source for code. Let Source handle all file I/O.
     A file is `draw_editor(Source(path))`: its text, in the file on disk at
     every edit (model/source_file_model.py); `Source(Toggles)` is the file a
     class is written in. Until the text is here the rows the last session

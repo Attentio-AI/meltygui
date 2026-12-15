@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-15 (Lukas)  Use `Source` for all code rendering and editing. Limit code file I/O to what `Source` provides. Leave manual load and save workflows out of editor specs and apps.
+
 2026-12-15 (Lukas)  Always use `Source` when loading and editing code. Keep ordinary view calls visible at the point of use. Avoid wrappers around controls such as `draw_button`.
 
 2026-12-15 (Lukas)  Use bare `@os_window` for simple apps. Seeing the root function name as the window title helps locate its code.

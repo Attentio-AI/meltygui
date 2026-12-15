@@ -46,12 +46,11 @@ An app is three kinds of thing:
 
 ### Code and controls
 
-Use [`Source`](NATIVE_EDITOR.md#using-draw_editor) for all code, including
-examples and drafts. Keep one source per open document and call
-`draw_editor(source)` directly. Use `Source(path)` when each edit belongs
-in the file immediately. For Save and Discard use `Source(text, str(path))`
-once at load time. Read `source.text` at a save boundary. A search field
-can use a string.
+Use [`Source`](NATIVE_EDITOR.md#using-draw_editor) for all code. Create
+`source = Source(path)` for the file and pass it to `draw_editor(source)`.
+Source handles reading the file and writing edits as they happen. Keep file
+I/O there. The app can show the filename and let the developer edit directly.
+A search field can use a string.
 
 Compose a row in reading order. `width=None` lets each button measure its
 own styled label and padding. The default width fills the available space.

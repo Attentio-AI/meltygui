@@ -1032,8 +1032,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
                 width=None, height=None, canvas=None, cache=None, event=None):
     """Edit `input_value`; returns `(changed, value)`.
 
-    Always pass a Source for code. For Save and Discard, create a private
-    Source(text, str(path)) once on open and write source.text on Save.
+    Always pass a Source for code. Let Source handle all file I/O.
     A file is `draw_editor(Source(path))`: its text, in the file on disk at
     every edit (model/source_file_model.py); `Source(Toggles)` is the file a
     class is written in. Until the text is here the rows the last session

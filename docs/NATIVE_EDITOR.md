@@ -88,46 +88,31 @@ the atlas never leaves a block holding a pointer to a freed font.
 
 ## Using `draw_editor`
 
-**Always load and edit code as a `Source`.** Choose when the file changes.
-Pass the same object to the editor for the life of the document. A plain
-string is suitable for a small text input such as a search query.
+**Source owns all code file I/O.** Pass the file path to `Source` and the
+result to `draw_editor`. Source reads the file and writes edits as you make
+them. Keep one source for the document. An app needs no separate load or
+save logic, dirty flag or confirmation dialog.
 
-**Save and Discard.** Open a private draft with the decoded text and its
-filename. The path supplies context for code tools. Editing the draft leaves
-the file alone. An untitled example works the same way.
+This example edits its own file. Try it on a disposable copy.
 
 ```python
 from meltygui import Source, os_window
 from meltygui.rust import draw_editor
 
-draft = Source("print('Hello')\n", "example.py")
+source = Source(__file__)
 
 
 @os_window
-def scratch():
-    changed, _ = draw_editor(draft)
+def code_editor():
+    draw_editor(source)
 ```
 
-For an existing file, read and decode it once off the render thread. On
-open, create `draft = Source(text, str(path))`. Keep the last successfully
-saved contents for comparison. Use `changed` or a change in `draft.head`
-to know when to check. Undo can restore the saved text at a newer revision.
-On Save, take a snapshot of `draft.text` and write that snapshot. Update the
-saved baseline only after a successful write. Discard drops the draft.
-Reusing the source across frames preserves its edit history and code models.
-Passing `draft.text` into the editor copies the buffer and loses that sharing.
+For code that exists only in memory, use `Source(text, "example.py")`.
+The filename gives code tools context. This form has no disk connection.
+For an existing file, always start with `Source(path)`.
 
-**Live files.** Use this form when edits should reach disk immediately.
-
-```python
-from meltygui import Source
-from meltygui.rust import draw_editor
-
-source = Source(__file__)      # the file: an edit is in it at once, there is nothing to save
-draw_editor(source)            # lint, tints, spelling and Ctrl+B across its project are its own
-```
-
-Each of those can be the caller's instead: a value passed wins over the source's own.
+The source supplies lint, tints, spelling and project navigation. A caller
+can override these individually.
 
 ```python
 changed, source = draw_editor(source, state=state, errors=analysis.errors, imports=analysis.imports,
@@ -237,9 +222,9 @@ version of it.
   (the module's names) and `signatures(specs)` (what calls reach outside the
   text).
 
-`Source(text, path)` is a text of its own: the caller reads the file and
-writes it. `Source(thing)` is the code of a class, a function or a module, with
-the file io done for the caller ([next section](#sourcething-the-code-is-the-file)).
+`Source(text, path)` holds in-memory text. For a file, class, function or
+module, [`Source(thing)`](#sourcething-the-code-is-the-file) owns the file
+and propagates changes.
 
 Decisions behind it (Lukas, 2026-11-11): Rust is a dependency everywhere, iOS
 included. The boundary is fact tables, never a syntax tree, so the parser can be
