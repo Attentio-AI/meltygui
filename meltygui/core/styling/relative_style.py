@@ -260,7 +260,7 @@ from meltygui.core.styling.style_table import EMPTY
 # it as (`margin` four sides, `outline` a width, `font_size` and `weight` a number or
 # stops, `font` a family number or stops of them, `level` a number). One more is its name here,
 # its keyword and check in `style`, and where the binding is told it (`recorder`).
-PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level', 'hierarchy')
+PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level', 'hierarchy', 'expanded')
 # The font properties that take stops.
 STOPPED = ('font_size', 'weight', 'font')
 # All a style gives the things under it: those, and what is no rule of a shape or a font (`over`, `joined`).
@@ -303,7 +303,21 @@ OPEN = [0]
 LAST = [lambda: None]
 # What of a run a pushed style changes, and so what the binding is told as it is pushed and popped
 # (`style.gives`, `Levels.tell_run`): its colour rules, its margin, its fonts, its effects.
-COLOURS, MARGINS, FONTS, LOOKS, HIERARCHY = 1, 2, 4, 8, 16
+COLOURS, MARGINS, FONTS, LOOKS, HIERARCHY, OPENS = 1, 2, 4, 8, 16, 32
+# F11 trial: what holds the branches drawn now open (True) or shut (False), None when no style does.
+# `hold` writes it and tells the binding, which holds tree nodes and collapsing headers by it
+# (meltygui-imgui: disclosure.h); view/common/dict_view.py reads it for a collection's branches.
+HELD = [None]
+
+
+def hold(binding, value):
+    """`value` holds the branches drawn from here on. Returns what held them before, to put back."""
+    before = HELD[0]
+    if value is not before:
+        HELD[0] = value
+        if hasattr(binding, 'style_expanded'):
+            binding.style_expanded(value)
+    return before
 
 
 def named(rule):
@@ -674,6 +688,12 @@ def _hierarchy(value):
         raise TypeError('style(hierarchy=...) takes True or False')
     return value
 
+def _expanded(value):
+    if value is not True and value is not False:
+        raise TypeError('expanded is True (branches held open), False (held shut) or None (the user decides)')
+    return value
+
+
 def _view(view):
     if not callable(view):
         raise TypeError(f'style(view=...) takes what draws the thing: a view, or anything that can be called, not {view!r}')
@@ -725,7 +745,7 @@ class style:
 
     def __init__(self, source=MISSING, /, *, background=MISSING, radius=MISSING, outline=MISSING,
                  margin=MISSING, font_size=MISSING, weight=MISSING, font=MISSING, level=MISSING,
-                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING):
+                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING, expanded=MISSING):
         self._source = None
         if source is not MISSING or (isinstance(inside, dict) and
                                      any(type(item) is style and item._source is not None for item in inside.values())):
@@ -740,6 +760,7 @@ class style:
         self.outline = None if outline is MISSING or outline is None else _checked(stroke, outline, self.level)
         self.margin = None if margin is MISSING or margin is None else _checked(sides, margin, self.level)
         self.hierarchy = None if hierarchy is MISSING or hierarchy is None else _checked(_hierarchy, hierarchy)
+        self.expanded = None if expanded is MISSING or expanded is None else _checked(_expanded, expanded)
         self.font_size = None if font_size is MISSING or font_size is None else _checked(scalar, 'font_size', font_size)
         self.weight = None if weight is MISSING or weight is None else _checked(scalar, 'weight', weight)
         self.font = None if font is MISSING or font is None else _checked(faced, font)
@@ -770,7 +791,8 @@ class style:
                       | (HIERARCHY if self.hierarchy is not None else 0)
                       | (FONTS if (self.font_size is not None or self.weight is not None or self.font is not None
                                    or self.level is not None) else 0)
-                      | (LOOKS if self.effect is not None else 0))
+                      | (LOOKS if self.effect is not None else 0)
+                      | (OPENS if self.expanded is not None else 0))
 
     def _row(self):
         row = {name: getattr(self, name) for name in PROPERTIES}
@@ -828,6 +850,8 @@ class style:
             late = surface.loose() or late
         if late:
             EDITS[0] += 1
+        if self.gives & OPENS:
+            hold(sys.modules.get('meltygui_imgui'), row['expanded'])
         if lettered(self):
             # No view draws the text of this body: the font is pushed for it, over the root's own.
             binding = sys.modules.get('meltygui_imgui')
@@ -877,6 +901,8 @@ class style:
                 break
         if levels is not None and gave:
             levels.tell_run(gave)
+        elif gave & OPENS:
+            hold(sys.modules.get('meltygui_imgui'), stack[-1]['expanded'] if stack else (ROOT[-1] if ROOT else NOTHING).get('expanded'))
 
     def __enter__(self):
         self.push()
@@ -1067,6 +1093,8 @@ def recorder(base):
         walks = None        # `walk`), and those of its last run: a call whose row is another one is told anew
         tabled = None       # the rule of its own @style that answered it, and the table it was asked with
         before = None       # the table that was in force as its run began, while it runs
+        held = None         # what holds its branches open or shut (`expanded`): its own, its block's or a parent's
+        unheld = MISSING    # what held them where its run began, while it runs (`hold`)
 
         def begin_view(self, width, height, x, y, label):
             levels = self.levels()
@@ -1090,6 +1118,7 @@ def recorder(base):
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
                 self.margin = levels.rule(self.node, self.name, 'margin')
                 self.hierarchy = levels.rule(self.node, self.name, 'hierarchy')
+                self.held = levels.rule(self.node, self.name, 'expanded')
                 if self.margin is not None and not hasattr(levels.owner.imgui, 'STYLE_CASCADE'):
                     raise RuntimeError('style(margin=...) needs meltygui-imgui 2.0.14: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
@@ -1160,6 +1189,8 @@ def recorder(base):
                 self.before = style_calls.TABLE.get()
                 style_calls.put(self.inside)
                 levels.live = True
+            # Its body runs under what holds its branches, wherever it runs from: called, or alone.
+            self.unheld = hold(levels.owner.imgui, self.held)
             tint = levels.backdrop(self.node) if self.rule is not None or self.fonted else None
             margin = self.margin
             if callable(margin) or margin != self.edged:
@@ -1233,6 +1264,10 @@ def recorder(base):
             if self.before is not None:
                 style_calls.put(self.before)
                 self.before = None
+            if self.unheld is not MISSING:
+                levels = self.levels()
+                hold(levels.owner.imgui if levels is not None and levels.owner is not None else None, self.unheld)
+                self.unheld = MISSING
             base.end(self)
 
         def end_view(self, end_if_idle):
@@ -1245,6 +1280,9 @@ def recorder(base):
             if self.before is not None:
                 style_calls.put(self.before)
                 self.before = None
+            if self.unheld is not MISSING:
+                hold(levels.owner.imgui, self.unheld)
+                self.unheld = MISSING
             if self.moved:
                 levels.settle(self)
             if cascades and self.cascaded != self.flowing:
@@ -1401,6 +1439,10 @@ class Levels:
         row = STYLES.get(name) if name else None
         if type(row) is class_style.Decoration:
             row.read(self, 0)
+        # (F11 trial: what an immediate root's `@style` holds, for the branches its body draws; else
+        # what a style pushed around the frame holds.)
+        held, loose = row.get('expanded') if row is not None else None, LOOSE.get()
+        hold(self.owner.imgui, loose[-1]['expanded'] if held is None and loose else held)
         if row is None or all(row.get(name) is None for name in LETTERS):
             return False
         binding = self.owner.imgui
@@ -1709,7 +1751,9 @@ class Levels:
             owner.wake_next(node)
             self.tell_fonts(scope, row)
         elif pushed.gives:
-            self.tell_run(pushed.gives)
+            self.tell_run(pushed.gives & ~OPENS)
+        if pushed.gives & OPENS:
+            self.hold(node)
         if pushed.gives & FONTS and hasattr(scope, 'font_open'):
             if scope.__class__ is not self.kind:
                 # The first push of an app: this run still has the binding's own recorder, which
@@ -1752,11 +1796,23 @@ class Levels:
             elif user != node and user not in owner.stack and user in owner.records:
                 owner.wake_next(user)
 
-    def tell_run(self, what=COLOURS | MARGINS | FONTS | LOOKS | HIERARCHY):
+    def hold(self, node):
+        """What holds the branches drawn in the rest of the running view's run: the push on top, and
+        under it what the run began with (its own `@style`, the block it is called in, a parent's)."""
+        stack = self.stacks.get(node)
+        held = stack[-1]['expanded'] if stack else None
+        if held is None:
+            owner = self.owner
+            held = self.rule(node, _renderer_name(owner.records[node][2]) if node else owner.imgui_input.root, 'expanded')
+        hold(self.owner.imgui, held)
+
+    def tell_run(self, what=COLOURS | MARGINS | FONTS | LOOKS | HIERARCHY | OPENS):
         """Tell the binding the rules of the rest of the running view's run: the push on top, and
         under it what the run began with. `what`: only those a style that was pushed or popped
         gives (`style.gives`), since the others are as the binding was told them."""
         node = self.owner.stack[-1]
+        if what & OPENS:
+            self.hold(node)
         scope = self.owner.captures.get(node)
         if scope.__class__ is self.kind:
             stack = self.stacks.get(node)

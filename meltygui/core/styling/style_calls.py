@@ -310,6 +310,18 @@ def led(table, key, passed):
     return table, tuple(steps)
 
 
+def inside(table, value, key):
+    """A value no view is called for (a dict among a collection's values, drawn as rows of it) under
+    `key`: (the style the rows of `table` give it, or None; the table in force inside it). The same
+    step `led` takes for a value on the way to an item."""
+    thing, name = value.__class__, key if key.__class__ is str else None
+    told = led, table.told(None, thing, name, value)
+    step = table.steps.get(told)
+    if step is None:
+        step = table.steps[told] = make(table, None, thing, name, value, False)
+    return (None, table) if step is PLAIN else (step.block, step.table)
+
+
 def run(cache, target, blocks, args, kwargs):
     """Call `target` under the blocks [(style, the table in force inside it)], outermost first:
     for a callee that draws in the body that calls it. `cache` is the surface of the window that
