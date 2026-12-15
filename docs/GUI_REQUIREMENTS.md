@@ -2453,6 +2453,10 @@ working example.
   choices, including scaling existing margins by a percentage. Support
   starting from the original layout, setting all margins to zero and all
   text to one family, weight and size, then applying a second style by level.
+- **Shared margins** (2026-12-15). Measure an ambiguous gap between siblings
+  once. For a 12 px gap, the first view's trailing margin and the next view's
+  leading margin each read as 6 px in their style lambdas. Define explicitly
+  where the combined change is applied so layout counts the gap once.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."
