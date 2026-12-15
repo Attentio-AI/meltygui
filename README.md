@@ -118,8 +118,8 @@ and window lifecycle.
 
 For `@gui`, the [styling guide](docs/GUI_STYLING.md) walks through an editable
 dictionary, a view swap that keeps state and two overlapping glass lenses.
-The [relative styling design](docs/GUI_STYLING_REVIEW.md) explains which
-relationships a style should preserve and what remains open. The
+The [relative styling design](docs/GUI_STYLING_REVIEW.md) explores how
+developers can reshape their own tools while using them. The
 [24-study review](docs/GUI_STYLING_EVIDENCE.md) covers layout changes,
 interaction, and the limits of the 192-screen audit.
 Start the [two-wave styling plan](docs/GUI_STYLING_TRIALS.md) with the

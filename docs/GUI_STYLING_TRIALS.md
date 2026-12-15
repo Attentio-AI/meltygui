@@ -4,6 +4,8 @@
 
 The developer using the tool designs it while it runs. A flick of the mouse should be able to rearrange the whole UI at 120 fps. The existing drawing and its Jacobian give the developer somewhere to start. They discover the design by changing a rule, seeing what happens and changing it again.
 
+**What can I do now that used to be out of reach?** Start an experiment with an edit you wish you could make. It might take changes in dozens of places today. Show how much of it a practiced developer can do in one motion, then how freely they can vary the result. A little learning or setup can be worthwhile when every subsequent edit gets faster.
+
 **Let the design break without breaking the ability to design.** Push an edit through overlap, clipping and major reflow. If an exact solution is unavailable, try a useful, reversible approximation before limiting the edit. A smooth slider that silently stops affecting half the interface has lost coverage. Keep the gesture responsive and the means to revise or undo it within reach. The developer decides which relationships to keep.
 
 **The application is an interface for editing its own construction.** Start at either end of the [live editing loop](#live-editing-loop). Edit code and see the UI change. Right-click the result, follow its contributors back to the source, edit one and see every dependent use respond.
@@ -14,6 +16,7 @@ The developer using the tool designs it while it runs. A flick of the mouse shou
 
 **Existing pieces.** Lukas developed source selection and editing through the `@render_func` inspector over many iterations. Its parameter rows in `meltygui/view/inspection_view.py` distinguish the resolved result from the value at a selected source. `set_anywhere` in `parameter_core.py` handles the write. Use that interaction as prior work for `@gui`. The new work connects the following pieces.
 
+- **Undo across code and UI has a precedent.** In the `@render_func` prototype, [the draw wrapper](../meltygui/core/core_render.py) reports the originating edit to [`handle_undo`](../meltygui/state/core_undo.py) as the draw function returns. Undo and redo send the restored value through the same return path. The parent writes it back like any other edit, keeping code and UI in sync. In `@gui`, editor commands use the framework stack, but [a direct tree write](NATIVE_EDITOR.md#not-there-yet-1) still counts as an external edit.
 - The [Rust editor](NATIVE_EDITOR.md#what-works) offers an inline picker for color literals. [`Source.tree`](NATIVE_EDITOR.md#sourcetree-the-code-as-keys-and-values) exposes code as editable values. `draw_any` can route an RGB float tuple to the ordinary picker.
 - [`@save`](GUI_VIEW_GUIDE.md#5-state) gives the developer a class to edit from either side. With `@save(to_code=True)` the class's own code stores its values. A file-backed tree edit can update the live class. Ordinary class edits write back at checkpoint or exit. A private text copy has a separate lifetime.
 - The [layout inspector](GUI_STYLING.md#inspect-an-edge-derivative) already relates selected edges to measurements. Following an arbitrary rendered property to an editable source and completing the round trip is a goal for these trials. The existing layout recorder covers selected numeric paths.
@@ -24,7 +27,7 @@ The developer using the tool designs it while it runs. A flick of the mouse shou
 2. **UI to code.** Right-click a button and pick its background. Follow the winning rule, inherited contributions and writable inputs. Select the shared field, change it and watch both buttons. Repeat with a local contribution and watch just one change. Where there is no local owner yet, compare offering a local style override with navigating to the shared definition. Check that right drag still resizes.
 3. **A derived value.** Repeat on a gap with two contributing inputs. Use the [Jacobian](GUI_LAYOUT_AD.md#when-two-inputs-look-identical) to show what each would move, including effects on siblings. Compare dragging the chosen input directly with dragging the result and solving for that input. A dependency trace identifies origins. A derivative describes sensitivity. The developer chooses the scope.
 4. **An extreme edit.** Push beyond the exact fit, pause without releasing, reverse and keep editing. Compare the best available local change with the exact-only result. Record the requested and achieved change and which other relationships moved. If the mapping is ambiguous or a derivative vanishes, keep the known sources directly editable. Approximate the response while keeping the source target explicit. Equal pixels cannot identify an owner.
-5. **Back again.** Undo, edit the source from the other side, checkpoint and reopen. Check the intended field, unaffected code, other uses and return to idle. Try an edit that moves its own control, as in the earlier theming lab work. Keep live feedback independent of file I/O and verify the editor, tree and running value converge.
+5. **Back again.** Change a value from the UI and another in code. Undo both from the UI and redo them from the code editor. Watch the literal, live field and dependent views after each step. Record where the shared history stops today. Checkpoint and reopen. Check unaffected code and return to idle. Try an edit that moves its own control, as in the earlier theming lab work. Keep live feedback independent of file I/O and verify the editor, tree and running value converge.
 
 **Who tests it.** In wave one, A2 and F2 use the same source-backed control for Fit and establish the forward comparison. Each other pair records what drives its edit and where the response runs out. In wave two the [combined inspector](#combined-inspector) owns the round trip. Space supplies a derived numeric case and Authoring compares the effort of reaching the same result from each side. No pair waits for another implementation to start. Reuse the existing slots.
 
@@ -95,7 +98,9 @@ See [the design decisions](GUI_REQUIREMENTS.md#local-style-decisions), [current 
 
 ## How to run a pair
 
-**Protect the ability to keep designing.** Identify the rule or editable value that drives the gesture. Try a sweeping change, including one that exceeds an exact fit. Try a reversible approximation before reducing coverage. Compare what the gesture requested with what moved, then reverse it. Record a remaining limit even if the result looks good.
+**Show the most ambitious edit each version makes possible.** The matched cases below give a fair comparison. Also try something the reference makes impractical. Use the result to decide the next edit on the spot. Show both moves and the rule or value that drives them. This is where a new capability can show up even if the matched cases look identical.
+
+Push past an exact fit. Try a reversible approximation before reducing coverage. Compare what the gesture requested with what moved, then reverse it. Record a remaining limit even if the result looks good.
 
 1. **Predict.** State what should change, what must stay put and one observation that would make you abandon the idea. Capture the reference on the current runner. Inspect stock without a style, stock with the closest available edit, and your build with the requested edit. Identify any difference in the requests. Also remove the style on your build.
 2. **Explore.** Make the smallest working version on the hard case. Try a restrained and an exaggerated setting. Then vary one decision at a time. Keep one losing example with its reason. Remove the new part once to show it caused the difference. Stop tuning when the next fix would need a special case for this screen.
@@ -354,11 +359,11 @@ Use the shader's existing `size`, `p` and `shape`. Compare a constant radius wit
 
 ## Authoring
 
-**Question.** Which version can I understand, edit and reuse with the fewest exceptions? Have a designer make conversations airier without making the timestamp feel like a separate row. Reverse just the spacing change while keeping the new typography.
+**Question.** How much can I change together, and how easily can I separate those changes again? Make conversations airier without making the timestamp feel like a separate row. Reverse just the spacing change while keeping the new typography.
 
 Use an editable dictionary containing a nested dictionary, text, a number and a Boolean, the retained three-card feed, 59 Form and 29 Chats. Start with no style. Use a single dial `d` from −1 through 0 to 1. On a reference card aim for an 8 px gap becoming 4, 8, 12 px, an 18 pt principal label becoming 16, 18, 20 pt and a secondary label staying 2 pt smaller where the written difference is −2. Keep the text contrast and the card's internal spacing recognizable. The reference targets match strength. Transfer is judged by the relationship.
 
-Try each recipe starting from the source and again from the visible result. Count the steps to find the right scope, change it, see all affected uses and reverse it. Include a control that restyles itself. Use a direct edit of the underlying field as the reference if the inspector is unavailable.
+Try each recipe starting from the source and again from the visible result. Separate the effort to set up the rule from the effort to use it repeatedly. Count the steps to find the right scope, change it, see all affected uses and reverse it. Include a control that restyles itself. Use a direct edit of the underlying field as the reference if the inspector is unavailable.
 
 ### F7 — Explicit stops
 
@@ -393,7 +398,7 @@ A separate Linux OSMesa capture check on 156 and 169 held the same caller, warme
 
 **Review each wave.** Allow two minutes of motion for wave one and one minute forty for wave two, plus hands-on review. For each pair, show three synchronized panes in shuffled order with one shared dial. Include the stock styled version. For Light the reference is uniform strength. For Authoring use one flat set of signed offsets calibrated on the reference, plus the two candidate recipes. Keep a plain reference available. Show a ten-second edit on the development case and ten seconds on transfer, then stop. Swap positions on a close call. Use the 30-screen wall to spot common pulses, followed by the live, readable layouts to make the decision.
 
-Ask **how far could you push the design and still keep editing it?** Try to reach the driving value from the result, change it, then return through the same range. Record any lost response, available approximation and the first moment you lost control. A dramatic or ugly intermediate composition can be intentional.
+Ask **what would you miss if you went back to the old version?** Reproduce the strongest edit on the reference. Show the extra steps it takes or the first change you cannot reproduce. Once familiar with each version, how far can you push the design and how quickly can you act on an unexpected result? Record the first loss of control as you reach the source, edit it and reverse. A dramatic or ugly intermediate composition can be intentional.
 
 Ask **which one would you keep dragging, and where did it first surprise you?** Record the choice, tie or neither and the moment.
 

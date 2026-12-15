@@ -4,11 +4,18 @@
 
 ## Design direction
 
-**Let the design break without breaking the ability to design.** The
-developer using the UI can push an edit to extremes, see it immediately
-and change direction. Try an approximation before limiting the range.
-The [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop) works
-toward making the code and the running UI two ways to edit the same thing.
+**Design for the developer who uses this tool every day.** The person
+writing the style is also the person navigating the result. They can
+invent their own visual conventions, apply them across an application
+with a few rules and change their mind as they work. Favor a control
+that turns a long sequence of edits into one quick gesture, even when
+it takes practice to learn.
+
+**Let the design break without breaking the ability to design.** Push an
+edit to extremes, see it immediately and change direction. Try a useful
+approximation before limiting the range. The [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop)
+works toward making the code and the running UI two ways to edit the
+same thing.
 
 **The app supplies the starting layout. The style author does the design.**
 The original example was a heading that stays two points larger than its
@@ -16,13 +23,20 @@ subheading as the typography changes. The same idea applies to a label's
 contrast against its background and the space between two rows. A useful
 style can preserve a relationship, exaggerate it or replace it.
 
-**How easily can someone get from the existing design to the one they want?**
-Use the [test layouts](DEVELOPMENT.md#the-imgui-layout-gauntlet) to explore
-that question visually. For example, give conversations more breathing room
-while keeping each timestamp close to its message. Drag the spacing up and
-back down, then try the same style in another app.
+**What becomes practical to try?** Often you discover the design while
+editing. In the [test layouts](DEVELOPMENT.md#the-imgui-layout-gauntlet),
+try giving conversations more breathing room while keeping timestamps
+close to their messages. Then go further. Can you move from a dense
+overview to a spacious reading view in one gesture, stop at an interesting
+point and change just the relationship that caught your eye? Try the
+same rule in another app.
 
-- **Expressiveness.** Can I describe that change without knowing how the app draws a row?
+First judge the range of designs you can reach and the effort of moving
+between them. A surprising result can be worth keeping. Improve
+predictability by helping the developer see and steer the change.
+Keep the full range available.
+
+- **Expressiveness.** Which changes can I combine or control independently without knowing how the app draws a row?
 - **Predictability.** Can I tell which gaps will grow and which will stay tight?
 - **Continuity.** Do the rows move smoothly throughout the edit and return to their starting positions?
 - **Transferability.** Does the same rule give a similar result in another layout without special cases?
@@ -243,9 +257,9 @@ reveal in Entry Points and measure input-to-display latency in a real window.
 
 **Still open.** Layer syntax, who physically applies a shared gap, how
 to treat parent insets and small controls, how margins enter during reveal,
-and what to preserve when a request cannot fit. Keep measurement and
-placement alternatives open until they have been compared on the same
-cases. The proposed test order is a recommendation.
+and which approximations give the developer the most control when a
+request cannot fit. Compare measurement and placement alternatives on
+the same cases. The proposed test order is a recommendation.
 
 ---
 

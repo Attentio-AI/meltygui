@@ -400,5 +400,7 @@ measure how often a recording is rebuilt and how much of it is queried.
 | Recorded edges agree but pixels or clicks differ | Clip, paint order, scroll range, input routing and frame scheduling |
 
 The [current measurements and proposed experiments](GUI_STYLING_EXPERIMENTS.md)
-separate these outcomes. The goal is a predictable edit in the interface.
+separate these outcomes. Judge a better measurement by the edit it makes
+possible or easier to control. An exact fit can fail while a useful
+[approximation](#when-two-inputs-look-identical) still moves the layout.
 Reconstructing every possible execution of the application is unnecessary.

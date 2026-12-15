@@ -2469,6 +2469,10 @@ experiments. The placement algorithm remains open.
 
 <a id="local-style-decisions"></a>
 
+- **Power in everyday use** (2026-12-15). Design for developers shaping
+  their own tools. Favor the range and speed of edits they can make with
+  practice, even when the more powerful interaction takes longer to learn.
+  Judge experiments by what becomes possible or practical to do.
 - **Edit the application from either side** (2026-12-15). Build on the
   source editing workflow in the earlier `@render_func` inspector. In `@gui`,
   start from a rendered property, follow its inputs back to an editable
