@@ -118,9 +118,10 @@ and window lifecycle.
 
 For `@gui`, the [styling guide](docs/GUI_STYLING.md) walks through an editable
 dictionary, a view swap that keeps state and two overlapping glass lenses.
-The [styling review](docs/GUI_STYLING_REVIEW.md) tracks local style rules,
-the Entry Points layout experiment, [coverage](docs/GUI_STYLING_REVIEW.md#coverage-and-correctness)
-and the next milestone.
+The [relative styling design](docs/GUI_STYLING_REVIEW.md) explains which
+relationships a style should preserve and what remains open. The
+[24-study review](docs/GUI_STYLING_EVIDENCE.md) covers layout changes,
+interaction, and the limits of the 192-screen audit.
 
 For framework design, feature ownership and render-function patterns, see
 [Contributing](CONTRIBUTING.md). [Development](docs/DEVELOPMENT.md) covers setup,

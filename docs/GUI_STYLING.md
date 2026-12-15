@@ -2,8 +2,12 @@
 
 **Guide for app authors | 15 December 2026**
 
-This page describes the current interface. The [styling review](GUI_STYLING_REVIEW.md)
-tracks the proposed local rules, reset workflow and measured limits.
+This page describes the current interface. Start with an ordinary view.
+Apply a style from its caller to change how that view and its contents
+look. The [design direction](GUI_STYLING_REVIEW.md#design-direction)
+explains why. Resetting all measured gaps and then formatting by level
+remains a [design target](GUI_STYLING_REVIEW.md#reset-then-format).
+The [evidence review](GUI_STYLING_EVIDENCE.md) lists known limits.
 
 Start with the smallest change that expresses your intent. Use a property to change a look, `inside` to pick calls, `view` to replace a renderer, and `effect` to change how a fill is painted. A view can keep drawing and editing its value the same way under all four.
 
@@ -192,11 +196,16 @@ Painted containers can expand into space beside them. Their contents move
 with them. The surrounding viewport still clips drawing and input.
 
 A four-number **list** gives four successive uniform margins. Use a **tuple**
-for four sides. A margin rule sees the surrounding margin as `parent` and
-four zeros as `delta`. Both `margin=0` and a rule returning zero leave an
-authored 8 px gap intact when applied alone. To remove that gap in a
-supported stack, subtract 8 px once from the preceding bottom margin or
-4 px from each facing side.
+for four sides. A margin rule sees the surrounding margin adjustment as
+`parent` and four zeros as `delta`. It cannot read the authored whitespace
+between two items. In a supported stack, subtract 8 px from the preceding
+bottom margin or 4 px from each facing side to close a known 8 px gap.
+
+**Zero adds no space.** Applied alone, `margin=0` should preserve the
+8 px gap. A rule returning zero takes a level. Returning `None` skips it.
+There are [known neutral-margin bugs](GUI_STYLING_EVIDENCE.md#neutral-margins),
+including a button that captures the wrapping width of a following paragraph.
+For an unstyled baseline, omit the style entirely.
 
 Nested style blocks resolve each property separately. Two numeric offsets can
 add. An inner list or rule can replace an outer one. In a three-card test,
@@ -857,7 +866,10 @@ A check on an incoming frame cannot wake an idle application by itself. Keep set
 | Symptom | First check |
 | --- | --- |
 | A rule hits the wrong thing | Identify the function actually called, its value type and its name. Check for a nearer block with a literal `inside` table. |
-| A style vanishes at a child | Check whether it is `effect`. Match the child explicitly. |
+| An effect vanishes at a child | Effects stop at the directly styled view. Match the child explicitly. |
+| A margin moves a panel but leaves its rows alone | Compare a scalar with a list at the intended [level](#style-levels-today). A child window may move as a unit. Check available height and [supported row calculations](#measured-relative-margins). |
+| A small edit changes a different gap | Compare the same edit without styling, then at a larger height. Look for a wrap, a scrollbar or a [change of placement path](GUI_PROTOTYPE.md#relative-layout). |
+| Undo looks right but an intermediate state is wrong | Compare the same content, dimensions and style in a fresh view and after the edit. Check the first draw and subsequent draws separately. See [examples](GUI_STYLING_EVIDENCE.md#interaction-and-time). |
 | A lens looks clear or blank | Draw a strong pattern first, in the same pass. A separately rasterized root, popup or floating window cannot sample its surroundings in another pass. |
 | An effect looks exactly like the unstyled fill | Read the shader diagnostic on stderr. A failed program falls back to the original fill. Try a solid colour such as `return vec4(1.0, 0.0, 0.0, 1.0);` to verify the target. |
 | Text becomes hard to read | Check the edited values, branch labels, dim counts and selection over the brightest backdrop. Keep a darker area under text and use less distortion on small fields. |

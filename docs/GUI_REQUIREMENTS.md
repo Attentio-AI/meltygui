@@ -1572,10 +1572,18 @@ working example.
 
 ## 18. Styling
 
-Start with the [local style decisions](#local-style-decisions) for the
-15 December direction. The [styling guide](GUI_STYLING.md#write-relative-rules)
-covers the running interface and the [review](GUI_STYLING_REVIEW.md)
-tracks implementation progress. Earlier entries record decisions at the time.
+**Current direction, 2026-12-15.** The app supplies the starting geometry
+and relationships. The style author decides how to change them. Ordinary
+ImGui code and Melty views should work without predicting a style or
+cooperating with its implementation. Views can measure styled content
+provided the layout settles. This revises the 9 December measurement rule.
+
+Start with the [local style decisions](#local-style-decisions) and
+[design rationale](GUI_STYLING_REVIEW.md#design-direction). The dated
+history below includes superseded experiments. The [guide](GUI_STYLING.md)
+covers what callers can use now. The [24 studies](GUI_STYLING_EVIDENCE.md)
+record observations. The [next experiment](GUI_STYLING_REVIEW.md#next-milestone)
+is a proposal. The review leaves the placement algorithm open.
 
 - **Styling stays out of `@gui`** (2026-11-30). "With @renderfunc, styling was
   deeply part of the framework. Part of the @gui redesign motivation is getting
@@ -2456,6 +2464,12 @@ tracks implementation progress. Earlier entries record decisions at the time.
 
 <a id="local-style-decisions"></a>
 
+- **Where the design happens** (2026-12-15). Use the existing UI as the
+  starting point for design through styles. Keep participation rules simple
+  and let local lambdas express choices such as preserving tight spacing.
+  A neutral offset preserves the starting values. Resetting measured gaps
+  and formatting the result are distinct steps of the desired workflow.
+  See the [worked comparison](GUI_STYLING_REVIEW.md#three-different-operations).
 - **How far to infer layout** (2026-12-15). Infer enough structure for
   styles to feel reasonable, edits to have predictable effects and layouts
   to stay consistent across frames. Several groupings can work equally well.

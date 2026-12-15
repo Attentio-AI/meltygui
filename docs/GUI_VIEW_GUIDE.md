@@ -670,8 +670,12 @@ here). The mechanism is `ImGuiInput.process` and `finish` in
 
 ## 10. Drawing
 
-For complete examples of relative properties, selectors, view swaps and shader
-effects, see [Styling MeltyGUI views](GUI_STYLING.md).
+Draw the view as you normally would. A caller can style a view that knows
+nothing about styling. The view can measure styled text and available
+space. It should settle with the same inputs and keep drawing, scrolling
+and input aligned. See the [design rationale](GUI_STYLING_REVIEW.md#design-direction)
+and [working examples](GUI_STYLING.md) for relative properties, selectors,
+view swaps and shader effects.
 
 ```python
 FACE = (0.20, 0.24, 0.30)                                            # r, g, b[, a]: a colour is floats

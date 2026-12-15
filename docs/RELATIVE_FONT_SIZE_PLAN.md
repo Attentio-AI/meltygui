@@ -1,9 +1,12 @@
 # Relative font size on the corner radius system (plan)
 
-2026-12-15. See [local style rules](GUI_STYLING_REVIEW.md#local-style-rules)
-for the proposed reset and formatting layers. Flowing text already uses
-styled font metrics. Preserving inferred paragraphs through a reset and
-styling them as rectangles remains open.
+**Historical proposal.** For the current font interface see the
+[view guide](GUI_VIEW_GUIDE.md#10-drawing) and [runtime](GUI_PROTOTYPE.md#relative-fonts-stylefont_size-styleweight).
+Flowing text can use styled metrics if the layout settles. A rule can
+step at a block and again at a nested view, while a numeric offset applies
+once in its scope. The [15 December design](GUI_STYLING_REVIEW.md#reset-then-format)
+preserves paragraphs across a proposed reset. The [testing notes](DEVELOPMENT.md#reproducing-the-styling-studies)
+explain why a bare host can make font changes appear inert.
 
 2026-12-14. Flowing text now measures with its fill font and wraps inside
 container margins. See [the current layout path](GUI_PROTOTYPE.md#relative-fonts-stylefont_size-styleweight).

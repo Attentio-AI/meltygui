@@ -533,19 +533,29 @@ on its last run ([test_gui_readers.py](../tests/test_gui_readers.py)).
 ### Relative layout
 
 The [style guide](GUI_STYLING.md#measured-relative-margins) covers the
-current interface. The [review](GUI_STYLING_REVIEW.md) separates working
-placements from the proposed reset and formatting layers.
+current interface. See the [design direction](GUI_STYLING_REVIEW.md#design-direction)
+for what should survive an edit and the [evidence](GUI_STYLING_EVIDENCE.md)
+for what currently does. Ordered reset and formatting remain open.
 
 **Ownership and movement.** In the ImGui binding, `visual_hierarchy.h`
 groups original paint by containment, alignment, repetition and whitespace.
 The first submission starts from an empty tree. On a changed batch the
 grouping pass uses previous neighbors to resolve ambiguous breaks.
+`Tree::update` skips identical submissions. When geometry changes,
+`Partition::memory` adjusts a split threshold using the previous immediate
+owners of two representative leaves. Different rows can share a section
+even when those owners differ. This explains how a rigid translation
+can trigger a new split. See the [paired controls](GUI_STYLING_EVIDENCE.md#history-and-grouping)
+before changing how the hierarchy uses history.
 `visual_paint.h` resolves distinct boundaries per side. The same tree can
 suggest that a chart belongs to a row without telling us whether moving
 the row will grow its panel.
 
 **Measured placement.** [Layout.draw](../meltygui/core/styling/layout_style.py)
-selects the path for a retained scope.
+selects the path for a retained scope. The entry point is
+[`_draw_layout`](../meltygui/core/styling/relative_style.py). With the
+measurement binding available, it can run for a margin on a capture that
+is not itself scrolling. An ImGui child inside it may still scroll.
 
 - Native rules handle ordinary supported margins and provide the fallback.
   Existing fills still supply the levels for relative colors and radii.
@@ -560,6 +570,29 @@ selects the path for a retained scope.
   inside child windows and hosted apps. This path shares allocation checks
   with the retained solver. It recognizes specific source expressions and
   can miss an equivalent calculation written through another helper.
+
+**Reading a placement result.** Trace the route before interpreting
+`capture.layout.applied`.
+
+| Entry | What happens |
+| --- | --- |
+| [Embedded frame loop](../meltygui/core/rendering/gui_module.py) | `Layout.draw` gives the app the scope for this call. The hosted view calls `Layout.hosted`, which runs `Children.hosted`. `Children.draw` sets `applied` when it records rows or partitions. |
+| Direct body naming `begin_child` with the row binding | `Children.direct` tries to compile local measurements. Unsupported bodies draw normally. |
+| Other eligible retained body | The general plan needs a nonempty list or tuple argument, traceable source and supported painting calls. It records, selects adjustments and tries to commit the recording or reuse a checked placement. |
+| Explicit inverse experiment | [The solver probe](GUI_STYLING.md#infer-a-placement-from-a-visual-group) asks for a particular geometric change. Track the objective, usable input directions, fit and replay separately. |
+
+In the hosted readout, an unset flag at the last frame does not say
+whether the general solver could fit a supplied set of equations. The
+positive control exercises recognized rows. Conversely, a set flag alone
+does not verify that the enclosing paint, clip and hit regions agree.
+
+**When reuse goes wrong.** [`_matches`](../meltygui/core/styling/layout_inverse.py)
+checks the root, shallow argument signature and recorded numeric fields.
+An unchanged outer item can take a different branch or acquire a new nested
+row. Offsets keyed by site and object can then miss their target. A body
+rerun can still reuse its recording. Compare the same intermediate input
+against a fresh recording. Distinguish this from grouping history and from
+native scrollbars responding to the previous frame's content.
 
 [Layout relations](../meltygui/core/styling/layout_relations.py) join records
 within a window to the objects supplying measurements. An index addresses an

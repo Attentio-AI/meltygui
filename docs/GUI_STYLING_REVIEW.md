@@ -2,9 +2,60 @@
 
 **15 December 2026 | Relative layout and style composition**
 
-The goal is to redesign an existing UI through styles alone. Our working example is Entry Points embedded in Tile View. **Measured margins work on several real layouts. A general reset followed by level-based formatting is still a design target.**
+## Design direction
 
-For runnable examples use the [styling guide](GUI_STYLING.md). See the [decisions](GUI_REQUIREMENTS.md#18-styling), [implementation map](GUI_PROTOTYPE.md#relative-layout), [measurements](#coverage-and-correctness) and [next milestone](#next-milestone). The [earlier review](#authoring-review-from-12-december) covers selectors and effects.
+**The app supplies the starting layout. The style author does the design.**
+The original example was a heading that stays two points larger than its
+subheading as the typography changes. The same idea applies to a label's
+contrast against its background and the space between two rows. A useful
+style can preserve a relationship, exaggerate it or replace it.
+
+| Question | Where to look |
+| --- | --- |
+| What did Lukas decide? | [Current decisions](GUI_REQUIREMENTS.md#local-style-decisions) and the dated history in [section 18](GUI_REQUIREMENTS.md#18-styling) |
+| What can an application do now? | [Working API](GUI_STYLING.md) and [levels by property](GUI_STYLING.md#style-levels-today) |
+| How does placement work? | [Runtime paths](GUI_PROTOTYPE.md#relative-layout) and [measurement examples](GUI_STYLING.md#measured-relative-margins) |
+| What did we verify? | [24 studies and cross-checks](GUI_STYLING_EVIDENCE.md) and [reproduction](DEVELOPMENT.md#reproducing-the-styling-studies) |
+| What is still a proposal? | [Next milestone and open decisions](#next-milestone) |
+
+### How the design evolved
+
+- **30 November–1 December.** An ordinary ImGui app and a Melty view
+  should both be styleable from outside. The view draws normally. Draw-list
+  interception was the first technique explored.
+- **9–14 December.** Keep styling knowledge out of views and `draw_any`.
+  The later decision allows a view to observe styled measurements so text
+  can reflow, provided the layout settles. Numeric values are signed offsets.
+  A rule supplies its result. Overlap can be deliberate.
+- **14 December.** In Entry Points embedded in Tile View, the usage pie
+  should travel with its metadata line. A margin on a conversation should
+  move its siblings. Those are separate questions about grouping and
+  movement. Measurement and automatic differentiation explore the second.
+- **15 December.** Use simple local rules. Preserve useful structure when a
+  style removes the visual clues that revealed it. Aim for a general working
+  sequence before accumulating special cases. The 24 studies improved the
+  examples and controls. They did not select a replacement algorithm.
+
+### Trace one edit
+
+In an isolated Entry Points experiment a chat was halfway open. Adding
+1 px to its full height moved the painted bottom by 1 px, the enclosing
+panel bottom by 0.5 px and the next cursor position by 0.5 px. Moving only
+the reserved space left the paint behind. One rectangle cannot describe
+all those responses. The experiment used extracted calculations and a
+stand-in painter. How a margin should enter during reveal remains open.
+
+| Responsibility | Question to ask when a style behaves unexpectedly |
+| --- | --- |
+| Visual hierarchy | Which pieces belong together, and which sides coincide? |
+| Measurement | Which inputs move those edges, siblings, clips and scroll limits? |
+| Relative styling | What change did the local rule request for each relationship? |
+| Placement | Given the actual space and constraints, what changed in drawing, allocation and input? |
+| Time | Which relationships stayed stable through the edit, reversal and redraw? |
+
+These questions help locate the first discrepancy. They do not prescribe
+five passes or a new API. A data path, a view call and a painted group
+can refer to different things. See the [selector review](#authoring-review-from-12-december).
 
 ## How far to infer layout
 
@@ -24,11 +75,28 @@ One way to keep level lists local is to pass the remaining stops down the tree. 
 
 An inferred paragraph should be as styleable as a drawn rectangle, including a background. Let lambdas express how tightly to space items. The treatment of small controls is still open.
 
+### Three different operations
+
+| Operation | Example | Expected behavior |
+| --- | --- | --- |
+| Leave the layout alone | Apply `margin=0` alone | Keep the authored gap, wrapping and reachability. [Known exceptions](GUI_STYLING_EVIDENCE.md#neutral-margins) are defects. |
+| Preserve a local difference | Return `parent + delta` for an additive property | A child 6 pt smaller stays 6 pt smaller as the parent changes. |
+| Reset and redesign | Clear existing gaps and normalize typography before styling by level | The next layer sees the reset relationships. The same groups remain addressable. |
+
+The third row is a design target. Today a margin rule gets four zeros as
+`delta`. A numeric zero adds no spacing. A zero-valued stop consumes a
+level while `None` skips participation. Nested rules can replace earlier
+ones. None of these is a general way to erase existing whitespace.
+
 ### Reset, then format
 
 Start with two paragraphs, each containing two lines. At line origins 0, 20, 62 and 82 px the grouping engine found two paragraphs. At 0, 20, 40 and 60 px it found one, even when given the previous grouping. **Keep membership stable across style layers** so the second layer can still address both paragraphs after the first removes whitespace. Actual application changes can require regrouping.
 
-**Proposed evaluation model.** Resolve the reset and the design in order before applying the combined placement. The API for composing layers is open.
+**Agreed local semantics.** Each layer works from the previous layer’s
+results. The renderer may keep the original geometry internally to locate
+items, validate constraints and support undo. The rule needs only its
+local relationship for an additive property. The syntax for stacking
+layers and the proposal to apply their combined placement once remain open.
 
 | Local input | Meaning for an additive property |
 | --- | --- |
@@ -51,7 +119,9 @@ The agreed convention for ambiguous spacing between siblings is to measure the g
 | Clear A’s contribution | 0 px | 6 px | 6 px |
 | Double B’s contribution | 0 px | 12 px | 12 px |
 
-Splitting the intermediate 6 px again would incorrectly produce 3 + 6 = 9 px. The proposed owner of the physical change is the enclosing layout. It combines the requests once and changes the measurement that actually controls the gap. Here the final gap already matches the measured one.
+Check the intermediate contributions too. A style that never runs would
+also start and end at 12 px. Splitting the intermediate 6 px again would
+incorrectly produce 3 + 6 = 9 px. The proposed owner of the physical change is the enclosing layout. It combines the requests once and changes the measurement that actually controls the gap. Here the final gap already matches the measured one.
 
 **Open question.** A 12 px parent inset could be shared padding, centering slack for an 80 px item in 104 px, or extra clickable area. Automatically splitting every inset risks disturbing alignment or removing hit area. Keep that decision separate from the sibling convention.
 
@@ -68,7 +138,16 @@ Today a margin is an adjustment to authored spacing. With an 8 px gap, a zero-re
 
 ## Coverage and correctness
 
-**15 December 2026.** These checks answer different questions. Visual grouping uses anonymous geometry. The [ImGui gauntlet](DEVELOPMENT.md#the-imgui-layout-gauntlet) exercises real drawing code. The independent Astra review used 140 screens. The repeat below includes 30 more screens with fonts, images, controls and other widgets.
+**Latest evidence, 15 December.** The [192-screen audit](GUI_STYLING_EVIDENCE.md#the-192-screen-audit)
+has 183 comparable screens after exclusions. The list margin changed 97
+and left 86 unchanged. No final submission on those screens registered
+measured placement. The positive control did. The audit exercises the
+hosted path. See [what the runs measured](GUI_STYLING_EVIDENCE.md#what-the-runs-measured)
+before comparing numbers from different studies.
+
+**Earlier baseline, same date.** The independent review used 140 screens.
+The repeat below added 30. It predates the 22 application ports. Keep the
+explicit solver requests and recorder results separate from hosted styling.
 
 ### Grouping
 
@@ -87,6 +166,9 @@ On 1,747 measured layouts, exact group membership scored **0.610 mean F1 per sce
 Tracing where the [solver](../meltygui/core/styling/layout_inverse.py) stopped showed 202 requests with no usable geometry objective and 275 without a usable measurement direction. Only nine reached the numerical fit. The extra 30 screens added no sampled solver requests. The immediate bottleneck is building the equations.
 
 ### Failures to reproduce first
+
+These are early reproductions. Later [interaction and reversal controls](GUI_STYLING_EVIDENCE.md#interaction-and-time)
+separate settled errors, temporary changes and native feedback.
 
 - **Recorder.** In [Mixer](../tests/gauntlet/screens/162_mixer_controls.py), [Inspector](../tests/gauntlet/screens/163_inspector_controls.py) and [Colour grading](../tests/gauntlet/screens/164_colour_grading_controls.py), increasing a child width by 1 px moved two coordinates per screen by 1 px where the recorder predicted zero. In Inspector, also vary `STATE["panel_width"]` and `LABEL_WIDTH` independently.
 - **Clipping.** Three 40 px cards painted at 36, 26 and 16 px on first draw and reorder. A forced redraw showed all three at 40 px. Placement moved vertices while the local draw clips stayed behind.
@@ -116,16 +198,38 @@ Margin changes reused the recording. Every reversal rebuilt it. Idle checks exec
 
 ## Next milestone
 
-**Recommended test.** Use one unmodified hosted screen with two text-only paragraphs, a painted equivalent, a clickable row and a partially opening child.
+**Proposed experiment.** Run one ordinary drawing routine as a retained
+`@gui` view and an embedded ImGui app. Include two text-only paragraphs,
+a painted equivalent, a clickable row and a partially opening child.
+Repeat a real conversation reveal in Entry Points. Keep application code
+independent of the styles. The complete sequence is still unbuilt.
 
-**Check a sequence.** Increase a margin in small steps, reverse it and return to the starting value. With room available, the gap should grow and shrink with the edit and return to its starting size. Watch for drift, flicker and unrelated changes of level. Repeat while opening the child and resizing through a line wrap. Allow the wrap itself and check that the layout settles without oscillating.
+1. **Identity.** Compare plain drawing, an empty style, a zero margin and
+   a rule that skips every item. Compare clips, wrapping, visible hit areas
+   and access to the last row. Check ordinary hosting separately from any
+   harness workaround.
+2. **Reset.** Clear measured gaps and set one font family, size and weight.
+   Check both sides of the [shared gap](#shared-space-and-visual-ownership).
+   Keep ordinary and draw-list text grouped even when the paragraph break
+   loses its whitespace.
+3. **Format by level.** Style each paragraph independently. Check that a
+   generated background follows the clip without adding a hit target or an
+   extra level. Remeasure wrapping. Verify that following rows move.
+4. **Edit and reverse.** Sweep a margin in small steps with ample room,
+   then near a height limit. Translate, edit a label, open the child,
+   reorder and resize through a real line wrap. Compare intermediate values
+   with a fresh draw and with the corresponding plain transition. Allow
+   meaningful reflow and [useful grouping memory](GUI_STYLING_EVIDENCE.md#history-and-grouping).
+5. **Restore.** Remove the style. Check the first frame and settled state
+   with matching application and scroll state. Repeat in a real window
+   under normal scheduling. Measure body runs, idle work, reordering and
+   input-to-display latency against the 120 fps goal.
 
-1. Fix child lifetime, replay accuracy, clips, branch invalidation and guest identity. Require matching pixels, hit targets and scroll extents on first draw, after reordering and on a warm redraw.
-2. Give ordinary text and draw-list text stable visual identities. Track paint, allocation, hit bounds and clipping separately. A generated background should follow its paragraph’s clip, create no input target and add no new level.
-3. Normalize margins, font family, size and weight. Then style by level. Both paragraphs must remain independently addressable. Remeasure wrapped text and verify continuous motion through opening, reversal and scrolling.
-4. Measure the interaction itself, including reorder. Require one body execution at most per frame and no work while idle. Use the same screen to evaluate padding and sizing before broadening widget coverage.
-
-The implementation order is a recommendation. The composition syntax, parent insets and small-control policy remain open. Persistent branch reuse and broader widget support can follow this test.
+**Still open.** Layer syntax, who physically applies a shared gap, how
+to treat parent insets and small controls, how margins enter during reveal,
+and what to preserve when a request cannot fit. Keep measurement and
+placement alternatives open until they have been compared on the same
+cases. The proposed test order is a recommendation.
 
 ---
 

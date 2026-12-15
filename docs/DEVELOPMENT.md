@@ -211,7 +211,10 @@ left open). The readouts start a fresh context after such a change.
 .venv/bin/python tests/gauntlet/readout.py hosted           # each screen embedded under a relative margin
 ```
 
-Compare with the [dated results](GUI_STYLING_REVIEW.md#coverage-and-correctness).
+See the [192-screen audit](GUI_STYLING_EVIDENCE.md#the-192-screen-audit)
+and [earlier 170-screen baseline](GUI_STYLING_REVIEW.md#coverage-and-correctness).
+The [reproduction notes](#reproducing-the-styling-studies) distinguish
+the host and style conditions used in each.
 Report the screen count, controls and readout failures alongside the totals.
 Every mode measures each screen apart from the others (a child process, for `hosted` a
 worker that is started again) because an exception during tracing can leave an ImGui
@@ -231,7 +234,12 @@ stack open.
 - `hosted` needs a graphics session. It compares vertex buffers and checks
   state and settling. A change can come from native margins. Check the
   measured placement count separately, then verify pixels, clips and input.
-  The control should use measured placement.
+  The control should use measured placement. This mode compares a bare
+  host with and without one list margin, `[0, (0, 4, 0, 6)]`. It checks
+  the last two buffers of six submissions. “Never settles” counts only
+  a stable plain run followed by an unstable styled run. If both cycle,
+  the counter stays zero. Its placement flag covers the final submission
+  on the [hosted path](GUI_PROTOTYPE.md#relative-layout).
 
 **Hosting caveat.** `counted_children()` in [readout.py](../tests/gauntlet/readout.py)
 routes child context manager exits through the host. This avoids a second
@@ -266,6 +274,62 @@ The temporal test supplies stable IDs.
 .venv/bin/python "$BENCHMARK/evaluate.py" tools/visual_hierarchy.py
 .venv/bin/python "$BENCHMARK/temporal.py" tools/visual_hierarchy.py
 ```
+
+#### Reproducing the styling studies
+
+The [evidence review](GUI_STYLING_EVIDENCE.md) summarizes the 15 December
+research. In Hub → Files, `MeltyGUI-relative-styling-24-studies.zip`
+holds the individual reports and selected measurements. Some reports
+reference temporary lab folders. Use `Relative-styling-crosschecks.zip`
+for the portable inputs to the comparisons below. It includes the review,
+scripts, CSVs and traces. The invoice control also reads `invoice-samples.zip`
+and `invoice-synthetic.zip`. Keep the archive originals intact. The
+cross-check script regenerates CSVs in the extracted copy.
+
+Run from the checkout with its matching binding. The frame checks use
+Linux OSMesa, a temporary home and the child-exit workaround. Set `files`
+to the directory holding the three archives.
+
+```bash
+files="$HOME/Desktop/thermostat/files"
+review="$(mktemp -d)"
+unzip -q "$files/Relative-styling-crosschecks.zip" -d "$review"
+export STUDIES="$review/studies"
+.venv/bin/python -B "$review/crosscheck.py" "$STUDIES" "$files"
+bash "$review/frames.sh" 160 1
+bash "$review/frames.sh" 160 0
+bash "$review/frames.sh" 35 1
+bash "$review/frames.sh" touch 1 0
+bash "$review/frames.sh" touch 1 2
+```
+
+The second frame argument enables Melty fonts (1) or uses the bare host
+(0). For `touch`, the last argument is vertical separation in pixels.
+Compare the rightmost clip edge on 160 and text bounds on `touch`.
+Letters in a trace label distinct position hashes within that row.
+Compare hashes across rows. `screens.csv` joins studies 19, 22 and 24.
+`judgments.csv` pairs reviewer predictions. The invoice CSVs compare
+editing a label with translating the entire page.
+
+For a new comparison, choose the control that can disprove the explanation.
+
+- **Fonts and host.** The stock [test host](../tests/editor_host.py)
+  lacks a Melty font manager. For font measurements use the
+  [typeface fixture](../tests/test_relative_style.py) or the equipped
+  probe above. Record the font bake, viewport and display dimensions.
+  A control outside the 800 × 600 test display may miss input.
+- **Time.** Separate starting styled from adding a style to an existing
+  view. Compare the first frame, a settled run, a fresh draw at the same
+  intermediate state and the return journey. Match scroll, content and
+  available space. Check plain cycles too. Forced redraws cannot establish
+  normal idle scheduling.
+- **Evidence.** Count unique screen IDs, controls, exclusions and repeats
+  separately. Distinguish vertex positions, colours, atlas coordinates,
+  clips, displayed pixels and actual hit regions. Check a control that
+  should move and one that should stay put. Validate scrolling to the last
+  item. Use a real window for presentation and input latency.
+
+#### Adding a gauntlet screen
 
 Everything needed to write another screen is in `tests/gauntlet/`. `kit.py new NAME DEST` makes the
 folder an author works in: `BRIEF.md` and `API.md` (what every author is told), `TASK.md`
