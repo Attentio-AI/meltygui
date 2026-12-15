@@ -20,6 +20,12 @@ back down, then try the same style in another app.
 - **Predictability.** Can I tell which gaps will grow and which will stay tight?
 - **Continuity.** Do the rows move smoothly throughout the edit and return to their starting positions?
 - **Transferability.** Does the same rule give a similar result in another layout without special cases?
+- **Recognizability.** Can I still find the same item in another view and distinguish it from a similar item here?
+
+The [two-wave plan](GUI_STYLING_TRIALS.md#what-should-stay-recognizable) explores how
+typography, color, texture and shape can carry different parts of that information.
+A shared color can express a relationship while the typeface tells you which
+representation you are editing.
 
 Keep the heuristics simple. Use differentiation to explain surprising motion
 or improve an edit. Prefer an approximation that feels right and keeps the

@@ -2481,6 +2481,9 @@ is a proposal. The review leaves the placement algorithm open.
   hide a widget, inject an expand/collapse control around content, or keep
   an existing branch always expanded or always collapsed. Compare the
   interfaces before choosing names or how a forced state is presented.
+- **Review context** (2026-12-15). The [experiment plan](GUI_STYLING_TRIALS.md#what-should-stay-recognizable)
+  discusses recognizability alongside the other design goals. Its examples
+  illustrate the motivation and leave the visual choices to the style author.
 - **What makes styling successful** (2026-12-15). Make it easy to get from
   an existing design to the one the user wants through a simple, flexible,
   consistent interface. Lukas built the test layouts primarily to watch

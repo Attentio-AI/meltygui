@@ -4,6 +4,28 @@
 
 The test is whether someone can take an existing interface, predict the effect of a small edit, drag through it, stop anywhere and keep working. Compare two independent approaches to the same gesture with the current build as a reference. The current build can win. When the current interface cannot express a request, show the plain UI and label that limit.
 
+## What should stay recognizable?
+
+**Style can tell you what you’re looking at before you read the label.** In a busy interface, a familiar appearance helps you pick up where you left off. The same item can look at home in several different layouts and still be easy to find. The style author should be able to express that relationship once, while ordinary views keep drawing their content without knowing the visual convention.
+
+Consider a value shown in source code and again as live data in memory. The same color can show that the two belong together. Typeface, weight, size and text color can distinguish data types and help you tell which representation you’re editing.
+
+For example, the source could use monospaced text in a terminal-like panel with square corners. The live data could use San Francisco in a rounded panel with a soft shadow and a specular highlight. The two could share exactly the same palette. The point of the example is to see whether you can tell them apart at a glance. The style author chooses the fonts and materials.
+
+Use the [five design questions](GUI_STYLING_REVIEW.md#design-direction) throughout both waves.
+
+| Quality | Question |
+| --- | --- |
+| Expressiveness | Can I say which distinction matters without knowing how each view draws it? |
+| Predictability | Can I tell which cues will change and which will survive? |
+| Continuity | Can I follow the item through the edit, reversal and release? |
+| Transferability | Can I reuse the rule in another layout without special cases? |
+| Recognizability | Can I find the same thing in a different presentation and tell different things apart in the same presentation? |
+
+**Follow the content through the drawing.** A data path, a view call and a painted rectangle can all have different parents. A single view may draw several meaningful groups. Adding a decorative wrapper may add a painted level without changing what the user is looking at. When a cue changes, identify which of those relationships changed first.
+
+**Ask what each rule contributes.** An author may want to inherit a cue, override it or add another cue while preserving the first. Today [overlapping selectors](GUI_STYLING.md#resolve-overlapping-selectors) choose a winner for each property. Compare applying a contribution once at its source with repeating it at every eligible level. Insert a plain wrapper and check for unintended amplification or loss. These are questions for the existing comparisons, with no new API implied.
+
 ## Wave one
 
 **Try sizing, disclosure and procedural materials alongside Fit.** Fit is the original comparison I would run first. It tells us whether explicit wrap and fill actually help a user when the font changes. Keep Fit independent so we can distinguish a better default from an explicit style override.
@@ -53,6 +75,7 @@ See [the design decisions](GUI_REQUIREMENTS.md#local-style-decisions), [current 
 2. **Explore.** Make the smallest working version on the hard case. Try a restrained and an exaggerated setting. Then vary one decision at a time. Keep one losing example with its reason. Remove the new part once to show it caused the difference. Stop tuning when the next fix would need a special case for this screen.
 3. **Reverse.** Drive the control to a named intermediate value from both sides, reverse before reaching the end and compare a fresh start at that value. Capture the first visible frame, the moving result and the settled result. Distinguish a legitimate wrap or column change from flicker, lag or a different final layout. Check the no-op, an empty value, a prior saved state and a repeated unchanged input.
 4. **Transfer.** Freeze the candidate before opening the pair's transfer case. Use the same rule and values. Record the first surprise before tuning anything. These are withheld from tuning this round. Many have already appeared in earlier studies. Save a genuinely new caller for the combined design.
+   **Recognizability.** Try the same content in a different layout, different content in the same layout, or one extra level around unchanged content. Note the visual cue that survived or the first moment it became misleading.
 5. **Handoff.** Leave one comparison build per slot. Supply the runner target, build and launch instructions, exact style, settings tried, what won and what failed. Include one short, time-aligned comparison or a reproducible live gesture, one revealing failure, a transfer result and input/performance evidence. Give the first divergent frame or value and the likely cause separately. Keep any unsupported paths explicit.
 
 A clean negative result is useful. If the intended edit cannot be expressed, show the smallest example of what is missing and the closest honest result. Do not spend the round improving a proxy.
@@ -146,6 +169,8 @@ style(
 
 Use zero for an untextured background. As with color, take the resolved parent in this layer and the child's entering vector minus the entering parent. With a parent of 0.2 metal styled to 0.5 and a child entering at 0.3, the child should get 0.6 metal and another 0.4 SOURCE_CODE. When the additive rule is applied at three successive zero-difference levels, inspect 0.4, 0.8 and 1.2 before mapping to pixels. Subtracting 0.4 should recover 0.8. Distinguish binding the palette once from adding a contribution at each level. Try changing just one named child as well.
 
+Compare (0.8, 0.2) and (1.6, 0.4) on two channels with the rest at zero. Normalizing the second gives the first. Can you still tell how strong the contribution was? Decide whether that strength carries useful information in this example.
+
 ### A7 — Signed contributions
 
 Start with the ordinary background and add each weighted difference between a generated appearance and that background in linear light. Compare unrestricted signed contributions with a soft limit at display. Let moving one channel leave the coefficients of all others unchanged. Check cancellation, bright regions, negative values and the amount of still-visible base color. Reject a change to the stored vector just to make the preview look better.
@@ -172,6 +197,8 @@ Keep exactly the same arithmetic until shading. For a visual alternative take po
 
 Generate everything from coordinates, math and deterministic seeds. No images, sampled screenshots, font atlases, source files or live machine data as texture inputs. Keep the backdrop, lighting, seed and scale identical for both candidates. For GLASS, generate the appearance procedurally even when no backdrop is available. Hold text, radius and geometry fixed while mixing. Reserve the all-zero vector for the existing background.
 
+Judge the midpoint twice. Does it look like a convincing material? After seeing the endpoints, can you recognize which two went into it? Record the answers separately. A beautiful mixture can lose the cues that distinguish its ingredients.
+
 ### F14 — Blend appearances
 
 Evaluate the contributing procedural appearances at a common sample point and combine them in linear premultiplied color. Use a fixed program with moving weights. Establish a clean reference at each pure endpoint, then look for doubled patterns, contrast loss and a midpoint that looks like a crossfade. Compare cost at one and five active coordinates without compiling per frame.
@@ -192,6 +219,7 @@ During wave two, A2 assembles the smallest selected combination in a private com
 2. Fill width and wrap height. Hide Exposure. Close Lens over Aperture and Focus. The following button should move up once and remain clickable. Restore Lens and verify that Distance, focus behavior and independent branch choices survived.
 3. Force Focus open, then closed. Resize while closed. Remove the override and inspect the user's choice. A parent forced shut must hide a forced-open descendant until its parent reopens.
 4. Sweep SOURCE_CODE from 0 to 0.4 and back, mix metal with glass, scroll and toggle the branch. The texture should not resize the inspector. Resize the inspector again and check the texture stays attached. Repeat with a real font edit using the selected Fit behavior.
+   Try the [same-color comparison](#what-should-stay-recognizable) in both inspectors. Swap their positions, collapse and reopen the branch, then change one renderer. Can you still tell which representation you are editing and which value the two share?
 5. Remove all styles, then repeat in a different order. Compare visible geometry, scroll position, hits, persisted preferences, idle and frame cost with the reference. Repeat on a new caller. Keep each failure tied to the smallest combination that produces it.
 
 ## Type
@@ -201,6 +229,8 @@ During wave two, A2 assembles the smallest selected combination in a private com
 **Same input.** Use `font_size=[18 * (k**i - 1) for i in range(4)]` with a uniform family, on the 18 pt reference. The stops are signed offsets. Show the realized level and face. Start with DejaVu Sans. Change to JetBrains Mono, DejaVu Serif and Inter in separate runs. Use a short nonwrapping label, 129 Headphones, 156 Sales Sheet and 134 Notifications. Repeat with a real font push and with the slider edits arriving before the bake finishes.
 
 Sweep `k` from 0.880 to 1.080 in 0.002 steps and back. Pause at 1, reverse near 0.903, then repeat a fast drag with fewer samples. Compare a prewarmed pass and a new size in a normal window. [The recording check](#reading-the-original-videos) explains why to compare the same input on the same submission. A rule like `parent + delta * k` scales the written difference. It is a separate useful control, especially when `delta` is zero.
+
+**Typography as a cue.** After the motion comparison, show the same value in two roles. Hold the wording and palette constant while varying typeface, weight and size one at a time. Then try text color alone and combine typography with surface changes. Swap positions and try a compact view. Which cues still tell you what you would edit? Check that the distinction survives a size sweep and the final font bake.
 
 ### A1 — Fractional metrics
 
@@ -329,7 +359,11 @@ A separate Linux OSMesa capture check on 156 and 169 held the same caller, warme
 
 **Review each wave.** Allow two minutes of motion for wave one and one minute forty for wave two, plus hands-on review. For each pair, show three synchronized panes in shuffled order with one shared dial. Include the stock styled version. For Light the reference is uniform strength. For Authoring use one flat set of signed offsets calibrated on the reference, plus the two candidate recipes. Keep a plain reference available. Show a ten-second edit on the development case and ten seconds on transfer, then stop. Swap positions on a close call. Use the 30-screen wall to spot common pulses, followed by the live, readable layouts to make the decision.
 
-Ask **which one would you keep dragging, and where did it first surprise you?** Record the choice, tie or neither and the moment. Then show the caller code. Can the reviewer identify which value to edit, predict the next move and change just that property? Separate this answer from visual preference. A surprise in a transfer case gets a second look. Prefer stock on a tie with stock, then the simpler explanation on a tie between improvements. Keep a result that only works in one context labeled that way. No pooled score.
+Ask **which one would you keep dragging, and where did it first surprise you?** Record the choice, tie or neither and the moment.
+
+Ask **what could you still recognize, and what became easy to confuse?** Briefly reduce the grid until labels are hard to read, then return to native size to check the actual interaction. Record this separately from which version looks best.
+
+Then show the caller code. Can the reviewer identify which value to edit, predict the next move and change just that property? A surprise in a transfer case gets a second look. Prefer stock on a tie with stock, then the simpler explanation on a tie between improvements. Keep a result that only works in one context labeled that way. No pooled score.
 
 **At the end of wave two, reuse the same slots.** Only combine candidates that showed a visible benefit. Use fresh comparison trees. Keep each individual result reproducible. A2 and F2 finish their inspector check before taking the Fit × Space comparison. Each combination has one implementation owner. The lead personally tries the interactions and judges the live design in context. The second agent looks for counterexamples. Start with the reference, each single winner and the combination. If the combination loses, remove one change at a time. Compare these combinations independently before assembling a final candidate.
 
