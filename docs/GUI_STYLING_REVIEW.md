@@ -10,6 +10,21 @@ subheading as the typography changes. The same idea applies to a label's
 contrast against its background and the space between two rows. A useful
 style can preserve a relationship, exaggerate it or replace it.
 
+**How easily can someone get from the existing design to the one they want?**
+Use the [test layouts](DEVELOPMENT.md#the-imgui-layout-gauntlet) to explore
+that question visually. For example, give conversations more breathing room
+while keeping each timestamp close to its message. Drag the spacing up and
+back down, then try the same style in another app.
+
+- **Expressiveness.** Can I describe that change without knowing how the app draws a row?
+- **Predictability.** Can I tell which gaps will grow and which will stay tight?
+- **Continuity.** Do the rows move smoothly throughout the edit and return to their starting positions?
+- **Transferability.** Does the same rule give a similar result in another layout without special cases?
+
+Keep the heuristics simple. Use differentiation to explain surprising motion
+or improve an edit. Prefer an approximation that feels right and keeps the
+UI usable over extra complexity that only improves a numerical score.
+
 | Question | Where to look |
 | --- | --- |
 | What did Lukas decide? | [Current decisions](GUI_REQUIREMENTS.md#local-style-decisions) and the dated history in [section 18](GUI_REQUIREMENTS.md#18-styling) |
@@ -200,10 +215,9 @@ Margin changes reused the recording. Every reversal rebuilt it. Idle checks exec
 
 ## Next milestone
 
-See the [experiment sequence](GUI_STYLING_EXPERIMENTS.md#proposed-sequence)
-for the controls, expected observations and decisions at each step.
-The first diagnostic compares [four child widths](GUI_STYLING_EXPERIMENTS.md#1-can-we-trust-the-measurement)
-where both the rate and finite replay missed real motion.
+Start by watching the edit. Use the [experiment sequence](GUI_STYLING_EXPERIMENTS.md#proposed-sequence)
+to investigate unexpected behavior. For example, the [four child widths](GUI_STYLING_EXPERIMENTS.md#1-can-we-trust-the-measurement)
+show where both the rate and finite replay missed real motion.
 
 **Proposed experiment.** Change one conversation gap in a retained view and
 an embedded ImGui app. Check the requested gap, the position of the next
