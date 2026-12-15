@@ -6,6 +6,16 @@ The goal is to redesign an existing UI through styles alone. Our working example
 
 For runnable examples use the [styling guide](GUI_STYLING.md). See the [decisions](GUI_REQUIREMENTS.md#18-styling), [implementation map](GUI_PROTOTYPE.md#relative-layout), [measurements](#coverage-and-correctness) and [next milestone](#next-milestone). The [earlier review](#authoring-review-from-12-december) covers selectors and effects.
 
+## How far to infer layout
+
+**Stop when the visible behavior is reasonable, predictable and stable over time.** Several hierarchies can explain the same drawing. Exact agreement with the author's structure is useful diagnostic evidence, never a completion criterion. Add complexity only when a real interaction exposes a problem.
+
+1. **Group what should move together.** Start from the unstyled drawing. Use containment, alignment, repetition and spacing to find local groups. When several explanations fit, use a simple convention. Splitting a 12 px gap equally lets either sibling adjust its share without discovering which line of code the author thought of as spacing.
+2. **Keep the grouping stable.** Carry the same groups through style layers and slider edits. When content or available space changes, favor existing relationships where the evidence is ambiguous. A row can wrap into two lines. Unaffected rows should keep their style levels.
+3. **Check the visible response.** Use measured movement to apply the change where supported and retain native placement where it cannot be verified. A plausible grouping can differ from the reference tree. A button that moves away from its hit target, a stale clip or a jump between identical frames still needs fixing.
+
+For example, adding a third column can legitimately narrow the first two. If their gap still has room, losing its 12 px style adjustment just because the grouping heuristic changed is a [visible failure](#stability-in-real-layouts).
+
 ## Local style rules
 
 **Design decision.** A rule should work from the element’s relationship to its immediate surroundings. The same rule should give the same answer for the same local inputs whether the chat is in the Chats list or inside a repository. Leave `current`, `original` and `depth` out of the lambda interface for ordered layers. Existing margin rules can still request `depth` today.
@@ -107,6 +117,8 @@ Margin changes reused the recording. Every reversal rebuilt it. Idle checks exec
 ## Next milestone
 
 **Recommended test.** Use one unmodified hosted screen with two text-only paragraphs, a painted equivalent, a clickable row and a partially opening child.
+
+**Check a sequence.** Increase a margin in small steps, reverse it and return to the starting value. With room available, the gap should grow and shrink with the edit and return to its starting size. Watch for drift, flicker and unrelated changes of level. Repeat while opening the child and resizing through a line wrap. Allow the wrap itself and check that the layout settles without oscillating.
 
 1. Fix child lifetime, replay accuracy, clips, branch invalidation and guest identity. Require matching pixels, hit targets and scroll extents on first draw, after reordering and on a warm redraw.
 2. Give ordinary text and draw-list text stable visual identities. Track paint, allocation, hit bounds and clipping separately. A generated background should follow its paragraph’s clip, create no input target and add no new level.

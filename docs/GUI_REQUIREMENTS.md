@@ -2456,6 +2456,12 @@ tracks implementation progress. Earlier entries record decisions at the time.
 
 <a id="local-style-decisions"></a>
 
+- **How far to infer layout** (2026-12-15). Infer enough structure for
+  styles to feel reasonable, edits to have predictable effects and layouts
+  to stay consistent across frames. Several groupings can work equally well.
+  Exact recovery of the author's hierarchy or intent is unnecessary. Use
+  [observable behavior](GUI_STYLING_REVIEW.md#how-far-to-infer-layout)
+  to decide when further inference is worthwhile.
 - **Style participation and composition** (2026-12-15). Treat an inferred
   paragraph rectangle like a drawn rectangle, including for backgrounds.
   Prefer simple participation rules and let style lambdas express design
