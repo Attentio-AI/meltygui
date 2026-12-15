@@ -240,6 +240,8 @@ for key, item in items.items():
 
 ## 5. State
 
+**A view should be able to receive an arbitrary sequence of changing inputs while retaining the same identity. Its state object is responsible for adapting to those inputs.**
+
 Two kinds, each with one way to keep it: what a view holds is its parameters,
 what the app holds is a `@save` class.
 
