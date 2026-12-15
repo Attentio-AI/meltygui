@@ -2478,9 +2478,13 @@ tracks implementation progress. Earlier entries record decisions at the time.
 - **Depth in style lambdas** (2026-12-15). Leave `depth` out of the proposed
   lambda inputs too. A rule should work from local relationships wherever
   the element appears. This revises the earlier preference to expose
-  `depth` to margin rules. Level-based formatting remains part of the goal.
-  The [layer inputs](GUI_STYLING_REVIEW.md#reset-then-format) are a proposal.
-  The existing interface still accepts `depth` in margin lambdas.
+  `depth` to margin rules. Existing margin rules still accept `depth`.
+  Level-based formatting remains part of the goal.
+- **Relative values across layers** (2026-12-15). Leave `current` out of
+  style lambdas. For additive properties, `parent` is the parent's resolved
+  value in this layer. Compute `delta` as child minus parent at layer entry.
+  Returning `parent + delta` preserves that relationship. Recompute the
+  differences from each layer's results before the [next layer](GUI_STYLING_REVIEW.md#reset-then-format).
 
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is

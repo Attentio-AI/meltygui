@@ -202,9 +202,9 @@ Nested style blocks resolve each property separately. Two numeric offsets can
 add. An inner list or rule can replace an outer one. In a three-card test,
 two nested lists with bottom offsets of −8 and +5 left a 13 px gap where
 the author wrote 8 px. One −3 offset gave 5 px. The proposed
-[ordered layers](GUI_STYLING_REVIEW.md#reset-then-format) would give each
-rule the previous result. `current` and `original` are unavailable as style
-lambda arguments today.
+[ordered layers](GUI_STYLING_REVIEW.md#reset-then-format) would recompute
+each child’s `delta` from the preceding layer’s results. Returning
+`parent + delta` would preserve that difference as the parent changes.
 
 The visual hierarchy prototype also applies margins to draw-list cards with text or
 images, and to groups inferred from repeated rows, columns and whitespace. These

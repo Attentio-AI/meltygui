@@ -8,7 +8,7 @@ For runnable examples use the [styling guide](GUI_STYLING.md). See the [decision
 
 ## Local style rules
 
-**Design decision.** A rule should see the element and its immediate surroundings as they enter a layer. The same rule should give the same answer for the same local inputs whether the chat is in the Chats list or inside a repository. Keep `original` and `depth` out of the proposed lambda interface. This supersedes the earlier review’s suggestion to expose both. Existing margin rules can still request `depth` today.
+**Design decision.** A rule should work from the element’s relationship to its immediate surroundings. The same rule should give the same answer for the same local inputs whether the chat is in the Chats list or inside a repository. Leave `current`, `original` and `depth` out of the lambda interface for ordered layers. Existing margin rules can still request `depth` today.
 
 One way to keep level lists local is to pass the remaining stops down the tree. After the parent takes 16 from `[16, 12, 8]`, each child receives `[12, 8]`. The renderer can retain geometry and identities internally without exposing the number of ancestors or the history of a value.
 
@@ -20,13 +20,14 @@ Start with two paragraphs, each containing two lines. At line origins 0, 20, 62 
 
 **Proposed evaluation model.** Resolve the reset and the design in order before applying the combined placement. The API for composing layers is open.
 
-| Candidate input | Meaning for an additive property |
+| Local input | Meaning for an additive property |
 | --- | --- |
-| `current` | This element’s value entering the layer |
 | `parent` | The enclosing element’s resolved value in this layer |
 | `delta` | Child minus parent, both at entry to this layer |
 
-For example, reset a parent and child from 18 and 12 pt to 16 and 16 pt. In the next layer, `delta` is zero. If that layer raises the parent to 20 pt, a child rule returning `current` keeps 16 pt. A rule returning `parent + delta` gives 20 pt. The reset has erased the previous six-point difference.
+Returning `parent + delta` preserves the local difference. With an 18 pt parent and a 12 pt child, raising the parent to 24 pt takes the child to 18 pt because its offset is −6 pt.
+
+Recompute each difference after every layer. If a reset sets both sizes to 16 pt, the next layer starts with a zero offset. Raising the parent to 20 pt now takes the child to 20 pt too.
 
 ## Shared space and visual ownership
 
@@ -38,7 +39,7 @@ The agreed convention for ambiguous spacing between siblings is to measure the g
 | --- | ---: | ---: | ---: |
 | Enter styling | 6 px | 6 px | 12 px |
 | Clear A’s contribution | 0 px | 6 px | 6 px |
-| Double B’s current contribution | 0 px | 12 px | 12 px |
+| Double B’s contribution | 0 px | 12 px | 12 px |
 
 Splitting the intermediate 6 px again would incorrectly produce 3 + 6 = 9 px. The proposed owner of the physical change is the enclosing layout. It combines the requests once and changes the measurement that actually controls the gap. Here the final gap already matches the measured one.
 
