@@ -2488,6 +2488,10 @@ experiments. The placement algorithm remains open.
   approximation before limiting an edit. Make the range easy to explore,
   reverse and refine. The developer chooses which
   relationships to keep and how simple or complex the style should be.
+- **Question to explore** (2026-12-15). Use the continuous, reversible
+  drag in `draw_tiles` as a reference for [style edits across nested layouts](GUI_STYLING_TRIALS.md#how-far-can-one-style-edit-travel).
+  Explore whether the collision system can carry a style change beyond
+  a local limit. The implementation and reach of the edit remain open.
 - **Two waves of live comparisons** (2026-12-15). Keep all twelve original
   assignments. Try relative dimensions, widget visibility and branching,
   and procedural texture mixing alongside one original favorite first.

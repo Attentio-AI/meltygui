@@ -191,6 +191,12 @@ parent insets separate from sibling gaps.
   against preserving independently feasible changes. Log which axis or
   constraint failed and whether an unrelated gap jumped. Deliberate
   negative overlap is valid. Check the frontmost hit.
+- **A limit inside a larger layout.** For the [`draw_tiles` comparison](GUI_STYLING_TRIALS.md#how-far-can-one-style-edit-travel),
+  check which edge moves next when a neighbor reaches its minimum.
+  Compare the [local Jacobian](GUI_LAYOUT_AD.md#where-the-local-model-changes)
+  on either side of contact with actual motion in both directions.
+  The neighbor’s width can stop changing while its far edge keeps moving.
+  Where an exact fit still fails, try a reversible approximation.
 - **Reuse.** Toggle the Boolean in the three-card case, insert an item,
   reverse the list and change a font across a branch. Compare cached
   placement, a fresh recording and plain drawing at each step. Study 21's

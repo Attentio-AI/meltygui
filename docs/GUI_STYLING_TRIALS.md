@@ -31,6 +31,14 @@ The developer using the tool designs it while it runs. A flick of the mouse shou
 
 **Who tests it.** In wave one, A2 and F2 use the same source-backed control for Fit and establish the forward comparison. Each other pair records what drives its edit and where the response runs out. In wave two the [combined inspector](#combined-inspector) owns the round trip. Space supplies a derived numeric case and Authoring compares the effort of reaching the same result from each side. No pair waits for another implementation to start. Reuse the existing slots.
 
+### How far can one style edit travel?
+
+**An idea to explore with [Fit](#fit) and [Space](#space).** Could relative styling express what the developer wants to change, and Melty’s collision system work out how far the change can propagate?
+
+Use `draw_tiles` as the reference for how it should feel. In one drag a tile grows, its neighbor shrinks to its minimum and the divider pushes the next column. The [connected edges](WINDOW_COLLISION_COLUMNS.md#core-behavior) can carry that motion through enclosing layouts to the native window and, where supported, the display edge. [Reverse the drag](WINDOW_COLLISION_COLUMNS.md#sticky-reversal) and the displaced edges retrace their movement.
+
+Try increasing the font size inside a nested tile. If the text runs out of room, did we hold a movable edge fixed? Compare fitting inside the original tile with letting its content push outward. Can the developer keep adjusting the same font value through every transition and reverse it all without releasing the mouse? How far a style should reach, including whether it should resize a native window, remains open.
+
 ## What should stay recognizable?
 
 **Style can tell you what you’re looking at before you read the label.** In a busy interface, a familiar appearance helps you pick up where you left off. The same item can look at home in several different layouts and still be easy to find. The style author should be able to express that relationship once, while ordinary views keep drawing their content without knowing the visual convention.
