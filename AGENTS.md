@@ -1,5 +1,15 @@
 # MeltyGUI: contribution essentials
 
+**Default to HDR and Rec. 2020.** Call `draw_color` or `draw_color_picker`
+without `selector=` to keep the full HDR picker. Preserve negative RGB
+channels and values above 1.0 in Melty's extended sRGB tuples.
+
+**Use Melty’s built-in behavior when composing a UI.** Choose the existing
+component that owns the interaction, even if the brief only describes how it
+looks. In `@gui`, use `meltygui.columns` and `meltygui.rows` for panes and
+`meltygui.rust.draw_tiles` for tiles. Let Melty handle placement, resizing
+and dividers. Keep coordinate math inside custom drawing.
+
 **Size each `@gui` axis independently.**
 `width=None` or `height=None` wraps contents.
 `width=1e8` or `height=1e8` fills the remaining parent space.

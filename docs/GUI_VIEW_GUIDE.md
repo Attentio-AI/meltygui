@@ -12,6 +12,14 @@ marks the second kind.
 - A rule you cannot follow because the framework is missing something is a
   framework gap: file it (section 13), do not work around it silently.
 
+## Colors
+
+**Default to HDR and Rec. 2020.** Call `draw_color` or `draw_color_picker`
+without `selector=` to keep the full HDR picker. Preserve negative RGB
+channels and values above 1.0 in Melty's extended sRGB tuples.
+The tuple encoding and the picker gamut are separate. `selector=SRGB`
+restricts the available colors. Use it only for an explicitly sRGB-only control.
+
 ## Width and height
 
 **`None` wraps contents. `1e8` fills the parent.** Choose each axis independently
