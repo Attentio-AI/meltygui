@@ -2467,6 +2467,12 @@ is a proposal. The review leaves the placement algorithm open.
 
 <a id="local-style-decisions"></a>
 
+- **What makes styling successful** (2026-12-15). Make it easy to get from
+  an existing design to the one the user wants through a simple, flexible,
+  consistent interface. Lukas built the test layouts primarily to watch
+  styles change. Judge how smoothly and elegantly the UI responds throughout
+  an edit. Keep heuristics simple. Use differentiation to improve the edit
+  or diagnose a problem. An edit can succeed even when the math is approximate.
 - **Where the design happens** (2026-12-15). Use the existing UI as the
   starting point for design through styles. Keep participation rules simple
   and let local lambdas express choices such as preserving tight spacing.

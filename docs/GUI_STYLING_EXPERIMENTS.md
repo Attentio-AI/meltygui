@@ -75,6 +75,13 @@ signed width comparison below.
 
 ## Proposed sequence
 
+Start by looking at the layouts. Pick a design change, such as giving
+conversations more room while keeping each timestamp close to its message.
+Try to express it with one style and drag the value in both directions.
+Watch the intermediate frames. Try the same style on another layout and
+note any extra rules or knowledge of the drawing code you needed. Use the
+checks below to investigate where the result surprised you.
+
 Use a single drawing routine in a retained view and a frame-loop guest,
 plus an unmodified Entry Points interaction. Keep each path's own plain
 baseline. Use the controls below to isolate discrepancies in measurement and placement.
