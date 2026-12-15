@@ -2461,6 +2461,10 @@ working example.
   element and its immediate surroundings as they enter each style layer.
   Leave `original` out of the proposed lambda inputs. After a reset, the
   next style should work from the values and relationships the reset left.
+- **Depth in style lambdas** (2026-12-15). Leave `depth` out of the proposed
+  lambda inputs too. A rule should work from local relationships wherever
+  the element appears. This revises the earlier preference to expose
+  `depth` to margin rules.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."
