@@ -162,6 +162,12 @@ do not show what an idle window schedules.
 
 ## The 192-screen audit
 
+This section covers study 24 and its cross-checks. See the
+[separate offline measurements](GUI_STYLING_EXPERIMENTS.md#three-separate-readouts)
+for the recorder, source discovery and explicit inverse solver. Those
+runs reuse the screens but vary different inputs and observe different
+outputs.
+
 Study 24 recorded two controls and a duplicate failure row for screen 192.
 Of 192 unique screens, six failed baseline hosting even with the child-exit
 workaround. Screen 187 aborted during the transform sweep. Screens 178 and

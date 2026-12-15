@@ -19,6 +19,7 @@ This guide covers the Rust `@gui` runtime. See [setup](DEVELOPMENT.md#setup) and
 | Understand which row wins | [Overlapping selectors](#resolve-overlapping-selectors) |
 | Find out why two properties affect different elements | [Style levels today](#style-levels-today) |
 | See which edges move together | [Inspect an edge derivative](#inspect-an-edge-derivative) |
+| Understand a rate, replay or failed placement | [Automatic differentiation for layout](GUI_LAYOUT_AD.md) |
 | Understand coupled margins and fixed columns | [Anchoring and shared space](#anchoring-and-shared-space) |
 | Substitute a renderer in one place | [The counter](#2-swap-a-view-while-keeping-its-state) |
 | Write a shader or sample the backdrop | [Two lenses](#3-paint-two-overlapping-glass-lenses) |
@@ -504,6 +505,10 @@ row, following = tape.forward(height=1)
 `Record` objects with signed changes. Boxes are left, top, right, bottom. Cursor,
 size and available-space reads give pairs. A leaf ID is local to its window and
 paint batch. A query can combine several named directions. It never calls a view.
+A rate predicts local movement. To check a specific edit, replay the
+absolute seed values with `tape.at(...)`. The [joint height and reveal
+example](GUI_LAYOUT_AD.md#a-rate-and-a-finite-edit) shows why these two
+queries differ even when the same branch stays active.
 
 - Reuse the same seeded value for a shared source. Two equal numbers from
   independent Python calls have no inferred link. Use `tape.unknown(value)` to

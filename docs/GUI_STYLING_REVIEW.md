@@ -16,7 +16,9 @@ style can preserve a relationship, exaggerate it or replace it.
 | What can an application do now? | [Working API](GUI_STYLING.md) and [levels by property](GUI_STYLING.md#style-levels-today) |
 | How does placement work? | [Runtime paths](GUI_PROTOTYPE.md#relative-layout) and [measurement examples](GUI_STYLING.md#measured-relative-margins) |
 | What did we verify? | [24 studies and cross-checks](GUI_STYLING_EVIDENCE.md) and [reproduction](DEVELOPMENT.md#reproducing-the-styling-studies) |
-| What is still a proposal? | [Next milestone and open decisions](#next-milestone) |
+| How do we tell what pushes what? | [Automatic differentiation, replay and inverse placement](GUI_LAYOUT_AD.md) |
+| Where does the prototype stop? | [Current capabilities and readouts](GUI_STYLING_EXPERIMENTS.md#where-we-are) |
+| What is still a proposal? | [Next milestone and open decisions](#next-milestone) and [experiment sequence](GUI_STYLING_EXPERIMENTS.md#proposed-sequence) |
 
 ### How the design evolved
 
@@ -127,6 +129,14 @@ incorrectly produce 3 + 6 = 9 px. The proposed owner of the physical change is t
 
 ### What works today
 
+**The missing link is a reliable way to carry one local design request
+through an ordinary layout.** We can observe a relationship, find a source
+that moves it in selected cases and verify a candidate against a recording.
+The current margin rules still operate on adjustments. The general workflow
+of resetting measured values, reformatting the same groups and restoring
+the layout remains unbuilt. The [worked example](GUI_LAYOUT_AD.md) follows
+a height change through each step.
+
 - **Grouping.** The native hierarchy infers groups from paint, alignment and spacing. It uses previous relationships to stabilize ambiguous breaks. Coincident sides share margin stops independently. The usage pie and its wedges can move with the metadata line as a unit.
 - **Measurement.** Rust source analysis and the ImGui recorder trace selected arithmetic, guards and cursor advances. The inspector shows signed edge responses. A zero is a measured stationary edge. An unknown response supplies no such evidence.
 - **Placement.** Retained views can move siblings, grow wrapping panels and solve both axes. Hosted views recognize some row and column calculations separately. Both paths check fixed allocations before applying signed gaps. The first containment check can reject a placement. It does not repair overflow.
@@ -154,6 +164,11 @@ explicit solver requests and recorder results separate from hosted styling.
 On 1,747 measured layouts, exact group membership scored **0.610 mean F1 per scene** and **0.528 averaged equally across source families**. Document and widget structures are proxies for visual intent. The 19 authored controls and six sequences covering 26 frames scored 1.0. The sequences supply stable IDs. These scores do not measure placement, hit testing or identity recovery.
 
 ### Drawing and placement
+
+The table below preserves the original 170-screen baseline. A later
+[192-screen recorder, finder and solver run](GUI_STYLING_EXPERIMENTS.md#three-separate-readouts)
+added the ports. It found two more incorrect coordinate predictions on
+screen 191. The sampled solver requests were unchanged.
 
 | Check on 170 screens | Result |
 | --- | --- |
@@ -197,6 +212,11 @@ A Linux OpenGL run on an RTX 4090 measured the hidden host over 40 sampled frame
 Margin changes reused the recording. Every reversal rebuilt it. Idle checks executed zero view bodies. The separate 512-child redraw benchmark measured 5.83 ms median and 6.19 ms p95 in the independent review. It exercises a different workload. At 120 fps a complete frame has about 8.33 ms.
 
 ## Next milestone
+
+See the [experiment sequence](GUI_STYLING_EXPERIMENTS.md#proposed-sequence)
+for the controls, expected observations and decisions at each step.
+The first diagnostic compares [four child widths](GUI_STYLING_EXPERIMENTS.md#1-can-we-trust-the-measurement)
+where both the rate and finite replay missed real motion.
 
 **Proposed experiment.** Run one ordinary drawing routine as a retained
 `@gui` view and an embedded ImGui app. Include two text-only paragraphs,

@@ -536,6 +536,10 @@ The [style guide](GUI_STYLING.md#measured-relative-margins) covers the
 current interface. See the [design direction](GUI_STYLING_REVIEW.md#design-direction)
 for what should survive an edit and the [evidence](GUI_STYLING_EVIDENCE.md)
 for what currently does. Ordered reset and formatting remain open.
+The [automatic differentiation walkthrough](GUI_LAYOUT_AD.md) follows
+one submission from source reads through directional queries, independent
+inputs and a verified placement. The [experiment plan](GUI_STYLING_EXPERIMENTS.md)
+records which stages are still unverified on ordinary screens.
 
 **Ownership and movement.** In the ImGui binding, `visual_hierarchy.h`
 groups original paint by containment, alignment, repetition and whitespace.

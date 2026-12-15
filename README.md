@@ -122,6 +122,9 @@ The [relative styling design](docs/GUI_STYLING_REVIEW.md) explains which
 relationships a style should preserve and what remains open. The
 [24-study review](docs/GUI_STYLING_EVIDENCE.md) covers layout changes,
 interaction, and the limits of the 192-screen audit.
+Follow [one opening chat row](docs/GUI_LAYOUT_AD.md#one-half-open-chat)
+to see how the layout recorder measures movement, then see
+[the proposed experiments](docs/GUI_STYLING_EXPERIMENTS.md).
 
 For framework design, feature ownership and render-function patterns, see
 [Contributing](CONTRIBUTING.md). [Development](docs/DEVELOPMENT.md) covers setup,

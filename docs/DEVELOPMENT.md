@@ -145,6 +145,57 @@ and exits after the first frame:
 MELTY_BENCH=1 .venv/bin/python examples/tensor_live.py
 ```
 
+### Checking layout derivatives
+
+Use the [development binding](#the-imgui-binding). From the MeltyGUI
+root, the four examples create their own ImGui contexts and print results.
+The [AD walkthrough](GUI_LAYOUT_AD.md) gives the arithmetic behind them.
+
+```sh
+.venv/bin/python examples/layout_derivatives.py
+.venv/bin/python examples/layout_basis.py
+.venv/bin/python examples/layout_calls.py
+.venv/bin/python examples/layout_inverse.py
+```
+
+| Example | Check |
+| --- | --- |
+| Derivatives | Half-open shared height gives 0.5, 1, 0.5. At 0.005 opening the allocation remains clamped. |
+| Basis | The wrapping group's observed rank grows from one to two. The hidden label needs another submission beyond width 112. |
+| Calls | An 8-unit offset on B moves the panel by 5 px and B's height by 10 px. A stays the same size. |
+| Inverse | At 1.25 zoom a 15 px gap needs 12 units and 10 px of height needs 8. |
+
+Run the binding tests separately from the MeltyGUI tests so each uses
+its own fixtures. The inspector, retained and hosted tests need a graphics
+context. Run those on a reserved desktop with an isolated session or a
+configured offscreen host.
+
+```sh
+.venv/bin/pytest -q ../meltygui-imgui/tests/test_layout.py
+.venv/bin/pytest -q tests/test_layout_source.py tests/test_layout_basis.py tests/test_layout_inverse.py
+.venv/bin/pytest -q tests/test_layout_derivatives.py tests/test_layout_relations.py tests/test_layout_axes.py tests/test_layout_styles.py tests/test_layout_inspector.py
+.venv/bin/python ../meltygui-imgui/tests/benchmark_layout.py
+```
+
+For the [first four discrepancies](GUI_STYLING_EXPERIMENTS.md#1-can-we-trust-the-measurement),
+extract `Relative-layout-AD-2026-12-15.zip` from Hub → Files. Its
+`recorder.txt`, `finder.txt` and `solver.txt` are reference outputs from
+the three offline modes below. `widths.py` uses the gauntlet's internal
+test helpers. Run it from this checkout with the archive contents in
+`$review` to compare both signs with `widths.csv`.
+
+```sh
+review="$(mktemp -d)"
+unzip -q "$HOME/Desktop/thermostat/files/Relative-layout-AD-2026-12-15.zip" -d "$review"
+.venv/bin/python -B - < "$review/widths.py"
+```
+
+The recorder readout compares a +1 direction with a real one-pixel step
+at 0.02 px tolerance. The supplemental probe also checks −1 and reports
+finite replay for each disagreement. Match record kind, scope and actual
+geometry. A direction across a clamp can legitimately differ from a finite
+step. Report unknown coverage even when there are no wrong predictions.
+
 ### The ImGui layout gauntlet
 
 `tests/gauntlet/screens/` holds 192 plain Dear ImGui screens (dialogs, invoices, help and
@@ -256,12 +307,12 @@ readout.main("hosted", [])
 ')
 ```
 
-For the three screens with incorrect width predictions on 15 December,
-run the focused cases from the checkout. Each screen produced two incorrect
-coordinates in recorder mode.
+The 15 December offline run found two incorrect width responses on
+each of these four screens. The earlier 170-screen run included only
+the first three. Screen 163 also had two wrong input replays.
 
 ```sh
-.venv/bin/python tests/gauntlet/readout.py recorder 162_mixer_controls 163_inspector_controls 164_colour_grading_controls
+.venv/bin/python tests/gauntlet/readout.py recorder 162_mixer_controls 163_inspector_controls 164_colour_grading_controls 191_chips_z80_debugger_ported
 .venv/bin/python tests/gauntlet/readout.py finder 163_inspector_controls
 ```
 

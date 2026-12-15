@@ -2414,7 +2414,10 @@ is a proposal. The review leaves the placement algorithm open.
   margin moves the line farther than the surrounding card.
 - **Layout dependencies** (2026-12-14). Keep the visual hierarchy for grouping.
   Explore automatic differentiation to determine how a change in a measurement
-  moves parent edges and siblings. Where to track those derivatives is still open.
+  moves parent edges and siblings. The [current recorder](GUI_LAYOUT_AD.md#what-the-recorder-keeps)
+  spans Python and the ImGui binding. The [next experiments](GUI_STYLING_EXPERIMENTS.md)
+  compare its coverage with the needs of relative styling. The long-term
+  implementation remains open.
 - **Layout recorder experiment** (2026-12-14). Opt in to record selected
   measurements at the Python and ImGui boundary. Inspect signed responses on
   original geometry in one submission, without probing by rerunning views or
