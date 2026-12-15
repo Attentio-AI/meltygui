@@ -114,6 +114,11 @@ or names around conditionals and keys for reorderable collections.
 
 ### Position, initial values and state
 
+**Size each `@gui` axis independently.**
+`width=None` or `height=None` wraps contents.
+`width=1e8` or `height=1e8` fills the remaining parent space.
+For a full-width row that wraps its height, use `width=1e8, height=None`.
+
 ```python
 counter('Width', name='width', left=5)  # Other axis uses its flow/default placement.
 counter('Height', name='height', left=5, top=90)
@@ -156,7 +161,10 @@ OS-backend geometry structures.
 
 ### Persistent and transient state
 
-Declare feature state in the signature, or inject a state object:
+For a view-local object, [declare a typed parameter without a default](GUI_VIEW_GUIDE.md#5-state).
+A plain class with no required constructor arguments is built once per view.
+Pass changing inputs to its methods. The `= None` form below is specific to
+`DictConversion` injection.
 
 ```python
 from meltygui.core.conversion.dict_conversion import DictConversion
@@ -169,8 +177,7 @@ class Selection(DictConversion):
 
 
 @gui(no_save=('preview',))
-def inspector(input_value, preview=None, selection: Selection = None,
-              draw_state=None):
+def inspector(input_value, preview=None, selection: Selection = None):
     # selection is owned by this view instance; it is not shared by other views.
     imgui.text(f'{len(selection.items)} selected')
 ```

@@ -1,5 +1,9 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-15 (Lukas)  Make [width and height](GUI_VIEW_GUIDE.md#width-and-height) easy to find. `width=None` and `height=None` wrap contents. `width=1e8` and `height=1e8` fill the parent. Each axis works independently.
+
+2026-12-15 (Lukas)  Let `@gui` initialize and inject view-local state objects. Declare the typed parameter and update the object as inputs change. Avoid constructing it in the view and assigning it to `draw_state`.
+
 2026-12-15 (Lukas)  Use `Source` for all code rendering and editing. Limit code file I/O to what `Source` provides. Leave manual load and save workflows out of editor specs and apps.
 
 2026-12-15 (Lukas)  Always use `Source` when loading and editing code. Keep ordinary view calls visible at the point of use. Avoid wrappers around controls such as `draw_button`.

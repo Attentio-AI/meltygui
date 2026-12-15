@@ -5,12 +5,28 @@ Read this before writing one. Every rule here was either run on 2026-11-13
 (native Wayland, OpenGL) or is taken from the doc it links; "not run here"
 marks the second kind.
 
-- The worked example is [examples/gui_todo.py](../examples/gui_todo.py) shows a small
+- The worked example [examples/gui_todo.py](../examples/gui_todo.py) shows a small
   app in one file. Read it next to this guide.
 - Why the runtime behaves as it does: [GUI_REQUIREMENTS.md](GUI_REQUIREMENTS.md).
   Reference for each feature: [GUI_PROTOTYPE.md](GUI_PROTOTYPE.md).
 - A rule you cannot follow because the framework is missing something is a
   framework gap: file it (section 13), do not work around it silently.
+
+## Width and height
+
+**`None` wraps contents. `1e8` fills the parent.** Choose each axis independently
+on the view call or its `@gui` decorator.
+
+| Size | Width | Height |
+| --- | --- | --- |
+| Wrap contents | `width=None` | `height=None` |
+| Fill remaining parent space | `width=1e8` | `height=1e8` |
+| Fixed logical pixels | `width=240` | `height=32` |
+
+Use `width=1e8, height=None` for a full-width row that grows with its contents.
+Use `width=None, height=1e8` for a full-height sidebar that fits its contents.
+Omitting an axis uses the view's default, normally fill. Explicit `1e8`
+overrides a fixed or wrapping default.
 
 **Running.** The runtime is in `~/Desktop/meltygui` (merged there on
 2026-11-13) and in the worktree it was built in, `~/Desktop/meltygui-rust-editor`.
@@ -132,13 +148,8 @@ own file only to show every pattern in one place.
 - **`left`, `top`, `width`, `height`** on the call place a view in its parent's
   content, in logical pixels. A body draws in its own space, from (0, 0) to
   (`width`, `height`); never add the view's position inside it.
-- **A width or a height is one of three things**, the same on both axes:
-
-  | Passed | Meaning |
-  |---|---|
-  | a number, 0 or more | that many pixels |
-  | nothing, or a very large number | **fill**: from the view's left / top edge to the parent's right / bottom one. `draw_view(width=1e8, height=1e8)` says it over a size the definition fixes |
-  | `None` | **wrap**: as large as the view's content |
+- **[Width and height](#width-and-height) are independent.** Use `None` to wrap contents,
+  `1e8` to fill the parent, or a pixel size to fix that dimension.
 
   ```python
   @gui                              # fills its parent
@@ -271,8 +282,49 @@ for key, item in items.items():
 Two kinds, each with one way to keep it: what a view holds is its parameters,
 what the app holds is a `@save` class.
 
-**A view's parameters are its state.** Read the parameter, write through
-`draw_state`:
+**Let `@gui` build the state object.** A plain class with a zero-argument
+constructor goes in the signature after the value. Omit the argument when
+calling the view. Each view identity gets its own instance. Changing the
+input reuses it.
+
+```python
+from meltygui import gui
+from meltygui.rust import draw_str
+
+
+class Directory:
+    def __init__(self):
+        self.folder = None
+        self.query = ""
+
+    def visit(self, folder):
+        if folder != self.folder:
+            self.folder = folder
+            self.query = ""
+
+
+@gui(no_save=("directory",))
+def sidebar(input_value: tuple, directory: Directory):
+    folder, _ = input_value
+    directory.visit(folder)
+    _, directory.query = draw_str(directory.query, name="filter")
+    return False, input_value
+```
+
+Call `sidebar(location)`. Keep the same sidebar identity while navigating.
+A second pane can use `sidebar(other_location, key="other")` for independent
+state. A plain `directory: Directory = None` would supply the default
+`None` instead of constructing the object. A constructor that needs a
+folder or a wake callback would ask for those arguments. Supply them to
+a method when needed. Keep a background scan's result local to that scan
+so a delayed result cannot replace the current folder's contents.
+
+`no_save` excludes the object from session storage. It still lives across
+draws. Use it for disposable caches and running work. Keep anything the app
+should remember, such as its last folder, in the app's `@save` class.
+
+**For a simple parameter you replace**, read its value and assign the new
+value through `draw_state`. Mutate an injected object's fields directly.
 
 ```python
 @gui(no_save=('index',))

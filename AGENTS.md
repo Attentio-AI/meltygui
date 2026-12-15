@@ -1,5 +1,10 @@
 # MeltyGUI: contribution essentials
 
+**Size each `@gui` axis independently.**
+`width=None` or `height=None` wraps contents.
+`width=1e8` or `height=1e8` fills the remaining parent space.
+For a full-width row that wraps its height, use `width=1e8, height=None`.
+
 **Models expose stateful systems as Python values; plain views render them;
 core_render injects reusable plumbing; Melty owns shared/global runtime state.**
 These rules reduce boilerplate and maximize reuse of views and models.
@@ -51,6 +56,13 @@ When Lukas decides something about `@gui` in chat, add a dated line to
 `GUI_REQUIREMENTS.md` in the same turn.
 
 ## Composing views
+
+- Let `@gui` create and inject each view's state object. Give a plain class a
+  zero-argument constructor and declare it after the input, e.g.
+  `def sidebar(input_value: tuple, directory: Directory):`.
+  Omit the argument at the call site. A default of `None` disables construction
+  for a plain class. Pass changing inputs to methods on the same object.
+  Use `no_save=("directory",)` for runtime-only state. Keep shared app data in `@save`.
 
 - Use `meltygui.Source` for all code rendering and editing. For a file, pass
   `Source(path)` directly to `draw_editor`. Source owns all code file I/O.
@@ -138,9 +150,8 @@ uses it and grows structure only when a second user appears. The full rule is in
 
 The global "New features" rules apply. In this project they mean:
 
-- **Sizing contract.** Every view takes the standard `width` / `height` values from `GUI_VIEW_GUIDE.md` (`None`
-  wraps, a number fixes, nothing or a very large number fills) plus `min_width` / `min_height`. Wrap means wrap,
-  never fill, and nothing clips when wrapped.
+- **Sizing contract.** Every view supports [width and height](docs/GUI_VIEW_GUIDE.md#width-and-height)
+  plus `min_width` and `min_height`. Nothing clips when wrapped.
 - **Contexts to check:** a nested view, `melty_window=True`, `@os_window`, and a caller outside this checkout
   (`~/Desktop/cleanslate` or `~/Desktop/tile-view`) through `meltygui.rust.draw_thing`. Run `stubs.py` so the
   IDE sees it.
