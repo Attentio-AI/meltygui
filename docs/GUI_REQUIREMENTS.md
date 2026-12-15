@@ -2486,6 +2486,11 @@ experiments. The placement algorithm remains open.
   them right at the widget, wherever the app keeps those values. Moving a
   value should require no new framework code for that storage pattern.
   See the [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop).
+- **Dangerous mode** (2026-12-15). Lukas wants the running UI to serve as
+  its own design editor. In this mode the usual drag edits a fixed column’s
+  width directly in code. When a minimum limits an adjustable value, keep
+  dragging to edit both the value and its minimum in the same gesture.
+  See the [proposed comparison](GUI_STYLING_TRIALS.md#dangerous-mode).
 - **Keep the full range of edits** (2026-12-15). The developer using the
   tool designs it by changing a style and watching the live result. A small
   gesture should be able to rearrange the entire UI at 120 fps. Preserve

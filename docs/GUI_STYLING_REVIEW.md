@@ -246,7 +246,9 @@ Start with a shared color. Change it in code, then right-click a styled
 button and edit the same source. Extend that interaction to a derived
 gap. Move its input behind a helper and repeat with the same picture.
 Check the actual write and the other uses. Then keep dragging past the
-first layout limit. Use the
+first layout limit. Compare pushing the enclosing layout with
+[Dangerous mode](GUI_STYLING_TRIALS.md#dangerous-mode), where the same
+drag starts editing the limiting value in code too. Use the
 [experiment sequence](GUI_STYLING_EXPERIMENTS.md#proposed-sequence)
 to investigate unexpected behavior. For example, the [four child widths](GUI_STYLING_EXPERIMENTS.md#1-can-we-trust-the-measurement)
 show where both the rate and finite replay missed real motion.

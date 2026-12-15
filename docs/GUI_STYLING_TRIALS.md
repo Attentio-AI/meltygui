@@ -21,7 +21,7 @@ Rank the results in this order when deciding what to explore further. The work r
 | Rank | What to try | How to tell it helped | Where to run it |
 | --- | --- | --- | --- |
 | 1 | **Generalize `locate`.** Start with a shared color in `@save(to_code=True)`, then try the gap above. Preview the scope from one use to many. | A direct edit and a traced edit land on the same source. Moving it needs no new framework code. An unrelated equal value stays independent. | [Fit](#fit) first, then [Space](#space) and the [combined inspector](#combined-inspector) |
-| 2 | **Keep dragging past the first limit.** Enlarge text in fixed, wrapping and filling layouts. Steer what gives way or edit the limit itself. | Reach a layout the automatic response cannot produce. Reverse through contact. Lower a minimum and watch the original gap open. | [Size](#size), [Fit](#fit) and [Fit × Space](#how-far-can-one-style-edit-travel) |
+| 2 | **Keep dragging past the first limit.** Compare automatic layout, steering the compromise, opening a limit and [Dangerous mode](#dangerous-mode). | One drag edits a fixed width in code or changes both the value and the minimum as soon as it limits the edit. | [Size](#size), [Fit](#fit) and [Fit × Space](#how-far-can-one-style-edit-travel) |
 | 3 | **Follow a value through the UI.** Compare color alone with the same color plus material, typography and light. | Pick the right representation faster after a reorder or a density change. Transfer the rule to another view without restyling its widgets. | [Texture values](#texture-values), [rendering](#texture-rendering), [Type](#type) and [Light](#light) |
 | 4 | **Reorganize an unfamiliar tool.** Hide a row, fold others together and force an existing branch open. | Reuse the style on a dictionary and on ordinary calls without editing the views. Remove it and resume work with the original data and branch choices. | [Structure](#structure), [Disclosure](#disclosure) and [Grouping](#grouping) |
 | 5 | **Turn a discovery into a dial.** Keep a useful intermediate combination of spacing, type and light. | Edit one relationship independently and reuse the dial on a different caller without reconstructing the look by hand. | [Authoring](#authoring) and [combination checks](#review-and-convergence) |
@@ -61,13 +61,33 @@ Use `draw_tiles` as the reference for how it should feel. In one drag a tile gro
 
 Try increasing the font size inside a nested tile. If the text runs out of room, did we hold a movable edge fixed? Compare fitting inside the original tile with letting its content push outward. Can the developer keep adjusting the same font value through every transition and reverse it all without releasing the mouse? How far a style should reach, including whether it should resize a native window, remains open.
 
-**Try three versions of the same drag in [Fit × Space](#review-and-convergence).** Use three 80 px cards with a shared 75 px minimum in a 300 px panel. Drag both gaps together from 10 to 45 px. At 30 px the panel is full. At 45 px the cards need 30 px more room at their original height. Try a movable parent and a fixed one.
+**Try four versions of the same drag in [Fit × Space](#review-and-convergence).** Use three 80 px cards with a shared 75 px minimum in a 300 px panel. Drag both gaps together from 10 to 45 px. At 30 px the panel is full. At 45 px the cards need 30 px more room at their original height. Try a movable parent and a fixed one.
 
 1. **Automatic.** Let connected edges move and compare a reversible approximation with the exact-only response. Keep the requested gap available even if the panel cannot fit it.
 2. **Steer the compromise.** Drag horizontally for gap size and vertically to trade card padding against parent growth. At 45 px, even three 75 px cards need 15 px more room.
 3. **Edit the limit itself.** With both gaps still set to 45 px, open the shared minimum at the affected edge and lower it to 70 px. The cards and gaps can now fit exactly. Does the layout finish the original request without setting the gap again? Verify the source and other uses, then undo the minimum edit alone. Repeat with the minimum hidden behind a helper. When its origin is unknown, keep the gap editable and record the missing source.
+4. **Keep dragging in [Dangerous mode](#dangerous-mode).** In the fixed panel, let the cards compress equally. At a 37.5 px gap they reach 75 px. Keep the same drag going to 45 px. The gap in code grows to 45 while the shared minimum falls to 70. Watch the two source values change together without having to grab the minimum.
 
 Which version lets you discover a useful intermediate layout and get back to it? Pause mid-drag, reverse, release and check hits and clipping. Reopen at a different height. Compare keeping the request and tradeoff with storing the achieved dimensions. The gesture, yield order and persistence policy are open.
+
+### Dangerous mode
+
+**The same gesture that uses the tool can redesign it.** This is the proposed meeting point of [generalized `locate`](#live-editing-loop) and [collision propagation](WINDOW_COLLISION_COLUMNS.md#core-behavior). The legacy `@render_func` window path already uses [`Toggles.dangerous_edit_mode`](../meltygui/core/runtime/toggles.py) to allow [edits to the source of a window position](../meltygui/core/rendering/parameter_core.py). Extending that idea to `@gui` constraints is an experiment.
+
+**Try the same divider twice.** In ordinary mode a column at its minimum can push its opposite edge, its neighbors and the frame. A divider can follow the pointer perfectly while the column stops shrinking. In Dangerous mode watch the actual width and the code beside it. Keep the drag captured as the set of values being edited changes.
+
+| Drag an adjustable column | Width in code | Minimum in code |
+| --- | ---: | ---: |
+| Press | 160 | 128 |
+| Shrink to the limit | 128 | 128 |
+| Continue without releasing | 96 | 96 |
+| Reverse to 144, still holding | 144 | 128 |
+
+The last row tests one proposed reversal rule. Compute the minimum from the start of the gesture, lowering it only as far as the current width requires. Compare leaving it at 96. Try releasing below the limit, undoing both writes in one step and redoing them from the editor. Check the result after reopening.
+
+**Now start fixed at 160.** The first pixel of the same drag edits the fixed width itself. Release at 96 and verify it stays fixed at 96 when the parent resizes. In [`columns` and `rows`](../meltygui/core/rendering/gui_layout_prototype.py), `sizes` gives starting preferences and `fixed` supplies both bounds. Follow the single authored value through both uses. Repeat on the other axis, through a helper and with two columns sharing a minimum alongside an independent equal one.
+
+Use the existing Size and Fit cases for the comparison, then try it with the combined inspector. Keep live feedback independent of file I/O. Check the source the developer sees, the live values and the saved code. Where several limits bind together, how should the drag choose which ones to edit? If the origin is unknown, keep the best available movement and the known inputs editable. Record where automatic editing stops.
 
 ## What should stay recognizable?
 

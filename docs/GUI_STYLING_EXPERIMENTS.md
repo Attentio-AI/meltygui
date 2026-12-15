@@ -196,6 +196,13 @@ parent insets separate from sibling gaps.
   on either side of contact with actual motion in both directions.
   The neighbor’s width can stop changing while its far edge keeps moving.
   Where an exact fit still fails, try a reversible approximation.
+- **Does the drag change the constraint?** In [Dangerous mode](GUI_STYLING_TRIALS.md#dangerous-mode),
+  compare the requested width, both edge positions and the two source
+  values. For `max(width, minimum)` at equality, decreasing either input
+  alone leaves the result unchanged. Decreasing both by one moves the
+  result by one. Test that [joint direction](GUI_LAYOUT_AD.md#where-the-local-model-changes)
+  before declaring the handle unresponsive. Trace the writable sources
+  separately. If one fixed value supplies both bounds, count one write.
 - **Reuse.** Toggle the Boolean in the three-card case, insert an item,
   reverse the list and change a font across a branch. Compare cached
   placement, a fresh recording and plain drawing at each step. Study 21's
