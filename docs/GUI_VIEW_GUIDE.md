@@ -172,6 +172,18 @@ full-width inside a scrolling view, needs `anchor()` in its own body before
 it declares its layout. An ordinary wrapper between a cell and the layout
 owner can break that connection. `draw_tiles` calls `anchor()` itself.
 
+**Where padding goes matters.** For a separately placed owner, `anchor()`
+uses the actual bounds on each axis. A far edge flush with the window
+follows it. An inset far edge makes the solver hold the span fixed, even
+when the child filled all the space its parent offered.
+
+For a full-width comparison inside a scroller, use `padding=0` on the outer
+`rows` and put the inset on the inner `columns` or their contents. An outer
+8 px inset in this arrangement left the divider stuck near the minimum on
+reversal. Another option is to make the layout owner a direct child of
+the content cell so it inherits the cell's edges. Padding is fine on
+directly connected cells. See [views placed in a window](WINDOW_COLLISION_COLUMNS.md#views-placed-in-a-window).
+
 **A toolbar above two panes.** Prefer a root `rows` layout with a toolbar
 cell and a content cell. Declare `columns` inside the content cell or call
 the pane owner directly in that cell. If you instead draw a toolbar and
