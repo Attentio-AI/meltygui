@@ -33,11 +33,12 @@ looks. In `@gui`, use `meltygui.columns` and `meltygui.rows` for panes and
 `meltygui.rust.draw_tiles` for tiles. Let Melty handle placement, resizing
 and dividers. Keep coordinate math inside custom drawing.
 Before laying out panes, read [Columns and rows](docs/GUI_VIEW_GUIDE.md#columns-and-rows).
-Keep their edges connected through layout cells. For a separately placed
-child that owns a layout, call `anchor()` before declaring it. For a filling
-axis, keep its far edge flush with the window. Put padding inside the panes.
-Drag past a minimum and back without releasing. Check that the divider
-and window both return to their starting positions.
+Declare the inner layout directly in its parent cell whenever possible.
+If a scroller or wrapper separates them, keep the outer layout flush
+(`padding=0`), put spacing inside the panes and call `anchor()` in the
+separately placed layout owner. Verify one continuous drag from the
+starting position past a neighbor’s minimum and back. Compare both the
+divider and the window edges before release.
 
 **Size each `@gui` axis independently.**
 `width=None` or `height=None` wraps contents.

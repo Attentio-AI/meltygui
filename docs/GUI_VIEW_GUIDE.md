@@ -165,6 +165,28 @@ and let its child fill the cell. Nest layouts inside `layout.cell(...)` so
 Melty can carry a drag through the actual shared edges. Use `draw_tiles`
 when the user can split, join or choose the contents of tiles.
 
+**Start with a connected layout.** Put the split where the panes meet.
+Here the outer row provides the bounds and each pane owns its content.
+The toolbar and pane views are supplied by the app.
+
+```python
+from meltygui import columns, os_window, rows
+
+
+@os_window
+def workspace(split: list):
+    with rows(("tools", "body"), fixed=(44, None), padding=0) as frame:
+        with frame.cell("tools"):
+            toolbar()
+        with frame.cell("body"):
+            with columns(("left", "right"), sizes=split or None, padding=8) as panes:
+                with panes.cell("left"):
+                    left_pane()
+                with panes.cell("right"):
+                    right_pane()
+                split[:] = panes.sizes()
+```
+
 **Check how the layout owner connects to its window.** A retained window
 root already owns the window bounds. A view placed directly in a layout cell
 inherits that cell's bounds. A separately placed child, even one that looks
