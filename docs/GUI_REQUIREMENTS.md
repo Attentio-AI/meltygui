@@ -2457,6 +2457,10 @@ working example.
   once. For a 12 px gap, the first view's trailing margin and the next view's
   leading margin each read as 6 px in their style lambdas. Define explicitly
   where the combined change is applied so layout counts the gap once.
+- **Local style rules** (2026-12-15). Keep style lambdas focused on the
+  element and its immediate surroundings as they enter each style layer.
+  Leave `original` out of the proposed lambda inputs. After a reset, the
+  next style should work from the values and relationships the reset left.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."
