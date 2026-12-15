@@ -157,6 +157,62 @@ own file only to show every pattern in one place.
 
 ## 3. Place and size
 
+### Columns and rows
+
+Choose one layout owner for each set of shared dividers. Use `columns` for
+side-by-side panes and `rows` for stacked panes. Give each cell a stable key
+and let its child fill the cell. Nest layouts inside `layout.cell(...)` so
+Melty can carry a drag through the actual shared edges. Use `draw_tiles`
+when the user can split, join or choose the contents of tiles.
+
+**Check how the layout owner connects to its window.** A retained window
+root already owns the window bounds. A view placed directly in a layout cell
+inherits that cell's bounds. A separately placed child, even one that looks
+full-width inside a scrolling view, needs `anchor()` in its own body before
+it declares its layout. An ordinary wrapper between a cell and the layout
+owner can break that connection. `draw_tiles` calls `anchor()` itself.
+
+**A toolbar above two panes.** Prefer a root `rows` layout with a toolbar
+cell and a content cell. Declare `columns` inside the content cell or call
+the pane owner directly in that cell. If you instead draw a toolbar and
+then call `panes(location)` in ordinary flow, the toolbar has only advanced
+the cursor. It has created no layout cell. Call `anchor()` inside `panes`
+before its `columns` block. The file list and preview can scroll independently.
+
+**One scroll for two profiles.** Place the
+comparison inside the scroller and let it own one divider for all the rows.
+Here `profile` is the app's view of one side.
+
+```python
+from meltygui import columns, gui
+from meltygui.core.rendering.gui_layout_prototype import anchor
+
+
+@gui
+def comparison(input_value: dict, split: list):
+    anchor()
+    with columns(("left", "right"), sizes=split or None, mins=320) as layout:
+        for key in ("left", "right"):
+            with layout.cell(key):
+                profile(input_value[key], key=key)
+        split[:] = layout.sizes()
+```
+
+`sizes=` seeds a new layout. `layout.sizes()` returns the current spans
+and subscribes the owner to the end of a drag that changed them. Keep them
+for reopening. `mins=` constrains each cell including both sides of its
+padding. Saving the split and connecting the outer edges are separate jobs.
+
+**Test beyond the first limit.** Drag the divider until a neighbor reaches
+its minimum, then continue without releasing. A connected full-width layout
+can push the window edge. Reverse, scroll, resize the window and reopen.
+Check the divider, visible rows and click targets together. A divider that
+moves in the middle can still be disconnected at the edge. See
+[placed views](WINDOW_COLLISION_COLUMNS.md#views-placed-in-a-window) for
+fixed spans, wrapped sizes and immediate roots.
+
+### Placing individual views
+
 - **`left`, `top`, `width`, `height`** on the call place a view in its parent's
   content, in logical pixels. A body draws in its own space, from (0, 0) to
   (`width`, `height`); never add the view's position inside it.
