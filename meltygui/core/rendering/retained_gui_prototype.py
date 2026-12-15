@@ -20,7 +20,7 @@ from meltygui.core.rendering.gui_prototype import (
     _bind_native, _new_native, _renderer_name, _check_position_arguments, ABSENT, VIEWS, positional, bind_positional)
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
-from meltygui.core.styling import relative_style
+from meltygui.core.styling import relative_style, span as style_span
 from meltygui.core.rendering.keyed import KeyPath
 
 
@@ -172,6 +172,9 @@ class RetainedGui:
         self._scroll_tile_revision = 0
         self._eviction_inputs = None
         self.invocations = {}
+        # Sizes a style gave (span.py): view -> its (width, height) as resolved, each a Seen or None for an
+        # axis no style gives, and view -> the stops it hands the views it calls. Only styled views are here.
+        self.spans, self.handed = {}, {}
         # Node to its identity binding, so retirement can drop the memoized call.
         self.declarations = {}
         # Per-definition [runtime, renderer] pairs, emptied by close().
@@ -529,6 +532,8 @@ class RetainedGui:
         telling = levels.telling
         # The binding's number for the font in force where a view is called (0 with a binding that has none).
         font_here = getattr(self.imgui, 'style_font', None) or int
+        # A size from a style (span.py): asked for only once some style gave one, by this view's row in STYLES.
+        span_live, style_name = style_span.LIVE, _renderer_name(func)
 
         @wraps(func)
         def wrapper(input_value=ABSENT, /, *more, **kwargs):
@@ -559,6 +564,10 @@ class RetainedGui:
             # view runs again (below).
             around = self.atlas + font_here()
             stamp = around + generation[0]
+            # The (width, height) the styles in force give this call. Such a call is resolved in full
+            # every time: its size is found from the span it has now, never from what was remembered.
+            sized = levels.sized(parent, style_name) if span_live[0] else None
+            seen = None
             # One native crossing resolves the identity and, for a call whose
             # keyword arguments, flow position and state geometry match the
             # remembered resolution, declares the view again. A child under an
@@ -570,7 +579,8 @@ class RetainedGui:
             scope = geometry.cell_scope
             outcome = declared.declare(parent, renderer_id, keyed, key, kwargs.get('name', decoration_name),
                                        stamp,
-                                       (scope is None or scope[0].owner != parent) and not (telling and parent in telling),
+                                       (scope is None or scope[0].owner != parent) and not (telling and parent in telling)
+                                       and sized is None,
                                        place is None,
                                        not geometry.frozen, self.auto_layout, input_value, kwargs,
                                        geometry.bindings)
@@ -689,6 +699,15 @@ class RetainedGui:
                 # The room a wrapping view is laid out in: its body's `width` / `height`.
                 wrap_width, wrap_height = None, UNBOUNDED
                 hosted = not portal and (parent or graphics)
+                if sized is not None and hosted and allocation is None:
+                    # (Not a window, a popup or a layout cell: their rectangle is the user's or the solver's.)
+                    origin_x, origin_y = kwargs.get('left'), kwargs.get('top')
+                    if origin_x is None: origin_x = x if left is None else left
+                    if origin_y is None: origin_y = y if top is None else top
+                    seen = self._span(sized, parent, state, w, h, x, y, origin_x, origin_y)
+                    if seen[0] is not None: w = seen[0].request
+                    if seen[1] is not None: h = seen[1].request
+                    asked = w, h        # what `canvas` holds: a styled request is a request
                 if not hosted:
                     # Nothing to fill: a window, or a root without a host. One that wraps is laid
                     # out in what its parent has.
@@ -739,6 +758,11 @@ class RetainedGui:
                 # a number), in the state and in what the body is given (`caller_keys`).
                 if wrap_width is not None: caller['width'] = w
                 if auto_height: caller['height'] = h
+                if seen is not None:
+                    # A styled size is a size on the call: it outranks what the state holds.
+                    if seen[0] is not None: caller['width'] = w
+                    # (Held to the view's own bounds here, so its body is given the height it is drawn at.)
+                    if seen[1] is not None and not auto_height: caller['height'] = h = min(maximum, max(minimum, h))
                 # The state holds the size the view is drawn at, not an unusable one the caller computed.
                 if 'width' in caller: caller['width'] = w
                 if 'height' in caller: caller['height'] = h
@@ -757,6 +781,13 @@ class RetainedGui:
                     arguments['width'], arguments['wrap_width'] = None, wrap_width
                 if auto_height:
                     arguments['wrap_height'] = wrap_height
+                if seen is not None:
+                    self._limit(seen, w, h, minimum, maximum)
+                    # Read by the executor: pixels a wrapping axis adds to what its content measures.
+                    if wrap_width is not None and seen[0] is not None and seen[0].pad:
+                        arguments['wrap_offset_width'] = seen[0].pad
+                    if auto_height and seen[1] is not None and seen[1].pad:
+                        arguments['wrap_offset_height'] = seen[1].pad
                 if 'canvas' in parameters:
                     arguments['canvas'] = _canvas(*asked)
                 if portal and not popup:
@@ -782,7 +813,7 @@ class RetainedGui:
                     if (top is not None or 'top' in caller) and automatic_height is None and 'top' not in flowed: flow_y = None
                 # Layout cells and portals re-resolve every declaration: their
                 # rectangle comes from the constraint solver, not these inputs.
-                if portal or allocation is not None:
+                if portal or allocation is not None or seen is not None:
                     declared.forget(identity_handle)
                 else:
                     # Also records the state geometry this call resolved to.
@@ -790,6 +821,10 @@ class RetainedGui:
                                       (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
+                if (seen is not None or self.spans) and self._keep_span(node, sized, seen):
+                    # It hands the views it calls other stops than before: its body calls them again.
+                    graph.invalidate_node(node)
+                    flags |= 2
             pending, dirty = flags & 1, flags & 2
             if relative_style.OPEN[0] or self.levels.pushed:
                 # A style pushed around this call (`with style(...)`) is this view's from here on.
@@ -931,6 +966,62 @@ class RetainedGui:
         me.append(wrapper)
         VIEWS.add(wrapper)
         return wrapper
+
+    def _span(self, sized, parent, state, w, h, x, y, origin_x, origin_y):
+        """The size the styles in force give the view being declared (span.py): a Seen for each axis
+        a style gives, None for the other. `w` / `h` are its own request, (`origin_x`, `origin_y`)
+        the edge it is sized from. The parent's span is its rectangle (the host's content region
+        for a root level view), and nothing along an axis it wraps."""
+        if parent:
+            wide, tall = self.graph.constraints(parent)
+            if self.invocations[parent][1].get('width', 0.) is None: wide = None
+            if tall < 0: tall = None
+        else:
+            across, down = self.imgui.get_content_region_available()
+            wide, tall = across + x, down + y
+        entered = self.spans.get(parent) or (None, None)
+        result = []
+        for given, asked, room, origin, measured, was, least in (
+                (sized[0], w, wide, origin_x, 'measured_width', entered[0], MIN_WIDTH),
+                (sized[1], h, tall, origin_y, 'content_height', entered[1], 0.)):
+            if given is None:
+                result.append(None)
+                continue
+            # The parent as it entered: before its own style, when it has one.
+            entering = room if was is None or was.span is None or room is None else was.span
+            result.append(style_span.resolve(
+                style_span.step(given)[0], asked,
+                None if room is None else min(max(room - origin, least), 8192.),
+                None if entering is None else min(max(entering - origin, least), 8192.),
+                state.get(measured), room, entering))
+        return result
+
+    def _limit(self, seen, w, h, minimum, maximum):
+        """Name the first thing that kept a styled size from what was asked (Seen.limit): what a
+        drag would have to edit next to go on (docs/GUI_STYLING_TRIALS.md, "Dangerous mode")."""
+        wide, tall = seen
+        if wide is not None and wide.limit is None and wide.request is not None and wide.request < FILL_FROM \
+                and wide.request < MIN_WIDTH:
+            wide.limit = f'the narrowest view is {MIN_WIDTH:g} px'
+        if tall is not None and tall.limit is None and tall.request is not None and tall.request < FILL_FROM:
+            if tall.request < minimum: tall.limit = f'min_height={minimum:g}'
+            elif tall.request > maximum: tall.limit = f'max_height={maximum:g}'
+
+    def _keep_span(self, node, sized, seen):
+        """Keep what a declaration resolved for a styled view (`spans`) and the stops it hands on
+        (`handed`), or drop both for a view no style sizes any more. True when the stops changed."""
+        rest = None
+        if seen is None:
+            self.spans.pop(node, None)
+        else:
+            self.spans[node] = seen
+            rest = (style_span.step(sized[0])[1], style_span.step(sized[1])[1])
+            if rest == (None, None): rest = None
+        if self.handed.get(node) == rest:
+            return False
+        if rest is None: del self.handed[node]
+        else: self.handed[node] = rest
+        return True
 
     @contextmanager
     def capture_frame(self):
@@ -1350,7 +1441,7 @@ class RetainedGui:
             if leave is not None:
                 leave()
             for mapping in (self.invocations, self.events, self.regions, self.states, self.uniques, self.caller_keys,
-                            self.backgrounds, self.texture_refs, self.inputs, self.cursors):
+                            self.backgrounds, self.texture_refs, self.inputs, self.cursors, self.spans, self.handed):
                 mapping.pop(node, None)
             self.fresh.discard(node)
             self.root_ids.discard(node)
@@ -1617,6 +1708,8 @@ class RetainedGui:
             for binding in self.bindings.values(): binding.native.clear()
             self.bindings.clear()
             self.declarations.clear()
+            self.spans.clear()
+            self.handed.clear()
             for shared in self.shared_natives: shared.clear()
             self.shared_natives.clear()
             self.identities.clear()

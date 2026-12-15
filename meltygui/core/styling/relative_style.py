@@ -240,6 +240,14 @@ Where things are, and how to change them:
   view, the blend, which pushed font keeps its family). Here a name is a family number
   (`faced`, fonts.py: `family`, `lookup`, `_SHIPPED`), a face rule is asked through `facing`,
   and the place a style gives its own text is `place`.
+- A size (`width`, `height`: span.py, trial F9) is no rule of the binding. A row holds it for the
+  views called under it: RetainedGui's wrapper asks `Levels.sized` before it declares a view, finds
+  the span the view would have had (`RetainedGui._span`) and declares it with what the style
+  makes of that. Such a call is never taken from the native memo, and nothing of it is kept
+  from run to run but what a review reads (`RetainedGui.spans`). A row from a table is over the
+  block its call stands in (`called`), the view's own `@style` is under both. Not sized: a
+  window, a popup, a layout cell. A view's caller runs again when a class its `@style` reads
+  changes (class_style.py: `refresh`), since the size is decided there.
 - Left as written: images, and what an immediate root (`use_cache=False`) draws itself. Such a
   root is no view, so it can give its views a rule. A view under no `font_size` or
   `weight` keeps ImGui's font, as before: run alone it is drawn with the default one, not with
@@ -252,7 +260,7 @@ from contextvars import ContextVar
 from threading import get_ident
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
-from meltygui.core.styling import class_style, effect as effects, style_calls
+from meltygui.core.styling import class_style, effect as effects, span, style_calls
 from meltygui.core.styling.class_style import MISSING
 from meltygui.core.styling.style_table import EMPTY
 
@@ -260,7 +268,9 @@ from meltygui.core.styling.style_table import EMPTY
 # it as (`margin` four sides, `outline` a width, `font_size` and `weight` a number or
 # stops, `font` a family number or stops of them, `level` a number). One more is its name here,
 # its keyword and check in `style`, and where the binding is told it (`recorder`).
-PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level', 'hierarchy')
+# `width` and `height` (span.py) are no rule of the binding: a row holds them for the view called under it,
+# and RetainedGui's wrapper reads them as it declares that view (`Levels.sized`).
+PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level', 'hierarchy') + span.SPANS
 # The font properties that take stops.
 STOPPED = ('font_size', 'weight', 'font')
 # All a style gives the things under it: those, and what is no rule of a shape or a font (`over`, `joined`).
@@ -663,10 +673,15 @@ def _checked(check, *args):
         from meltygui.core.rendering.gui_window_prototype import _render_error
         # A newly invalid property must not take another property's moved window.
         caller = sys._getframe(2)
-        field = args[0] if check is scalar else check.__name__
+        field = args[0] if check in (scalar, _span) else check.__name__
         if not _render_error(style, error, f'{caller.f_code.co_qualname}:{caller.f_lineno}:{field}'):
             raise
         return None
+
+
+def _span(name, value):
+    """`style(width=...)` / `style(height=...)`: span.py reads it, with a rule kept as the others are."""
+    return span.read(name, value, kept)
 
 
 def _hierarchy(value):
@@ -720,12 +735,16 @@ class style:
     thing by what it is and what it is in (a view or any Python function, a type, a name, a
     `Shaped`, or a tuple of them, outermost first). A dict is the table as written; a rule is
     asked with the table around it (`parent`) and answers one: `lambda parent: parent | {...}`.
-    `view` is what draws a thing in place of the function the code called: in a row of a table."""
+    `view` is what draws a thing in place of the function the code called: in a row of a table.
+    `width` and `height` size the views called under the style, not the views those call (span.py):
+    pixels added to the span the view would have had (0 keeps its request), None to wrap, a number
+    from 1e6 up to fill, a rule of `parent` and `delta` that answers one of the three, or a list of
+    these, one stop per level of views. Not given, the size is left to what is around."""
     __slots__ = PROPERTIES + ('inside', 'effect', 'view', 'same', 'rules', 'drawn', 'given', 'gives', '_source')
 
     def __init__(self, source=MISSING, /, *, background=MISSING, radius=MISSING, outline=MISSING,
                  margin=MISSING, font_size=MISSING, weight=MISSING, font=MISSING, level=MISSING,
-                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING):
+                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING, width=MISSING, height=MISSING):
         self._source = None
         if source is not MISSING or (isinstance(inside, dict) and
                                      any(type(item) is style and item._source is not None for item in inside.values())):
@@ -740,6 +759,9 @@ class style:
         self.outline = None if outline is MISSING or outline is None else _checked(stroke, outline, self.level)
         self.margin = None if margin is MISSING or margin is None else _checked(sides, margin, self.level)
         self.hierarchy = None if hierarchy is MISSING or hierarchy is None else _checked(_hierarchy, hierarchy)
+        # (An explicit None is a request to wrap, so only a missing one is "not given".)
+        self.width = None if width is MISSING else _checked(_span, 'width', width)
+        self.height = None if height is MISSING else _checked(_span, 'height', height)
         self.font_size = None if font_size is MISSING or font_size is None else _checked(scalar, 'font_size', font_size)
         self.weight = None if weight is MISSING or weight is None else _checked(scalar, 'weight', weight)
         self.font = None if font is MISSING or font is None else _checked(faced, font)
@@ -771,6 +793,8 @@ class style:
                       | (FONTS if (self.font_size is not None or self.weight is not None or self.font is not None
                                    or self.level is not None) else 0)
                       | (LOOKS if self.effect is not None else 0))
+        if self.width is not None or self.height is not None:
+            span.LIVE[0] = 1
 
     def _row(self):
         row = {name: getattr(self, name) for name in PROPERTIES}
@@ -922,6 +946,8 @@ def _layer(name, outer, inner):
     """Sum explicit offsets once. A rule supplies a result instead of an offset."""
     if outer is None or inner is None:
         return inner if outer is None else outer
+    if name in span.SPANS:
+        return span.layer(outer, inner)
     if name not in SHAPES:
         return inner  # FontRun carries font offsets across scopes.
     add = getattr(inner, '_offset', None) if callable(inner) else inner
@@ -1484,6 +1510,29 @@ class Levels:
                 return result
             node = owner.graph.parent(node)
             name = _renderer_name(owner.records[node][2]) if node else owner.imgui_input.root
+
+    def sized(self, parent, name):
+        """What the styles in force give the size of the view being called in `parent` (span.py), as
+        (width, height), or None: the stops the view around it hands down, then its own `@style`
+        (`name`), then the block or the row of a table its call stands in, each over the last
+        (`span.layer`). Asked by RetainedGui's wrapper before it declares the view."""
+        calling = self.calling
+        if calling is not None and calling[0] == parent:
+            row = calling[1]
+        else:
+            stack = self.stacks.get(parent) if parent else LOOSE.get()
+            row = stack[-1] if stack else None
+        own, handed = STYLES.get(name), self.owner.handed.get(parent)
+        if row is None and own is None and handed is None:
+            return None
+        width, height = handed or (None, None)
+        if own is not None:
+            if own.__class__ is class_style.Decoration:
+                own.now()
+            width, height = span.layer(width, own.get('width')), span.layer(height, own.get('height'))
+        if row is not None:
+            width, height = span.layer(width, row.get('width')), span.layer(height, row.get('height'))
+        return None if width is None and height is None else (width, height)
 
     def around(self, node):
         """The table in force where a view is called: the one of the block its call stands in (a

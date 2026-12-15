@@ -4,6 +4,8 @@ Only the sites that used an old projection need another draw after assignment.
 import sys
 import weakref
 
+from meltygui.core.styling.span import LIVE, SPANS
+
 MISSING = object()
 WATCHES = weakref.WeakValueDictionary()
 SURFACES = weakref.WeakSet()
@@ -40,6 +42,11 @@ class Changes:
 CHANGES = Changes()
 
 
+def attribute(cls, name):
+    """A class's style attribute. A size that is not there is missing, not None: None wraps (span.py)."""
+    return getattr(cls, name, MISSING if name in SPANS else None)
+
+
 def same(before, after):
     if before is after:
         return True
@@ -63,14 +70,14 @@ class Source:
         self.resolve()
 
     def read(self):
-        values = {name: getattr(self.cls, name, None) for name in self.names}
+        values = {name: attribute(self.cls, name) for name in self.names}
         values.update(self.overrides)
         return values
 
     def changed(self):
         for name in self.names:
             before = self.values[name]
-            after = getattr(self.cls, name, None)
+            after = attribute(self.cls, name)
             if not same(before, after):
                 return True
         return any(source.current is not used or source.changed() for source, used in self.children)
@@ -115,6 +122,14 @@ class Decoration(dict):
             self.update(current._row())
             self.last = current
         use(levels, node, self.source, self)
+
+    def now(self):
+        """The row as the class stands, for the size of a view that is being declared (`Levels.sized`)."""
+        current = self.source.resolve()
+        if current is not self.last:
+            self.clear()
+            self.update(current._row())
+            self.last = current
 
 
 def use(levels, node, source, decoration=None):
@@ -162,6 +177,11 @@ def refresh(levels):
             if decoration is not None:
                 if node:
                     levels.again(node)
+                    if LIVE[0]:
+                        # A size is decided where the view is declared: its caller runs again too.
+                        caller = levels.owner.graph.parent(node)
+                        if caller:
+                            levels.owner.graph.invalidate_node(caller)
                 else:
                     for root in levels.owner.root_ids:
                         levels.again(root)

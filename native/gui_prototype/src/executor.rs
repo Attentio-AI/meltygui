@@ -236,6 +236,11 @@ impl Executor {
             content_height = Some(measured_h);
             if let Some(room) = wrap_width {
                 w = measured_w.clamp(1., room.max(1.));
+                // A style's offset on a wrapping width (span.py): added to what the content measured in
+                // this run, so it is never added to a size that already holds it.
+                if let Some(offset) = arguments.get_item(intern!(py, "wrap_offset_width"))? {
+                    w = (w + offset.extract::<f64>()?).clamp(1., 8192.);
+                }
                 // A window's smallest and largest width hold for one that wraps too.
                 for (name, least) in [(intern!(py, "min_width"), true), (intern!(py, "max_width"), false)] {
                     if let Some(bound) = arguments.get_item(name)? {
@@ -256,7 +261,11 @@ impl Executor {
         }
         let mut measured_h = if !auto_height { requested_h } else {
             match content_height {
-                Some(height) => height,
+                // (The same for a wrapping height.)
+                Some(height) => match arguments.get_item(intern!(py, "wrap_offset_height"))? {
+                    Some(offset) => (height + offset.extract::<f64>()?).max(0.),
+                    None => height,
+                },
                 None => state.borrow().at(SLOT_HEIGHT).and_then(Value::number).unwrap_or(0.),
             }
         };
