@@ -2447,6 +2447,12 @@ working example.
   representation for visual groups, measurements and edge responses before
   adding more layout cases. Use inferred containment first to check a proposed
   placement. The hierarchy alone cannot tell us which edge will move.
+- **Style participation and composition** (2026-12-15). Treat an inferred
+  paragraph rectangle like a drawn rectangle, including for backgrounds.
+  Prefer simple participation rules and let style lambdas express design
+  choices, including scaling existing margins by a percentage. Support
+  starting from the original layout, setting all margins to zero and all
+  text to one family, weight and size, then applying a second style by level.
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."
