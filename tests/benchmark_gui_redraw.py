@@ -39,9 +39,11 @@ def tables():
     kinds = [type(f'Kind{at}', (), {}) for at in range(50)]
     nothing = {**{f'none {at}': look for at in range(100)}, **{kind: look for kind in kinds},
                **{(kinds[at], f'none {at}', Node): look for at in range(50)}}
+    # structure (trial F10): a parent's description that names nothing here, by name and by type: every call asks it.
     return {'block': style(inside={}), 'rows200': style(inside=nothing),
             'matched': style(inside={(Node, Node, kinds[0]): look}), 'matched_look': style(inside={Node: look}),
-            'matched_block': style(inside={Node: style(inside=lambda parent: parent)})}
+            'matched_block': style(inside={Node: style(inside=lambda parent: parent)}),
+            'structure': style(hide=('none', kinds[0]), branches={'None': ('none 1', 'none 2', kinds[1])})}
 
 
 def under(scene, block):

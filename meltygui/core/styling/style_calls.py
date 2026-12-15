@@ -40,7 +40,9 @@ an item of a collection depends on the values on the way too, so those are compa
 Levers: what a thing's name is (`Views.call`: `name=`, else a `key` that is a str, else the last
 of the keys a `KeyPath` carries when that is a str); which row gives a property (style_table.py: `rank`).
 """
+import importlib
 import inspect
+import sys
 import types
 import weakref
 from contextvars import ContextVar
@@ -49,7 +51,8 @@ from meltygui.core.rendering import gui_prototype
 from meltygui.core.rendering.gui_prototype import _window
 from meltygui.core.rendering.keyed import KeyPath, keyed
 from meltygui.core.runtime import dispatch
-from meltygui.core.styling import style_table
+from meltygui.core.styling import style_structure, style_table
+from meltygui.core.styling.style_structure import HIDDEN
 from meltygui.core.styling.style_table import EMPTY, Table
 
 ABSENT = inspect.Parameter.empty        # what a view is called with when no value is passed (gui_prototype.py)
@@ -60,6 +63,13 @@ BODIES = weakref.WeakSet()              # the bodies of the public views: a surf
 BARE = []                               # the style of a block that only holds a table, made on first use
 RELATIVE = None                         # relative_style.py, which gives itself as it loads (it imports this file)
 MISSING = object()
+# Structure for the calls of a body (style_structure.py). A view that lays its own children out
+# (a collection: its rows) says so with `owns`, and the calls of its body are left as they are.
+OWNERS = weakref.WeakSet()              # the bodies of those views
+HEADER = 'meltygui.view.common.fold_view'   # the module of the header a folded group of calls gets: its `draw_fold`
+FOLDING = [0]                           # a header is being called: it is no child of the parent it stands in
+FOLDS = weakref.WeakKeyDictionary()     # surface -> {parent node: [what tells its run, {label: whether it is open}]}
+NOTES = []                              # what did not fit as written, for the calls of bodies: the last few, newest last
 
 
 class Step:
@@ -105,13 +115,49 @@ def check(found, key):
         found = found._source.resolve()
     same = found.same
     if same is None:
-        same = tuple(getattr(found, name) for name in relative.GIVEN) + (found.view,)
+        same = tuple(getattr(found, name) for name in relative.GIVEN + relative.STRUCTURE) + (found.view,)
         try:
             hash(same)
         except TypeError:
             same = id(found)            # (it holds a value with no hash: the style is itself)
         found.same = same
     return same
+
+
+def structured(table, around, hide, branches):
+    """`table` with the structure in force under a style that gives `hide` and `branches` where
+    `around` is the one in force (style_structure.py: `resolve`): each None is the one around."""
+    found = style_structure.resolve(around, hide, branches)
+    if found is table.structure:
+        return table
+    return arm(table.having(found))
+
+
+def owns(view):
+    """`view` lays out its own children under a structure (it reads `inside_value` and
+    style_structure.py: `plan`): the calls its body makes are its parts, not children to hide."""
+    OWNERS.add(view.__gui_definition__[0])
+    return view
+
+
+def inside_value(table, value, key):
+    """The table in force inside `value`, an item under `key` of a collection drawn under
+    `table`: what `led` finds for the views called below it, for the view that draws the
+    collection to lay that item's own children out with."""
+    if table is EMPTY:
+        return table
+    thing, name = value.__class__, key if key.__class__ is str else None
+    told = led, table.told(None, thing, name, value)
+    step = table.steps.get(told)
+    if step is None:
+        step = table.steps[told] = make(table, None, thing, name, value, False)
+    if step is PLAIN:
+        return table
+    inside = step.table
+    if step.asks:
+        # (As the block of that step would find it when it opens: `over` of relative_style.py.)
+        inside = structured(answer(step.block.inside, inside), inside.structure, step.block.hide, step.block.branches)
+    return inside
 
 
 def written(mapping):
@@ -239,6 +285,9 @@ def make(table, function, thing, name, value, swaps=True):
         # A table as written is the table inside; a rule is asked with the one inside, as its block opens.
         asks = block.inside.__class__ is not Table
         inside = inside if asks else block.inside
+    if block is not None and not asks:
+        # What the thing says of its own children holds inside it; a table as written keeps the structure around.
+        inside = structured(inside, table.structure, block.hide, block.branches)
     if block is None and inside is table and drawn is function:
         return PLAIN
     return Step(block, inside, None if drawn is function else drawn, asks, table)
@@ -424,6 +473,60 @@ def one(cache, target, start, steps, step, walk, args, kwargs):
             levels.telling.discard(parent)
 
 
+def shown(verdict, name, kwargs):
+    """Whether a call that the structure in force names is made (`verdict`, style_structure.py:
+    `Structure.of`). A hidden one is not: no view is declared, so it has no room and takes no
+    hit. One of a branch is made while the branch is open, and the first of them in a run of the
+    parent's body declares the header before itself (`fold`). The calls of a view that lays its
+    own children out are its parts and are all made (`owns`)."""
+    cache = drawing()
+    if cache is None:
+        return True
+    parent = cache.stack[-1] if cache.stack else 0
+    if parent and cache.records[parent][2] in OWNERS:
+        return True
+    if verdict is HIDDEN:
+        return False
+    runs = FOLDS.get(cache)
+    if runs is None:
+        runs = FOLDS[cache] = {}
+    memo = runs.get(parent)
+    # A run of the parent's body is told by the executor's count (a root with no body: by the frame's own set).
+    if memo is None or (cache.executor.ran_since(parent, memo[0]) if parent else memo[0] is not cache.frame_roots):
+        memo = runs[parent] = [cache.executor.runs if parent else cache.frame_roots, {}]
+    opened = memo[1].get(verdict)
+    if opened is None:
+        opened = memo[1][verdict] = fold(verdict, name, kwargs)
+    return opened
+
+
+def fold(label, name, kwargs):
+    """Declare the header of the branch `label` where its first child is about to be, and return
+    whether it is open. The header is a view of the parent that is running, keyed by the label:
+    the user's choice is its own state, kept with the session and apart from any value. In the
+    flow it takes the child's place and the child follows it. A child placed by hand cannot be
+    moved from here (its parent computed where it is): the header is drawn above it and `NOTES`
+    says so. To change what a header looks like, edit `draw_fold`; to change where it goes, this."""
+    view = sys.modules.get(HEADER) or importlib.import_module(HEADER)
+    place = {}
+    top, left, width = kwargs.get('top'), kwargs.get('left'), kwargs.get('width')
+    if top is not None:
+        place['top'] = top - view.tall()
+        note = f'{label}: {name!r} is placed by hand (top={top:g}), so nothing moves: the header is drawn above it'
+        if note not in NOTES:
+            NOTES.append(note)
+            del NOTES[:-32]
+    if left is not None:
+        place['left'] = left
+    if width is not None and top is not None:
+        place['width'] = width
+    FOLDING[0] += 1
+    try:
+        return view.draw_fold(key=f'fold\x1f{label}', label=label, **place)[1]
+    finally:
+        FOLDING[0] -= 1
+
+
 class Scoped:
     __slots__ = ()
     scope = TABLE, EMPTY        # what a dispatcher tests for itself (dispatch.py): no table, no asking
@@ -461,6 +564,13 @@ class Views(Scoped):
                 parts = key.parts
                 name = parts[-1] if parts and parts[-1].__class__ is str else None
                 table, steps = led(table, parts, value)
+        described = start.structure
+        if described is not None and steps is None and not FOLDING[0]:
+            # A child of the body that is running: hidden, or under a header with the others of its branch.
+            verdict = described.of(name, value)
+            if verdict is not None and not shown(verdict, name, kwargs):
+                value = None if value is ABSENT else value
+                return (False, value, None) if kwargs.get('return_extras') else (False, value)
         thing = object if value is ABSENT else value.__class__
         told = table.told(function, thing, name, value)
         step = table.steps.get(told)

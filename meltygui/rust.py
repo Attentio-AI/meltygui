@@ -32,6 +32,7 @@ VIEWS = {
     'draw_editor': 'meltygui.view.common.editor_view',
     'draw_enum': 'meltygui.view.common.enum_view',
     'draw_float': 'meltygui.view.common.value_view',
+    'draw_fold': 'meltygui.view.common.fold_view',
     'draw_function': 'meltygui.view.common.function_view',
     'draw_int': 'meltygui.view.common.value_view',
     'draw_none': 'meltygui.view.common.value_view',

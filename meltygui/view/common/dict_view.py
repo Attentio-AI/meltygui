@@ -42,7 +42,7 @@ hit rectangles then use one pitch independent of which rows are on screen.
 Levers: the sizes below, `expand=` (levels open by default; opening one costs a pass over its values).
 Not here yet: rows of different heights, sets, add / delete / reorder, search, undo of an edit.
 """
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 
 import meltygui_imgui as imgui
 
@@ -52,6 +52,9 @@ from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, keyed
+from meltygui.core.styling import style_calls
+from meltygui.core.styling.style_structure import HIDDEN, plan
+from meltygui.core.styling.style_table import EMPTY
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
 GAP = 2.                         # space above and below a row's value
@@ -67,6 +70,7 @@ BACK = (0., 0., 0.)    # the fill behind every collection
 EDGE = (.2, .2, .2)    # its outline
 LOCKED = {'editable': False}      # what the values of a dict that cannot be written are drawn with
 MISSING = object()
+FOLD = object()                   # what a row holds that is the header of a branch a style made (`Node.held`)
 
 
 def pitch(inside=0):
@@ -92,6 +96,14 @@ def named(name, key):
     return f'{name}{SEPARATOR}{key!r}{SEPARATOR}{hash(key)}'
 
 
+def _has(get, value, key):
+    try:
+        get(value, key)
+    except Exception:
+        return False
+    return True
+
+
 def nests(value, key):
     """Whether `value` under `key` is a branch, drawn as rows of this view: its default view is this one."""
     return default_for(value, key) is draw_collection and keyed(value.__class__) is not None
@@ -101,15 +113,25 @@ class Node:
     """One open dict: its keys in order, the open dicts among its values (`open`: entry index to Node)
     and the rows it shows (`rows`, its own row excluded). `order` and `starts` are the open entries
     and the row each one stands at, for `entry`. `path` is its keys from the top, `name` the same as
-    the prefix of its rows' view identities. `keyed` is how the dict is read and written."""
-    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent', 'writable')
+    the prefix of its rows' view identities. `keyed` is how the dict is read and written.
+    `depth` is how many boxes are around its rows: the dicts above it and the branches a style made.
 
-    def __init__(self, value, path, name, parent):
+    An entry is a row of its own: a key, in order. Under `style(hide=..., branches=...)`
+    (core/styling/style_structure.py) a node whose children the style names has `slots`, and an
+    entry is a slot: `(place in keys, the Fold it is in, the slot its run begins at)`, with
+    place -1 for a branch's header. A hidden key has no slot, nor has a key of a branch that is
+    shut. `ends` is the last slot of each run, `folds` the branches by label, `table` the style
+    table in force inside the value (what its own children are laid out and styled by)."""
+    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent',
+                 'writable', 'table', 'slots', 'ends', 'folds', 'where', 'counts')
+
+    def __init__(self, value, path, name, parent, depth=None, table=EMPTY):
         self.keyed = keyed(value.__class__)
         if self.keyed is None:
             raise TypeError(f'draw_collection cannot read a {value.__class__.__name__} by keys: see keyed_as (core/rendering/keyed.py)')
         self.value, self.keys, self.open = value, self.keyed.keys(value), {}
-        self.path, self.name, self.depth = path, name, len(path)
+        self.path, self.name, self.depth = path, name, len(path) if depth is None else depth
+        self.table, self.slots, self.ends, self.folds, self.where, self.counts = table, None, None, None, None, None
         self.parent = parent if type(value) is tuple else None
         self.writable = (parent is None or parent.writable) if type(value) is tuple else self.keyed.put is not None
 
@@ -129,16 +151,68 @@ class Node:
         except (LookupError, AttributeError):
             return MISSING
 
+    def has(self, key):
+        """Whether the value has `key` now, for a key that may be none of its kind."""
+        try:
+            self.keyed.get(self.value, key)
+        except Exception:
+            return False
+        return True
+
+    def span(self):
+        """How many entries it has: its keys, or its slots under a structure."""
+        return len(self.keys) if self.slots is None else len(self.slots)
+
+    def key(self, index):
+        """The key of entry `index`, or FOLD for the header of a branch."""
+        if self.slots is None:
+            return self.keys[index]
+        place = self.slots[index][0]
+        return FOLD if place < 0 else self.keys[place]
+
+    def held(self, index):
+        """The value of entry `index`: MISSING when its key is gone, FOLD for a header."""
+        key = self.key(index)
+        return FOLD if key is FOLD else self.item(key)
+
+    def entries(self):
+        """(entry index, key) of each child that has a row, in order."""
+        if self.slots is None:
+            return enumerate(self.keys)
+        keys = self.keys
+        return [(index, keys[place]) for index, (place, _, _) in enumerate(self.slots) if place >= 0]
+
+    def place(self, key):
+        """The entry `key` has, or None: it is hidden, or in a branch that is shut."""
+        if self.slots is None:
+            return self.keys.index(key)
+        if self.where is None:
+            self.where = dict(map(reversed, self.entries()))
+        return self.where.get(key)
+
+    def row(self, index):
+        """The row of entry `index`, counted from this node's first: a bisection."""
+        at = bisect_left(self.order, index)
+        if not at:
+            return index
+        last = self.order[at - 1]
+        return self.starts[at - 1] + self.open[last].rows + index - last
+
+    def reach(self, index):
+        """The row after entry `index` and the rows of its open dict."""
+        child = self.open.get(index)
+        return self.row(index) + 1 + (child.rows if child is not None else 0)
+
     def measure(self):
         """Count the rows again, after `open` or the rows of an open entry changed."""
         self.order, self.starts, below = sorted(self.open), [], 0
-        self.deepest = self.depth
+        self.deepest = self.depth + bool(self.folds)
         for index in self.order:
             self.starts.append(index + below)
             child = self.open[index]
             self.deepest = max(self.deepest, child.deepest)
             below += child.rows
-        self.rows = len(self.keys) + below
+        self.rows = self.span() + below
 
     def entry(self, row):
         """(entry index, rows of that entry's open dict that come before `row`) for the row `row`
@@ -153,51 +227,130 @@ class Node:
 
 class Rows:
     """The rows of one collection: the tree of its open dicts. Made for a dict, a number of levels
-    open by default and the paths whose state is flipped; `window` lists rows, `flip` opens and closes."""
+    open by default and the paths whose state is flipped; `window` lists rows, `flip` opens and closes.
+    `table` is the style table the collection is drawn under: where it holds a structure
+    (`style(hide=..., branches=...)`), each node is laid out by it (`lay`), `shut` are the branches
+    of it the user closed, as path + (label,), and `notes` says what did not fit as written."""
 
-    def __init__(self, value, expand, flipped):
+    def __init__(self, value, expand, flipped, table=EMPTY, shut=()):
         self.value, self.expand, self.flipped = value, expand, set(flipped)
-        self.top = self.grow(value, (), '')
+        self.table, self.shut, self.notes = table, set(shut), []
+        self.top = self.grow(value, (), '', None, 0, table)
 
     count = property(lambda self: self.top.rows)
 
-    def grow(self, value, path, name, parent=None):
+    def grow(self, value, path, name, parent=None, depth=None, table=EMPTY):
         """The node of the open dict `value` at `path`, with the nodes of the dicts open below it."""
-        node = Node(value, path, name, parent)
+        node = Node(value, path, name, parent, depth, table)
+        if table.structure is not None:
+            self.lay(node, table.structure)
         if len(path) + 1 < self.expand:
             # Its dicts are open by default: every one that was not flipped shut.
-            for index, key in enumerate(node.keys):
+            for index, key in node.entries():
                 item = node.item(key)
                 if item is not MISSING and nests(item, key) and path + (key,) not in self.flipped:
-                    node.open[index] = self.grow(item, path + (key,), named(name, key), node)
+                    node.open[index] = self.below(node, index, key, item)
         else:
             for found in self.flipped:
                 if len(found) == len(path) + 1 and found[:-1] == path:
                     key = found[-1]
                     item = node.item(key)
-                    if item is not MISSING and nests(item, key):
-                        node.open[node.keys.index(key)] = self.grow(item, found, named(name, key), node)
+                    index = node.place(key) if item is not MISSING and nests(item, key) else None
+                    if index is not None:
+                        node.open[index] = self.below(node, index, key, item)
         node.measure()
         return node
+
+    def below(self, node, index, key, item):
+        """The node of the open dict `item`, entry `index` of `node` under `key`: one box
+        further in, two inside a branch a style made, and under the table in force inside it."""
+        table, slots = node.table, node.slots
+        depth = node.depth + 1 + (slots is not None and slots[index][1] is not None)
+        return self.grow(item, node.path + (key,), named(node.name, key), node, depth,
+                         table if table is EMPTY else style_calls.inside_value(table, item, key))
+
+    def lay(self, node, described):
+        """Lay the children of `node` out as the structure in force says (style_structure.py:
+        `plan`). A node it names no child of stays as it is, an entry a key: for names that
+        costs a lookup each, for types a pass over the values."""
+        if not described.kinds and not any(map(node.has, described.names)):
+            return
+        path = node.path
+        shut = {found[-1] for found in self.shut if found[:-1] == path}
+        slots, ends, folds, notes = plan(described, node.keys, node.item, shut)
+        if folds or len(slots) != len(node.keys):
+            node.slots, node.ends, node.folds = slots, ends, folds
+        self.notes += notes
+
+    def regrow(self, node):
+        return self.grow(node.value, node.path, node.name, node.parent, node.depth, node.table)
 
     def check(self, node):
         """Follow the dicts where they changed under the tree: returns the node to use for `node`."""
         value = node.value
         if node.keyed.count(value) != len(node.keys):
-            return self.grow(value, node.path, node.name, node.parent)
+            return self.regrow(node)
         for index, child in list(node.open.items()):
-            key = node.keys[index]
+            key = node.key(index)
             item = node.item(key)
             if item is MISSING:
-                return self.grow(value, node.path, node.name, node.parent)
+                return self.regrow(node)
             if item is child.value:
                 node.open[index] = self.check(child)
             elif nests(item, key):
-                node.open[index] = self.grow(item, child.path, child.name, node)
+                node.open[index] = self.below(node, index, key, item)
             else:
                 del node.open[index]
         node.measure()
         return node
+
+    def fold(self, node, label):
+        """Open or shut the branch `label` that a style made of children of `node`. Returns the
+        branches now shut. Every node is made again: a shut branch has no rows, and the entries
+        after it are others."""
+        self.shut ^= {node.path + (label,)}
+        self.notes = []
+        self.top = self.grow(self.value, (), '', None, 0, self.table)
+        return self.shut
+
+    def hidden(self, node, index, key, value, inner):
+        """How many children of the dict `value`, entry `index` of `node`, the structure in force
+        inside it hides: its row says how many it shows. Kept per entry while a type names them
+        (a pass over the values), a lookup per name otherwise."""
+        table = node.table
+        if table is EMPTY:
+            return 0
+        described = style_calls.inside_value(table, value, key).structure
+        if described is None or not (described.gone or described.gone_kinds):
+            return 0
+        if not described.gone_kinds:
+            get = inner.get
+            return sum(1 for name in described.gone if _has(get, value, name))
+        held = inner.count(value)
+        counts = node.counts
+        if counts is None:
+            counts = node.counts = {}
+        kept = counts.get(index)
+        if kept is None or kept[0] != held or kept[1] is not described:
+            of, get = described.of, inner.get
+            kept = counts[index] = held, described, sum(1 for name in inner.keys(value) if of(name, get(value, name)) is HIDDEN)
+        return kept[2]
+
+    def chain(self, first):
+        """[(node, the row of its first entry, entry index)] from the top down to the entry
+        that row `first` is: each but the last is an open dict whose rows reach `first`. What
+        began above the rows in view is boxed from these: a bisection per level."""
+        found, node, base = [], self.top, 0
+        while True:
+            index, inside = node.entry(first - base)
+            if index >= node.span():
+                break
+            found.append((node, base, index))
+            if inside < 0:
+                break
+            base += node.row(index) + 1
+            node = node.open[index]
+        return found
 
     def window(self, first, count):
         """[(row, node, entry index)] of up to `count` rows from row `first`."""
@@ -207,8 +360,8 @@ class Rows:
 
     def walk(self, node, first, stop, row, found):
         index, inside = node.entry(first)
-        keys, open = node.keys, node.open
-        while row < stop and index < len(keys):
+        span, open = node.span(), node.open
+        while row < stop and index < span:
             if inside < 0:
                 found.append((row, node, index))
                 row += 1
@@ -239,8 +392,8 @@ class Rows:
         if not found:
             return None
         _, node, index = found[0]
-        key = node.keys[index]
-        item = node.item(key)
+        key = node.key(index)
+        item = MISSING if key is FOLD else node.item(key)
         if item is MISSING or not nests(item, key):
             return None
         path = node.path + (key,)
@@ -248,7 +401,7 @@ class Rows:
         if index in node.open:
             del node.open[index]
         else:
-            node.open[index] = self.grow(item, path, named(node.name, key), node)
+            node.open[index] = self.below(node, index, key, item)
         self.settle(self.top)
         return self.flipped
 
@@ -261,11 +414,14 @@ class Rows:
 @no_save_exclude('rows')
 class Tree(DictConversion):
     """Which branches of one collection are open: `flipped` holds the paths (tuples of keys) whose
-    state is not the default one. `rows` is the running `Rows`, made from the dict."""
+    state is not the default one. `folded` holds the branches a style made that the user shut, each
+    the path of its parent and its label: a choice of this view, kept apart from the dict and
+    from `flipped`, and still there when the style is gone and back. `rows` is the running `Rows`."""
 
     def __init__(self):
         super().__init__()
         self.flipped = []
+        self.folded = []
         self.rows = None
 
 
@@ -309,8 +465,10 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     # Asked on every run: a scroll then runs this view, which declares the rows that came into sight.
     scrolled = event.scrolled()
     rows = tree.rows
-    if rows is None or rows.value is not input_value or rows.expand != expand:
-        rows = tree.rows = Rows(input_value, expand, map(tuple, tree.flipped))
+    # The table this run is under: its structure lays the rows out, so another one is other rows.
+    around = style_calls.TABLE.get()
+    if rows is None or rows.value is not input_value or rows.expand != expand or rows.table is not around:
+        rows = tree.rows = Rows(input_value, expand, map(tuple, tree.flipped), around, map(tuple, getattr(tree, 'folded', ())))
     elif not scrolled:
         # No scroll brought this run: the dict may have changed outside.
         rows.top = rows.check(rows.top)
@@ -326,29 +484,75 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     changed = False
     first, count = int(top // line), int(height // line) + 2
     shown = rows.window(first, count)
-    items = [node.item(node.keys[index]) for _, node, index in shown]
+    items = [node.held(index) for _, node, index in shown]
     if any(item is MISSING for item in items):
         # A key in view is gone: the dict changed outside.
-        rows.top = rows.grow(rows.value, (), '')
+        rows.notes = []
+        rows.top = rows.grow(rows.value, (), '', None, 0, rows.table)
         shown = rows.window(first, count)
-        items = [node.item(node.keys[index]) for _, node, index in shown]
-    # The dicts that began above the first row in view; one whose row is in view is boxed at that row.
-    for row, node in rows.above(first):
-        box(draw_list, (node.depth - 1) * INDENT, row * line - top, width, (row + 1 + node.rows) * line - top)
+        items = [node.held(index) for _, node, index in shown]
+    # What began above the first row in view and reaches it: the run of a branch a style made, then
+    # the dict open among its rows. One whose own row is in view is boxed at that row.
+    for node, base, index in rows.chain(first):
+        if node.slots is not None:
+            _, fold, begins = node.slots[index]
+            if fold is not None and base + node.row(begins) < first:
+                box(draw_list, node.depth * INDENT, (base + node.row(begins)) * line - top, width,
+                    (base + node.reach(node.ends[begins])) * line - top)
+        child, row = node.open.get(index), base + node.row(index)
+        if child is not None and row < first:
+            box(draw_list, (child.depth - 1) * INDENT, row * line - top, width, (row + 1 + child.rows) * line - top)
     at = 0
     while at < len(shown):
         (row, node, index), value = shown[at], items[at]
         at += 1
         if value is MISSING:
             continue
-        key = node.keys[index]
+        y, depth = row * line - top, node.depth
+        if node.slots is None:
+            key = node.keys[index]
+        else:
+            place, fold, begins = node.slots[index]
+            x = PAD + depth * INDENT
+            if value is FOLD:
+                # The header of a branch a style made: the chevron of a dict's row, over a label
+                # that is no key. Its children follow as the rows they were, a box further in.
+                label = fold.label[:LABEL]
+                size = imgui.core._box_text(label, depth + 2)
+                text_y = (line - size.y) * .5
+                wide_key = min(arrow + size.x + PAD, max(split - PAD - x, 1.))
+                flipped, _ = branch(fold.open, key=f'{node.name}{SEPARATOR}{SEPARATOR}{fold.label}', left=x, top=row * line,
+                                    width=wide_key, height=line)
+                if flipped:
+                    # The rows above this one are as they were: the same header is at `at - 1` of the rows read again.
+                    tree.folded = sorted(rows.fold(node, fold.label), key=repr)
+                    if _pitch(rows.top.deepest) != line:
+                        cache.wake_next(cache.current)
+                    shown = rows.window(first, count)
+                    items = [node.held(index) for _, node, index in shown]
+                    _, node, index = shown[at - 1]
+                    fold = node.slots[index][1]
+                box(draw_list, depth * INDENT, y, width, y + (node.reach(node.ends[index]) - node.row(index)) * line)
+                draw_list.push_clip_rect(0., y, x + wide_key, y + line, True)
+                draw_list.add_text(x + arrow, y + text_y, table.text, label)
+                draw_list.pop_clip_rect()
+                # To say more of a branch in its row (or less), change this text.
+                apart = '' if fold.split is None else f', split by {str(fold.split)[:LABEL]}'
+                draw_list.add_text(split + PAD, y + text_y, table.dim, f'{fold.holds} item{"s" * (fold.holds != 1)}{apart}')
+                continue
+            if fold is not None:
+                if begins == index:
+                    # A later run of a branch whose header is further up: rows that are no part of it stand between.
+                    box(draw_list, depth * INDENT, y, width, y + (node.reach(node.ends[index]) - node.row(index)) * line)
+                depth += 1
+            key = node.keys[place]
         view = default_for(value, key)
         inner = keyed(value.__class__) if view is draw_collection else None
         label, name = str(key)[:LABEL], named(node.name, key)
-        y, x = row * line - top, PAD + node.depth * INDENT
+        x = PAD + depth * INDENT
         if inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
-            size = imgui.core._box_text(label, node.depth + 2)
+            size = imgui.core._box_text(label, depth + 2)
             text_y = (line - size.y) * .5
             wide_key = min(arrow + size.x + PAD, max(split - PAD - x, 1.))
             flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=line)
@@ -360,19 +564,20 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
                     cache.wake_next(cache.current)
                 tree.flipped = sorted(rows.flipped, key=repr)
                 shown = rows.window(first, count)
-                items = [node.item(node.keys[index]) for _, node, index in shown]
+                items = [node.held(index) for _, node, index in shown]
             # Its box, around its own row and its open rows, which are painted after it. To inset
             # the boxes, change the left and right here and in the loop above.
             below = node.open[index].rows if index in node.open else 0
-            box(draw_list, node.depth * INDENT, y, width, y + (1 + below) * line)
+            box(draw_list, depth * INDENT, y, width, y + (1 + below) * line)
             draw_list.push_clip_rect(0., y, x + wide_key, y + line, True)
             draw_list.add_text(x + arrow, y + text_y, table.text, label)
             draw_list.pop_clip_rect()
-            held = inner.count(value)
+            # (What a style hides of it is not counted: the row says what opening it shows.)
+            held = inner.count(value) - rows.hidden(node, index, key, value, inner)
             draw_list.add_text(split + PAD, y + text_y, table.dim, f'{held} item{"s" * (held != 1)}')
             continue
         # A leaf's key, painted here in view coordinates: the body runs for every scroll.
-        text_y = (line - imgui.core._box_text('', node.depth + 1).y) * .5
+        text_y = (line - imgui.core._box_text('', depth + 1).y) * .5
         draw_list.push_clip_rect(0., y, split - PAD, y + line, True)
         draw_list.add_text(x + arrow, y + text_y, table.text, label)
         draw_list.pop_clip_rect()
@@ -391,3 +596,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, table.outline, 3.)
     rows.value = rows.top.value
     return changed, rows.value
+
+
+# Its rows are the children a structure names: the calls of its body are its own parts (style_calls.py: `owns`).
+style_calls.owns(draw_collection)

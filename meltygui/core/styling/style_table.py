@@ -36,7 +36,7 @@ import weakref
 
 FUNCTION, KIND, NAME, SHAPE = range(4)      # what an entry of a path is (and where its rows wait: `Table.waiting`)
 ROWS = weakref.WeakValueDictionary()        # (path, what tells its style apart) -> Row
-TABLES = weakref.WeakValueDictionary()      # ((row, met), ...) -> Table
+TABLES = weakref.WeakValueDictionary()      # (((row, met), ...), structure) -> Table
 
 
 def entry(part, key):
@@ -84,11 +84,12 @@ def row(key, style, check):
     return found
 
 
-def table_of(rows):
-    """The one Table of these rows: ((row, how many of its entries are met), ...) in their order."""
-    found = TABLES.get(rows)
+def table_of(rows, structure=None):
+    """The one Table of these rows: ((row, how many of its entries are met), ...) in their order,
+    with the `structure` in force beside them (style_structure.py; None: none)."""
+    found = TABLES.get((rows, structure))
     if found is None:
-        found = TABLES[rows] = Table(rows)
+        found = TABLES[rows, structure] = Table(rows, structure)
     return found
 
 
@@ -108,7 +109,7 @@ def merge(mapping, around, check):
         else:
             found = row(key, style, check)
             rows.append((found, met.get(found, 0)))
-    return table_of(tuple(rows))
+    return table_of(tuple(rows), around.structure)
 
 
 def rank(found, position, thing):
@@ -130,12 +131,14 @@ class Table:
     `steps` is the caller's memory, keyed by `told`, `armed` its mark that it has seen the table,
     and `answers` what it keeps of the rules it asked with this table.
     `held` is the rows by their path as written. `waits` is the rows by the entry each waits for,
-    made when a thing is first met: `waiting` then looks only at the rows a thing can be next for."""
+    made when a thing is first met: `waiting` then looks only at the rows a thing can be next for.
+    `structure` is what a parent under the table does with its own children (style_structure.py):
+    it is no row and names no path, it only travels with the table, to every body that runs under it."""
     __slots__ = ('rows', 'shown', 'met', 'held', 'names', 'functions', 'shapes', 'general', 'steps', 'armed', 'answers',
-                 'waits', '__weakref__')
+                 'waits', 'structure', '__weakref__')
 
-    def __init__(self, rows):
-        self.rows = rows
+    def __init__(self, rows, structure=None):
+        self.rows, self.structure = rows, structure
         self.shown = types.MappingProxyType({found.key: found.style for found, _ in rows})
         self.met = dict(rows)
         self.held = {found.key: (found, met) for found, met in rows}
@@ -143,11 +146,16 @@ class Table:
         self.names = frozenset(part for kind, part in parts if kind == NAME)
         self.functions = frozenset(part for kind, part in parts if kind == FUNCTION)
         self.shapes = tuple(dict.fromkeys(part for kind, part in parts if kind == SHAPE))
-        self.general = any(kind != FUNCTION for kind, _ in parts)
+        # (A structure names children by name and type: every view call under it has to be seen.)
+        self.general = structure is not None or any(kind != FUNCTION for kind, _ in parts)
         self.steps, self.armed, self.answers, self.waits = {}, False, None, None
 
     def __repr__(self):
-        return f'Table({", ".join(f"{found.key!r}@{met}" for found, met in self.rows)})'
+        return f'Table({", ".join(f"{found.key!r}@{met}" for found, met in self.rows)}{"" if self.structure is None else f", {self.structure!r}"})'
+
+    def having(self, structure):
+        """This table's rows with another structure beside them: itself when it is the same one."""
+        return self if structure is self.structure else table_of(self.rows, structure)
 
     def told(self, function, thing, name, value):
         """All of a thing that this table can tell: two things with the same answer meet the same rows."""
@@ -193,7 +201,7 @@ class Table:
         moved = {found for _, found, met in self.waiting(function, thing, name, value) if met < len(found.path) - 1}
         if not moved:
             return self
-        return table_of(tuple((found, met + 1 if found in moved else met) for found, met in self.rows))
+        return table_of(tuple((found, met + 1 if found in moved else met) for found, met in self.rows), self.structure)
 
 
 EMPTY = table_of(())

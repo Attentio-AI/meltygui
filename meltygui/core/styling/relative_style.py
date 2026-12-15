@@ -252,7 +252,7 @@ from contextvars import ContextVar
 from threading import get_ident
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
-from meltygui.core.styling import class_style, effect as effects, style_calls
+from meltygui.core.styling import class_style, effect as effects, style_calls, style_structure
 from meltygui.core.styling.class_style import MISSING
 from meltygui.core.styling.style_table import EMPTY
 
@@ -265,6 +265,9 @@ PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight'
 STOPPED = ('font_size', 'weight', 'font')
 # All a style gives the things under it: those, and what is no rule of a shape or a font (`over`, `joined`).
 GIVEN = PROPERTIES + ('inside', 'effect')
+# What a parent does with its own children (style_structure.py): no property of a shape, it
+# travels with the table in force (`over`, style_calls.py: `make`), each of the two by itself.
+STRUCTURE = ('hide', 'branches')
 # view name (`_renderer_name`) -> what its `@style` gave: {property: its rule or value, or None}
 STYLES = {}
 # How many rows were written (`style`). A surface that sees another count runs its views again.
@@ -721,16 +724,16 @@ class style:
     `Shaped`, or a tuple of them, outermost first). A dict is the table as written; a rule is
     asked with the table around it (`parent`) and answers one: `lambda parent: parent | {...}`.
     `view` is what draws a thing in place of the function the code called: in a row of a table."""
-    __slots__ = PROPERTIES + ('inside', 'effect', 'view', 'same', 'rules', 'drawn', 'given', 'gives', '_source')
+    __slots__ = PROPERTIES + STRUCTURE + ('inside', 'effect', 'view', 'same', 'rules', 'drawn', 'given', 'gives', '_source')
 
     def __init__(self, source=MISSING, /, *, background=MISSING, radius=MISSING, outline=MISSING,
                  margin=MISSING, font_size=MISSING, weight=MISSING, font=MISSING, level=MISSING,
-                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING):
+                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING, hide=MISSING, branches=MISSING):
         self._source = None
         if source is not MISSING or (isinstance(inside, dict) and
                                      any(type(item) is style and item._source is not None for item in inside.values())):
             args = locals()
-            names = GIVEN + ('view',)
+            names = GIVEN + STRUCTURE + ('view',)
             overrides = {key: args[key] for key in names if args[key] is not MISSING}
             self._source = class_style.Source(source, overrides, names, style)
             return
@@ -747,6 +750,9 @@ class style:
         self.inside = None if inside is MISSING or inside is None else _checked(kept if callable(inside) else style_calls.written, inside)
         self.view = None if view is MISSING or view is None else _checked(_view, view)
         self.effect = None if effect is MISSING or effect is None else _checked(effects.looked, effect)
+        # The children that are not there, and the ones folded under a header (style_structure.py).
+        self.hide = None if hide is MISSING or hide is None else _checked(style_structure.hidden, hide)
+        self.branches = None if branches is MISSING or branches is None else _checked(style_structure.branched, branches)
         self.same = None        # what tells it from another style as a row of a table (style_calls.py: `check`)
         self.told()
 
@@ -778,6 +784,8 @@ class style:
             row['inside'] = self.inside
         if self.effect is not None:
             row['effect'] = self.effect
+        if self.hide is not None or self.branches is not None:
+            row['structure'] = self.hide, self.branches     # (a pair, so no rule of it is taken for a rule of a shape)
         return row
 
     def __call__(self, view):
@@ -956,6 +964,9 @@ def over(below, pushed):
     around = table = style_calls.TABLE.get()
     if pushed.inside is not None:
         table = style_calls.answer(pushed.inside, around)
+    # A table as written has no structure of its own: the one around it holds on, each of the two by itself.
+    table = style_calls.structured(table, around.structure, pushed.hide, pushed.branches)
+    if table is not around:
         style_calls.put(table)
     row['inside'] = table
     # For the fills of the block and the views called in it, not for what those call (`begin_view`).
@@ -996,6 +1007,13 @@ def joined(styles):
     rows of a table that name one thing give it. None when they give nothing a block holds."""
     made, given = style.__new__(style), False
     for name in GIVEN:
+        value = None
+        for one in styles:
+            if getattr(one, name) is not None:
+                value = getattr(one, name)
+        setattr(made, name, value)
+        given = given or value is not None
+    for name in STRUCTURE:
         value = None
         for one in styles:
             if getattr(one, name) is not None:
@@ -1138,6 +1156,10 @@ def recorder(base):
                 if row.get('inside') is not None:
                     self.inside = style_calls.answer(row['inside'], around)
                     self.tabled = (row['inside'], around) if callable(row['inside']) else None
+                if row.get('structure') is not None or around.structure is not None:
+                    self.inside = style_calls.structured(self.inside, around.structure, *row.get('structure', (None, None)))
+                    if row.get('structure') is not None:
+                        self.tabled = None      # (a rule of the table beside a structure is asked where the style is found again)
                 self.edits = EDITS[0]
             for rule in self.own:
                 recheck(rule, levels, self.node)
@@ -1498,8 +1520,10 @@ class Levels:
         its own `@style` makes of that one. 0 is the immediate root."""
         owner, around = self.owner, self.around(node)
         name = _renderer_name(owner.records[node][2]) if node else owner.imgui_input.root
-        own = (STYLES.get(name) or NOTHING).get('inside') if name else None
-        return around if own is None else style_calls.answer(own, around)
+        row = (STYLES.get(name) or NOTHING) if name else NOTHING
+        own = row.get('inside')
+        table = around if own is None else style_calls.answer(own, around)
+        return style_calls.structured(table, around.structure, *row.get('structure', (None, None)))
 
     def reask(self):
         """The rules that answered the tables of the blocks in force are asked again, once a frame
@@ -1657,7 +1681,7 @@ class Levels:
             # is that one, as it stands (the views called under it, the rows it gave them), with nothing made.
             row = old
             row['opened'] = False
-            if pushed.inside is not None:
+            if row['inside'] is not old['before']:
                 style_calls.put(row['inside'])
         else:
             row = over(below, pushed)
@@ -1681,7 +1705,7 @@ class Levels:
         stack.append(row)
         rows.append(row)
         OPEN[0] += 1
-        if pushed.inside is not None:
+        if row['inside'] is not row['before']:
             self.live = True        # (a body that raises may leave its table in force: `refresh` sees to it)
         try:
             self.apply(scope, node, pushed, row)
