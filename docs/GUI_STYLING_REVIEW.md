@@ -86,7 +86,7 @@ can refer to different things. See the [selector review](#authoring-review-from-
 
 1. **Group what should move together.** Start from the unstyled drawing. Use containment, alignment, repetition and spacing to find local groups. When several explanations fit, use a simple convention. Splitting a 12 px gap equally lets either sibling adjust its share without discovering which line of code the author thought of as spacing.
 2. **Keep the grouping stable.** Carry the same groups through style layers and slider edits. When content or available space changes, favor existing relationships where the evidence is ambiguous. A row can wrap into two lines. Unaffected rows should keep their style levels.
-3. **Check the visible response.** Use measured movement to apply the change where supported and retain native placement where it cannot be verified. A plausible grouping can differ from the reference tree. A button that moves away from its hit target, a stale clip or a jump between identical frames still needs fixing.
+3. **Check the visible response.** Use measured movement where it helps. If the prototype falls back to native placement, check how much of the requested change still takes effect. Record any lost transformation as a coverage gap. A plausible grouping can differ from the reference tree. A button that moves away from its hit target, a stale clip or a jump between identical frames still needs fixing.
 
 For example, adding a third column can legitimately narrow the first two. If their gap still has room, losing its 12 px style adjustment just because the grouping heuristic changed is a [visible failure](#stability-in-real-layouts).
 

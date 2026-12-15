@@ -2,7 +2,9 @@
 
 **15 December 2026. Design plan only.** The budget is four Astra 6.3 and eight Fable 5.2 agents at a time. A and F identify the model. The numbers identify assignments, not additional concurrent seats. All twelve original briefs keep their IDs.
 
-The test is whether someone can take an existing interface, predict the effect of a small edit, drag through it, stop anywhere and keep working. Compare two independent approaches to the same gesture with the current build as a reference. The current build can win. When the current interface cannot express a request, show the plain UI and label that limit.
+The developer using the tool is also its designer. They change a style, watch the result and decide what to try next. The existing layout and its measured responses give them a starting point. Can a small gesture rearrange the whole UI at 120 fps? Can they reverse it, stop anywhere and keep working?
+
+**Keep the full range of edits.** If a candidate gains predictability by ignoring part of the requested change, count that as lost coverage. Compare two independent approaches to the same gesture with the current build as a reference. The current build can win. When the current interface cannot express a request, show the plain UI and label that limit.
 
 ## What should stay recognizable?
 

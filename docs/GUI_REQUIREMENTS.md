@@ -2467,6 +2467,12 @@ is a proposal. The review leaves the placement algorithm open.
 
 <a id="local-style-decisions"></a>
 
+- **Keep the full range of edits** (2026-12-15). The developer using the
+  tool designs it by changing a style and watching the live result. A small
+  gesture should be able to rearrange the entire UI at 120 fps. Preserve
+  transformation coverage. Improve predictability by making that range
+  easy to explore, reverse and refine. The developer chooses which
+  relationships to keep and how simple or complex the style should be.
 - **Two waves of live comparisons** (2026-12-15). Keep all twelve original
   assignments. Try relative dimensions, widget visibility and branching,
   and procedural texture mixing alongside one original favorite first.
