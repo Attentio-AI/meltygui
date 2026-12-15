@@ -2486,6 +2486,11 @@ experiments. The placement algorithm remains open.
   them right at the widget, wherever the app keeps those values. Moving a
   value should require no new framework code for that storage pattern.
   See the [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop).
+- **Locality and relativity** (2026-12-15). A right-click brings a widget’s
+  inputs to the widget. “Immutability is relative to the context it’s
+  displayed in.” Keep the UI structure and gesture the same. In safe
+  mode a resize respects a constant in code. In Dangerous mode the
+  same resize can edit that constant at its source.
 - **Dangerous mode** (2026-12-15). Lukas wants the running UI to serve as
   its own design editor. In this mode the usual drag edits a fixed column’s
   width directly in code. When a minimum limits an adjustable value, keep
