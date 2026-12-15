@@ -2467,6 +2467,10 @@ is a proposal. The review leaves the placement algorithm open.
 
 <a id="local-style-decisions"></a>
 
+- **Compare the feel of live edits** (2026-12-15). Lukas wants parallel
+  experiments he can try with the same test script across worktrees. The
+  [twelve proposed experiments](GUI_STYLING_TRIALS.md) are alternatives to
+  compare. The public interface stays open for discussion.
 - **What makes styling successful** (2026-12-15). Make it easy to get from
   an existing design to the one the user wants through a simple, flexible,
   consistent interface. Lukas built the test layouts primarily to watch

@@ -14,6 +14,10 @@ the complete experience. This page proposes a way to test it. The order,
 diagnostics and alternative implementations below are experiments. They
 add no public parameters or requirements for views.
 
+For the parallel round, start with [twelve experiments in relative styling](GUI_STYLING_TRIALS.md).
+Each pair compares two approaches to the same live edit against the current build.
+Use the diagnostics below when an edit behaves unexpectedly.
+
 ## Where we are
 
 | Question | Demonstrated | Still missing |
