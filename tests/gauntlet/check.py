@@ -42,7 +42,24 @@ NEEDS = {
     'clamps': [('min(', 'max('), ('round(', 'int(', ' // ')],
     'popups': [('begin_popup', 'get_foreground_draw_list', 'begin_combo'), 'set_next_window_position'],
     'feedback': [('get_item_rect_size', 'get_item_rect_max', 'calc_text_size', 'get_cursor_pos')],
+    'faces': ['FONTS', 'push_font', ('get_text_line_height', 'get_font_size')],
+    'pictures': ['IMAGES', ('imgui.image(', 'image_button('), ('uv0', 'uv1', '(0.', '(0,')],
+    'collage': ['IMAGES', 'add_image', 'add_image_rounded'],
+    'vector': [('add_bezier_cubic', 'add_bezier_quadratic'), 'path_arc_to', ('path_stroke', 'path_fill_convex'),
+               ('add_polyline', 'add_ngon', 'add_triangle_filled', 'add_quad_filled'), 'add_rect_filled_multicolor'],
+    'grids': ['begin_table', 'table_setup_scroll_freeze', ('TABLE_SCROLL_Y', 'TABLE_SCROLL_X'),
+              'TABLE_COLUMN_WIDTH_STRETCH', 'TABLE_COLUMN_WIDTH_FIXED', 'table_set_background_color'],
+    'menus': ['WINDOW_MENU_BAR', 'begin_menu_bar', 'begin_menu', ('small_button', 'arrow_button'), 'begin_tab_bar',
+              ('begin_popup', 'get_foreground_draw_list')],
+    'controls': [('v_slider_float', 'v_slider_int'), ('drag_float2', 'drag_float3', 'drag_float4'),
+                 ('color_edit3', 'color_edit4', 'color_button'), ('plot_lines', 'plot_histogram'), 'push_item_width'],
+    'trees': ['tree_node', 'set_next_item_open', ('TREE_NODE_LEAF', 'TREE_NODE_BULLET'),
+              ('TREE_NODE_FRAMED', 'TREE_NODE_SPAN_FULL_WIDTH', 'TREE_NODE_DEFAULT_OPEN')],
+    'skin': ['push_style_var', 'push_style_color', ('STYLE_FRAME_ROUNDING', 'STYLE_CHILD_ROUNDING'),
+             ('STYLE_FRAME_BORDERSIZE', 'STYLE_CHILD_BORDERSIZE'), ('STYLE_BUTTON_TEXT_ALIGN', 'STYLE_SELECTABLE_TEXT_ALIGN')],
 }
+# From screen 141 on: what a technique must show as the screen starts (`shown`): faces pushed, pictures drawn.
+SHOWN = {'faces': ('faces', 4), 'pictures': ('pictures', 5), 'collage': ('pictures', 5)}
 # The techniques about abrupt changes (screens from 101 on), and whether each must name its BREAKS: the STATE
 # numbers along which the layout jumps. `abrupt` sweeps each one. Lever: STEPS points from LOW to HIGH times the
 # starting value, and JUMP, the pixels by which equal steps must move the layout unequally.
@@ -56,13 +73,13 @@ COUNTED = ('same_line', 'begin_child', 'begin_group', 'columns', 'begin_table', 
 
 
 def boxes(found, size):
-    """Bounding boxes of what shows: glyphs, and solid shapes that are not the window's own background or border."""
+    """Bounding boxes of what shows: glyphs, pictures, and solid shapes that are not the window's own background or border."""
     out = []
     for kind, clip, pos, _, col in found:
-        if kind == 'glyph':
+        if kind in ('glyph', 'image'):
             x0, y0, x1, y1 = pos
         else:
-            if max(gauntlet.rgba(c)[3] for c in col) < 60:
+            if kind == 'tri' and max(gauntlet.rgba(c)[3] for c in col) < 60:
                 continue
             xs, ys = [p[0] for p in pos], [p[1] for p in pos]
             x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
@@ -205,6 +222,37 @@ def layers(app, host):
     return seen[0]
 
 
+def shown(app, host):
+    """What a frame at the starting STATE uses: {'faces': how many different fonts it pushes, 'pictures': how
+    many pictures it draws (a rounded one is many patches: counted once per two dozen)}."""
+    imgui = gauntlet.imgui
+    push, pushed = imgui.push_font, set()
+
+    def watch(font):
+        pushed.add(id(font))
+        return push(font)
+
+    imgui.push_font = watch
+    try:
+        host.settled(app.draw)
+    finally:
+        imgui.push_font = push
+    kinds = collections.Counter(shape[0] for shape in gauntlet.shapes())
+    return {'faces': len(pushed), 'pictures': kinds['image'] + (kinds['patch'] + 23) // 24}
+
+
+def unequipped(path, size):
+    """The error a screen ends in on a host that gives it no faces and no pictures, None when it draws."""
+    with gauntlet.Host(size, equipped=False) as plain:
+        try:
+            app = gauntlet.load(path)
+            for _ in range(2):
+                plain.frame(app.draw)
+        except Exception as e:
+            return f'{type(e).__name__}: {e}'
+    return None
+
+
 def check(folder, say=print, notes=None):
     """The problems with FOLDER/app.py, none when it passes. Writes FOLDER/out.png. `notes` gets what kit.keep
     records beside a screen: its `size` and the `breaks` found."""
@@ -254,7 +302,7 @@ def examine(folder, host, importable, say, notes):
         problems.append(f'only {glyphs} glyphs drawn: the screen is nearly empty')
     elif 'subject' in target and glyphs < RICH:
         problems.append(f'only {glyphs} glyphs drawn: a real screen of this kind shows more (at least {RICH})')
-    gauntlet.picture(found, size, host.atlas).save(folder / 'out.png')
+    gauntlet.picture(found, size, host.atlas, host.pictures).save(folder / 'out.png')
     rects = [box[1:] for box in drawn]
     if rects:
         x0, y0 = min(r[0] for r in rects), min(r[1] for r in rects)
@@ -318,7 +366,20 @@ def examine(folder, host, importable, say, notes):
                                 'nothing wraps, switches or stops there')
     if technique == 'feedback' and not any(key.startswith(KEPT) for key in start):
         problems.append(f'TASK.md asks for sizes kept for the next frame: STATE has no key starting with {KEPT!r}')
-    if technique == 'popups' and not layers(app, host):
+    if hasattr(app, 'FONTS') or hasattr(app, 'IMAGES'):
+        error = unequipped(path, size)
+        if error:
+            problems.append('the screen must also draw on a host that loads no faces and no pictures (FONT and IMAGE '
+                            f'stay empty: use FONT.get and IMAGE.get as API.md shows), and there it ends in {error[:120]}')
+    if technique in SHOWN:
+        what, least = SHOWN[technique]
+        count = shown(app, host)[what]
+        say(f'  {what} in the starting frame: {count}')
+        if count < least:
+            problems.append(f'TASK.md asks for {what}: the starting frame shows {count}, at least {least} are wanted')
+    if technique == 'skin' and calls['draw-list calls']:
+        problems.append('TASK.md asks for a look made with style values only: app.py still paints with the draw list')
+    if technique in ('popups', 'menus') and not layers(app, host):
         problems.append('no layer is open as the screen starts: STATE is to start with one of its drop downs or menus open')
     if technique == 'overflow':
         taller, scrolled = scrolls(app, host)

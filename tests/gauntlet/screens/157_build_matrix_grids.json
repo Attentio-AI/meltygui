@@ -1,0 +1,1 @@
+{"size": [980, 640], "items": [], "groups": [], "source": "authored 2026-12-15", "family": "authored", "technique": "grids", "key": "r5-build_matrix", "subject": "a build matrix: jobs down the side and platforms across, each cell a status with a colour and a duration, and under one job a row opened to show its steps as a small table", "breaks": {}}

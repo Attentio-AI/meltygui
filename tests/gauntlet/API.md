@@ -100,6 +100,99 @@ if STATE["open"] == "sort":
         imgui.end_popup()
 ```
 
+## Typefaces and pictures (checked on this build)
+
+A screen names what it wants beside STATE, and the program that runs it loads them before the first frame and
+fills two dicts the screen declares empty:
+
+```python
+FONTS = {"title": ("serif-bold", 26), "body": ("sans", 15), "code": ("mono", 13), "icon": ("icons", 15)}
+FONT = {}           # filled for you: name -> font. A face the machine lacks is left out
+IMAGES = {"cover": (320, 200), "avatar": (96, 96)}       # name -> (width, height) of the picture, in pixels
+IMAGE = {}          # filled for you: name -> texture id
+
+
+class face:         # with face("title"): imgui.text("Heading")
+    def __init__(self, name):
+        self.font = FONT.get(name)
+
+    def __enter__(self):
+        if self.font is not None:
+            imgui.push_font(self.font)
+
+    def __exit__(self, *exc):
+        if self.font is not None:
+            imgui.pop_font()
+
+
+def texture(name):  # 0 where no pictures were loaded: the picture's box stays, empty
+    return IMAGE.get(name, 0)
+```
+
+Some programs load neither, and the screen must still draw there (text in the default font, empty picture
+boxes): always go through `FONT.get` and `IMAGE.get`, never `FONT[name]`. The checker tries that too.
+
+Faces: `sans`, `sans-bold`, `sans-light`, `sans-italic`, `sans-condensed`, `sans-condensed-bold`, `serif`,
+`serif-bold`, `serif-italic`, `serif-bold-italic`, `mono`, `mono-bold`, `mono-light`, `mono-thin`,
+`mono-extrabold`, `icons`. A font is one face at one pixel size: declare a face twice for two sizes. A third
+value loads more than Latin: `("sans", 15, "cyrillic")`, `"greek"`, or `"symbols"` (arrows, maths, box shapes).
+While a font is pushed, `calc_text_size`, `get_text_line_height()` and `get_font_size()` are that font's. Text of
+two sizes on one line sits on one baseline when each run is moved down by the difference of the font sizes
+times 0.8. The draw list's `add_text` uses the font pushed when it is called.
+
+`icons` holds pictograms at private code points, written as `""`: home f015, search f002, user f007,
+cog f013, star f005, heart f004, envelope f0e0, bell f0f3, folder f07b, file f15b, play f04b, pause f04c,
+stop f04d, check f00c, times f00d, plus f067, minus f068, trash f1f8, download f019, upload f093,
+calendar f073, camera f030, music f001, picture f03e, comment f075, lock f023, bars f0c9, chevron-right f054,
+chevron-down f078, arrow-left f060, arrow-right f061, arrow-up f062, arrow-down f063, clock f017,
+map-marker f041, cart f07a, bolt f0e7, cloud f0c2, caret-up f0d8, caret-down f0d7, circle f111, square f0c8,
+tag f02b, flag f024, book f02d, save f0c7, refresh f021, eye f06e, link f0c1.
+
+Pictures: each name in `IMAGES` is a small landscape of its own colours, of the size you give.
+
+| Call | Notes |
+|---|---|
+| `imgui.image(texture, w, h, uv0=(0, 0), uv1=(1, 1), tint_color=(1, 1, 1, 1), border_color=(0, 0, 0, 0))` | an item of `w` x `h`. `uv0` and `uv1` pick the part of the picture shown, as fractions: `(0.25, 0), (0.75, 1)` is its middle half |
+| `imgui.image_button(texture, w, h, uv0, uv1, tint_color, border_color, frame_padding)` | returns `clicked`; the item is larger than `w` x `h` by the frame padding. Give each one its own `push_id` |
+| `draw_list.add_image(texture, (x0, y0), (x1, y1), (u0, v0), (u1, v1), col)` | painted, takes no room. `col` is a packed colour: `imgui.get_color_u32_rgba(1, 1, 1, 1)` leaves the picture as it is |
+| `draw_list.add_image_rounded(texture, (x0, y0), (x1, y1), (u0, v0), (u1, v1), col, rounding, flags)` | `flags`: `imgui.DRAW_ROUND_CORNERS_TOP`, `_BOTTOM`, `_LEFT`, `_RIGHT`, `_ALL` |
+
+## More of the draw list (checked on this build)
+
+Colours here are packed: `imgui.get_color_u32_rgba(r, g, b, a)`.
+
+`add_bezier_cubic(x0, y0, cx0, cy0, cx1, cy1, x1, y1, col, thickness)`, `add_bezier_quadratic(x0, y0, cx, cy, x1, y1, col, thickness)`,
+`add_polyline([(x, y), ...], col, flags, thickness)`, `add_triangle_filled(x0, y0, x1, y1, x2, y2, col)`,
+`add_quad_filled(x0, y0, x1, y1, x2, y2, x3, y3, col)`, `add_ngon_filled(cx, cy, radius, col, sides)`,
+`add_ngon(cx, cy, radius, col, sides, thickness)`,
+`add_rect_filled_multicolor(x0, y0, x1, y1, col_top_left, col_top_right, col_bottom_right, col_bottom_left)`,
+`add_rect_filled(x0, y0, x1, y1, col, rounding, flags)` with the `DRAW_ROUND_CORNERS_` flags for some corners only.
+A path: `path_clear()`, then `path_line_to(x, y)` and `path_arc_to(cx, cy, radius, angle_from, angle_to, segments)`
+(radians, clockwise from the right), then `path_stroke(col, flags, thickness)` or `path_fill_convex(col)`. A pie
+slice is `path_line_to` its centre, `path_arc_to`, `path_fill_convex`.
+
+## Bars, tables and rarer controls (checked on this build)
+
+| Call | Returns and notes |
+|---|---|
+| `imgui.begin_child(id, w, h, border, imgui.WINDOW_MENU_BAR)`, then `imgui.begin_menu_bar()` | an object with `.opened`; when true draw the menus and call `end_menu_bar()` |
+| `imgui.begin_menu(label)` | `.opened` is true only while a pointer holds it open, never under the checker. Call `end_menu()` when it is |
+| `imgui.menu_item(label, shortcut, selected, enabled)` | `(clicked, selected)` |
+| `imgui.small_button(label)`, `imgui.arrow_button(id, imgui.DIRECTION_RIGHT)` | `clicked`. Also `DIRECTION_LEFT`, `_UP`, `_DOWN` |
+| `imgui.tab_item_button(label, imgui.TAB_ITEM_TRAILING)` | a button at the end of a tab bar; `clicked` |
+| `imgui.table_setup_scroll_freeze(columns, rows)` | after `begin_table(id, n, flags, (width, height))` with `TABLE_SCROLL_X \| TABLE_SCROLL_Y`, before the columns |
+| `imgui.table_setup_column(label, imgui.TABLE_COLUMN_WIDTH_FIXED, width)` or `(label, imgui.TABLE_COLUMN_WIDTH_STRETCH, weight)` | |
+| `imgui.table_set_background_color(imgui.TABLE_BACKGROUND_TARGET_CELL_BG, col)` | the current cell; `_ROW_BG0` the current row. `col` packed |
+| `imgui.v_slider_float(id, w, h, value, lo, hi)`, `v_slider_int` | `(changed, value)` |
+| `imgui.drag_float(label, value)`, `drag_float2(label, a, b)`, `drag_float3(label, a, b, c)` | `(changed, value)` or `(changed, (a, b))` |
+| `imgui.color_edit3(label, r, g, b)`, `color_edit4(label, r, g, b, a)` | `(changed, (r, g, b))`; `imgui.color_button(id, r, g, b, a, 0, w, h)` returns `clicked` |
+| `imgui.plot_lines(label, array.array('f', values), graph_size=(w, h))`, `plot_histogram` | nothing; the values must be an `array.array('f', ...)` |
+| `imgui.listbox(label, current, items, height_in_items)` | `(changed, current)` |
+| `imgui.input_text_multiline(label, value, buffer_length, w, h)`, `input_text_with_hint(label, hint, value, buffer_length)` | `(changed, value)` |
+| `imgui.label_text(label, text)`, `imgui.bullet()`, `imgui.new_line()`, `imgui.slider_angle(label, radians)` | `slider_angle` returns `(changed, radians)` |
+| `imgui.tree_node(label, imgui.TREE_NODE_LEAF \| imgui.TREE_NODE_BULLET)` | also `_FRAMED`, `_SPAN_FULL_WIDTH`, `_DEFAULT_OPEN`. A leaf still needs `tree_pop()` when it returns true |
+| `imgui.push_style_var(imgui.STYLE_FRAME_ROUNDING, 6.0)` | also `STYLE_CHILD_ROUNDING`, `STYLE_FRAME_BORDERSIZE`, `STYLE_CHILD_BORDERSIZE`, `STYLE_ALPHA`, `STYLE_GRAB_MIN_SIZE`, `STYLE_SCROLLBAR_SIZE` (numbers), `STYLE_BUTTON_TEXT_ALIGN`, `STYLE_SELECTABLE_TEXT_ALIGN`, `STYLE_ITEM_INNER_SPACING` (pairs) |
+
 A tooltip is placed the same way: `imgui.set_next_window_position(x, y)`, then `imgui.begin_tooltip()`, its
 content, `imgui.end_tooltip()`. Nothing is ever hovered while the checker runs: do not make the layout depend on
 `is_item_hovered()`.

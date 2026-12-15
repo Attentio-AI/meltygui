@@ -31,6 +31,7 @@ def draw():                # called every frame, inside an open window that fill
 - `draw()` creates no context, frame or top-level window. Child windows, tables, tab bars and popups inside it are fine.
 - Helper functions, classes and data tables are yours to design. Keep sizes and spacings as named values at the top of
   the file.
+- A screen that wants typefaces or pictures declares them as `FONTS` and `IMAGES` beside STATE: `API.md` says how.
 
 ## What it shows
 

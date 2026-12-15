@@ -43,7 +43,8 @@ import gauntlet
 from gauntlet import imgui
 
 TOL = 2e-2          # pixels: records are single precision
-SIZED = {'dummy': (0, 1), 'invisible_button': (1, 2), 'button': (1, 2), 'begin_child': (1, 2)}      # where width and height are
+SIZED = {'dummy': (0, 1), 'invisible_button': (1, 2), 'button': (1, 2), 'begin_child': (1, 2),
+         'image': (1, 2), 'image_button': (1, 2)}      # where width and height are
 
 # solver: what is asked of each sampled record, and how many records of each kind a screen is asked about.
 REQUESTS = {'a gap below': {'bottom': 12}, 'taller': {'height': 12}, 'a gap to the right': {'right': 12}, 'wider': {'width': 12},

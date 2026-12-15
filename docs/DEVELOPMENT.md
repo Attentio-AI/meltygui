@@ -147,7 +147,7 @@ MELTY_BENCH=1 .venv/bin/python examples/tensor_live.py
 
 ### The ImGui layout gauntlet
 
-`tests/gauntlet/screens/` holds 140 plain Dear ImGui screens (dialogs, invoices, help and
+`tests/gauntlet/screens/` holds 170 plain Dear ImGui screens (dialogs, invoices, help and
 manual pages, API references, a plot, a flow chart, a chat list, and from 101 on a calendar,
 a photo grid, an inbox, a chat, a dashboard and the like), each written by a separate
 author with no knowledge of Melty's layout analysis, the first 100 from a measured real layout. Use them
@@ -168,6 +168,16 @@ next. Fourteen rework an earlier screen (`base` in the `.json`), the rest are ne
 (`subject`). Each names its `BREAKS`, the `STATE` numbers along which it jumps, and its
 `.json` records in `breaks` where a sweep from 0.6 to 1.4 times the starting value found the
 layout moving unlike its usual step (`check.py` `abrupt`, to the nearest sweep step).
+
+Screens 141 to 170 use typefaces, pictures and the less used parts of ImGui: several faces on
+one baseline (serif, sans, mono, an icon font, Cyrillic), pictures through `image` and
+`image_button` and painted with `add_image` and `add_image_rounded`, charts and maps drawn
+with curves, arcs and gradients, tables that scroll both ways with frozen rows and columns,
+menu bars with an open menu, vertical sliders, vector drags, colour editors and plots, deep
+trees drawn from data, and looks made through style values alone. A screen declares what it
+wants as `FONTS` and `IMAGES`; `gauntlet.Host` loads the faces (`FACES`: the fonts Melty
+ships, then DejaVu where installed) and hands out texture ids, filling the screen's `FONT`
+and `IMAGE`. A screen must also draw where neither is loaded, as when it is hosted.
 
 ```sh
 .venv/bin/python tests/gauntlet/gauntlet.py look            # pictures in /tmp/gauntlet
