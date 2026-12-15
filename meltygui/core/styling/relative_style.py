@@ -1051,6 +1051,7 @@ def recorder(base):
         lettered = None     # the rules the run that is drawing was last told (`Levels.tell_fonts`)
         edged = None        # the margin the binding was last told for its runs (`remargin`)
         layout = None       # a measured flow belongs only to this retained view
+        fit = None
         scrolling = False   # it scrolls under that margin: says how far as each run begins (`rescroll`)
         spaced = False      # a pushed margin is on in the run that is drawing (`Levels.tell_run`)
         flowing = False     # the graph was told its drawing moved what it laid out (`cascaded`)
@@ -1218,6 +1219,16 @@ def recorder(base):
             if measured and margin is not None and not self.scrolling:
                 return self._draw_layout
             self.layout = None
+            if self.fonted and isinstance(self.font_size, tuple):
+                return self._draw_fit
+
+        def _draw_fit(self, fn, args):
+            if 'begin_child' not in fn.__code__.co_names or not hasattr(fn, '__globals__'):
+                return fn(**args)
+            if self.fit is None or self.fit.code is not fn.__code__:
+                from meltygui.core.styling.content_fit import Fit
+                self.fit = Fit(fn)
+            return self.fit(**args)
 
         def _draw_layout(self, fn, args):
             if self.layout is None or self.layout.code is not fn.__code__:
