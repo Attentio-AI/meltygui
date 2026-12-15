@@ -14,11 +14,10 @@ the complete experience. This page proposes a way to test it. The order,
 diagnostics and alternative implementations below are experiments. They
 add no public parameters or requirements for views.
 
-Start with [two waves of relative styling experiments](GUI_STYLING_TRIALS.md).
-Wave one covers sizing, branching, textures and Fit. Wave two keeps Type,
-Space, Grouping, Light and Authoring. Each pair compares two approaches
-to the same live edit against the current build.
-Use the diagnostics below when an edit behaves unexpectedly.
+The [experiment priorities](GUI_STYLING_TRIALS.md#experiment-priorities)
+rank the live comparisons. The numbered sequence here helps diagnose a
+specific loss of control. For instance, if a gap survives a refactor
+visually but you can no longer edit it, start with [source discovery](#3-can-we-measure-and-change-one-gap).
 
 ## Where we are
 

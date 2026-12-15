@@ -12,6 +12,24 @@ The developer using the tool designs it while it runs. A flick of the mouse shou
 
 **15 December 2026. Plan only.** Four Astra 6.3 and eight Fable 5.2 agents at a time. The numbers identify assignments. All twelve original briefs keep their IDs. Compare two approaches against the current build. The current build can win. Where it cannot express the edit, show the plain UI and record the gap.
 
+## Experiment priorities
+
+**The demo to aim for.** Right-click the empty space between two raw ImGui calls. Drag the value behind it and watch a second gap change with it. Repeat with a local edit, undo from the code editor, then move the shared value behind an unannotated helper and do it again. The drawing can stay identical while the route back to the source changes.
+
+Rank the results in this order when deciding what to explore further. The work runs in parallel. [Wave one](#wave-one) has six pairs. [Wave two](#wave-two) has five pairs plus the combined inspector.
+
+| Rank | What to try | How to tell it helped | Where to run it |
+| --- | --- | --- | --- |
+| 1 | **Generalize `locate`.** Start with a shared color in `@save(to_code=True)`, then try the gap above. Preview the scope from one use to many. | A direct edit and a traced edit land on the same source. Moving it needs no new framework code. An unrelated equal value stays independent. | [Fit](#fit) first, then [Space](#space) and the [combined inspector](#combined-inspector) |
+| 2 | **Keep dragging past the first limit.** Enlarge text in fixed, wrapping and filling layouts. Steer what gives way or edit the limit itself. | Reach a layout the automatic response cannot produce. Reverse through contact. Lower a minimum and watch the original gap open. | [Size](#size), [Fit](#fit) and [Fit × Space](#how-far-can-one-style-edit-travel) |
+| 3 | **Follow a value through the UI.** Compare color alone with the same color plus material, typography and light. | Pick the right representation faster after a reorder or a density change. Transfer the rule to another view without restyling its widgets. | [Texture values](#texture-values), [rendering](#texture-rendering), [Type](#type) and [Light](#light) |
+| 4 | **Reorganize an unfamiliar tool.** Hide a row, fold others together and force an existing branch open. | Reuse the style on a dictionary and on ordinary calls without editing the views. Remove it and resume work with the original data and branch choices. | [Structure](#structure), [Disclosure](#disclosure) and [Grouping](#grouping) |
+| 5 | **Turn a discovery into a dial.** Keep a useful intermediate combination of spacing, type and light. | Edit one relationship independently and reuse the dial on a different caller without reconstructing the look by hand. | [Authoring](#authoring) and [combination checks](#review-and-convergence) |
+
+**Why this order?** The first two experiments ask how much of an app you can reach from one place and how far you can push it. The [earlier solver breakdown](GUI_STYLING_REVIEW.md#drawing-and-placement) found that 477 of 486 requests lacked a usable target or direction. Start by finding an input the developer can actually edit. Use the remaining comparisons to see whether they can still recognize their data, rearrange the tool and keep a discovery. Check [motion and reversal](#review-and-convergence) throughout. Aim for 120 fps and measure input to presentation separately.
+
+**Two ideas to try afterward.** First, teach a selector by picking two examples and excluding a third. Compare with writing the rule and check a fourth item added later. Then try a temporary compact style to find a distant item, release back to reading size and resume there. Compare with an ordinary toggle using the same scrolling behavior.
+
 ## Live editing loop
 
 **Generalize `locate`.** In the `@render_func` prototype, `draw_any(draw_state.locate_params)` can put a live dictionary of controls beside a widget. Reads show the resolved values. Writes go back through [`set_anywhere`](../meltygui/core/rendering/parameter_core.py) to the driving source. The [inspector](../meltygui/view/inspection_view.py) lets the developer choose a different source. Each kind of source needed support by hand.
@@ -33,7 +51,7 @@ The goal is to offer that same interaction for a result the widget never named, 
 
 **Try moving the source without changing the picture.** Have two gaps read the same field and a third read an equal value elsewhere. Move the shared value into a nested dictionary and read it through an unannotated helper. Can you still edit it from either gap, see both respond and leave the third alone, without teaching Melty about the new arrangement? Check where the write landed as well as what moved.
 
-**Who tests it.** In wave one, A2 and F2 use the same source-backed control for Fit and establish the forward comparison. Each other pair records what drives its edit and where the response runs out. In wave two the [combined inspector](#combined-inspector) owns the round trip. Space supplies a derived numeric case and Authoring compares the effort of reaching the same result from each side. No pair waits for another implementation to start. Reuse the existing slots.
+**Who tests it.** A2 and F2 start the [source comparison](#fit) in wave one. The other pairs identify the input behind their edit and the first point where control runs out. In wave two A2 and F2 test the full round trip in the [combined inspector](#combined-inspector). [Space](#space) independently tests a derived gap and [Authoring](#authoring) compares the effort from both directions. Where discovery fails, use a known field as a control and keep exploring. Record the missing link.
 
 ### How far can one style edit travel?
 
@@ -42,6 +60,14 @@ The goal is to offer that same interaction for a result the widget never named, 
 Use `draw_tiles` as the reference for how it should feel. In one drag a tile grows, its neighbor shrinks to its minimum and the divider pushes the next column. The [connected edges](WINDOW_COLLISION_COLUMNS.md#core-behavior) can carry that motion through enclosing layouts to the native window and, where supported, the display edge. [Reverse the drag](WINDOW_COLLISION_COLUMNS.md#sticky-reversal) and the displaced edges retrace their movement.
 
 Try increasing the font size inside a nested tile. If the text runs out of room, did we hold a movable edge fixed? Compare fitting inside the original tile with letting its content push outward. Can the developer keep adjusting the same font value through every transition and reverse it all without releasing the mouse? How far a style should reach, including whether it should resize a native window, remains open.
+
+**Try three versions of the same drag in [Fit × Space](#review-and-convergence).** Use three 80 px cards with a shared 75 px minimum in a 300 px panel. Drag both gaps together from 10 to 45 px. At 30 px the panel is full. At 45 px the cards need 30 px more room at their original height. Try a movable parent and a fixed one.
+
+1. **Automatic.** Let connected edges move and compare a reversible approximation with the exact-only response. Keep the requested gap available even if the panel cannot fit it.
+2. **Steer the compromise.** Drag horizontally for gap size and vertically to trade card padding against parent growth. At 45 px, even three 75 px cards need 15 px more room.
+3. **Edit the limit itself.** With both gaps still set to 45 px, open the shared minimum at the affected edge and lower it to 70 px. The cards and gaps can now fit exactly. Does the layout finish the original request without setting the gap again? Verify the source and other uses, then undo the minimum edit alone. Repeat with the minimum hidden behind a helper. When its origin is unknown, keep the gap editable and record the missing source.
+
+Which version lets you discover a useful intermediate layout and get back to it? Pause mid-drag, reverse, release and check hits and clipping. Reopen at a different height. Compare keeping the request and tradeoff with storing the achieved dimensions. The gesture, yield order and persistence policy are open.
 
 ## What should stay recognizable?
 
@@ -67,7 +93,7 @@ Use the [five design questions](GUI_STYLING_REVIEW.md#design-direction) througho
 
 ## Wave one
 
-**Try sizing, disclosure and procedural materials alongside Fit.** Fit is the original comparison I would run first. It tells us whether explicit wrap and fill actually help a user when the font changes. Keep Fit independent so we can distinguish a better default from an explicit style override.
+**Start the source comparison inside Fit.** Size, Structure, Disclosure and both procedural texture comparisons run alongside it. Keep the original Fit comparison independent of new size overrides. That separates the benefit of a better default from the benefit of explicit wrap or fill.
 
 | Comparison | First attempt | Second attempt | Look here first |
 | --- | --- | --- | --- |
@@ -260,6 +286,8 @@ During wave two, A2 assembles the smallest selected combination in a private com
 
 **Lead with the live editing loop.** A2 connects the right-click target to the source-backed field, using the shared and independent buttons first. F2 tries the same interaction on another caller, changes the source during a drag and checks for stale targets. Compare known ownership alone with ownership plus measured sensitivity for the two-input gap. Verify both directions and an extreme reversal before judging the combined appearance.
 
+**Try changing scope under the pointer.** Starting at one float in Camera, preview a change to just that call, floats under Camera, then every float. Show which items would change before writing. Compare with typing an `inside` rule. Include a same-named float elsewhere. Insert a field and compare the preview with the actual matches. Try two scopes that overlap without nesting. Selecting the owner of a shared value and creating a selector for several independent values are separate choices.
+
 1. Start with the ordinary Camera dictionary in a fixed-width inspector, an independent second copy and a following button. Verify baseline, an empty style and zero offsets.
 2. Fill width and wrap height. Hide Exposure. Close Lens over Aperture and Focus. The following button should move up once and remain clickable. Restore Lens and verify that Distance, focus behavior and independent branch choices survived.
 3. Force Focus open, then closed. Resize while closed. Remove the override and inspect the user's choice. A parent forced shut must hide a forced-open descendant until its parent reopens.
@@ -295,7 +323,7 @@ Keep today's native measurement and raster coupling. Try half, quarter and eight
 
 Use the Type sweep on 169 Smart Home and 121 Inbox. First change only one text stop at a time by ±2 pt to find the actual owner. Then sweep all stops. Smart Home has a fixed room height and a note measured **before** opening its child. Inbox measures tag widths but writes a 16 px height. Separate measuring in a different font from genuinely running out of room. Use 134's quoted text as a contrasting measured block.
 
-Both Fit candidates start with the forward half of the live editing loop. Drive one shared style value through a file-backed class in a private example. Compare an editor edit, a tree edit and a live control. Check which uses changed and record what the reverse path needs to find. Keep the stock layout comparison independent.
+**First result from Fit.** Both candidates start with the same private, source-backed example. Compare editing a shared color in the editor, the tree and a live control. For the numeric case, A2 tries to trace a gap back to its input through a plain drawing helper. F2 edits the known input directly and checks which uses respond. Repeat after moving the input. Compare what source each can identify, what it can write and what actually changes. Check the original field separately from the visible change. Both Fit approaches below use the same known input even if discovery fails.
 
 ### A2 — Content sets the required space
 
@@ -376,6 +404,8 @@ Use the shader's existing `size`, `p` and `shape`. Compare a constant radius wit
 Use an editable dictionary containing a nested dictionary, text, a number and a Boolean, the retained three-card feed, 59 Form and 29 Chats. Start with no style. Use a single dial `d` from −1 through 0 to 1. On a reference card aim for an 8 px gap becoming 4, 8, 12 px, an 18 pt principal label becoming 16, 18, 20 pt and a secondary label staying 2 pt smaller where the written difference is −2. Keep the text contrast and the card's internal spacing recognizable. The reference targets match strength. Transfer is judged by the relationship.
 
 Try each recipe starting from the source and again from the visible result. Separate the effort to set up the rule from the effort to use it repeatedly. Count the steps to find the right scope, change it, see all affected uses and reverse it. Include a control that restyles itself. Use a direct edit of the underlying field as the reference if the inspector is unavailable.
+
+**Keep an intermediate design.** After the matched comparison, mark a useful combination of spacing, type and light mid-drag, push further and come back. Compare the two endpoints alone with a relative rule passing through all three settings. Edit just the spacing at the midpoint through its source-backed field, then change the base font and try the rule on a fresh caller. Count how many values you have to retune. Use the same live values in code and on screen.
 
 ### F7 — Explicit stops
 

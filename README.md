@@ -122,9 +122,9 @@ The [relative styling design](docs/GUI_STYLING_REVIEW.md) explores how
 developers can reshape their own tools while using them. The
 [24-study review](docs/GUI_STYLING_EVIDENCE.md) covers layout changes,
 interaction, and the limits of the 192-screen audit.
-Start the [two-wave styling plan](docs/GUI_STYLING_TRIALS.md) with the
-[live editing loop](docs/GUI_STYLING_TRIALS.md#live-editing-loop) from
-code to the UI and back. Follow [one opening chat row](docs/GUI_LAYOUT_AD.md#one-half-open-chat)
+The [experiment priorities](docs/GUI_STYLING_TRIALS.md#experiment-priorities)
+start with the [live editing loop](docs/GUI_STYLING_TRIALS.md#live-editing-loop)
+from code to the UI and back. Follow [one opening chat row](docs/GUI_LAYOUT_AD.md#one-half-open-chat)
 to see how measurements help [diagnose a layout change](docs/GUI_STYLING_EXPERIMENTS.md).
 
 For framework design, feature ownership and render-function patterns, see

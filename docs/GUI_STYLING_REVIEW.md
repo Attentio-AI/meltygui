@@ -241,10 +241,12 @@ Margin changes reused the recording. Every reversal rebuilt it. Idle checks exec
 
 ## Next milestone
 
-Follow the [two-wave plan](GUI_STYLING_TRIALS.md). Start with a shared
-color. Change it in code, then right-click a styled button and change
-the same source from there. Check the dependent uses in both directions.
-Extend that interaction to a derived gap. Use the
+Follow the [experiment priorities](GUI_STYLING_TRIALS.md#experiment-priorities).
+Start with a shared color. Change it in code, then right-click a styled
+button and edit the same source. Extend that interaction to a derived
+gap. Move its input behind a helper and repeat with the same picture.
+Check the actual write and the other uses. Then keep dragging past the
+first layout limit. Use the
 [experiment sequence](GUI_STYLING_EXPERIMENTS.md#proposed-sequence)
 to investigate unexpected behavior. For example, the [four child widths](GUI_STYLING_EXPERIMENTS.md#1-can-we-trust-the-measurement)
 show where both the rate and finite replay missed real motion.
