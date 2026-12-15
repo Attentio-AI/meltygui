@@ -100,6 +100,22 @@ if STATE["open"] == "sort":
         imgui.end_popup()
 ```
 
+## An application's own windows (checked on this build)
+
+This is Dear ImGui 1.82 without docking. A screen that keeps its application's windows calls these inside `draw()`:
+
+| Call | Notes |
+|---|---|
+| `imgui.begin(name, closable=False, flags=0)` | unpacks as `(expanded, opened)`, also has `.expanded` and `.opened`, and works as `with imgui.begin(...):`. Otherwise always pair it with `imgui.end()` |
+| `imgui.set_next_window_position(x, y, condition)`, `set_next_window_size(w, h, condition)` | before `begin`. Conditions: `imgui.ALWAYS`, `imgui.ONCE`, `imgui.FIRST_USE_EVER`, `imgui.APPEARING` |
+| `imgui.set_window_position_labeled(name, x, y, condition)`, `imgui.set_window_size_named(name, w, h, condition)` | place a window by its name from anywhere, from the frame after it first opened |
+| `imgui.begin_main_menu_bar()`, `begin_menu(label, enabled)`, `menu_item(label, shortcut, selected, enabled)` | a bar across the top of the display. A menu opens only under a pointer, which the checker has not got |
+| `imgui.get_io().display_size`, `imgui.get_main_viewport()` | the display is `SIZE` |
+| `imgui.get_time()`, `imgui.get_io().framerate`, `delta_time` | differ from run to run: a screen uses a fixed value or an entry of STATE in their place |
+| `imgui.show_demo_window()`, `show_metrics_window()` | not for a screen: nothing of them is Python |
+
+No saved layout is read or written: a window with no place given opens at 60, 60 and fits its content once.
+
 ## Typefaces and pictures (checked on this build)
 
 A screen names what it wants beside STATE, and the program that runs it loads them before the first frame and

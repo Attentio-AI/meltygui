@@ -8,8 +8,10 @@ and ends with PASS or with one FAIL line per problem. kit.py makes the folder.
 import ast
 import collections
 import copy
+import difflib
 import json
 import os
+import re
 import sys
 import traceback
 import warnings
@@ -58,6 +60,22 @@ NEEDS = {
     'skin': ['push_style_var', 'push_style_color', ('STYLE_FRAME_ROUNDING', 'STYLE_CHILD_ROUNDING'),
              ('STYLE_FRAME_BORDERSIZE', 'STYLE_CHILD_BORDERSIZE'), ('STYLE_BUTTON_TEXT_ALIGN', 'STYLE_SELECTABLE_TEXT_ALIGN')],
 }
+# Ports of real applications (PORT.md; kit.py `new port`). The licences taken, what a port may import and must
+# not call, the lines that mark its three parts, what origin.json holds, and how much of its interface must be
+# the original's: at least LINES that call ImGui, VERBATIM of them word for word, or for a translation FOLLOWED of
+# its calls in the original's order. SPELLED: ImGui's names where pyimgui writes them another way.
+PERMISSIVE = {'MIT', 'MIT-0', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'Zlib', 'ISC', 'BSL-1.0', '0BSD',
+              'Unlicense', 'CC0-1.0'}
+MODULES = {'meltygui_imgui', 'numpy', 'math', 'array', 'collections', 'dataclasses', 'enum', 'itertools', 'functools',
+           'colorsys', 'textwrap', 'string', 're', 'typing', 'datetime', 'calendar', 'json', 'bisect', 'operator',
+           'copy', 'numbers', 'fractions', 'decimal', 'statistics', 'contextlib', 'abc', 'struct', '__future__'}
+BANNED = {'open', 'exec', 'eval', 'compile', '__import__', 'input', 'breakpoint'}
+PARTS = ('# ---- stand-ins', '# ---- original', '# ---- bridge')
+ORIGIN = ('name', 'what', 'url', 'commit', 'files', 'license', 'copyright', 'language', 'binding', 'changed')
+LINES, VERBATIM, FOLLOWED = 60, 0.7, 0.6
+SPELLED = {'set_next_window_pos': 'set_next_window_position', 'get_window_pos': 'get_window_position',
+           'get_content_region_avail': 'get_content_region_available', 'text_unformatted': 'text',
+           'tree_node_ex': 'tree_node', 'get_mouse_pos': 'get_mouse_position', 'begin_child_frame': 'begin_child'}
 # From screen 141 on: what a technique must show as the screen starts (`shown`): faces pushed, pictures drawn.
 SHOWN = {'faces': ('faces', 4), 'pictures': ('pictures', 5), 'collage': ('pictures', 5)}
 # The techniques about abrupt changes (screens from 101 on), and whether each must name its BREAKS: the STATE
@@ -253,10 +271,89 @@ def unequipped(path, size):
     return None
 
 
+def unsafe(path):
+    """What a port must not hold, found without running it: an import outside MODULES, a call in BANNED."""
+    try:
+        tree = ast.parse(path.read_text())
+    except (OSError, SyntaxError) as e:
+        return [f'app.py cannot be read as Python: {e}']
+    found = []
+    for node in ast.walk(tree):
+        named = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                 else [node.module or '.'] if isinstance(node, ast.ImportFrom) else [])
+        found += [f'app.py imports {name}: a port takes only the modules PORT.md names' for name in named
+                  if name.split('.')[0] not in MODULES]
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in BANNED:
+            found.append(f'app.py calls {node.func.id}(): a port opens and runs nothing')
+    return found
+
+
+def calls(text, binding='imgui'):
+    """The ImGui calls of Python or C++ source in order, under pyimgui's names."""
+    found = re.findall(rf'(?:ImGui::|\b{binding}\.|(?:->|\.)(?=Add[A-Z]|Path[A-Z]|add_|path_))([A-Za-z_]\w*)\s*\(', text)
+    names = (re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '_', name).lower() for name in found)
+    return [SPELLED.get(name, name) for name in names]
+
+
+def ported(folder, text, target, say, notes):
+    """The problems of a port beyond a screen's: its origin and licence, its three parts, and how much of its
+    interface is the original's. That is measured against FOLDER/original/ and goes to notes['kept']; a folder
+    rebuilt from the repo has no original/ and keeps the figure recorded."""
+    origin = target.get('origin')
+    if origin is None:
+        try:
+            origin = json.loads((folder / 'origin.json').read_text())
+        except (OSError, ValueError):
+            return ['origin.json is missing or is not JSON']
+    problems = [f'origin.json has no {field}' for field in ORIGIN if not origin.get(field)]
+    if origin.get('license') not in PERMISSIVE:
+        problems.append(f'origin.json names the licence {origin.get("license")!r}: only {", ".join(sorted(PERMISSIVE))} are taken')
+    if not (folder / 'LICENSE').exists() or len((folder / 'LICENSE').read_text(errors='replace')) < 150:
+        problems.append("LICENSE is missing: copy the application's licence text whole")
+    marks = [text.find('\n' + part) for part in PARTS]
+    if -1 in marks or marks != sorted(marks):
+        return [*problems, f'app.py needs these three marker lines, in this order: {", ".join(PARTS)}']
+    named = re.search(r'^import meltygui_imgui as (\w+)', text, re.MULTILINE)
+    binding = named.group(1) if named else 'imgui'
+    body = text[marks[1]:marks[2]]
+    lines = [line.strip() for line in body.splitlines() if re.search(rf'\b{binding}\.\w+\(|\.(?:add|path)_\w+\(', line)]
+    say(f'  the original part has {len(lines)} lines that call ImGui')
+    if len(lines) < LINES:
+        problems.append(f'the original part has {len(lines)} lines that call ImGui: an interface of at least {LINES} is wanted')
+    if re.search(rf'\b{binding}\.\w+\(', text[marks[0]:marks[1]]):
+        problems.append('the stand-ins call ImGui: they are data only, the interface belongs in the original part')
+    kept = target.get('kept')
+    sources = [p.read_text(errors='replace') for p in sorted((folder / 'original').rglob('*')) if p.is_file()]
+    if not sources:
+        if kept is None:
+            problems.append('original/ is empty: put the source files the interface came from there, unchanged')
+        notes['kept'] = kept
+        return problems
+    if origin.get('translated'):
+        mine, theirs = calls(body, binding), calls('\n'.join(sources))
+        match = difflib.SequenceMatcher(None, mine, theirs, autojunk=False)
+        kept, floor = sum(block.size for block in match.get_matching_blocks()) / max(1, len(mine)), FOLLOWED
+        say(f"  a translation: {kept:.0%} of its {len(mine)} ImGui calls follow the original's order")
+    else:
+        published = {line.strip() for source in sources for line in source.splitlines()}
+        kept, floor = sum(line in published for line in lines) / max(1, len(lines)), VERBATIM
+        say(f"  {kept:.0%} of those lines are the original's, word for word")
+    notes['kept'] = round(kept, 2)
+    if kept < floor:
+        problems.append(f"{kept:.0%} of the interface is the original's and {floor:.0%} is wanted: put its own lines back "
+                        'where you rewrote them (PORT.md: you move it, you do not rewrite it)')
+    return problems
+
+
 def check(folder, say=print, notes=None):
     """The problems with FOLDER/app.py, none when it passes. Writes FOLDER/out.png. `notes` gets what kit.keep
-    records beside a screen: its `size` and the `breaks` found."""
+    records beside a screen: its `size`, the `breaks` found, the `sticky` entries (changed and put back, they
+    leave the screen drawing another way), and for a port how much of it was `kept`."""
     folder = Path(folder)
+    if '"ported"' in ((folder / 'target.json').read_text() if (folder / 'target.json').exists() else ''):
+        found = unsafe(folder / 'app.py')       # a port's code comes from outside: read it before running it
+        if found:
+            return found
     importable = bare(folder / 'app.py')
     with gauntlet.Host((800, 600)) as host:     # a context exists while the screen is imported
         return examine(folder, host, importable, say, {} if notes is None else notes)
@@ -331,6 +428,27 @@ def examine(folder, host, importable, say, notes):
             moved += changed
             bottom = max((box[4] for box in boxes(gauntlet.shapes(), size)), default=0)
             say(f'  STATE[{key!r}] = {value!r}: {"layout changed" if changed else "no position moved"}, content bottom {bottom:.0f}')
+        try:        # the programs that run a screen put a value back and go on
+            back = gauntlet.alike(host.settled(app.draw), base)
+        except Exception:
+            traceback.print_exc()
+            problems.append(f'draw() raised after STATE[{key!r}] was {value!r} and was put back')
+            host.fresh()
+            host.settled(app.draw)
+            continue
+        if not back and key not in notes.setdefault('sticky', []):
+            notes['sticky'].append(key)
+            say(f'  STATE[{key!r}] leaves a mark: put back, the screen draws another way than it started '
+                '(a scroll bar that stays, a pop up left open, something outside STATE)')
+    try:
+        if not gauntlet.alike(host.settled(app.draw), base):
+            problems.append('once every STATE entry was changed and put back, the screen no longer draws as it started: '
+                            'something outside STATE remembers a change')
+    except Exception:
+        traceback.print_exc()
+        problems.append('draw() raised once every STATE entry was changed and put back')
+    host.fresh()        # what follows starts from a clean context
+    host.settled(app.draw)
     if moved < 2:
         problems.append('fewer than two STATE changes altered the frame')
     text = path.read_text()
@@ -387,6 +505,8 @@ def examine(folder, host, importable, say, notes):
             problems.append('no child window holds more than fits: the content must be taller than its region as the screen starts')
         elif not scrolled:
             problems.append('nothing is scrolled: STATE is to start with the scroll position away from the top')
+    if technique == 'ported':
+        problems += ported(folder, text, target, say, notes)
     for need in NEEDS.get(technique, ()):
         options = need if isinstance(need, tuple) else (need,)
         if not any(option in text for option in options):

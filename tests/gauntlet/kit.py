@@ -1,6 +1,7 @@
 """The folder an author works in, and the way a finished screen comes back.
 
-    .venv/bin/python tests/gauntlet/kit.py new NAME DEST     NAME: a screen in screens/, or the path of a target .json
+    .venv/bin/python tests/gauntlet/kit.py new NAME DEST     NAME: a screen in screens/, the path of a target .json,
+                                                             or `port` for the folder a real application is ported in
     .venv/bin/python tests/gauntlet/kit.py keep DEST NAME    once check.py passes: DEST/app.py becomes screens/NAME.py
 
 DEST gets BRIEF.md and API.md (what every author is told), TASK.md (this screen: the original and the
@@ -16,6 +17,11 @@ original of its own. `base` names the screen it reworks (the author starts from 
 or `subject` describes a screen to invent. `breaks` is where check.py found each BREAKS number to jump.
 The screens from 141 on are subjects built from typefaces, pictures and the less used parts of ImGui
 (API.md: FONTS and IMAGES, which gauntlet.Host loads).
+
+The screens from 171 on are ports: the interface of a real, published application, its code kept as
+written (PORT.md is what a porter is told in place of BRIEF.md). Such a target holds `origin` (where it
+came from, its licence, what was changed) and `kept` (how much of its interface check.py found to be the
+original's), and the application's licence text is kept beside it as NAME.LICENSE.txt.
 """
 import json
 import shutil
@@ -64,6 +70,7 @@ TECHNIQUES = {
     'controls': "The rarer controls. Build the screen from vertical sliders standing side by side (`v_slider_float`), drags for vectors (`drag_float2`, `drag_float3`), colour editors and swatches (`color_edit3`, `color_edit4`, `color_button`), plots (`plot_lines`, `plot_histogram`), progress bars with text over them, list boxes, multi line inputs and inputs with a hint, with `label_text` rows and labels lined up through `align_text_to_frame_padding`. Give controls their width with `push_item_width` (a negative width leaves that much room at the right for the label). STATE holds every value shown and the number of channels, rows or curves.",
     'trees': "A deep tree drawn from data. STATE holds a nested structure at least four levels deep (each node a dict with a name, a kind, whether it is open, and its children) and a recursive function draws it with `tree_node` and its flags (`TREE_NODE_LEAF`, `TREE_NODE_BULLET`, `TREE_NODE_FRAMED`, `TREE_NODE_SPAN_FULL_WIDTH`), with `set_next_item_open` before each so STATE owns what is open. Every row carries more than its name on the same line: a count, a size or a date lined up in columns at the right (a table whose first column holds the tree, or positions you work out), a small button or a checkbox. A pane beside the tree shows the selected node.",
     'skin': "A screen with a look of its own made through ImGui's style alone, nothing painted by hand: rounded frames and child windows, borders, paddings, spacing, alpha, where text sits inside buttons and selectables, scroll bar and grab sizes, and colours (`push_style_var`, `push_style_color`). STATE holds a density (compact, regular or roomy) that changes every padding, spacing, rounding and control size together, and a flag for borders. Different parts push different values: a dense table beside roomy cards, a toolbar of flat borderless buttons above a form of bordered fields.",
+    'ported': "A real application's interface, moved here with its code kept as published.",
     'splitter': "Build it as resizable panes: child windows side by side, and stacked where the original stacks regions, with a thin bar between them that can be dragged (`invisible_button`; while it is held, the pointer's movement changes the pane's size in STATE, kept above a minimum). The panes' sizes live in STATE and everything inside a pane takes its width from `get_content_region_available()`.",
 }
 ORIGINALS = {       # by family; {name} is the source's file name
@@ -76,6 +83,10 @@ ORIGINALS = {       # by family; {name} is the source's file name
     'controls': "a small authored layout ({name}), measured boxes only",
 }
 PAGE = "a documentation page ({name}): its navigation, headings, lists and tables"
+# The target a porter's folder starts from, and the origin.json it is to fill in (check.py ORIGIN).
+PORT = {'size': None, 'items': [], 'groups': [], 'source': '', 'family': 'real', 'technique': 'ported', 'key': ''}
+ORIGIN = {'name': '', 'what': '', 'url': '', 'commit': '', 'files': [], 'license': '', 'copyright': '',
+          'language': 'python', 'binding': 'pyimgui', 'translated': False, 'changed': ''}
 TINTS = {'text': (70, 120, 200), 'fill': (90, 170, 110), 'image': (230, 150, 60), 'line': (220, 110, 170)}
 
 
@@ -96,7 +107,12 @@ def outline(target):
 def task(target, dest, pictured):
     import check
     how = TECHNIQUES[target['technique']]
-    if 'subject' in target:
+    if target['technique'] == 'ported':
+        origin = target.get('origin')
+        which = (f"The application is {origin['name']}: {origin['url']} at {origin['commit']}." if origin else
+                 'Which application is yours to find: whoever gave you this folder said where to look.')
+        about = f"""**A port.** {how} `PORT.md` in this folder is the whole assignment, and `API.md` describes the binding. {which}"""
+    elif 'subject' in target:
         about = f"""**The screen:** {target['subject']}. There is no original to copy, so this folder has no source.png, target.png or measured layout: invent realistic content, enough for a real screen (a few hundred characters of text at least), and choose SIZE yourself, between 640 x 480 and 1100 x 800.
 
 **How to build it:** {how}"""
@@ -133,10 +149,16 @@ Every signature of the binding is in `{Path(gauntlet.imgui.__file__).parent / 'c
 
 def new(name, dest):
     source = Path(name) if str(name).endswith('.json') else gauntlet.SCREENS / f'{name}.json'
-    target = json.loads(source.read_text())
+    target = dict(PORT) if name == 'port' else json.loads(source.read_text())
     dest = Path(dest).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     picture = source.with_suffix('.png')
+    if target['technique'] == 'ported':     # a porter's folder: the origin to fill in, or the one recorded
+        (dest / 'origin.json').write_text(json.dumps(target.get('origin', ORIGIN), indent=1))
+        (dest / 'original').mkdir(exist_ok=True)
+        licence = source.with_name(f'{source.stem}.LICENSE.txt')
+        if licence.exists():
+            shutil.copy(licence, dest / 'LICENSE')
     if 'base' in target:        # a rework: the measured pieces and the picture are its base's
         base = json.loads((gauntlet.SCREENS / f'{target["base"]}.json').read_text())
         target.update(items=base['items'], groups=base['groups'], size=target.get('size') or base['size'])
@@ -147,7 +169,7 @@ def new(name, dest):
     (dest / 'target.json').write_text(json.dumps(target))
     if target['items']:
         outline(target).save(dest / 'target.png')
-    for page in ('BRIEF.md', 'API.md'):
+    for page in ('PORT.md' if target['technique'] == 'ported' else 'BRIEF.md', 'API.md'):
         shutil.copy(HERE / page, dest / page)
     (dest / 'TASK.md').write_text(task(target, dest, picture.exists()))
     return dest
@@ -164,6 +186,12 @@ def keep(dest, name):
     target = json.loads((dest / 'target.json').read_text())
     if 'base' in target or 'subject' in target:     # the window is the author's, and so is where it jumps
         target.update(size=notes['size'], breaks=notes['breaks'], items=[], groups=[])
+    if target['technique'] == 'ported':
+        origin = json.loads((dest / 'origin.json').read_text())
+        target.update(size=notes['size'], source=origin['url'], key=name.split('_', 1)[-1], origin=origin, kept=notes['kept'])
+        shutil.copy(dest / 'LICENSE', gauntlet.SCREENS / f'{name}.LICENSE.txt')
+    if notes.get('sticky'):     # entries that leave a mark behind: a readout starts a fresh context after them
+        target['sticky'] = notes['sticky']
     (gauntlet.SCREENS / f'{name}.json').write_text(json.dumps(target))
     if (dest / 'source.png').exists() and 'base' not in target:
         shutil.copy(dest / 'source.png', gauntlet.SCREENS / f'{name}.png')

@@ -24,6 +24,8 @@ hosted     Each screen as an embedded app (gui_module) in a styled view, with an
 A value is right, unknown (the tape says it cannot tell) or wrong (it claims a value that is not what
 happened). Wrong is the one that must stay at zero. solver and hosted first run a small control the
 solver is known to handle, so a zero over the gauntlet is not a broken readout. Each takes seconds.
+Every screen is measured apart from the others (a child process, or for hosted a worker that is started again),
+so a screen that brings the process down costs only itself.
 """
 import collections
 import contextlib
@@ -32,6 +34,7 @@ import itertools
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import traceback
@@ -165,7 +168,7 @@ def compare(predicted, actual, base):
 
 def recorder(app, host):
     with Seeds().installed() as seeds:
-        host.settled(app.draw)
+        start = host.settled(app.draw)
         base = recorded(host, app.draw)
         kinds, values = [r.kind for r in base.records], [r.values for r in base.records]
         tape = recorded(host, app.draw, seeds, tape=True)
@@ -176,7 +179,10 @@ def recorder(app, host):
             for _ in range(2):      # ImGui's scroll bars follow the frame before
                 recorded(host, app.draw, seeds, bump={key: 1})
             actual = recorded(host, app.draw, seeds, bump={key: 1})
-            host.settled(app.draw)
+            if not gauntlet.alike(host.settled(app.draw), start):     # the change left a mark: start clean again
+                out['seeds that leave a mark'] += 1
+                host.fresh()
+                host.settled(app.draw)
             if [r.kind for r in actual.records] != kinds:
                 out['drawn items changed'] += 1
                 continue
@@ -212,7 +218,7 @@ def finder(app, host):
         plan = layout_basis.prepare(app.draw)
     except Exception as e:
         return {f'rejected at prepare: {type(e).__name__}': 1}
-    host.settled(app.draw)
+    start = host.settled(app.draw)
     base = recorded(host, app.draw)
     kinds, values = [r.kind for r in base.records], [r.values for r in base.records]
     try:
@@ -242,7 +248,10 @@ def finder(app, host):
         finally:
             put(value)
             with contextlib.suppress(Exception):
-                host.settled(app.draw)
+                if not gauntlet.alike(host.settled(app.draw), start):     # the change left a mark: start clean again
+                    out['inputs that leave a mark'] += 1
+                    host.fresh()
+                    host.settled(app.draw)
         replay = probe.tape.at(**{name: value + step}).records
         known = any(v is not None for r in replay for v in r.values)
         if [r.kind for r in actual.records] != kinds:
@@ -545,6 +554,25 @@ def apart(mode, name):
     return json.loads(data)
 
 
+RESULT = 'gauntlet result '     # a worker's line for one screen
+
+
+def worked(mode, names):
+    """(name, counts) for each screen from a worker: another Python that measures them in turn and is started again
+    after a screen that took it down. For a readout that must not fork (hosting holds a window)."""
+    left = list(names)
+    while left:
+        worker = subprocess.Popen([sys.executable, __file__, mode, '--worker', *left], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True, close_fds=False)
+        for line in worker.stdout:
+            if line.startswith(RESULT) and left:
+                yield left.pop(0), json.loads(line[len(RESULT):])
+        if worker.wait() and left:      # it died on the screen it had reached
+            yield left.pop(0), {f'readout crashed: exit {worker.returncode}': 1}
+        elif left:
+            yield left.pop(0), {'readout gave no result': 1}
+
+
 def shown(found):
     return ', '.join(f'{k} {v}' for k, v in found.items() if v and not k.startswith('_'))
 
@@ -553,8 +581,8 @@ def main(mode, picked):
     total = collections.Counter()
     if mode in CONTROLS:
         print(f'{"control":34}', shown(measured(mode, 'control', CONTROLS[mode])), '\n')
-    for name in picked or gauntlet.names():
-        found = measured(mode, name) if mode == 'hosted' else apart(mode, name)     # hosting holds a window: no fork
+    names = picked or gauntlet.names()
+    for name, found in worked(mode, names) if mode == 'hosted' else ((name, apart(mode, name)) for name in names):
         print(f'{name[:34]:34}', shown(found))
         total.update(found)
     print('\nTOTAL')
@@ -571,4 +599,8 @@ if __name__ == '__main__':
     if sys.argv[1] != 'hosted':     # hosting brings its own context and window
         imgui.create_context()      # a screen may read the style while it is imported
         imgui.get_io().ini_file_name = None
-    main(sys.argv[1], sys.argv[2:])
+    if sys.argv[2:3] == ['--worker']:
+        for name in sys.argv[3:]:
+            print(RESULT + json.dumps(dict(measured(sys.argv[1], name))), flush=True)
+    else:
+        main(sys.argv[1], sys.argv[2:])

@@ -58,7 +58,9 @@ suits the screen, for example:
 
 The layout must follow at every value: what is below moves up when something closes, a background still fits what it
 holds, nothing overlaps or is left behind. The checker tries each entry: a flag flipped, a number halved and raised, a
-list cut to one item and emptied, a text made longer.
+list cut to one item and emptied, a text made longer. It puts each old value back and names the entries that leave
+a mark behind (a scroll bar that stays, a pop up left open): avoid those where you can. Once all were tried, the
+screen must draw as it started.
 
 ## Check it
 

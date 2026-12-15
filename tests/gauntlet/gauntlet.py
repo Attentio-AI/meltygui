@@ -62,6 +62,7 @@ def load(name):
     path = Path(name) if str(name).endswith('.py') else SCREENS / f'{name}.py'
     spec = importlib.util.spec_from_file_location(f'gauntlet_{path.parent.name}_{path.stem}', path)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module     # dataclasses and pickling look a class's module up by its name
     spec.loader.exec_module(module)
     return module
 
@@ -156,6 +157,12 @@ def layout():
     found = [np.frombuffer(ctypes.string_at(lst.vtx_buffer_data, lst.vtx_buffer_size * imgui.VERTEX_SIZE),
                            dtype=[('pos', 'f4', 2), ('uv', 'f4', 2), ('col', 'u4')])['pos'] for lst in lists]
     return np.round(np.concatenate(found), 2) if found else np.zeros((0, 2), 'f4')
+
+
+def alike(a, b):
+    """Whether two layouts hold the same vertices, whatever order their windows are stacked in: a window that was
+    opened and closed again leaves the others stacked another way, which is no change of layout."""
+    return a.shape == b.shape and np.array_equal(a[np.lexsort(a.T)], b[np.lexsort(b.T)])
 
 
 def shapes():

@@ -147,7 +147,7 @@ MELTY_BENCH=1 .venv/bin/python examples/tensor_live.py
 
 ### The ImGui layout gauntlet
 
-`tests/gauntlet/screens/` holds 170 plain Dear ImGui screens (dialogs, invoices, help and
+`tests/gauntlet/screens/` holds 192 plain Dear ImGui screens (dialogs, invoices, help and
 manual pages, API references, a plot, a flow chart, a chat list, and from 101 on a calendar,
 a photo grid, an inbox, a chat, a dashboard and the like), each written by a separate
 author with no knowledge of Melty's layout analysis, the first 100 from a measured real layout. Use them
@@ -179,6 +179,28 @@ wants as `FONTS` and `IMAGES`; `gauntlet.Host` loads the faces (`FACES`: the fon
 ships, then DejaVu where installed) and hands out texture ids, filling the screen's `FONT`
 and `IMAGE`. A screen must also draw where neither is loaded, as when it is hosted.
 
+Screens 171 to 192 are real applications: the interface of a published program, moved here
+with its code kept as its authors wrote it (`family` `real`, `technique` `ported`). Fourteen
+are Python programs against pyimgui whose lines run unchanged (aitviewer, the DTCC and Orzo
+viewers, the Cue engine's editor, an SDF model editor, RAMP-UA, PyPlasmaFractal, codememo,
+pyimgui's own demo window and others); eight are translated call for call from C++ or
+imgui_bundle (Tracy's messages window, Hazel's editor panels, the imgui_club memory editor,
+the chips Z80 debugger, SPlisHSPlasH, a CHIP-8 debugger, a face tracker panel, ImGui's
+documents example). Each file has three marked parts: stand-ins (fixed sample data for what
+the program gets from outside), original (its interface code), and bridge (`draw()` copies
+`STATE` into the program's own objects, runs one frame, copies back). They keep their own
+top level windows, menu bars and pop ups. The `.json` holds `origin` (repository, commit,
+files, licence, what was changed) and `kept`: the share of the interface's ImGui lines that
+are the original's word for word, or for a translation the share of its ImGui calls that
+follow the original's order. The program's licence text is beside it as `NAME.LICENSE.txt`;
+only permissive licences are taken (`check.py` `PERMISSIVE`). `tests/gauntlet/PORT.md` is
+what a porter is told, `kit.py new port DEST` makes the folder, and `check.py` reads a port
+for imports and calls it must not hold before it runs it.
+
+A `STATE` entry listed under `sticky` in a `.json` leaves a mark: changed and put back, the
+screen draws another way than it started (a scroll bar that keeps itself alive, a pop up
+left open). The readouts start a fresh context after such a change.
+
 ```sh
 .venv/bin/python tests/gauntlet/gauntlet.py look            # pictures in /tmp/gauntlet
 .venv/bin/pytest tests/test_gauntlet.py
@@ -191,8 +213,9 @@ and `IMAGE`. A screen must also draw where neither is loaded, as when it is host
 
 Compare with the [dated results](GUI_STYLING_REVIEW.md#coverage-and-correctness).
 Report the screen count, controls and readout failures alongside the totals.
-The non-hosted modes isolate screens in separate processes because an exception
-during tracing can leave an ImGui stack open.
+Every mode measures each screen apart from the others (a child process, for `hosted` a
+worker that is started again) because an exception during tracing can leave an ImGui
+stack open.
 
 - `recorder` perturbs one submitted size by a pixel and compares predicted
   movement with real movement. Check `wrong` first. Track `moved unknown` as
