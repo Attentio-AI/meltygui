@@ -88,6 +88,37 @@ the atlas never leaves a block holding a pointer to a freed font.
 
 ## Using `draw_editor`
 
+**Always load and edit code as a `Source`.** Choose when the file changes.
+Pass the same object to the editor for the life of the document. A plain
+string is suitable for a small text input such as a search query.
+
+**Save and Discard.** Open a private draft with the decoded text and its
+filename. The path supplies context for code tools. Editing the draft leaves
+the file alone. An untitled example works the same way.
+
+```python
+from meltygui import Source, os_window
+from meltygui.rust import draw_editor
+
+draft = Source("print('Hello')\n", "example.py")
+
+
+@os_window
+def scratch():
+    changed, _ = draw_editor(draft)
+```
+
+For an existing file, read and decode it once off the render thread. On
+open, create `draft = Source(text, str(path))`. Keep the last successfully
+saved contents for comparison. Use `changed` or a change in `draft.head`
+to know when to check. Undo can restore the saved text at a newer revision.
+On Save, take a snapshot of `draft.text` and write that snapshot. Update the
+saved baseline only after a successful write. Discard drops the draft.
+Reusing the source across frames preserves its edit history and code models.
+Passing `draft.text` into the editor copies the buffer and loses that sharing.
+
+**Live files.** Use this form when edits should reach disk immediately.
+
 ```python
 from meltygui import Source
 from meltygui.rust import draw_editor

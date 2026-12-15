@@ -6,7 +6,7 @@ One file: a model that is a value (`Todo`, a `@save` class: the app's state, kep
 in `Todo.pkl` beside this file), plain views that return `(changed, value)`, and a root that only
 composes. Try it on a copy of this file in a folder of its own, so the pickle lands there.
 What to look at:
-- `button`, `dropdown`: controls drawn with the draw list, which ask their `event` what happened.
+- `draw_button` is a stock control. The dropdown demonstrates popup input.
 - `options`: a temporary popup (`popup=`) that the pointer and the keyboard both drive, closed with
   `cache.focus.close()`.
 - `row`, `items`: a scroll list of keyed child views that edit the dict they are given.
@@ -19,7 +19,7 @@ import time
 import meltygui.core.windowing.window_constants as glfw
 from meltygui import gui, os_window, imgui, save
 from meltygui.core.input import mouse_cursor
-from meltygui.rust import draw_bool, draw_str
+from meltygui.rust import draw_bool, draw_button, draw_str
 
 # Levers: sizes in logical pixels, colours.
 PAD = 8.0
@@ -45,18 +45,6 @@ class Todo:
 def pitch():
     """Height of an item and of the toolbar: the line of the font in force, and SPACE."""
     return imgui.get_text_line_height() + SPACE
-
-
-# --- small controls ----------------------------------------------------------
-@gui(cursor=mouse_cursor.HAND)
-def button(input_value: str, width=0.0, height=0.0, event=None):
-    """A label in a box. Returns (True, label) in the run of a left press."""
-    pressed = event.left_mouse_down()
-    face = HOT if event.is_hovered() else FACE
-    draw_list = imgui.get_window_draw_list()
-    draw_list.add_rect_filled(0.0, 0.0, width, height, face, 5.0)
-    draw_list.add_text(PAD, (height - imgui.get_text_line_height()) * 0.5, TEXT, input_value)
-    return pressed, input_value
 
 
 @gui(no_save=('index',))
@@ -160,7 +148,7 @@ def uptime(input_value: Clock, started=False, width=0.0, height=0.0, draw_state=
 @os_window(min_width=320, min_height=200, use_cache=False)
 def todo(width=None, height=None, cache=None):
     top, tall = PAD, pitch()                # the toolbar, at the font in force
-    added, _ = button('Add', name='add', left=PAD, top=top, width=60.0, height=tall)
+    added, _ = draw_button('Add', name='add', left=PAD, top=top, width=60.0, height=tall)
     if added:
         Todo.items[str(Todo.next)] = {'title': f'Item {Todo.next}', 'done': False}
         Todo.next += 1

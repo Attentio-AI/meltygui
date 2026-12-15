@@ -50,6 +50,16 @@ they are until `@gui` has replaced them and they are cleared out.
 When Lukas decides something about `@gui` in chat, add a dated line to
 `GUI_REQUIREMENTS.md` in the same turn.
 
+## Composing views
+
+- Always use `meltygui.Source` for code. Keep one per open document and pass it
+  directly to `draw_editor`. Use `Source(path)` for live files. For explicit Save
+  and Discard use `Source(text, str(path))` from the moment you load the draft.
+  See `docs/NATIVE_EDITOR.md` in MeltyGUI for both workflows.
+- Call public views directly. For a toolbar use `draw_button("Open", width=None)`
+  and `imgui.same_line()`. Keep styling around the calls. Avoid local wrappers
+  that measure labels, move a shared cursor or hide a single view call.
+
 ## Ownership
 
 - `view/<feature>_view.py`: local, plain render functions, never view classes or

@@ -1024,7 +1024,7 @@ def typed(ed, pressed, text, desk, complete, path, source, ghost, wake, roster):
 
 
 @gui(no_save=('on_submit', 'completion_source', 'roster', 'on_open'))
-def draw_editor(input_value: str = '', state: EditorState = None, editable=True, single_line=False,
+def draw_editor(input_value: Source | Scope | str = '', state: EditorState = None, editable=True, single_line=False,
                 line_numbers=True, language='python', widgets=True, scopes=True, fold_defaults=True,
                 first_line=1, file_tint=None, folds=None, search='', errors=None, imports=None, tints=None, live=None,
                 breakpoints=None, paused=None, marks=None, path=None, complete=True,
@@ -1032,6 +1032,8 @@ def draw_editor(input_value: str = '', state: EditorState = None, editable=True,
                 width=None, height=None, canvas=None, cache=None, event=None):
     """Edit `input_value`; returns `(changed, value)`.
 
+    Always pass a Source for code. For Save and Discard, create a private
+    Source(text, str(path)) once on open and write source.text on Save.
     A file is `draw_editor(Source(path))`: its text, in the file on disk at
     every edit (model/source_file_model.py); `Source(Toggles)` is the file a
     class is written in. Until the text is here the rows the last session

@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-15 (Lukas)  Always use `Source` when loading and editing code. Keep ordinary view calls visible at the point of use. Avoid wrappers around controls such as `draw_button`.
+
 2026-12-15 (Lukas)  Use bare `@os_window` for simple apps. Seeing the root function name as the window title helps locate its code.
 
 2026-12-15 (Lukas)  Prefer a class for an editable style. Pass the same class to `meltygui.rust.style_editor(SomeStyle)` and `with style(SomeStyle):`. Reuse the ordinary value editors.

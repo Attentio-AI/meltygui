@@ -3,6 +3,8 @@ from collections.abc import Callable
 from meltygui.model.display_model import Display
 from meltygui.state.editor_state import EditorState
 from enum import Enum
+from meltygui.model.source_scope_model import Scope
+from meltygui.model.source_model import Source
 from meltygui.view.common.texture_view import Tile
 from meltygui.view.common.dict_view import Tree
 from meltygui.core.rendering.gui_any import is_default_for as is_default_for
@@ -20,9 +22,9 @@ def draw_bool(input_value: bool = ..., editable=True, *, name: str = ..., key: s
 
 
 def draw_button(input_value: str = ..., *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
-    """Returns (True, label) in the run of a left press. A wrapping size (`width=None`,
-    `height=None`, the default) is the label's with `PAD` either side, and a row high (`box_row()` of
-    value_view.py: it follows the font)."""
+    """Return (True, label) on left press. Width fills by default. Use width=None
+    to wrap the styled label with padding. Height wraps by default. For a row,
+    call imgui.same_line() between buttons."""
 
 
 def draw_collection(input_value: object = ..., tree: Tree = None, expand=1, editable=True, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
@@ -72,9 +74,11 @@ def draw_dropdown(input_value=..., choices=(), label=..., *, name: str = ..., ke
     returned, so a pick is seen in the run it is made in."""
 
 
-def draw_editor(input_value: str = '', state: EditorState = None, editable=True, single_line=False, line_numbers=True, language='python', widgets=True, scopes=True, fold_defaults=True, first_line=1, file_tint=None, folds=None, search='', errors=None, imports=None, tints=None, live=None, breakpoints=None, paused=None, marks=None, path=None, complete=True, completion_source=None, ghost='', on_submit=None, roster=None, on_open=None, focus=False, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+def draw_editor(input_value: Source | Scope | str = '', state: EditorState = None, editable=True, single_line=False, line_numbers=True, language='python', widgets=True, scopes=True, fold_defaults=True, first_line=1, file_tint=None, folds=None, search='', errors=None, imports=None, tints=None, live=None, breakpoints=None, paused=None, marks=None, path=None, complete=True, completion_source=None, ghost='', on_submit=None, roster=None, on_open=None, focus=False, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """Edit `input_value`; returns `(changed, value)`.
     
+    Always pass a Source for code. For Save and Discard, create a private
+    Source(text, str(path)) once on open and write source.text on Save.
     A file is `draw_editor(Source(path))`: its text, in the file on disk at
     every edit (model/source_file_model.py); `Source(Toggles)` is the file a
     class is written in. Until the text is here the rows the last session

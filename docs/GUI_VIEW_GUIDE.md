@@ -5,8 +5,8 @@ Read this before writing one. Every rule here was either run on 2026-11-13
 (native Wayland, OpenGL) or is taken from the doc it links; "not run here"
 marks the second kind.
 
-- The worked example is [examples/gui_todo.py](../examples/gui_todo.py): 172
-  lines, every pattern below in one file. Read it next to this guide.
+- The worked example is [examples/gui_todo.py](../examples/gui_todo.py) shows a small
+  app in one file. Read it next to this guide.
 - Why the runtime behaves as it does: [GUI_REQUIREMENTS.md](GUI_REQUIREMENTS.md).
   Reference for each feature: [GUI_PROTOTYPE.md](GUI_PROTOTYPE.md).
 - A rule you cannot follow because the framework is missing something is a
@@ -44,13 +44,40 @@ An app is three kinds of thing:
 - **A root** under `@os_window` that only composes: it passes parts of the
   model to views and writes back what they return.
 
-The root of the example, whole:
+### Code and controls
+
+Use [`Source`](NATIVE_EDITOR.md#using-draw_editor) for all code, including
+examples and drafts. Keep one source per open document and call
+`draw_editor(source)` directly. Use `Source(path)` when each edit belongs
+in the file immediately. For Save and Discard use `Source(text, str(path))`
+once at load time. Read `source.text` at a save boundary. A search field
+can use a string.
+
+Compose a row in reading order. `width=None` lets each button measure its
+own styled label and padding. The default width fills the available space.
+
+```python
+from meltygui import imgui, style
+from meltygui.rust import draw_button
+
+opened, _ = draw_button("Open", width=None)
+imgui.same_line(spacing=5)
+with style(background=(0.0, 0.2, 0.2)):
+    saved, _ = draw_button("Save", width=None)
+```
+
+Give conditional controls stable names and repeated controls stable keys.
+Keep the calls here so you can see the order, layout and response together.
+Extract a view when a group has a job of its own. A helper that measures
+each label and advances a shared coordinate duplicates the layout work.
+
+### The root of the example
 
 ```python
 @os_window(min_width=320, min_height=200, use_cache=False)
 def todo(width=None, height=None, cache=None):
     top, tall = PAD, pitch()                # the toolbar, at the font in force
-    added, _ = button('Add', name='add', left=PAD, top=top, width=60.0, height=tall)
+    added, _ = draw_button('Add', name='add', left=PAD, top=top, width=60.0, height=tall)
     if added:
         Todo.items[str(Todo.next)] = {'title': f'Item {Todo.next}', 'done': False}
         Todo.next += 1
@@ -406,11 +433,11 @@ close.)
 
 ## 6. Input
 
-A view that takes input has an `event` parameter and asks it what happened:
+Use `draw_button` for buttons. This excerpt illustrates how a custom interactive surface subscribes to events.
 
 ```python
 @gui(cursor=mouse_cursor.HAND)
-def button(input_value: str, width=0.0, height=0.0, event=None):
+def swatch(input_value: tuple, width=0.0, height=0.0, event=None):
     pressed = event.left_mouse_down()
     face = HOT if event.is_hovered() else FACE
     ...                                             # draw the box in `face`
@@ -454,7 +481,7 @@ The vocabulary and its exact rules are the text of
 
 **Asking is subscribing.** There is no list of events beside the body. A view
 runs when something its body has asked about happens, and for nothing else:
-the button above runs for a left press or release and when the pointer enters
+the swatch above runs for a left press or release and when the pointer enters
 or leaves, never for a move inside it or a key.
 
 - **Ask at the top of the body, on every run**: before any `return`, and not
@@ -842,7 +869,7 @@ What is there already:
 | A bool, number or line of text to edit | `draw_bool`, `draw_int`, `draw_float`, `draw_str` from `meltygui.rust` |
 | Any value, nested dicts and lists, dataclasses | `meltygui.rust.draw_any(value, name=...)`; a view of your own for a type, a key name or a shape is `@is_default_for(...)` above `@gui` |
 | Code or long text | `draw_editor(Source(path))`, from `meltygui.rust` ([NATIVE_EDITOR.md](NATIVE_EDITOR.md#using-draw_editor)) |
-| A button | `draw_button` from `meltygui.rust`: `pressed, _ = draw_button('Run', name='run')` |
+| A button | [Toolbar example](#code-and-controls) with `pressed, _ = draw_button('Run', width=None)` |
 | A function to call with arguments the user edits | `ran, _ = draw_function(fit, name='fit')` from `meltygui.rust`: its parameters as values (`draw_any` of a dict the view keeps, each starting at its default or what its type builds) and a button that calls it, in that run, so only for a call that returns at once. `ran` is true in the run of a call that returned; what it returned is the view's `result` (`ran, _, state = draw_function(fit, return_extras=True)`, then `state.result`); an exception appears in a floating window. A class is called the same way and builds an instance ([function_view.py](../meltygui/view/common/function_view.py)) |
 | One of a few choices | `draw_dropdown(value, choices=CHOICES)` from `meltygui.rust`. `CHOICES` is a sequence of the choices (`label=` names those that are not text) or a dict `{label: choice}`; in a dict a value that is a dict is a submenu, to any depth, and the value is the leaf picked ([choice_view.py](../meltygui/view/common/choice_view.py)) |
 | Tiles the user splits and joins from their corners, as in Blender | `draw_tiles(tree, name='tiles', views=VIEWS, width=width, height=height)` from `meltygui.rust`; `VIEWS` is a module tuple of `@gui` views of a tile's dict, and each tile picks one from a dropdown in its head; the tree is plain dicts and may start as `{}` or bare nested `{'cells': [{}, {}]}` (ids, axes and sizes are filled in); a divider drag runs only the resized tiles, and `draw_tiles` once at its end to write the sizes; no cell goes around it: where it ends on the window's edge a divider pushed against that edge resizes the window, and given a `width` / `height` elsewhere it keeps them and the push moves the window's left / top edge; `width=None` / `height=None` wraps it to its tiles' minimums ([tiles_view.py](../meltygui/view/common/tiles_view.py)) |
