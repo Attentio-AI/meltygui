@@ -10,7 +10,7 @@ The developer using the tool designs it while it runs. A flick of the mouse shou
 
 **The application is an interface for editing its own construction.** Start at either end of the [live editing loop](#live-editing-loop). Edit code and see the UI change. Right-click the result, follow its contributors back to the source, edit one and see every dependent use respond.
 
-**15 December 2026. Wave one complete. [Wave two](#wave-two) planned.** Keep the original comparisons and give every agent time to invent an interaction. Include [the independent design exercise](#independent-design-exercise) in each launch brief. Lead the review with what the developer can now do.
+**15 December 2026. Wave one complete. [Wave two](#wave-two) uses fixed standalone apps and framework-only worktrees.** Keep the original comparisons and give every agent time to invent an interaction. Include [the independent design exercise](#independent-design-exercise) in each launch brief. Lead the review with what the developer can now do.
 
 ## Experiment priorities
 
@@ -130,21 +130,25 @@ This uses **4 Astra and 8 Fable**. All six comparisons can start independently. 
 
 ## Wave two
 
-Run the five remaining original pairs on the same reference. Keep their first comparison independent of wave-one changes. Then try the finalists with the selected wave-one versions. A failed prototype cannot block a pair.
+**Freeze the apps first. Change only the framework.** Use the three standalone scripts in `~/Desktop/relative-styles/examples/` for every Wave 2 comparison, transfer and combination. Run them on stock first. The coordinator records the same revision and file hashes for everyone. No gauntlet UIs, custom demo apps or substitutions. Earlier screens and recordings below describe prior work only.
+
+Give each agent a private MeltyGUI worktree and a matching binding worktree if needed. All implementation and focused tests belong there. The worktree's interpreter runs the fixed script directly. Keep the original application, imports, inputs and controls identical. No injected caller code, special cases keyed to a fixture or edits to the examples. A source editing gesture may change a disposable copy during the run. Verify the write and start each comparison from identical bytes.
+
+Run the five remaining original pairs independently on the same reference, then try the finalists with the selected wave-one versions. A failed prototype cannot block a pair.
 
 | Comparison | First attempt | Second attempt | Look here first |
 | --- | --- | --- | --- |
-| [Type](#type) | A1 Fractional text metrics | F1 Finer font steps | A price label, then the paragraph over the products |
-| [Space](#space) | A3 Adjust the layout's own measurements | F3 Move a sequence in the native layout | The fifth chat and the column beside it |
-| [Grouping](#grouping) | A4 Keep the original relationships during an edit | F4 Remember only a local split | One longer label and the untouched rows below it |
-| [Light](#light) | F5 Attenuate through parents | F6 Scale by the size of the surface | A calendar cell, an event chip and a meter |
-| [Authoring](#authoring) | F7 Explicit lists of stops | F8 Local rules | One density dial across a feed, a form and a dictionary |
+| [Type](#type) | A1 Fractional text metrics | F1 Finer font steps | Inbox text and metrics → Inspector |
+| [Space](#space) | A3 Adjust the layout's own measurements | F3 Move a sequence in the native layout | Inbox rows → Board tiles |
+| [Grouping](#grouping) | A4 Keep the original relationships during an edit | F4 Remember only a local split | Board reflow → Inbox reorder |
+| [Light](#light) | F5 Attenuate through parents | F6 Scale by the size of the surface | Board surfaces → Inspector |
+| [Authoring](#authoring) | F7 Explicit lists of stops | F8 Local rules | Inbox density → Board and Inspector |
 
-This uses **3 Astra and 7 Fable**. Reserve the remaining Astra and Fable seats for A2 and F2 to try the [combined inspector](#combined-inspector) in parallel with wave two. These are follow-ups on the same slots. No extra implementation wave. Keep the original [combination checks](#review-and-convergence) for the end of wave two.
+**Inbox** is `agent_inbox.py`, **Inspector** is `source_inspector.py` and **Board** is `run_board.py`. A2 and F2 own the [combined inspector](#combined-inspector) on Inspector and transfer to Inbox. This keeps four Astra and eight Fable slots. Run the [combination checks](#review-and-convergence) last.
 
 ### Independent design exercise
 
-**What did you want to do next while using your prototype? Build that.** Reserve time before you start. Once the matched comparison is recorded, each agent works independently on an unfamiliar screen. Choose an edit the brief never asked for. Try it by hand, follow an unexpected result into a second edit and keep a useful relationship you discover. Change the data or caller and try using it again. Keep the original comparison runnable.
+**What did you want to do next while using your prototype? Build that.** Reserve time before you start. Once the matched comparison is recorded, each agent works independently on a different one of the three fixed apps. Choose an edit the brief never asked for. Try it by hand, follow an unexpected result into a second edit and keep a useful relationship you discover. Change data through the UI or switch apps and try using it again. Keep the original comparison runnable.
 
 Show the strongest gesture first. Let the reviewer choose the next move. Compare the effort to repeat it on stock and on your build. If the idea failed, show the most interesting attempt and the first point where you lost control. A failed idea is useful evidence.
 
@@ -152,15 +156,13 @@ For an edit that changes visual identity, start by finding the same item after a
 
 ## Common setup
 
-- Give the worktree a descriptive name and a local `.venv`. Try the main gesture with `.venv/bin/python examples/<name>.py` from its root, without arguments or extra environment variables. Keep the evidence runner separate.
-- Give each slot its own MeltyGUI worktree and environment. For a binding change, use a private sibling `meltygui-imgui` and build there. A practical layout is `<slot>/meltygui` beside `<slot>/meltygui-imgui`, with the same unchanged `melty-meta` dependency. Keep a separate unchanged reference. Use the runner's paths where they differ. Keep one base snapshot of each dependency for this round. Reserve different output folders even for two runs of the same screen. Do not let a cached comparison keyed only on the test script stand in for a new build.
+- Name worktrees by approach. Copy only the three `.py` files into a private run directory per build. `@save` writes beside the script. Verify with `sha256sum` before launch. From the framework root run `.venv/bin/python /absolute/path/to/run/agent_inbox.py` and the other two scripts. No wrapper or flags. These copies replace per-agent demos. Keep evidence separate.
 - **Check what the runner actually loads from outside the repository.** Record the Python executable, `meltygui.__file__`, `meltygui_imgui.core.__file__` and the resolved `_gui_native` and `_source_native` paths. Check the binding build after header edits. Restart the comparison process for a new native binary. Two different Python paths can still load the same editable extension. [Development setup](DEVELOPMENT.md#the-imgui-binding) describes why. Avoid relinking other projects.
 - Use separate processes, session and save directories, font caches and outputs. Use the same starting data, font files, scale, view dimensions, renderer and input sequence. Restore an isolated copy of saved state for each independent run. Keep state between steps of a drag. Leave the shared runner, source-backed settings and the screens untouched.
-- Each build should work by switching the selected worktree. Use the same style calls for A1–A4 and F1–F4. F5–F8 compare **caller code**. Give the coordinator a small, separate recipe with the same input dial and a working invocation. Apply it around the unchanged draw call in an isolated copy if the runner only switches trees. Keep those twelve briefs on the current interface. The five new pairs may try the requested interface sketches privately. Use the same intent and control values if syntax differs. Keep the test views unchanged and avoid global substitution or screen-specific rules.
-- Record the route. A retained `@gui` body, a direct child, a `gui_module` guest and a plain ImGui reference can take different paths. The [host workaround](DEVELOPMENT.md#the-imgui-layout-gauntlet) for `with imgui.begin_child` is diagnostic. If used, label both sides and check ordinary hosting separately. Use a Melty font manager. A broken host or missing face is an unobserved case.
-- When comparing real edits, submit the new style through the caller. Track **requested, resolved, drawn** values separately. Avoid pre-invalidating the guest, measuring by inserting widget calls, or running the body again to discover a layout. Capture only on request. Check live presentation without capture or other timing jobs.
+- Give every pair the same starting state, window size and gesture. F5–F8 now compare framework support for the same existing calls. If a new control is needed, expose it through the framework in the worktree. Report any remaining caller requirement as a limit.
+- Use the app's existing controls or a framework gesture. Track **requested, resolved, drawn** values separately. Avoid pre-invalidating the guest, measuring by inserting widget calls, or running the body again to discover a layout. Capture only on request. Check live presentation without capture or other timing jobs.
 
-See [the design decisions](GUI_REQUIREMENTS.md#local-style-decisions), [current API](GUI_STYLING.md), [runtime routes](GUI_PROTOTYPE.md#relative-layout) and [studies](GUI_STYLING_EVIDENCE.md). Names below are gauntlet **screen IDs**, independent of the order of the clips. Paths beginning with `binding/` refer to `meltygui-imgui/meltygui_imgui/`. The test files named for each pair are starting points.
+See [design decisions](GUI_REQUIREMENTS.md#local-style-decisions), [current API](GUI_STYLING.md), [runtime routes](GUI_PROTOTYPE.md#relative-layout) and [studies](GUI_STYLING_EVIDENCE.md). `binding/` means `meltygui-imgui/meltygui_imgui/`.
 
 ## How to run a pair
 
@@ -171,12 +173,14 @@ Push past an exact fit. Try a reversible approximation before reducing coverage.
 1. **Predict.** State what should change, what must stay put and one observation that would make you abandon the idea. Capture the reference on the current runner. Inspect stock without a style, stock with the closest available edit, and your build with the requested edit. Identify any difference in the requests. Also remove the style on your build.
 2. **Explore.** Make the smallest working version on the hard case. Try a restrained and an exaggerated setting. Then vary one decision at a time. Keep one losing example with its reason. Remove the new part once to show it caused the difference. Stop tuning when the next fix would need a special case for this screen.
 3. **Reverse.** Drive the control to a named intermediate value from both sides, reverse before reaching the end and compare a fresh start at that value. Capture the first visible frame, the moving result and the settled result. Distinguish a legitimate wrap or column change from flicker, lag or a different final layout. Check the no-op, an empty value, a prior saved state and a repeated unchanged input.
-4. **Transfer.** Freeze the candidate before opening the pair's transfer case. Use the same rule and values. Record the first surprise before tuning anything. These are withheld from tuning this round. Many have already appeared in earlier studies. Save a genuinely new caller for the combined design.
+4. **Transfer.** Freeze the candidate before trying the second app in the table. Use equivalent settings. Record the first surprise before tuning anything.
    **Recognizability.** Try the same content in a different layout, different content in the same layout, or one extra level around unchanged content. Note the visual cue that survived or the first moment it became misleading.
 5. **Invent.** In wave two, each agent tries the [independent design exercise](#independent-design-exercise). Keep this result separate from the frozen transfer.
 6. **Handoff.** Lead with the unassigned edit and what prompted it. Give the worktree, example script and gesture. Then show the matched comparison, exact style, transfer, one failure and timing evidence. Identify what the framework discovered, what the demo supplied and what the application had to change. Separate the first divergent frame or value from its likely cause.
 
 A clean negative result is useful. If the intended edit cannot be expressed, show the smallest example of what is missing and the closest honest result. Do not spend the round improving a proxy.
+
+**Wave one archive.** The next five briefs and the later Fit section preserve the original comparisons. Use [Wave two](#wave-two) for current assignments and callers.
 
 ## Size
 
@@ -311,30 +315,19 @@ Have each generator contribute common quantities such as relief, roughness and t
 
 ## Combined inspector
 
-**Can you turn an unfamiliar application into its own design tool?** A2 owns the complete gesture, from picking a result to editing its source and undoing from the editor. F2 independently picks an unfamiliar raw ImGui caller, finds something worth dragging and tries the same build. The lead judges it live. Keep the known examples as controls. No other pair depends on this tree.
+**Can you turn an existing application into its own design tool?** A2 owns the full gesture on Inspector. F2 independently tries the same build on Inbox, choosing a result without telling A2 its source. The lead judges both live. No other pair depends on this tree.
 
-Have F2 move the source behind an unannotated helper and introduce a limit without telling A2 where. Repeat the edit. Can you bring the inputs to the pointer, preview the shared effect and change just this use while an equal, unrelated value stays independent? Compare an ordinary divider drag with [Dangerous mode](#dangerous-mode). Keep holding through the first limit. Watch the width and minimum in source, reverse, release and undo. Check persistence separately after reopening.
+Start at the visible gap. Bring its inputs to the pointer, preview the shared effect and try a local edit. Check the other shared use and the unrelated equal value. Compare a direct edit with dragging the result. In Inspector, Tab gap changes both gaps through the helper. Action gap starts equal and has a separate owner. The embedded editor holds an export profile. It does not own the layout code. Check what happens to the literal, live value, pixels and hit targets. Undo from the editor and test persistence in a separate pass.
 
-Record each hint the prototype needed. Wave one found a gap input given a root class and known buttons. Its size demos connected the width to a known minimum by hand. The open question is whether the running tool can discover the limiting source and continue the same gesture. If discovery fails, supply the missing input explicitly and test the rest of the interaction.
+Compare an ordinary width drag with [Dangerous mode](#dangerous-mode). Keep holding through the first limit. Watch the width and minimum in source, reverse and release. Can the framework find the limiting source and continue the gesture? Record every hint. Wave one supplied the root class and button relationships and wired the minimum by hand. Keep any known-input control in framework tests. Leave the fixed callers alone.
 
-**Lead with the live editing loop.** A2 connects the right-click target to the source-backed field, using the shared and independent buttons first. F2 tries the same interaction on another caller, changes the source during a drag and checks for stale targets. Compare known ownership alone with ownership plus measured sensitivity for the two-input gap. Verify both directions and an extreme reversal before judging the combined appearance.
-
-**Try changing scope under the pointer.** Starting at one float in Camera, preview a change to just that call, floats under Camera, then every float. Show which items would change before writing. Compare with typing an `inside` rule. Include a same-named float elsewhere. Insert a field and compare the preview with the actual matches. Try two scopes that overlap without nesting. Selecting the owner of a shared value and creating a selector for several independent values are separate choices.
-
-1. Start with the ordinary Camera dictionary in a fixed-width inspector, an independent second copy and a following button. Verify baseline, an empty style and zero offsets.
-2. Fill width and wrap height. Hide Exposure. Close Lens over Aperture and Focus. The following button should move up once and remain clickable. Restore Lens and verify that Distance, focus behavior and independent branch choices survived.
-3. Force Focus open, then closed. Resize while closed. Remove the override and inspect the user's choice. A parent forced shut must hide a forced-open descendant until its parent reopens.
-4. Sweep SOURCE_CODE from 0 to 0.4 and back, mix metal with glass, scroll and toggle the branch. The texture should not resize the inspector. Resize the inspector again and check the texture stays attached. Repeat with a real font edit using the selected Fit behavior.
-   Try the [same-color comparison](#what-should-stay-recognizable) in both inspectors. Swap their positions, collapse and reopen the branch, then change one renderer. Can you still tell which representation you are editing and which value the two share?
-5. Remove all styles, then repeat in a different order. Compare visible geometry, scroll position, hits, persisted preferences, idle and frame cost with the reference. Repeat on a new caller. Keep each failure tied to the smallest combination that produces it.
+Try changing scope under the pointer from one value to its group and then every matching value. Preview what would move. Compare selecting a shared owner with selecting independent uses. Remove the change and repeat in a different order.
 
 ## Type
 
 **Question.** Can a slow drag feel continuous while stopped text stays sharp and lines break in the right place?
 
-**Same input.** Use `font_size=[18 * (k**i - 1) for i in range(4)]` with a uniform family, on the 18 pt reference. The stops are signed offsets. Show the realized level and face. Start with DejaVu Sans. Change to JetBrains Mono, DejaVu Serif and Inter in separate runs. Use a short nonwrapping label, 129 Headphones, 156 Sales Sheet and 134 Notifications. Repeat with a real font push and with the slider edits arriving before the bake finishes.
-
-Sweep `k` from 0.880 to 1.080 in 0.002 steps and back. Pause at 1, reverse near 0.903, then repeat a fast drag with fewer samples. Compare a prewarmed pass and a new size in a normal window. [The recording check](#reading-the-original-videos) explains why to compare the same input on the same submission. A rule like `parent + delta * k` scales the written difference. It is a separate useful control, especially when `delta` is zero.
+**Same input.** Sweep the existing Inbox type control slowly in both directions. Pause at neutral, reverse near a wrap and repeat quickly while the font is baking. Compare cold and warm runs at the same width. Track the requested and realized size and face. Use framework tests for precise fractional steps and alternate faces beyond the app controls.
 
 **Typography as a cue.** After the motion comparison, show the same value in two roles. Hold the wording and palette constant while varying typeface, weight and size one at a time. Then try text color alone and combine typography with surface changes. Swap positions and try a compact view. Which cues still tell you what you would edit? Check that the distinction survives a size sweep and the final font bake.
 
@@ -346,11 +339,13 @@ Keep the requested size through measurement and baselines. Try deriving fraction
 
 Keep today's native measurement and raster coupling. Try half, quarter and eighth point selection consistently through lookups, memoization and stand-ins. Keep the same cache and bake budget. Find the coarsest step that feels as good as the next one. Check for a second rounding site before concluding that finer steps do nothing. Reject if smaller steps only shift the stutter to the bake, blur the result or grow the atlas without a visible win.
 
-**Decide.** Watch the price and the rightmost number before looking at the wrapping caption. Track repeated unchanged samples, largest baseline or advance step between real wraps, number and location of wraps, motion at release, new faces/sizes and bake time. A real extra line may shift the grid. A stationary price pulsing at unrelated thresholds is a different problem. Transfer to 141 Field Notes and the editor caret. Prefer F1 if indistinguishable. Choose A1 only if its advantage survives a cold drag and release.
+**Decide.** Watch the Inbox label and metric before looking at the wrapping caption. Track repeated unchanged samples, largest baseline or advance step between real wraps, number and location of wraps, motion at release, new faces/sizes and bake time. A real extra line may shift the grid. A stationary price pulsing at unrelated thresholds is a different problem. Transfer to Inspector. Prefer F1 if indistinguishable. Choose A1 only if its advantage survives a cold drag and release.
 
 **Start in** `fonts.py` (`FontManager.styled_font`, `sized`, `_stand_in`) in `meltygui/core/styling/`, `binding/relative_style.h` (`FontRun`, `Style::text`) and `binding/font_bake.h`. Check `test_font_loading.py`, `test_relative_style.py` and the binding's `test_font_stand_in.py` and `test_style_font.py`.
 
 ## Fit
+
+Historical wave-one brief. For Wave 2 use the [combined inspector](#combined-inspector).
 
 **Question.** When text grows, which rectangles should move? When it shrinks, can a card regain useful space without making controls hard to use?
 
@@ -374,11 +369,7 @@ Start with the opposite design. Keep the outer allocation, reduce unused padding
 
 **Question.** Can I add room between conversations while the time and usage graphic stay with each row? Keep the level and requested pixel offsets identical across the pair.
 
-Start with the three 40 px cards in `tests/test_layout_styles.py` (`feed`, 8 px gap) and 29 Chats at 335 × 480, then 335 × 314. Give the row's trailing side −9, −8, −4, 0, 4, 5, 10 px and reverse. Use `margin=[0, 0, (0, 0, 0, b)]` on `feed` and `[0, (0, 0, 0, b)]` on 29. Confirm the target before adjusting the algorithm. At +4, two internal gaps put row three 8 px farther down if space permits. At −9 the original 8 px gap becomes a 1 px overlap. Check the frontmost hit on an interactive row.
-
-Reproduce the 303 → 302 → 303 board from study 20 at +16 across and +6 down. In the original reduction a one-pixel squeeze lost both overrides. Repeat at 420 px with a column removed and replaced. Test the enclosed board directly, since the demo window has a larger minimum. Compare with the same content and widths unstyled.
-
-Supply the combined inspector with a two-input gap example. Compare a direct source edit and a drag on the resulting gap. Show what changes when the developer keeps the label inset fixed, then lets it move. Record the result beyond the exact range, including any dead travel in the control.
+Sweep Inbox spacing through zero in both directions. Measure the distance between successive rows, the last visible row and which item receives a click. Try a narrow window and scroll if content overflows. Transfer to Board. Squeeze through a column change by a pixel and back at a nonzero setting. Compare unstyled motion. Use the three-card feed in `tests/test_layout_styles.py` for exact offsets and overlaps. Share findings on derived gaps with the inspector pair.
 
 ### A3 — Measured placement
 
@@ -388,7 +379,7 @@ Use the existing relations to identify which adjustable advance or partition can
 
 Try an inexpensive convention on the original visual neighbors. Give the enclosing sequence responsibility for the advance once. Keep the requested leading and trailing amounts separate. Compare distributing a shortage over positive additions with using only the remaining room at each gap in order. Preserve authored spacing at zero and intentional negative overlap. Apply the same motion to input and scroll geometry. Reject if adding one pixel reverses the previous edit, moving a distant sibling changes the first few gaps for no reason, or cursor and paint both charge the same gap.
 
-**Decide.** Favor the simpler rule wherever the results feel equivalent. Keep measured placement only for a concrete interaction it improves. Check a fixed 88 px dock, unequal shares and a centered stack. On the positive control in `tests/test_layout_styles.py`, also compare a row helper with the same calculation inline. Transfer to 59 Form and 106 Invoice. Wheel to the balance with a positive list margin. Its visible indices and final cursor use an explicit pitch, so a paint-only win can lose data. Require an honest limit where the app owns virtualization.
+**Decide.** Prefer the simpler rule at equal reach. Identify the first gap where measurement recovers control. Compare hit, clip, scroll and final cursor against what moved.
 
 **Start in** `layout_style.py` (`Layout._solution`, `_joint`), `layout_axes.py` (`Budget`), `layout_children.py` and `layout_relations.py` under `meltygui/core/styling/`, `binding/visual_paint.h` (`resolve`, `measure`, `apply`) and `binding/retained_capture.h`. Check `test_layout_styles.py`, `test_layout_axes.py`, `test_layout_relations.py` and the binding's `test_style_margin.py`.
 
@@ -396,9 +387,7 @@ Try an inexpensive convention on the original visual neighbors. Give the enclosi
 
 **Question.** What should a style remember when the visual clues that revealed the grouping change?
 
-Use `cleanslate/style_hierarchy_demo.py` on an isolated copy and the four text lines in `tests/test_visual_hierarchy.py`. Start at y = 0, 20, 48, 68. Translate all by one pixel and undo. Widen one line by one glyph and undo. Move the second pair to 46, 66, then to 40, 60. Reverse the experiment. Keep a borderline break when approached from the split state and permit the true merge. Record the **boundary that changed**, the style stop and the displayed displacement of an untouched item. A different invisible tree is a diagnostic.
-
-Repeat with drawn cards and text-only rows, tint faded to transparent through styling, author removing the fill, an inserted row and a reorder. These are distinct changes. Use `margin=[0, 3, 2, 0]` as a marker. Distinguish a shift of the chosen level from a change in how its spacing was applied. Repeat with the hierarchy overlay off. Keep margin groups and actual font or effect participants distinct in the evidence.
+Resize Board through a column boundary and back. Change spacing and selection. Track the first boundary that changed, its style level and the displacement of an untouched item. Transfer to Inbox and reorder while styled. Distinguish legitimate reflow from a change in who owns an unrelated label. Use `tests/test_visual_hierarchy.py` for pure translation, split and merge cases.
 
 ### A4 — Keep relationships through a style edit
 
@@ -408,7 +397,7 @@ Try carrying the reference grouping and side ownership for the duration of a sty
 
 Try remembering only whether these neighboring bands split on this axis at this level. Compare current immediate-owner bias, no memory as a diagnostic and memory of that split. Start with the current tolerance. Halve or double it only if a specific near-boundary edit needs it. No identity by screen coordinates alone. Reject if rigid translation introduces a break, the small-gap control loses its useful memory, or a genuine merge sticks.
 
-**Decide.** Prefer the least history that keeps unrelated items still. Compare a fresh draw outside the ambiguous band. Inside it, name any deliberate difference and when it expires. Transfer to 125 Photos. With the stock 120 px tile and 12 px gap, try `region_width` 545 → 546 → 545, the four-column boundary. The columns may change. Each caption should follow its photo. Also try 135 Chat with a new row and the usage pie in Entry Points.
+**Decide.** Prefer the least history that keeps unrelated items still. Compare a fresh draw outside the ambiguous band. Inside it, name any deliberate difference and when it expires.
 
 **Start in** `binding/visual_hierarchy.h` (`Partition::memory`, `sections`, `Tree::update`), `binding/visual_paint.h` and `tools/visual_hierarchy.py`. Check `test_visual_hierarchy.py` and the binding's `test_style_cascade.py`. The offline tool is given identities. Repeat with identities from actual capture.
 
@@ -416,7 +405,7 @@ Try remembering only whether these neighboring bands split on this axis at this 
 
 **Question.** Can the same material give a panel depth and leave its small details legible?
 
-Compare with the existing flat and uniform-effect versions. Use 130 Dashboard, 126 Calendar and 162 Mixer. Hold type, corner radius, geometry, reach, colors and animation phase fixed for the first comparison. Sweep just shadow opacity, then just glow. Match the visible strength on one reference card before comparing the smaller surfaces. Record a large surface inside a large surface and two different-sized surfaces at the same level. These cases distinguish ancestry from size.
+Compare flat, uniform and candidate lighting on Board. Change only shadow strength at first. Match the visible strength on one tile before judging smaller surfaces. Resize a tile through window reflow and compare nested status and metric surfaces. Implement both alternatives behind the same stock calls.
 
 ### F5 — Attenuate through parents
 
@@ -424,9 +413,9 @@ Use existing effect variant rules, starting with `strength=lambda parent: parent
 
 ### F6 — Attenuate by surface size
 
-Use the shader's existing `size`, `p` and `shape`. Compare a constant radius with a smooth cap tied to the shorter side, starting at 10%, 20% and 35%. Compare shrinking spread alone with attenuating brightness as spread shrinks. Keep the maximum reach fixed and sufficient. Reject a pop as a control crosses a size, a dominant glowing scrollbar, or disappearing detail on a large card. Avoid classifying controls by name.
+Use the framework shader generator's `size`, `p` and `shape` without editing Board's shader. Compare a constant radius with a smooth cap tied to the shorter side, starting at 10%, 20% and 35%. Compare shrinking spread alone with attenuating brightness as spread shrinks. Keep the maximum reach fixed and sufficient. Reject a pop as a control crosses a size, a dominant glowing scrollbar, or disappearing detail on a large card. Avoid classifying controls by name.
 
-**Decide.** Read an event, a day number, the mixer value and an active toggle. Do the cards still feel raised? Does every event look like a separate button? Compare at native size and in the grid. Transfer to 169 Smart Home, 157 Build Matrix and an ordinary `draw_any` inspector. Try a layered shadow, edge and sheen only after the single-effect pass. Check the transparent background and a light one. Measure whether a uniform-only edit runs the view body or compiles another program.
+**Decide.** Find the same run after reflow. Can you still distinguish its status, values and selection? Transfer to Inspector. Check whether a strength edit runs the view body or compiles another program.
 
 **Start in** [the effect contract](GUI_STYLING.md#what-a-fragment-can-read), `meltygui/core/styling/effect.py`, `tests/test_style_effect.py` and `tests/benchmark_style_effect.py`. Keep the recipe outside the guest. No change to the renderer is needed to try these two ideas.
 
@@ -434,25 +423,21 @@ Use the shader's existing `size`, `p` and `shape`. Compare a constant radius wit
 
 **Question.** How much can I change together, and how easily can I separate those changes again? Make conversations airier without making the timestamp feel like a separate row. Reverse just the spacing change while keeping the new typography.
 
-Use an editable dictionary containing a nested dictionary, text, a number and a Boolean, the retained three-card feed, 59 Form and 29 Chats. Start with no style. Use a single dial `d` from −1 through 0 to 1. On a reference card aim for an 8 px gap becoming 4, 8, 12 px, an 18 pt principal label becoming 16, 18, 20 pt and a secondary label staying 2 pt smaller where the written difference is −2. Keep the text contrast and the card's internal spacing recognizable. The reference targets match strength. Transfer is judged by the relationship.
-
-Try each recipe starting from the source and again from the visible result. Separate the effort to set up the rule from the effort to use it repeatedly. Count the steps to find the right scope, change it, see all affected uses and reverse it. Include a control that restyles itself. Use a direct edit of the underlying field as the reference if the inspector is unavailable.
-
-**Keep an intermediate design.** After the matched comparison, mark a useful combination of spacing, type and light mid-drag, push further and come back. Compare the two endpoints alone with a relative rule passing through all three settings. Edit just the spacing at the midpoint through its source-backed field, then change the base font and try the rule on a fresh caller. Count how many values you have to retune. Use the same live values in code and on screen.
+Use the existing Inbox controls. Compare how the framework lets the developer capture the current combination as reusable stops or local rules. Keep the new typography while reversing spacing alone. Revisit an intermediate design after pushing beyond it. Try the same relationship on Board and Inspector. Count how much setup and retuning each edit takes. Any authoring surface belongs in the framework worktree.
 
 ### F7 — Explicit stops
 
-Use the existing list syntax with a small palette of signed offsets. Try two versus four stops. Try a repeated final stop versus a skipped element. Supply the whole mapping in one place, including the neutral case. Try an extra wrapper, an omitted fill, and moving the same content into a child window. Reject if an unrelated wrapper forces renumbering the whole design. Report where the intended data path, actual view and painted box disagree.
+Represent the edit as a small list of signed offsets. Compare repeated and skipped stops. Show where the intended data, actual view and painted box disagree. Does a different nesting depth force renumbering?
 
 ### F8 — Local transformations
 
 Use small local functions with `parent` and `delta` where supported. Try preserving written differences versus proportionally changing them. Control compounding by comparing a single outer shift with repeated inner adjustments. Never read hidden ancestry or the screen name. Ask for the same relative result on two different written gaps. Record which values the rules actually receive. Reject if local rules need a special case per layout, keep amplifying in deeper views or cannot undo one property independently.
 
-**Decide.** Exchange the recipes after the first pass. Predict the change, make it, then try a second edit blind to the implementation. Count exceptions, selectors, caller edits and times the author needs to inspect the drawing code. Transfer the unchanged recipe to 118 Settings and the same conversation inside a repository. Prefer a shorter predictable expression only if it achieves the intended contrast and spacing.
+**Decide.** Exchange builds. Predict the change, make it, then try a second edit blind to the implementation. Count exceptions, selectors, time and any need to inspect the drawing code.
 
 **An important limit.** Current margin rules get adjustments and a zero `delta`. Keep the numeric dial working. Record the inability to scale unknown authored gaps as a result. In a separate paper or private value test use the [12 px shared gap](GUI_STYLING_REVIEW.md#a-12-px-gap-has-two-local-contributions). Keep 6+6 → 0+6 → 0+12 through successive layers. Also test 0+6 → 0+9, so an inert implementation cannot pass. Recompute local differences at each layer. Compare preserving an offset with scaling an incoming value when the parent also changes. No new lambda inputs or layer syntax are assumed.
 
-**Start in** [the working API](GUI_STYLING.md#write-relative-rules), `meltygui/core/styling/relative_style.py`, `tests/test_relative_style.py` and `tests/test_style_inside.py`. Try existing calls in `tile-view/theming_lab.py` and `cleanslate/style_level_demo.py` on isolated data.
+**Start in** [the working API](GUI_STYLING.md#write-relative-rules), `meltygui/core/styling/relative_style.py`, `tests/test_relative_style.py` and `tests/test_style_inside.py`.
 
 ## Reading the original videos
 
@@ -471,13 +456,13 @@ A separate Linux OSMesa capture check on 156 and 169 held the same caller, warme
 
 ## Review and convergence
 
-**Review each wave.** Allow two minutes of motion for wave one and one minute forty for wave two, plus hands-on review. For each pair, show three synchronized panes in shuffled order with one shared dial. Include the stock styled version. For Light the reference is uniform strength. For Authoring use one flat set of signed offsets calibrated on the reference, plus the two candidate recipes. Keep a plain reference available. Show a ten-second edit on the development case and ten seconds on transfer, then stop. Swap positions on a close call. Use the 30-screen wall to spot common pulses, followed by the live, readable layouts to make the decision.
+**Review each pair.** Use the same fixed app, state, dimensions and gesture on stock and both worktrees. Compare the matched edit and transfer live, then let the reviewer choose the next move. Keep the independent discovery separate from the controlled result.
 
 Ask **what would you miss if you went back to the old version?** Reproduce the strongest edit on the reference. Show the extra steps it takes or the first change you cannot reproduce. Once familiar with each version, how far can you push the design and how quickly can you act on an unexpected result? Record the first loss of control as you reach the source, edit it and reverse. A dramatic or ugly intermediate composition can be intentional.
 
 Ask **which one would you keep dragging, and where did it first surprise you?** Record the choice, tie or neither and the moment.
 
-Ask **what could you still recognize, and what became easy to confuse?** Briefly reduce the grid until labels are hard to read, then return to native size to check the actual interaction. Record this separately from which version looks best.
+Ask **what could you still recognize, and what became easy to confuse?** Reorder the runs or messages and try to find the same item again. Record this separately from which version looks best.
 
 Then show the caller code. Can the reviewer identify which value to edit, predict the next move and change just that property? A surprise in a transfer case gets a second look. Compare coverage before breaking ties. At equal reach and usability prefer stock on a tie, then the simpler explanation between improvements. Keep a result that only works in one context labeled that way. No pooled score.
 
@@ -485,18 +470,18 @@ Then show the caller code. Can the reviewer identify which value to edit, predic
 
 | Owner | Combine or challenge | Give it a reason to fail |
 | --- | --- | --- |
-| A1 with F1 checking | Type × Fit | Drag through a wrap in both directions, change face mid-edit and release while an atlas bake is outstanding. Inspect the same word, caret, clip and following control. |
-| A2 with F2 checking | Fit × Space | Grow a tag and open the next gap together, reorder at a nonzero scroll offset, then shrink. Look for double growth, an unmoved hit target or a stranded last row. |
-| A3 with F3 checking | Space × Grouping | Wrap a conversation inside Entry Points. Try the same row in the chat list and a repository at 0, 0.1%, 0.5%, 12.5%, 50% and 100% open, then reverse. Change a column gap during reveal. Compare a fixed 10 px to 10 px multiplied by the revealed fraction. Subtract unstyled motion at the same fraction. Follow the pie, clip and next row. |
-| A4 with F4 checking | Grouping × Light | Remove a fill, add a wrapper, reorder and restore. Check whether a visually unchanged sibling inherits a different effect. Keep the small control policy unchanged unless explicitly chosen. |
-| F5 with F6 checking | Winning material on the winning density recipe | Take it from a dark inspector to a light page, then an embedded app. Check outline, text contrast, hover and focus. Turn the effect off without moving content. |
-| F7 and F8 independently | Author the same new design on the finalists | Exchange worktrees and try a previously unused screen. Start with the same brief. Log each exception needed and the first edit that requires reading the renderer. |
+| A1 with F1 checking | Type × Fit | Drag through a wrap in Inbox and check the following row after release. |
+| A2 with F2 checking | Fit × Space | Grow Inspector labels and open the gap together. Try the old and new hit positions. |
+| A3 with F3 checking | Space × Grouping | Reorder Inbox while changing spacing. Track a message and its metric. |
+| A4 with F4 checking | Grouping × Light | Cross a column boundary in Board. Does an unchanged tile inherit a new effect? |
+| F5 with F6 checking | Material × density | Carry Board lighting to Inspector. Check text, hover and focus. |
+| F7 and F8 independently | Author a new design | Exchange worktrees and reproduce the same edit on the third app. |
 
 **Checks before adopting a combination.**
 
-- **Neutral and reversible.** At 400 px try a button immediately followed by wrapped text and then a 2 px separation. Compare plain, empty style, zero margin, a zero-returning rule and a skip rule alone. A zero consumes a stop, a skip does not. Geometry should come back. Check −3 → +2 → −3 against fresh at +2 as well as the endpoints.
-- **State and interaction.** Toggle a Boolean spacing branch, insert a child and reverse the list while styled. Compare first paint, reused placement and a fresh recording. Look for stale local clips. Test the visible click, the old position, a point beyond the clip, caret and selection, overlap, scrolling and the surrounding window's move and resize gestures. Include 160 with and without a scrollbar and 139 as a plain feedback control. Record whether a cycle occurs before styling.
-- **Transfer.** Include a retained view, a hosted loop, a nested `draw_any`, a Melty child window, a top-level OS window and the external caller. Use isolated sample data for Entry Points. Test first load, missing data, reopening and switching back. Repeat on the original 30, then screen the larger [gauntlet](DEVELOPMENT.md#the-imgui-layout-gauntlet) once on the shortlist for new crashes and failures. Inspect changes visually. Count host failures separately.
+- **Neutral and reversible.** Compare the initial app with neutral settings. Approach an intermediate value from both sides and compare a fresh start. Use focused framework tests for empty styles, zero offsets and skipped stops.
+- **State and interaction.** Reorder and resize while styled. Check first paint, hit targets, clips, scrolling, focus, move and resize.
+- **Transfer.** Run all three fixed scripts on the shortlist. Verify file hashes against the original set and report any unsupported path.
 - **Cost.** Compare before and after on the same quiet device. Use `.venv/bin/python tests/benchmark_gui_redraw.py --trees 5:4,2:512 --hot --frames 600` for framework changes. Report the 512-child redraw against the project's under-8-ms target. Separately time cold entry, warm scrub, release, reorder and input to presentation in a real window. Record median and p95, long frames, atlas growth, body executions and return to idle. The 120 fps budget is 8.33 ms for the entire frame. Offline capture and the CPU submission benchmark each answer different questions.
 
-**Finish when** the developer can make sweeping edits on a new caller, reach the intended source from the result, see the change propagate back through the UI and keep editing through reversal and release. Check the range, input and frame cost above. If the evidence is mixed, retain the working behavior and name the smallest remaining design choice. Move only the demonstrated changes into the shared implementation. Leave the comparison machinery outside the app.
+**Finish when** the developer can make sweeping edits on a new caller, reach the intended source from the result, see the change propagate back through the UI and keep editing through reversal and release. Check the range, input and frame cost above. If the evidence is mixed, retain the working behavior and name the smallest remaining design choice. Leave integration into the shared framework for a separate decision. Leave the comparison machinery outside the app.
