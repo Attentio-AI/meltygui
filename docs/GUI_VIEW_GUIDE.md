@@ -182,9 +182,11 @@ own file only to show every pattern in one place.
   window to it: whatever size the compositor gives, the root is handed at
   least 1 by 1.) It opens at 1280 by 800 and the user's size is saved.
   Options, rarely wanted: `name=` a title other than the function's name,
-  `app_id=` the folder its session, cache and settings are kept in (default:
-  the script's file name with `_` as `-`; give one when two scripts of one
-  name would share it), `width=` / `height=` the size of the first launch.
+  `app_id=` the folder its session, cache and settings are kept in,
+  `width=` / `height=` the size of the first launch. By default the ID is
+  the script stem with `_` replaced by `-`. For `main.py` beside a
+  `<project>.desktop` launcher matching its folder, it is the project folder
+  name. This keeps generated projects' sessions separate.
 - **A floating window** is any view called with `melty_window=True`. Its start
   is `initial={'left': 80, 'top': 120, 'width': 300, 'height': 200}`, applied
   once; after that the user's geometry wins and is saved. It has a title

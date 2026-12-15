@@ -122,7 +122,15 @@ def install_native_host(host):
 def _default_app_id():
     main = sys.modules.get('__main__')
     path = getattr(main, '__file__', None)
-    return pathlib.Path(path).stem.replace('_', '-') if path else 'meltygui-app'
+    if not path:
+        return 'meltygui-app'
+    script = pathlib.Path(path)
+    if script.name == 'main.py':
+        # Generated desktop projects already have an identity beside main.py.
+        folder = script.absolute().parent
+        if (folder / f'{folder.name}.desktop').is_file():
+            return folder.name
+    return script.stem.replace('_', '-')
 
 
 def _utf8_output():

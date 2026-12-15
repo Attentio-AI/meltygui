@@ -61,6 +61,12 @@ def test_restart_preserves_dividers_before_first_layout(monkeypatch, legacy):
     assert S.root_surface_state(restored, 'app.editor', 'file.py') is state
 
 
+def test_new_root_skips_saved_views_without_a_legacy_name():
+    session = AppSession()
+    session.draw_state_registry[42] = SimpleNamespace()
+    assert S.root_surface_state(session, 'app.preview', 'preview').size is None
+
+
 def test_new_window_uses_decorator_size(monkeypatch):
     state = S.root_surface_state(AppSession(), 'app.editor', 'Editor')
     assert native_creation_size(monkeypatch, state) == (1280, 800)

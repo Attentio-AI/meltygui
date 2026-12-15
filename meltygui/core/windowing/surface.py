@@ -131,7 +131,7 @@ def root_surface_state(session, key, name):
     if state is None:
         state = session.surface_states[key] = SurfaceState()
         roots = [ds for ds in session.draw_state_registry.values()
-                 if ds is not None and ds.name == name
+                 if getattr(ds, 'name', None) == name
                  and ds.parent_window is None and not ds.nested_window]
         if len(roots) == 1:
             root = roots[0]

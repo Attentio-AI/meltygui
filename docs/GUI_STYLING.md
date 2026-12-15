@@ -61,8 +61,8 @@ def inspector(input_value: dict):
     return draw_any(input_value, name='shot', expand=3)
 
 
-@os_window(name='Camera', width=460, height=310)
-def app():
+@os_window
+def camera():
     with CAMERA:
         inspector(Shot.data)
 ```
@@ -107,7 +107,7 @@ class EntryStyle:
     margin = (4, 2, 4, 2)
 
 
-@os_window(name="Style preview")
+@os_window
 def preview():
     style_editor(EntryStyle)
     with style(EntryStyle):
@@ -790,8 +790,8 @@ COMPACT = {counter: style(view=compact_counter)}
 SWITCH = style(inside=lambda parent: parent | COMPACT if Options.compact else parent)
 
 
-@os_window(name='Counter', width=320, height=180)
-def app():
+@os_window
+def count_shots():
     _, Options.compact = imgui.checkbox('Compact', Options.compact)
     with SWITCH:
         counter('Shots', name='shots')
@@ -834,8 +834,8 @@ LOOK = style(effect=[SHADOW, LENS(zoom=lambda: Glass.zoom)])
 STRIPES = ((0.12, 0.22, 0.36), (0.05, 0.65, 0.70), (1.0, 0.55, 0.19))
 
 
-@os_window(name='Lenses', width=540, height=340)
-def app(width=None, height=None):
+@os_window
+def lenses(width=None, height=None):
     _, Glass.zoom = imgui.slider_float('Zoom', Glass.zoom, 1.0, 2.0)
     draw = imgui.get_window_draw_list()
     for i in range(int(width / 24) + 1):

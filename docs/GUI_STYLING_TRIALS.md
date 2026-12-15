@@ -130,6 +130,8 @@ This uses **4 Astra and 8 Fable**. All six comparisons can start independently. 
 
 ## Wave two
 
+**App selection pending after the documentation trial.** The current candidates in `relative-styles/examples/` are `beat_map.py` (one cue, two rulers), `set_order.py` (editable rows and cumulative times) and `show_bill.py` (one bill at two widths). The Inbox, Board and Inspector references below describe the previous draft. Before launching, choose the fixed set and map each gesture to the selected apps.
+
 **Freeze the apps first. Change only the framework.** Use the three standalone scripts in `~/Desktop/relative-styles/examples/` for every Wave 2 comparison, transfer and combination. Run them on stock first. The coordinator records the same revision and file hashes for everyone. No gauntlet UIs, custom demo apps or substitutions. Earlier screens and recordings below describe prior work only.
 
 Give each agent a private MeltyGUI worktree and a matching binding worktree if needed. All implementation and focused tests belong there. The worktree's interpreter runs the fixed script directly. Keep the original application, imports, inputs and controls identical. No injected caller code, special cases keyed to a fixture or edits to the examples. A source editing gesture may change a disposable copy during the run. Verify the write and start each comparison from identical bytes.

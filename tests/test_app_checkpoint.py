@@ -8,6 +8,19 @@ from meltygui.core.runtime import app, app_session, app_settings, launch_overrid
 from meltygui.core.windowing import glfw_utils
 
 
+def test_main_uses_its_project_launcher_id(tmp_path, monkeypatch):
+    import __main__
+
+    project = tmp_path / 'sample-project'
+    project.mkdir()
+    monkeypatch.setattr(__main__, '__file__', str(project / 'main.py'))
+    assert app._default_app_id() == 'main'
+    (project / 'sample-project.desktop').touch()
+    assert app._default_app_id() == 'sample-project'
+    monkeypatch.setattr(__main__, '__file__', str(project / 'beat_map.py'))
+    assert app._default_app_id() == 'beat-map'
+
+
 @pytest.fixture
 def live_app(tmp_path, monkeypatch):
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
