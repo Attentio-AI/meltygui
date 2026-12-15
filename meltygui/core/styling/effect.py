@@ -212,6 +212,7 @@ def fragment(effects):
         for name, kind in kinds:
             source.append(f'uniform {kind} e{at}_{name};\n')
             uniforms.append((f'e{at}_{name}', len(one.written[name])))
+        source.append(getattr(one, 'head', ''))     # (texture.py: the generators a vector is drawn with)
         source.append(f'vec4 effect{at}(vec2 p, vec4 color{"".join(f", {kind} {name}" for name, kind in kinds)}) {{{one.body}\n}}\n')
         calls.append(f'    c = effect{at}(p, c{"".join(f", e{at}_{name}" for name, _ in kinds)});\n')
     # `Color` is the fill, premultiplied, with the coverage of its smooth edge in its alpha.
@@ -233,7 +234,8 @@ class Program:
 
 
 def program(effects):
-    same = tuple((one.body, tuple((name, len(value)) for name, value in one.written.items())) for one in effects)
+    same = tuple((one.body, getattr(one, 'head', ''), tuple((name, len(value)) for name, value in one.written.items()))
+                 for one in effects)
     found = PROGRAMS.get(same)
     if found is None:
         found = PROGRAMS[same] = Program(effects)

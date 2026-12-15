@@ -50,6 +50,13 @@ _LAZY_EXPORTS = {
     'style': ('meltygui.core.styling.relative_style', 'style'),
     'inspect_layout': ('meltygui.core.styling.layout_inspector', 'inspect_layout'),
     'effect': ('meltygui.core.styling.effect', 'effect'),
+    # Trial F13 (texture.py): generators for style(textures=...), and the type of one.
+    'Texture': ('meltygui.core.styling.texture', 'Texture'),
+    'METAL': ('meltygui.core.styling.texture', 'METAL'),
+    'GLASS': ('meltygui.core.styling.texture', 'GLASS'),
+    'SOURCE_CODE': ('meltygui.core.styling.texture', 'SOURCE_CODE'),
+    'DISK': ('meltygui.core.styling.texture', 'DISK'),
+    'MEMORY': ('meltygui.core.styling.texture', 'MEMORY'),
     'gui_module': ('meltygui.core.rendering.gui_module', 'gui_module'),
     'DrawState': ('meltygui.state.new_core_model', 'DrawState'),
     'render_func': ('meltygui.core.core_render', 'render_func'),

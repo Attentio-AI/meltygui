@@ -252,7 +252,7 @@ from contextvars import ContextVar
 from threading import get_ident
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
-from meltygui.core.styling import class_style, effect as effects, style_calls
+from meltygui.core.styling import class_style, effect as effects, style_calls, texture as textured
 from meltygui.core.styling.class_style import MISSING
 from meltygui.core.styling.style_table import EMPTY
 
@@ -264,7 +264,7 @@ PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight'
 # The font properties that take stops.
 STOPPED = ('font_size', 'weight', 'font')
 # All a style gives the things under it: those, and what is no rule of a shape or a font (`over`, `joined`).
-GIVEN = PROPERTIES + ('inside', 'effect')
+GIVEN = PROPERTIES + ('inside', 'effect', 'textures', 'texture')
 # view name (`_renderer_name`) -> what its `@style` gave: {property: its rule or value, or None}
 STYLES = {}
 # How many rows were written (`style`). A surface that sees another count runs its views again.
@@ -721,11 +721,12 @@ class style:
     `Shaped`, or a tuple of them, outermost first). A dict is the table as written; a rule is
     asked with the table around it (`parent`) and answers one: `lambda parent: parent | {...}`.
     `view` is what draws a thing in place of the function the code called: in a row of a table."""
-    __slots__ = PROPERTIES + ('inside', 'effect', 'view', 'same', 'rules', 'drawn', 'given', 'gives', '_source')
+    __slots__ = PROPERTIES + ('inside', 'effect', 'textures', 'texture', 'view', 'same', 'rules', 'drawn', 'given', 'gives',
+                              '_source')
 
     def __init__(self, source=MISSING, /, *, background=MISSING, radius=MISSING, outline=MISSING,
                  margin=MISSING, font_size=MISSING, weight=MISSING, font=MISSING, level=MISSING,
-                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING):
+                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING, textures=MISSING, texture=MISSING):
         self._source = None
         if source is not MISSING or (isinstance(inside, dict) and
                                      any(type(item) is style and item._source is not None for item in inside.values())):
@@ -747,6 +748,9 @@ class style:
         self.inside = None if inside is MISSING or inside is None else _checked(kept if callable(inside) else style_calls.written, inside)
         self.view = None if view is MISSING or view is None else _checked(_view, view)
         self.effect = None if effect is MISSING or effect is None else _checked(effects.looked, effect)
+        # A basis of generators and a vector over it (texture.py): `bound` a tuple of them, `written` its stops.
+        self.textures = None if textures is MISSING or textures is None else _checked(textured.bound, textures)
+        self.texture = None if texture is MISSING or texture is None else _checked(textured.written, texture)
         self.same = None        # what tells it from another style as a row of a table (style_calls.py: `check`)
         self.told()
 
@@ -763,14 +767,15 @@ class style:
         given = [getattr(self, name) for name in PROPERTIES]
         # (No generator: one a style would have the collector run in a loop that makes styles.)
         self.rules = tuple([rule for rule in given if callable(rule)])
-        self.drawn = self.effect is not None or given.count(None) != len(given)
+        looks = self.effect is not None or self.textures is not None or self.texture is not None
+        self.drawn = looks or given.count(None) != len(given)
         self.given = tuple([(name, value) for name, value in zip(PROPERTIES, given) if value is not None])
         self.gives = ((COLOURS if self.background is not None or self.radius is not None or self.outline is not None else 0)
                       | (MARGINS if self.margin is not None else 0)
                       | (HIERARCHY if self.hierarchy is not None else 0)
                       | (FONTS if (self.font_size is not None or self.weight is not None or self.font is not None
                                    or self.level is not None) else 0)
-                      | (LOOKS if self.effect is not None else 0))
+                      | (LOOKS if looks else 0))
 
     def _row(self):
         row = {name: getattr(self, name) for name in PROPERTIES}
@@ -778,6 +783,10 @@ class style:
             row['inside'] = self.inside
         if self.effect is not None:
             row['effect'] = self.effect
+        if self.textures is not None:
+            row['textures'] = self.textures
+        if self.texture is not None:
+            row['texture'] = ((self.texture, self.textures),)
         return row
 
     def __call__(self, view):
@@ -804,6 +813,8 @@ class style:
             node = levels.owner.stack[-1] if levels is not None else 0
             for rule in self.rules:
                 recheck(rule, levels, node)
+        if self.texture is not None:
+            textured.recheck(self.texture)
         if levels is not None:
             return levels.push(self)
         loose = LOOSE.get()
@@ -960,12 +971,37 @@ def over(below, pushed):
     row['inside'] = table
     # For the fills of the block and the views called in it, not for what those call (`begin_view`).
     row['effect'] = below.get('effect') if pushed.effect is None else pushed.effect
+    _textured(row, below, pushed)
     row['key'] = tuple(row.values())
     row['by'], row['called'], row['opened'] = pushed, set(), False
     row['before'], row['asked'] = around, (pushed.inside, around) if callable(pushed.inside) else None
     row['under'] = below        # (`Levels.push`: the same style over the same row under the same table is the same row)
     return row
 
+
+def _textured(row, below, given):
+    """The basis and the layers of a row (texture.py): `textures` is the basis bound on top (None:
+    the one around the body), `texture` each `texture=` on, outermost first, as (stops, the basis
+    it was written under or None)."""
+    basis, layers = below.get('textures'), below.get('texture') or ()
+    if given is not None:
+        if given.textures is not None:
+            basis = given.textures
+        if given.texture is not None:
+            layers += ((given.texture, basis),)
+    row['textures'], row['texture'] = basis, layers
+
+
+REPORTED = set()
+
+
+def _texture_error(error, where):
+    """A `texture` that cannot answer is left out, and says so in a window beside the view that is
+    running (stderr, once, where there is none)."""
+    from meltygui.core.rendering.gui_window_prototype import _render_error
+    if not _render_error(style, error, where) and where not in REPORTED:
+        REPORTED.add(where)
+        sys.stderr.write(f'meltygui: style  {type(error).__name__}: {error}\n')
 
 class Named(dict):
     """The row of a view that rows of a table name (`called`): a dict that takes a weak reference,
@@ -986,6 +1022,7 @@ def called(below, given, table):
         row = Named({name: _layer(name, below.get(name), getattr(given, name)) for name in PROPERTIES})
     row['inside'], row['own'] = table, given or True
     row['effect'] = below.get('effect') if given is None or given.effect is None else given.effect
+    _textured(row, below, given)
     row['key'] = tuple(row.values())
     row['by'] = given
     return row
@@ -1058,6 +1095,12 @@ def recorder(base):
         edits = -1          # EDITS when those were found
         seated = False      # its parent has seated it (Levels.seat)
         look = None         # its effects (effect.py: Look): its own @style's, or of the block it is called in
+        plain = None        # those without the vector of its levels (texture.py), which `look` draws first
+        basis = None        # the generators bound for what it draws, and each `texture=` in force for it,
+        entries = ()        # outermost first, as (stops, basis) (`Levels.textured`)
+        chain = None        # those as a texture.Chain, or None: its levels hold no vector
+        ground = textured.ZERO  # the state of the fill of its parent that holds it (`Levels.reground`)
+        asked = ()          # the stops of its own `texture=`: asked again as each run begins (texture.recheck)
         told_own = None     # those as the binding was last told them for its runs (`relook`)
         looking = None      # the look of the levels drawn now, in the run that is drawing (`Levels.tell_look`)
         looks_run = None    # the looks told in its last run, each as it was told: what moves with no body run (`Levels.move`)
@@ -1124,7 +1167,15 @@ def recorder(base):
                 look = row.get('effect')
                 if look is None:
                     look = (levels.pushed.get(self.node) or NOTHING).get('effect')
-                self.look = look if look is not None and look.parts else None
+                self.look = self.plain = look if look is not None and look.parts else None
+                # A vector is for every view under its style, as a colour rule is.
+                self.basis, self.entries = levels.textured(self.node, row)
+                self.chain = textured.chain(self.basis, self.entries, _texture_error) if self.entries else None
+                self.asked = tuple(stops for stops, _ in row.get('texture') or ())
+                if named is not None and named is not True and named.texture is not None:
+                    self.asked += (named.texture,)
+                if self.chain is not None:
+                    self.look = textured.look(self.chain, self.ground, self.plain)
                 if self.look is not None and not hasattr(levels.owner.imgui, 'STYLE_EFFECT'):
                     raise RuntimeError('style(effect=...) needs meltygui-imgui 2.0.21: install the binding of '
                                        '~/Desktop/meltygui-imgui into the environment that runs this app')
@@ -1141,6 +1192,13 @@ def recorder(base):
                 self.edits = EDITS[0]
             for rule in self.own:
                 recheck(rule, levels, self.node)
+            for stops in self.asked:
+                textured.recheck(stops)
+            if levels.painting:
+                if not self.seated:
+                    # Its first run: on the fill its parent has drawn so far. `reground` seats it from there on.
+                    self.ground = levels.ground(self)
+                self.look = textured.look(self.chain, self.ground, self.plain)
             if self.tabled is not None and style_calls.answer(*self.tabled) is not self.inside:
                 # As its other rules, the rule of its table is asked as each run begins: the views
                 # inside ran under the table it answered before.
@@ -1240,6 +1298,8 @@ def recorder(base):
             levels = self.levels()
             if self.looks_run is not None or self.node in levels.moving or self.node in levels.glass:
                 levels.moved(self)
+            if levels.painting:
+                levels.reground(self)
             if self.node in levels.fresh or self.node in levels.spans or (levels.full and self.node in levels.full):
                 levels.close(self.node, True)
             if self.before is not None:
@@ -1263,7 +1323,7 @@ class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
     __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'full', 'fresh', 'spans', 'held',
                  'lettered', 'asking', 'calling', 'moving', 'programs', 'live', 'thread', 'glass', 'backdrops', 'demote',
-                 'next_trim', 'checked', 'classes', 'changed', '__weakref__')
+                 'next_trim', 'checked', 'classes', 'changed', 'painting', '__weakref__')
 
     def __init__(self, owner):
         self.owner = owner
@@ -1311,6 +1371,8 @@ class Levels:
         # moves (`moving`), or a table a body of this surface put in force and may have left there. The
         # one flag a frame tests in a surface with no table and no effect.
         self.live = False
+        # A style of this surface gave a basis or a vector (texture.py): views look for the fill they sit on.
+        self.painting = False
         SURFACES.add(self)
 
     def release(self):
@@ -1484,6 +1546,76 @@ class Levels:
                 return result
             node = owner.graph.parent(node)
             name = _renderer_name(owner.records[node][2]) if node else owner.imgui_input.root
+
+    def textured(self, node, row):
+        """The generators bound for what a view draws and each `texture=` in force for it, outermost
+        first, as (stops, the basis it was written under): its parent's, then those of the block or
+        row it is called under, then its own `@style`'s (`row`)."""
+        owner = self.owner
+        above = owner.captures.get(owner.graph.parent(node)) if node else None
+        basis, entries = (above.basis, above.entries) if above.__class__ is self.kind else (None, ())
+        for given in (self.pushed.get(node), row):
+            layers = given.get('texture') if given else None
+            if layers:
+                entries += tuple((stops, basis if own is None else own) for stops, own in layers)
+            if given and given.get('textures') is not None:
+                basis = given['textures']
+        if entries or basis is not None:
+            self.painting = True
+        return basis, entries
+
+    def painted(self, scope, row, plain):
+        """The Look of the levels a running view draws under the pushed `row`, with the effects of
+        `plain`: the view's own vector, under the layers and the basis the row adds."""
+        basis, layers = row.get('textures'), row.get('texture')
+        chain = scope.chain
+        if layers or basis is not None:
+            self.painting = True
+            around = scope.basis
+            chain = textured.chain(around if basis is None else basis, scope.entries + tuple(
+                (stops, around if own is None else own) for stops, own in layers or ()), _texture_error)
+        return textured.look(chain, scope.ground, plain)
+
+    def ground(self, scope):
+        """The state of the fill a view sits on (texture.py): the last one its parent has drawn
+        that holds its corner, else what the parent sits on. A root sits on none."""
+        owner = self.owner
+        parent = owner.graph.parent(scope.node)
+        above = owner.captures.get(parent) if parent else None
+        if above.__class__ is not self.kind:
+            return textured.ZERO
+        (left, top), (x, y) = owner.graph.origin(parent), owner.graph.origin(scope.node)
+        table = textured.fills(above) if above.looks_run or above.looking is not None else ()
+        return textured.holding(table, x - left + 1.0, y - top + 1.0) or above.ground
+
+    def reground(self, scope):
+        """A view's run ended: each view inside sits on the fill that holds it now. One drawn with
+        a vector that sat on another state runs again (in the next frame when it has run in this
+        one, as `settle`); one drawn with none hands its ground to the views inside it."""
+        owner = self.owner
+        children = owner.capture_children.get(scope.node)
+        if not children:
+            return
+        captures, origin = owner.captures, owner.graph.origin
+        table = textured.fills(scope) if scope.looks_run else ()
+        left, top = origin(scope.node)
+        pending = []
+        for child in children:
+            x, y = origin(child)
+            pending.append((child, (textured.holding(table, x - left + 1.0, y - top + 1.0) if table else None) or scope.ground))
+        while pending:
+            node, ground = pending.pop()
+            held = captures.get(node)
+            if held.__class__ is not self.kind or held.ground is ground:
+                continue
+            held.ground = ground
+            if held.chain is not None or held.looks_run:
+                if owner.executor.ran_since(node, owner.since):
+                    owner.wake_next(node)
+                else:
+                    owner.graph.invalidate_node(node)
+            else:
+                pending.extend((inner, ground) for inner in owner.capture_children.get(node, ()))
 
     def around(self, node):
         """The table in force where a view is called: the one of the block its call stands in (a
@@ -1789,7 +1921,9 @@ class Levels:
             if what & LOOKS:
                 # The effects of the push on top, or what the run began with; an empty one is none.
                 look = row.get('effect')
-                look = scope.look if look is None else look if look.parts else None
+                look = scope.plain if look is None else look if look.parts else None
+                if self.painting or row.get('texture') or row.get('textures') is not None:
+                    look = self.painted(scope, row, look)
                 if look is not scope.looking:
                     self.tell_look(scope, look)
         elif hasattr(scope, 'fonts'):
