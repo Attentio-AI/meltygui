@@ -2481,6 +2481,11 @@ experiments. The placement algorithm remains open.
   the running UI. `@save(to_code=True)`, the Rust editor, `Source.tree`
   and `draw_any` are central to this workflow. See the
   [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop).
+- **Generalize `locate`** (2026-12-15). The goal is to style raw ImGui
+  calls and unannotated render functions and edit the values that drive
+  them right at the widget, wherever the app keeps those values. Moving a
+  value should require no new framework code for that storage pattern.
+  See the [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop).
 - **Keep the full range of edits** (2026-12-15). The developer using the
   tool designs it by changing a style and watching the live result. A small
   gesture should be able to rearrange the entire UI at 120 fps. Preserve
