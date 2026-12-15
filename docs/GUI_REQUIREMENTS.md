@@ -1,7 +1,5 @@
 # Rust `@gui`: requirements and design decisions
 
-2026-12-15 (Lukas)  Use an injected state object for view-local resources, as the colour picker's `Picture` does. Handle changes of input in that object. Avoid a separate view identity or state registry for this purpose.
-
 2026-12-12 (Lukas)  Render diagnostics in local `@gui` views with `melty_window=True` so showing and clearing errors leaves the layout unchanged.
 
 2026-12-12 (Lukas)  Across `@gui`, including styling, render errors where they occur and keep the program running. Keep rendering the rest of the view whenever possible. A bad style property leaves the surrounding style in effect for that property.
