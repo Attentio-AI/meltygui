@@ -26,7 +26,7 @@ a general failure rate nor a choice of replacement algorithm.
 | 24, transformation coverage | Which screens respond in a particular host? | A changed buffer says little about the usefulness of the result. |
 
 Several studies share screens, hosts and grouping code. Count each question
-separately. No study implemented the proposed reset followed by formatting.
+separately.
 
 ## History and grouping
 

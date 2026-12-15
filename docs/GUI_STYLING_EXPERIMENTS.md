@@ -18,11 +18,11 @@ add no public parameters or requirements for views.
 
 | Question | Demonstrated | Still missing |
 | --- | --- | --- |
-| Can we find useful visual groups? | Repetition, alignment, containment and gaps identify groups even in text. Some borderline breaks stay stable. | Rigid motion can create a new split. Identities in offline sequences are supplied. Preserving inferred paragraphs through a style reset is untested. |
+| Can we find useful visual groups? | Repetition, alignment, containment and gaps identify groups even in text. Some borderline breaks stay stable. | Rigid motion can create a new split. Identities in offline sequences are supplied. |
 | Can we measure what pushes what? | One recorded submission exposes signed edge movement, shared inputs, clamps and selected decisions. | Many real dependencies are unknown. Some stationary predictions are wrong. Dynamic branches, clipping and generic widget text leave gaps. |
 | Can we put a change back into the layout? | Focused examples move one row, grow a prepainted panel and redistribute width around a fixed Dock. | A reusable input may have several owners or none. Losing one placement can also drop an unrelated adjustment. |
 | Does it work through ordinary `style`? | Native margins, retained measurement and recognized hosted rows and partitions all exist. | The hosted audit registered measured placement only on its positive control. Neutral margins can change wrapping. The general recorder does not run on every body. |
-| Can we compose designs? | Numeric offsets, lists and individual rules work today. | Measuring authored gaps, resetting their contributions and reformatting the same groups in order remain a target. |
+| Can we compose designs? | Numeric offsets, lists and individual rules work today. | Authored gaps still need to be measured for rules to scale them. |
 | Will it hold up during interaction? | Many visible controls kept their hits and many styles reversed exactly. | Intermediate errors, stale clips, inaccessible rows, scrollbar cycles and first-application lag. Hardware latency and cost under live edits remain open. |
 
 ### Three separate readouts
@@ -77,9 +77,7 @@ signed width comparison below.
 
 Use a single drawing routine in a retained view and a frame-loop guest,
 plus an unmodified Entry Points interaction. Keep each path's own plain
-baseline. Start with two paragraphs, a painted equivalent, one clickable
-row, a sibling and a partially opening child. Keep the tiny controls below
-as ways to isolate a discrepancy in that sequence.
+baseline. Use the controls below to isolate discrepancies in measurement and placement.
 
 ### 1. Can we trust the measurement?
 
@@ -152,19 +150,11 @@ Only when usable columns reach fitting does a comparison of fit algorithms
 answer the question. A deliberately unsupported request should leave the
 view usable.
 
-### 4. Can we reset and reapply a design?
+### 4. How do sibling contributions combine?
 
-This is the missing end-to-end experiment. Use the same underlying app
-content in every comparison. The following is an expected sequence,
-without proposed API syntax.
-
-| Step | Observation that would distinguish success from a no-op |
-| --- | --- |
-| Identity | A plain draw and an isolated zero offset agree. Run the [touching button](GUI_STYLING_EVIDENCE.md#neutral-margins) with 0 and 2 px separation. |
-| Shared gap | Starting at 12 px, expose 6 and 6. Clear A, yielding 6. Double B, yielding 12. Inspect the intermediate 0 and 6, then 0 and 12. |
-| Reset | Remove the gap and normalize family, size and weight. The inferred paragraphs remain separate and addressable. |
-| Format | Give the groups different backgrounds and spacing. A 16/16 pt reset followed by a 20 pt parent gives a 20 pt child under `parent + delta`. Check wrapping and the sibling below. |
-| Restore | Remove the layers. Compare the original controls, state, geometry, clips and last reachable item. |
+For a 12 px gap, give each facing side a 6 px contribution. Add 4 px
+to one side. Check that the resulting gap is 16 px and the other side
+still contributes 6 px.
 
 Track the requested contribution, the combined gap and the physical
 advance separately. If doubling one side moves two different cursors,
@@ -189,8 +179,7 @@ parent insets separate from sibling gaps.
 - **Reuse.** Toggle the Boolean in the three-card case, insert an item,
   reverse the list and change a font across a branch. Compare cached
   placement, a fresh recording and plain drawing at each step. Study 21's
-  168 versus 186 px difference is a sensitive control. A return to the
-  starting value alone would miss it.
+  168 versus 186 px difference is a sensitive control.
 - **Feedback and scrolling.** Replay 123 at 520 → 521 → 520 and 160
   with both scrollbar controls. Compare 139 with plain ImGui. Wheel 106
   to the balance row before and after growth. Use [the study notes](GUI_STYLING_EVIDENCE.md#interaction-and-time)

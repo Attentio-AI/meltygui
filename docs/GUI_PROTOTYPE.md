@@ -535,7 +535,7 @@ on its last run ([test_gui_readers.py](../tests/test_gui_readers.py)).
 The [style guide](GUI_STYLING.md#measured-relative-margins) covers the
 current interface. See the [design direction](GUI_STYLING_REVIEW.md#design-direction)
 for what should survive an edit and the [evidence](GUI_STYLING_EVIDENCE.md)
-for what currently does. Ordered reset and formatting remain open.
+for what currently does.
 The [automatic differentiation walkthrough](GUI_LAYOUT_AD.md) follows
 one submission from source reads through directional queries, independent
 inputs and a verified placement. The [experiment plan](GUI_STYLING_EXPERIMENTS.md)

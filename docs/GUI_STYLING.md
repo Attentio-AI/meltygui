@@ -5,8 +5,7 @@
 This page describes the current interface. Start with an ordinary view.
 Apply a style from its caller to change how that view and its contents
 look. The [design direction](GUI_STYLING_REVIEW.md#design-direction)
-explains why. Resetting all measured gaps and then formatting by level
-remains a [design target](GUI_STYLING_REVIEW.md#reset-then-format).
+explains why.
 The [evidence review](GUI_STYLING_EVIDENCE.md) lists known limits.
 
 Start with the smallest change that expresses your intent. Use a property to change a look, `inside` to pick calls, `view` to replace a renderer, and `effect` to change how a fill is painted. A view can keep drawing and editing its value the same way under all four.
@@ -212,7 +211,7 @@ Nested style blocks resolve each property separately. Two numeric offsets can
 add. An inner list or rule can replace an outer one. In a three-card test,
 two nested lists with bottom offsets of −8 and +5 left a 13 px gap where
 the author wrote 8 px. One −3 offset gave 5 px. The proposed
-[ordered layers](GUI_STYLING_REVIEW.md#reset-then-format) would recompute
+[ordered layers](GUI_STYLING_REVIEW.md#relative-values-across-layers) would recompute
 each child’s `delta` from the preceding layer’s results. Returning
 `parent + delta` would preserve that difference as the parent changes.
 

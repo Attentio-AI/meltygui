@@ -53,7 +53,7 @@ stand-in painter. How a margin should enter during reveal remains open.
 | Measurement | Which inputs move those edges, siblings, clips and scroll limits? |
 | Relative styling | What change did the local rule request for each relationship? |
 | Placement | Given the actual space and constraints, what changed in drawing, allocation and input? |
-| Time | Which relationships stayed stable through the edit, reversal and redraw? |
+| Time | Which relationships stayed stable during an edit and on redraw? |
 
 These questions help locate the first discrepancy. They do not prescribe
 five passes or a new API. A data path, a view call and a painted group
@@ -77,26 +77,15 @@ One way to keep level lists local is to pass the remaining stops down the tree. 
 
 An inferred paragraph should be as styleable as a drawn rectangle, including a background. Let lambdas express how tightly to space items. The treatment of small controls is still open.
 
-### Three different operations
+### Relative values across layers
 
-| Operation | Example | Expected behavior |
-| --- | --- | --- |
-| Leave the layout alone | Apply `margin=0` alone | Keep the authored gap, wrapping and reachability. [Known exceptions](GUI_STYLING_EVIDENCE.md#neutral-margins) are defects. |
-| Preserve a local difference | Return `parent + delta` for an additive property | A child 6 pt smaller stays 6 pt smaller as the parent changes. |
-| Reset and redesign | Clear existing gaps and normalize typography before styling by level | The next layer sees the reset relationships. The same groups remain addressable. |
-
-The third row is a design target. Today a margin rule gets four zeros as
-`delta`. A numeric zero adds no spacing. A zero-valued stop consumes a
-level while `None` skips participation. Nested rules can replace earlier
-ones. None of these is a general way to erase existing whitespace.
-
-### Reset, then format
-
-Start with two paragraphs, each containing two lines. At line origins 0, 20, 62 and 82 px the grouping engine found two paragraphs. At 0, 20, 40 and 60 px it found one, even when given the previous grouping. **Keep membership stable across style layers** so the second layer can still address both paragraphs after the first removes whitespace. Actual application changes can require regrouping.
+Today a numeric zero adds no margin. A zero-valued stop consumes a level
+while `None` skips participation. Both should preserve authored spacing
+when applied alone. See [known exceptions](GUI_STYLING_EVIDENCE.md#neutral-margins).
 
 **Agreed local semantics.** Each layer works from the previous layer’s
 results. The renderer may keep the original geometry internally to locate
-items, validate constraints and support undo. The rule needs only its
+items and validate constraints. The rule needs only its
 local relationship for an additive property. The syntax for stacking
 layers and the proposal to apply their combined placement once remain open.
 
@@ -107,7 +96,7 @@ layers and the proposal to apply their combined placement once remain open.
 
 Returning `parent + delta` preserves the local difference. With an 18 pt parent and a 12 pt child, raising the parent to 24 pt takes the child to 18 pt because its offset is −6 pt.
 
-Recompute each difference after every layer. If a reset sets both sizes to 16 pt, the next layer starts with a zero offset. Raising the parent to 20 pt now takes the child to 20 pt too.
+Each subsequent layer computes the difference from the values it receives.
 
 ## Shared space and visual ownership
 
@@ -132,9 +121,7 @@ incorrectly produce 3 + 6 = 9 px. The proposed owner of the physical change is t
 **The missing link is a reliable way to carry one local design request
 through an ordinary layout.** We can observe a relationship, find a source
 that moves it in selected cases and verify a candidate against a recording.
-The current margin rules still operate on adjustments. The general workflow
-of resetting measured values, reformatting the same groups and restoring
-the layout remains unbuilt. The [worked example](GUI_LAYOUT_AD.md) follows
+The current margin rules still operate on adjustments. The [worked example](GUI_LAYOUT_AD.md) follows
 a height change through each step.
 
 - **Grouping.** The native hierarchy infers groups from paint, alignment and spacing. It uses previous relationships to stabilize ambiguous breaks. Coincident sides share margin stops independently. The usage pie and its wedges can move with the metadata line as a unit.
@@ -142,7 +129,7 @@ a height change through each step.
 - **Placement.** Retained views can move siblings, grow wrapping panels and solve both axes. Hosted views recognize some row and column calculations separately. Both paths check fixed allocations before applying signed gaps. The first containment check can reject a placement. It does not repair overflow.
 - **Entry Points.** Six margin combinations matched in a 792 px hosted view with synthetic chat data. Adding 10 px to each column gap reduced both flexible lists from 339 to 329 px, kept the 62 px Dock at x = 365 and preserved the outer edges. A simultaneous 6 px bottom margin changed the row advance from 60 to 66 px.
 
-### What the reset would change
+### Current margin adjustments
 
 Today a margin is an adjustment to authored spacing. With an 8 px gap, a zero-returning lambda left 8 px. Nested level lists requesting −8 and then +5 produced 13 px. A single −3 adjustment produced 5 px. Existing scopes can replace a rule. Explicit ordered composition needs its own defined behavior.
 
@@ -218,32 +205,11 @@ for the controls, expected observations and decisions at each step.
 The first diagnostic compares [four child widths](GUI_STYLING_EXPERIMENTS.md#1-can-we-trust-the-measurement)
 where both the rate and finite replay missed real motion.
 
-**Proposed experiment.** Run one ordinary drawing routine as a retained
-`@gui` view and an embedded ImGui app. Include two text-only paragraphs,
-a painted equivalent, a clickable row and a partially opening child.
-Repeat a real conversation reveal in Entry Points. Keep application code
-independent of the styles. The complete sequence is still unbuilt.
-
-1. **Identity.** Compare plain drawing, an empty style, a zero margin and
-   a rule that skips every item. Compare clips, wrapping, visible hit areas
-   and access to the last row. Check ordinary hosting separately from any
-   harness workaround.
-2. **Reset.** Clear measured gaps and set one font family, size and weight.
-   Check both sides of the [shared gap](#shared-space-and-visual-ownership).
-   Keep ordinary and draw-list text grouped even when the paragraph break
-   loses its whitespace.
-3. **Format by level.** Style each paragraph independently. Check that a
-   generated background follows the clip without adding a hit target or an
-   extra level. Remeasure wrapping. Verify that following rows move.
-4. **Edit and reverse.** Sweep a margin in small steps with ample room,
-   then near a height limit. Translate, edit a label, open the child,
-   reorder and resize through a real line wrap. Compare intermediate values
-   with a fresh draw and with the corresponding plain transition. Allow
-   meaningful reflow and [useful grouping memory](GUI_STYLING_EVIDENCE.md#history-and-grouping).
-5. **Restore.** Remove the style. Check the first frame and settled state
-   with matching application and scroll state. Repeat in a real window
-   under normal scheduling. Measure body runs, idle work, reordering and
-   input-to-display latency against the 120 fps goal.
+**Proposed experiment.** Change one conversation gap in a retained view and
+an embedded ImGui app. Check the requested gap, the position of the next
+row, its visible clip and hit area, and whether the last row is reachable.
+Compare with each view’s plain layout. Repeat the edit during a conversation
+reveal in Entry Points and measure input-to-display latency in a real window.
 
 **Still open.** Layer syntax, who physically applies a shared gap, how
 to treat parent insets and small controls, how margins enter during reveal,

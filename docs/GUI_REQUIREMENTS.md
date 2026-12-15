@@ -2470,9 +2470,8 @@ is a proposal. The review leaves the placement algorithm open.
 - **Where the design happens** (2026-12-15). Use the existing UI as the
   starting point for design through styles. Keep participation rules simple
   and let local lambdas express choices such as preserving tight spacing.
-  A neutral offset preserves the starting values. Resetting measured gaps
-  and formatting the result are distinct steps of the desired workflow.
-  See the [worked comparison](GUI_STYLING_REVIEW.md#three-different-operations).
+  A neutral offset preserves the starting values. See the
+  [local style rules](GUI_STYLING_REVIEW.md#local-style-rules).
 - **How far to infer layout** (2026-12-15). Infer enough structure for
   styles to feel reasonable, edits to have predictable effects and layouts
   to stay consistent across frames. Several groupings can work equally well.
@@ -2482,11 +2481,7 @@ is a proposal. The review leaves the placement algorithm open.
 - **Style participation and composition** (2026-12-15). Treat an inferred
   paragraph rectangle like a drawn rectangle, including for backgrounds.
   Prefer simple participation rules and let style lambdas express design
-  choices, including scaling existing margins by a percentage. Support
-  starting from the original layout, setting all margins to zero and all
-  text to one family, weight and size, then applying a second style by level.
-  The implied paragraphs must still be addressable after removing the gaps
-  that helped identify them.
+  choices, including scaling existing margins by a percentage.
 - **Shared margins** (2026-12-15). Measure an ambiguous gap between siblings
   once. For a 12 px gap, the first view's trailing margin and the next view's
   leading margin each read as 6 px in their style lambdas. Define explicitly
@@ -2496,8 +2491,8 @@ is a proposal. The review leaves the placement algorithm open.
   from centering or extra hit area at a parent edge remains open.
 - **Local style rules** (2026-12-15). Keep style lambdas focused on the
   element and its immediate surroundings as they enter each style layer.
-  Leave `original` out of the proposed lambda inputs. After a reset, the
-  next style should work from the values and relationships the reset left.
+  Leave `original` out of the proposed lambda inputs. Each layer works from the local
+  relationships produced by the preceding layer.
 - **Depth in style lambdas** (2026-12-15). Leave `depth` out of the proposed
   lambda inputs too. A rule should work from local relationships wherever
   the element appears. This revises the earlier preference to expose
@@ -2507,7 +2502,7 @@ is a proposal. The review leaves the placement algorithm open.
   style lambdas. For additive properties, `parent` is the parent's resolved
   value in this layer. Compute `delta` as child minus parent at layer entry.
   Returning `parent + delta` preserves that relationship. Recompute the
-  differences from each layer's results before the [next layer](GUI_STYLING_REVIEW.md#reset-then-format).
+  differences from each layer's results before the [next layer](GUI_STYLING_REVIEW.md#relative-values-across-layers).
 
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
