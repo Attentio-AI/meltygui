@@ -1,8 +1,9 @@
 # Rust `@gui` prototype: design, use and implementation notes
 
-This records the prototype developed on 2026-11-06/07. It is an opt-in experiment
-alongside `@render_func`, not a completed replacement. The priority is a small,
-fast runtime with plain Python view functions and reusable state injection.
+Use `@gui` for new work. Start with [Designing Melty](DESIGN.md) and the
+[view guide](GUI_VIEW_GUIDE.md). This reference follows the runtime from
+its November 2026 prototype through later changes. `@render_func` remains
+available for legacy views.
 
 The current implementation has stable identity, native draw-state persistence,
 relative geometry, cached nested scrolling, `left`/`top` positioning, runtime

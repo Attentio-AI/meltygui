@@ -1,11 +1,15 @@
 # Contributing to MeltyGUI
 
-MeltyGUI makes reusable immediate-mode render functions easy to write. A feature
-should expose its data in a useful shape and supply a view for that shape. The
-framework should provide the repeated work of getting data, state and events into
-that view. The rules serve two goals: eliminate boilerplate and maximize reuse of
-views and models. Apply them by understanding those goals, rather than treating
-structural independence as an end in itself.
+Start with the [two interfaces](docs/DESIGN.md#start-with-the-interfaces).
+Sketch the interaction someone will use every day and write the Python
+they should be able to remember tomorrow. Try the whole interaction early
+enough that you can still change either design.
+
+Use `@gui` for new work. Follow the [view guide](docs/GUI_VIEW_GUIDE.md)
+for current APIs. The `@render_func` examples below describe legacy code.
+Keep the caller simple by exposing data as Python values and letting the
+framework supply state and events. This makes views and models reusable
+and keeps the next revision local.
 
 This guide describes the intended design. Existing code includes partial
 migrations; a function's current location is not proof that it follows the design.
@@ -224,6 +228,10 @@ Preserve unrelated work and application/session data. The
 cleanup is not a reason to silently include the text-editor refactor.
 
 ## What to include in a contribution
+
+For an interaction, [try the next edit](docs/DESIGN.md#try-the-next-edit).
+A useful way to show what changed is to follow one gesture through a limit
+and back, then show the caller that makes it possible.
 
 Explain the concrete behavior, where the value and state live, and which existing
 core mechanism supplies the view's dependencies. For a structural change, show

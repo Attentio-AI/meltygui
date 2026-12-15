@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-15 (Lukas)  Apply the [design principles](DESIGN.md) across Melty. Design for practiced use and reversible exploration. Start with the interfaces. Write the caller first and make the API easy to remember. “Build the house before painting the mailbox” and expect to iterate on the code.
+
 2026-12-15 (Lukas)  HDR and Rec. 2020 are the default for color choices, including palettes. Keep the default HDR picker and preserve the full range when editing, displaying and saving colors.
 
 2026-12-15 (Lukas)  Make [width and height](GUI_VIEW_GUIDE.md#width-and-height) easy to find. `width=None` and `height=None` wrap contents. `width=1e8` and `height=1e8` fill the parent. Each axis works independently.

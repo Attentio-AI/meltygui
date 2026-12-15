@@ -4,25 +4,47 @@ Install the framework into the same environment that runs the app. Both the
 package name and import name are `meltygui`. There is no `src` package and no
 requirement to launch from the framework checkout.
 
-When contributing reusable features to the library, also follow the
-[ownership and render-function contracts](../CONTRIBUTING.md).
+Start with [the interaction and the call](DESIGN.md#start-with-the-interfaces).
+Here a musician can change the tempo and see how long each beat lasts.
 
 ```python
-import meltygui
-from meltygui.core.core_render import render_func
-from meltygui.core.conversion.dict_conversion import DictConversion
+from meltygui import gui, imgui, os_window, save
+from meltygui.rust import draw_float
 
-class EditorState(DictConversion):
-    def __init__(self):
-        super().__init__()
-        self.text = "Hello"
 
-@meltygui.glfw_window
-@render_func(use_cache=False)
-def editor(input_value=None, state: EditorState = None):
-    changed, state.text = meltygui.draw_text(state.text)
-    return changed, input_value
+@save
+class Song:
+    bpm = 120.0
+
+
+@gui(height=None)
+def tempo(input_value: float):
+    imgui.text("Beats per minute")
+    changed, bpm = draw_float(input_value)
+    if bpm > 0.0:
+        imgui.text(f"{60_000.0 / bpm:.1f} ms per beat")
+    return changed, bpm
+
+
+@os_window
+def timing():
+    _, Song.bpm = tempo(Song.bpm)
 ```
+
+Save this as `timing.py` and run it. Drag the number or click to type.
+At 120 beats per minute each beat takes 500 ms. Try 90, then close and
+reopen the window. `@save` keeps the tempo in `Song.pkl` beside the script.
+
+The caller uses `tempo` just like `draw_float`. You can change how the
+view displays the interval without changing how the app edits a number.
+
+For new work, continue with [Designing a feature](#designing-a-feature),
+the [view guide](GUI_VIEW_GUIDE.md) and [contribution guide](../CONTRIBUTING.md).
+
+## Legacy window lifecycle
+
+The following reference through “Sibling state parameters” covers
+`@render_func` and `glfw_window` apps.
 
 The loop starts after the main module finishes defining its windows.
 Desktop root windows restore their content size from the app session before
@@ -315,6 +337,16 @@ framework checkout can also be edited; an ordinary wheel in site-packages cannot
 
 ## Designing a feature
 
+**Start with the interfaces.** Describe what a practiced user can do in one
+gesture. Write the caller before the implementation. Put it beside a related
+call, then try writing both from memory. Reuse the names, argument order,
+defaults and return shape that make one predictable from the other.
+
+**Build the house before painting the mailbox.** Make the simplest complete
+interaction work, then [try the next edit](DESIGN.md#try-the-next-edit).
+Assume the first design will change. Keep a decision in one place so you
+can revise it after using the feature.
+
 **Locality.** Each thing lives next to what it belongs to, at the smallest scope that holds
 all of its users. Apply it to code, state, UI and lifetime, and let structure grow only when a
 second user appears somewhere else:
@@ -322,12 +354,10 @@ second user appears somewhere else:
 - **Code**: a feature is one file in the app that uses it: its state class, its handful of
   functions and its view together. Move a part into meltygui / meltygui_pro when a second app or
   view needs it, or the package-split rules require it, and say what asked for it.
-- **State and config**: state lives on the thing it describes. View state is one injected
-  `DictConversion` per view (`@no_save` for process-lifetime fields); config a user edits lives
-  in the project it configures (`[tool.melty.<feature>]` in `pyproject.toml`), read the way the
-  app already reads it, in the flattest form that works; machine-local state lives in the
-  injected state or the file-meta store. Prefer plain data (`dict`, tuples, strings); add a class,
-  registry or service when two things must share it, not because a feature might grow.
+- **State and config** live with what they describe. Keep shared app values in
+  `@save` and tunable source literals in `@save(to_code=True)`. Let `@gui` inject
+  a typed object for each view's own state. Use `no_save` for runtime-only
+  fields. See [State](GUI_VIEW_GUIDE.md#5-state).
 - **UI**: a feature appears beside the things it acts on and takes its context (project, file,
   selection) from those neighbours, the way the app's most recent features do. It is built from
   the widgets already here; menus and chords go in the app's entry module; both backends
@@ -340,9 +370,10 @@ second user appears somewhere else:
 Older subsystems grew under different pressures; take proven recipes from them (spawning,
 streaming, waking the UI), not a new feature's shape.
 
-**A design doc is a page**: the state fields, the function signatures, the view, the build order,
-and a "later" list. The first version ships the core; extras wait in "later" until someone wants
-them. When a design genuinely needs more than this, say why in a sentence and go ahead.
+**A design doc is a page.** Lead with the gesture and the caller. Show the
+state, view and build order. Say what you want to learn by using the first
+version. Keep later ideas separate. If the design needs more space, explain
+why and go ahead.
 
 ## Native application hosts
 

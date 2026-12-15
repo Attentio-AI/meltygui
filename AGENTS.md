@@ -1,5 +1,28 @@
 # MeltyGUI: contribution essentials
 
+## How we design Melty
+
+**Design for the hundredth use.** The person using a tool can also shape it.
+What could they do in one practiced gesture that takes a dozen edits today?
+Bring the inputs beside the result. Make it easy to stop halfway, try another
+edit and reverse course. Let the design break without breaking the ability
+to design. When an exact answer is out of reach, try a useful approximation.
+What new capability would make that limit interesting?
+
+**Start with the interfaces.** Sketch the gesture and write the Python you
+want to call before implementing it. Make the call easy to remember. Someone
+who knows one view should be able to guess the next one's name, arguments
+and return value. Try writing it from memory.
+
+**Build the house before painting the mailbox.** Get the whole interaction
+working in its simplest form, then use it to decide what deserves refinement.
+Expect to revise the code. Keep each choice close to what it affects so the
+next idea is cheap to try.
+
+See [Designing Melty](docs/DESIGN.md) for worked examples and a design exercise.
+
+## Building with Melty
+
 **Default to HDR and Rec. 2020.** Call `draw_color` or `draw_color_picker`
 without `selector=` to keep the full HDR picker. Preserve negative RGB
 channels and values above 1.0 in Melty's extended sRGB tuples.
@@ -180,6 +203,11 @@ The global "New features" rules apply. In this project they mean:
   a minimal demo in `~/Desktop/cleanslate`.
 
 ## Verification
+
+**Explore the interaction.** Push an edit past the first limit, reverse
+mid-gesture, then stop somewhere interesting and change something else.
+Where did you first lose control? What do you wish you could do next?
+Keep speculative implementations in experimental worktrees.
 
 Preserve unrelated work/sessions; the editor refactor is deferred. Run focused
 `.venv/bin/pytest` checks, broadening for shared changes. Verify UI on a reserved

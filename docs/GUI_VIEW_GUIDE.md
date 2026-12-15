@@ -5,6 +5,10 @@ Read this before writing one. Every rule here was either run on 2026-11-13
 (native Wayland, OpenGL) or is taken from the doc it links; "not run here"
 marks the second kind.
 
+Start with [the interaction and the Python call](DESIGN.md#start-with-the-interfaces).
+Make related calls easy to write from memory. Get the whole interaction
+working before refining individual details.
+
 - The worked example [examples/gui_todo.py](../examples/gui_todo.py) shows a small
   app in one file. Read it next to this guide.
 - Why the runtime behaves as it does: [GUI_REQUIREMENTS.md](GUI_REQUIREMENTS.md).

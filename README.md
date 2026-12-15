@@ -1,10 +1,15 @@
 # MeltyGUI
 
-Low latency tensor visualization for PyTorch.
+MeltyGUI is a Python framework for building interactive tools and visualizing
+large PyTorch tensors. You can edit Python values in a running app, reshape
+its interface and keep the result in the same code you started with.
+[Designing Melty](docs/DESIGN.md) shows how that feels from both sides of
+the interface.
 
-MeltyGUI is an open source data visualization toolkit for PyTorch, designed to render massive tensors in-place on the GPU at an interactive framerate. The purpose of this project is to make PyTorch code easier to understand and faster to debug. Along with its core tensor rendering components, MeltyGUI is bundled with a Blender inspired UI framework designed to make interacting with high dimensional tensors feel fast and intuitive. 
-
-MeltyGUI is capable of rendering tensors exceeding 64GB in size. The primary challenge with visualizing data this large is moving it around. MeltyGUI skips the data movement entirely, and ray-marches tensors directly from CUDA memory.
+For new apps, start with [a small editable view](docs/APPS.md) and the
+[`@gui` guide](docs/GUI_VIEW_GUIDE.md). For volumes exceeding 64 GB,
+MeltyGUI ray-marches tensors directly in CUDA memory so only the rendered
+image needs to move.
 
 <img width="2410" height="2018" alt="Image" src="https://github.com/user-attachments/assets/82ffae2c-ec0a-456c-b781-5428c54009f8" />
 
@@ -21,35 +26,34 @@ bindings install as prebuilt wheels on those targets; elsewhere installers
 compile them, see [when no wheel matches](docs/SUPPORT_WHEELS.md#when-no-wheel-matches).
 CUDA rendering is unavailable on macOS.
 
-## Public render functions
+## Build an app
 
-Every module-level function decorated with `@render_func` in the library is
-automatically available as `meltygui.<function_name>`, including
-`meltygui.draw_bool(True)`. No export list needs updating when adding a renderer.
-Discovery reads source on the first render-function lookup or `dir(meltygui)`;
-individual view modules still load only when accessed. Newly added functions
-are discovered on the next interpreter run. `dir(meltygui)` and `__all__` include
-the discovered names; static IDE completion may not enumerate these dynamic exports.
+[Building an app](docs/APPS.md) starts with a value, a view and a window.
+See [Designing a feature](docs/APPS.md#designing-a-feature) for how to turn
+a gesture and a few lines of calling code into a working first version.
 
-Render function names must be unique across library modules. Duplicate names
-raise an error identifying both modules. Nested functions, class methods and
-bundled examples are not package-level library exports.
+For `@gui`, the [styling guide](docs/GUI_STYLING.md) walks through an editable
+dictionary, a view swap that keeps state and two overlapping glass lenses.
+The [relative styling design](docs/GUI_STYLING_REVIEW.md) explores how
+developers can reshape their own tools while using them. The
+[24-study review](docs/GUI_STYLING_EVIDENCE.md) covers layout changes,
+interaction, and the limits of the 192-screen audit.
+The [experiment priorities](docs/GUI_STYLING_TRIALS.md#experiment-priorities)
+start with the [live editing loop](docs/GUI_STYLING_TRIALS.md#live-editing-loop)
+from code to the UI and back. Follow [one opening chat row](docs/GUI_LAYOUT_AD.md#one-half-open-chat)
+to see how measurements help [diagnose a layout change](docs/GUI_STYLING_EXPERIMENTS.md).
 
-## Use ImGui directly
+For framework design, feature ownership and render-function patterns, see
+[Contributing](CONTRIBUTING.md). [Development](docs/DEVELOPMENT.md) covers setup,
+checks and packaging; [Architecture gaps](docs/ARCHITECTURE_DEBT.md) tracks the
+remaining migration work.
 
-The bundled ImGui bindings are public as `meltygui.imgui` (also available with
-`from meltygui import imgui`). They load on first access and share the same
-ImGui context as MeltyGUI. Call drawing functions inside a window callback:
+## Legacy examples
 
-```python
-import meltygui
+The tensor, render function and ImGui examples below use the older
+`glfw_window` interface. For new windows use `@os_window`.
 
-@meltygui.glfw_window
-def some_window():
-    meltygui.imgui.text("Hello")
-```
-
-## Visualize a tensor
+### Visualize a tensor
 
 Create a small volume on the GPU and tag `draw_voxels` as an OS window with
 `glfw_window`:
@@ -110,27 +114,33 @@ parameter.
 See [the tensor and live-code example](examples/tensor_live.py) for a tensor
 viewer alongside an editable function view.
 
-## Build an app
+### Public render functions
 
-Use the bundled UI framework to add controls, editors, and additional windows.
-[Building an app](docs/APPS.md) covers persistent view state, render functions,
-and window lifecycle.
+Every module-level function decorated with `@render_func` in the library is
+automatically available as `meltygui.<function_name>`, including
+`meltygui.draw_bool(True)`. No export list needs updating when adding a renderer.
+Discovery reads source on the first render-function lookup or `dir(meltygui)`;
+individual view modules still load only when accessed. Newly added functions
+are discovered on the next interpreter run. `dir(meltygui)` and `__all__` include
+the discovered names; static IDE completion may not enumerate these dynamic exports.
 
-For `@gui`, the [styling guide](docs/GUI_STYLING.md) walks through an editable
-dictionary, a view swap that keeps state and two overlapping glass lenses.
-The [relative styling design](docs/GUI_STYLING_REVIEW.md) explores how
-developers can reshape their own tools while using them. The
-[24-study review](docs/GUI_STYLING_EVIDENCE.md) covers layout changes,
-interaction, and the limits of the 192-screen audit.
-The [experiment priorities](docs/GUI_STYLING_TRIALS.md#experiment-priorities)
-start with the [live editing loop](docs/GUI_STYLING_TRIALS.md#live-editing-loop)
-from code to the UI and back. Follow [one opening chat row](docs/GUI_LAYOUT_AD.md#one-half-open-chat)
-to see how measurements help [diagnose a layout change](docs/GUI_STYLING_EXPERIMENTS.md).
+Render function names must be unique across library modules. Duplicate names
+raise an error identifying both modules. Nested functions, class methods and
+bundled examples are not package-level library exports.
 
-For framework design, feature ownership and render-function patterns, see
-[Contributing](CONTRIBUTING.md). [Development](docs/DEVELOPMENT.md) covers setup,
-checks and packaging; [Architecture gaps](docs/ARCHITECTURE_DEBT.md) tracks the
-remaining migration work.
+### Use ImGui directly
+
+The bundled ImGui bindings are public as `meltygui.imgui` (also available with
+`from meltygui import imgui`). They load on first access and share the same
+ImGui context as MeltyGUI. Call drawing functions inside a window callback:
+
+```python
+import meltygui
+
+@meltygui.glfw_window
+def some_window():
+    meltygui.imgui.text("Hello")
+```
 
 ## License
 

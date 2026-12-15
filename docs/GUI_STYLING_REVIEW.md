@@ -4,6 +4,10 @@
 
 ## Design direction
 
+[Designing Melty](DESIGN.md) describes the goals across the project.
+For styling, try writing the rule from memory and then changing it while
+watching the layout respond.
+
 **Design for the developer who uses this tool every day.** The person
 writing the style is also the person navigating the result. They can
 invent their own visual conventions, apply them across an application
