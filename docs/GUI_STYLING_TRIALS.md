@@ -10,7 +10,7 @@ The developer using the tool designs it while it runs. A flick of the mouse shou
 
 **The application is an interface for editing its own construction.** Start at either end of the [live editing loop](#live-editing-loop). Edit code and see the UI change. Right-click the result, follow its contributors back to the source, edit one and see every dependent use respond.
 
-**15 December 2026. Plan only.** Four Astra 6.3 and eight Fable 5.2 agents at a time. The numbers identify assignments. All twelve original briefs keep their IDs. Compare two approaches against the current build. The current build can win. Where it cannot express the edit, show the plain UI and record the gap.
+**15 December 2026. Wave one complete. [Wave two](#wave-two) planned.** Keep the original comparisons and give every agent time to invent an interaction. Include [the independent design exercise](#independent-design-exercise) in each launch brief. Lead the review with what the developer can now do.
 
 ## Experiment priorities
 
@@ -142,9 +142,17 @@ Run the five remaining original pairs on the same reference. Keep their first co
 
 This uses **3 Astra and 7 Fable**. Reserve the remaining Astra and Fable seats for A2 and F2 to try the [combined inspector](#combined-inspector) in parallel with wave two. These are follow-ups on the same slots. No extra implementation wave. Keep the original [combination checks](#review-and-convergence) for the end of wave two.
 
+### Independent design exercise
+
+**What did you want to do next while using your prototype? Build that.** Reserve time before you start. Once the matched comparison is recorded, each agent works independently on an unfamiliar screen. Choose an edit the brief never asked for. Try it by hand, follow an unexpected result into a second edit and keep a useful relationship you discover. Change the data or caller and try using it again. Keep the original comparison runnable.
+
+Show the strongest gesture first. Let the reviewer choose the next move. Compare the effort to repeat it on stock and on your build. If the idea failed, show the most interesting attempt and the first point where you lost control. A failed idea is useful evidence.
+
+For an edit that changes visual identity, start by finding the same item after a reorder among equal values in different roles. Compare color alone with the added cue. Record mistakes and time separately from appearance. For motion, repeat the gesture in isolation and report presentation intervals, input latency and the first late frame or dead range when measurable. Label missing measurements.
+
 ## Common setup
 
-- For a manual comparison through Entry Points, use **Gear → Package overrides** and **Check imports**. The selection is shared across projects. Keep it under the operator’s control. Concurrent agents use isolated launch environments. The Grid can show the reserved desktops side by side. Its previews are read-only, so try input in the actual candidate.
+- Give the worktree a descriptive name and a local `.venv`. Try the main gesture with `.venv/bin/python examples/<name>.py` from its root, without arguments or extra environment variables. Keep the evidence runner separate.
 - Give each slot its own MeltyGUI worktree and environment. For a binding change, use a private sibling `meltygui-imgui` and build there. A practical layout is `<slot>/meltygui` beside `<slot>/meltygui-imgui`, with the same unchanged `melty-meta` dependency. Keep a separate unchanged reference. Use the runner's paths where they differ. Keep one base snapshot of each dependency for this round. Reserve different output folders even for two runs of the same screen. Do not let a cached comparison keyed only on the test script stand in for a new build.
 - **Check what the runner actually loads from outside the repository.** Record the Python executable, `meltygui.__file__`, `meltygui_imgui.core.__file__` and the resolved `_gui_native` and `_source_native` paths. Check the binding build after header edits. Restart the comparison process for a new native binary. Two different Python paths can still load the same editable extension. [Development setup](DEVELOPMENT.md#the-imgui-binding) describes why. Avoid relinking other projects.
 - Use separate processes, session and save directories, font caches and outputs. Use the same starting data, font files, scale, view dimensions, renderer and input sequence. Restore an isolated copy of saved state for each independent run. Keep state between steps of a drag. Leave the shared runner, source-backed settings and the screens untouched.
@@ -165,7 +173,8 @@ Push past an exact fit. Try a reversible approximation before reducing coverage.
 3. **Reverse.** Drive the control to a named intermediate value from both sides, reverse before reaching the end and compare a fresh start at that value. Capture the first visible frame, the moving result and the settled result. Distinguish a legitimate wrap or column change from flicker, lag or a different final layout. Check the no-op, an empty value, a prior saved state and a repeated unchanged input.
 4. **Transfer.** Freeze the candidate before opening the pair's transfer case. Use the same rule and values. Record the first surprise before tuning anything. These are withheld from tuning this round. Many have already appeared in earlier studies. Save a genuinely new caller for the combined design.
    **Recognizability.** Try the same content in a different layout, different content in the same layout, or one extra level around unchanged content. Note the visual cue that survived or the first moment it became misleading.
-5. **Handoff.** Leave one comparison build per slot. Supply the runner target, build and launch instructions, exact style, settings tried, what won and what failed. Include one short, time-aligned comparison or a reproducible live gesture, one revealing failure, a transfer result and input/performance evidence. Give the first divergent frame or value and the likely cause separately. Keep any unsupported paths explicit.
+5. **Invent.** In wave two, each agent tries the [independent design exercise](#independent-design-exercise). Keep this result separate from the frozen transfer.
+6. **Handoff.** Lead with the unassigned edit and what prompted it. Give the worktree, example script and gesture. Then show the matched comparison, exact style, transfer, one failure and timing evidence. Identify what the framework discovered, what the demo supplied and what the application had to change. Separate the first divergent frame or value from its likely cause.
 
 A clean negative result is useful. If the intended edit cannot be expressed, show the smallest example of what is missing and the closest honest result. Do not spend the round improving a proxy.
 
@@ -302,7 +311,11 @@ Have each generator contribute common quantities such as relief, roughness and t
 
 ## Combined inspector
 
-During wave two, A2 assembles the smallest selected combination in a private comparison tree. F2 independently checks where it fails. The lead judges it live. No other pair depends on this tree. If a design is unresolved, keep the reference for that part and identify the missing comparison.
+**Can you turn an unfamiliar application into its own design tool?** A2 owns the complete gesture, from picking a result to editing its source and undoing from the editor. F2 independently picks an unfamiliar raw ImGui caller, finds something worth dragging and tries the same build. The lead judges it live. Keep the known examples as controls. No other pair depends on this tree.
+
+Have F2 move the source behind an unannotated helper and introduce a limit without telling A2 where. Repeat the edit. Can you bring the inputs to the pointer, preview the shared effect and change just this use while an equal, unrelated value stays independent? Compare an ordinary divider drag with [Dangerous mode](#dangerous-mode). Keep holding through the first limit. Watch the width and minimum in source, reverse, release and undo. Check persistence separately after reopening.
+
+Record each hint the prototype needed. Wave one found a gap input given a root class and known buttons. Its size demos connected the width to a known minimum by hand. The open question is whether the running tool can discover the limiting source and continue the same gesture. If discovery fails, supply the missing input explicitly and test the rest of the interaction.
 
 **Lead with the live editing loop.** A2 connects the right-click target to the source-backed field, using the shared and independent buttons first. F2 tries the same interaction on another caller, changes the source during a drag and checks for stale targets. Compare known ownership alone with ownership plus measured sensitivity for the two-input gap. Verify both directions and an extreme reversal before judging the combined appearance.
 
