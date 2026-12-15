@@ -46,3 +46,14 @@ def test_readouts_run_on_a_screen():
     app = gauntlet.load('19_cupti_activityopenmp_struct')
     with gauntlet.Host(app.SIZE) as host:
         assert readout.finder(app, host)
+        assert readout.solver(app, host)['traced cleanly']
+        assert readout.unknowns(app, host)['readings']
+
+
+def test_readout_controls_are_placed_by_the_solver():
+    """A zero over the gauntlet means the solver found nothing only while it still handles the controls."""
+    import readout
+    found = readout.measured('solver', 'control', readout.CONTROLS['solver'])
+    assert found['placed as predicted'] and not found['screens with a wrong placement']
+    assert readout.hosted('control', readout.CONTROLS['hosted'])['placed by the measured solver']
+    assert readout.hosted('05_print')['hosted']

@@ -164,10 +164,17 @@ style values, alignment by measuring, or panes with a draggable splitter.
 .venv/bin/pytest tests/test_gauntlet.py
 .venv/bin/python tests/gauntlet/readout.py recorder         # the layout recorder against real changes
 .venv/bin/python tests/gauntlet/readout.py finder           # the seed finder against real changes
+.venv/bin/python tests/gauntlet/readout.py solver           # the inverse solver: placements drawn for real
+.venv/bin/python tests/gauntlet/readout.py unknowns         # what the tape cannot tell, by ImGui construct
+.venv/bin/python tests/gauntlet/readout.py hosted           # each screen embedded under a relative margin
 ```
 
 The readouts change a size or an input for real, resubmit the screen and compare with what
-the tape predicted: right, unknown or wrong. Wrong must stay at zero.
+the tape predicted: right, unknown or wrong. Wrong must stay at zero. `solver`, `unknowns`
+and `hosted` are the coverage numbers for layout work on code it was not written against:
+requests solved and placed as predicted, the unknown share of a screen, and how many screens
+the measured solver places under a margin. `solver` and `hosted` run a control first that
+the solver must handle.
 
 Everything needed to write another screen is beside them. `kit.py new NAME DEST` makes the
 folder an author works in: `BRIEF.md` and `API.md` (what every author is told), `TASK.md`
