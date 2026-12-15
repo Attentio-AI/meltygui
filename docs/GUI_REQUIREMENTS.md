@@ -1572,6 +1572,11 @@ working example.
 
 ## 18. Styling
 
+Start with the [local style decisions](#local-style-decisions) for the
+15 December direction. The [styling guide](GUI_STYLING.md#write-relative-rules)
+covers the running interface and the [review](GUI_STYLING_REVIEW.md)
+tracks implementation progress. Earlier entries record decisions at the time.
+
 - **Styling stays out of `@gui`** (2026-11-30). "With @renderfunc, styling was
   deeply part of the framework. Part of the @gui redesign motivation is getting
   as much out of the framework and at the same time getting as much out of the
@@ -1999,7 +2004,8 @@ working example.
   `parent` the same arithmetic as colour and radius, in left, top, right, bottom
   order. For example, `margin=lambda parent: parent + (4, 0, 0, 0)` adds four
   pixels on the left. Keep scalar and four-side results, `kind`, `depth` and
-  the distinction between zero and None.
+  the distinction between zero and None. The [15 December design](#local-style-decisions)
+  revises the decision about exposing `depth` to lambdas.
 - **Margin and outline follow background** (2026-12-14). Lukas asked for the
   same interface as background. Lists mix constants and rules, blend fractional
   levels and repeat the last stop. Margin rules get all four sides together.
@@ -2210,7 +2216,7 @@ working example.
   - **Built** in `meltygui-imgui` 2.0.19 (`FontRules`, `FontRun::entered`, `font_stop` in
     `relative_style.h`), [relative_style.py](../meltygui/core/styling/relative_style.py)
     (`place`, `found`, `facing`) and [fonts.py](../meltygui/core/styling/fonts.py) (`Named`,
-    `family`, `seek`, `lookup`, `readable`); how it works is in [GUI_PROTOTYPE.md](GUI_PROTOTYPE.md#levels-stylelevel-and-styleface).
+    `family`, `seek`, `lookup`, `readable`); how it works is in [GUI_PROTOTYPE.md](GUI_PROTOTYPE.md#levels-stylelevel-and-stylefont).
     The demo is `~/Desktop/cleanslate/style_level_demo.py`.
   - **Choices he did not make, to review:**
     - A font the code pushes in another typeface (the code font, icons) keeps its typeface
@@ -2447,16 +2453,24 @@ working example.
   representation for visual groups, measurements and edge responses before
   adding more layout cases. Use inferred containment first to check a proposed
   placement. The hierarchy alone cannot tell us which edge will move.
+
+<a id="local-style-decisions"></a>
+
 - **Style participation and composition** (2026-12-15). Treat an inferred
   paragraph rectangle like a drawn rectangle, including for backgrounds.
   Prefer simple participation rules and let style lambdas express design
   choices, including scaling existing margins by a percentage. Support
   starting from the original layout, setting all margins to zero and all
   text to one family, weight and size, then applying a second style by level.
+  The implied paragraphs must still be addressable after removing the gaps
+  that helped identify them.
 - **Shared margins** (2026-12-15). Measure an ambiguous gap between siblings
   once. For a 12 px gap, the first view's trailing margin and the next view's
   leading margin each read as 6 px in their style lambdas. Define explicitly
   where the combined change is applied so layout counts the gap once.
+  Keep the two contributions through successive layers. Clearing the first
+  6 px and doubling the second gives 0 + 12 px. How to distinguish padding
+  from centering or extra hit area at a parent edge remains open.
 - **Local style rules** (2026-12-15). Keep style lambdas focused on the
   element and its immediate surroundings as they enter each style layer.
   Leave `original` out of the proposed lambda inputs. After a reset, the
@@ -2464,7 +2478,10 @@ working example.
 - **Depth in style lambdas** (2026-12-15). Leave `depth` out of the proposed
   lambda inputs too. A rule should work from local relationships wherever
   the element appears. This revises the earlier preference to expose
-  `depth` to margin rules.
+  `depth` to margin rules. Level-based formatting remains part of the goal.
+  The [layer inputs](GUI_STYLING_REVIEW.md#reset-then-format) are a proposal.
+  The existing interface still accepts `depth` in margin lambdas.
+
 - **Nothing in the relative style system is frozen** (2026-12-09). "don't worry about today's
   look. everything we are doing and have done up to this point is prototyping. nothing is
   frozen."

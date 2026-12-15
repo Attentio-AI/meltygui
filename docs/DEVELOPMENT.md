@@ -189,15 +189,62 @@ and `IMAGE`. A screen must also draw where neither is loaded, as when it is host
 .venv/bin/python tests/gauntlet/readout.py hosted           # each screen embedded under a relative margin
 ```
 
-The readouts change a size or an input for real, resubmit the screen and compare with what
-the tape predicted: right, unknown or wrong. Wrong must stay at zero. `solver`, `unknowns`
-and `hosted` are the coverage numbers for layout work on code it was not written against:
-requests solved and placed as predicted, the unknown share of a screen, and how many screens
-the measured solver places under a margin. `solver` and `hosted` run a control first that
-the solver must handle. Every screen but `hosted` is measured in a child process, because a
-screen that raises under tracing can leave ImGui in a state that takes the next one down.
+Compare with the [dated results](GUI_STYLING_REVIEW.md#coverage-and-correctness).
+Report the screen count, controls and readout failures alongside the totals.
+The non-hosted modes isolate screens in separate processes because an exception
+during tracing can leave an ImGui stack open.
 
-Everything needed to write another screen is beside them. `kit.py new NAME DEST` makes the
+- `recorder` perturbs one submitted size by a pixel and compares predicted
+  movement with real movement. Check `wrong` first. Track `moved unknown` as
+  a fraction of `moved` separately from the percentage across all coordinates.
+  `unknowns` groups losses by widget use and can have a different denominator.
+- `finder` varies reachable inputs. A change in the sequence of submitted items
+  is counted separately. Check whether any claimed values fall after the
+  divergence before treating a known prefix as an error.
+- `solver` asks for size and spacing changes on sampled fills and text.
+  Count screens with requests separately from clean traces and screens with
+  adjustable measurements. Only returned placements get drawn and checked.
+  The control should have placements that agree with their prediction.
+- `hosted` needs a graphics session. It compares vertex buffers and checks
+  state and settling. A change can come from native margins. Check the
+  measured placement count separately, then verify pixels, clips and input.
+  The control should use measured placement.
+
+**Hosting caveat.** `counted_children()` in [readout.py](../tests/gauntlet/readout.py)
+routes child context manager exits through the host. This avoids a second
+close by `gui_module` and can mask failures in ordinary hosting. To compare
+with ordinary hosting, run the following in a separate process on a reserved
+desktop with an isolated home and temporary directory. The override affects
+only the test harness in that process.
+
+```sh
+(cd tests/gauntlet && ../../.venv/bin/python -c '
+import contextlib, readout
+readout.counted_children = contextlib.nullcontext
+readout.main("hosted", [])
+')
+```
+
+For the three screens with incorrect width predictions on 15 December,
+run the focused cases from the checkout. Each screen produced two incorrect
+coordinates in recorder mode.
+
+```sh
+.venv/bin/python tests/gauntlet/readout.py recorder 162_mixer_controls 163_inspector_controls 164_colour_grading_controls
+.venv/bin/python tests/gauntlet/readout.py finder 163_inspector_controls
+```
+
+For geometry-only grouping, extract `visual-hierarchy-benchmark.zip` from Hub
+Files. With `BENCHMARK` set to the directory containing `evaluate.py`, run
+both evaluations from the checkout. Their labels measure group membership.
+The temporal test supplies stable IDs.
+
+```sh
+.venv/bin/python "$BENCHMARK/evaluate.py" tools/visual_hierarchy.py
+.venv/bin/python "$BENCHMARK/temporal.py" tools/visual_hierarchy.py
+```
+
+Everything needed to write another screen is in `tests/gauntlet/`. `kit.py new NAME DEST` makes the
 folder an author works in: `BRIEF.md` and `API.md` (what every author is told), `TASK.md`
 (the original and the technique for this screen), the target and its picture. `check.py DEST`
 is the author's checker, and `kit.py keep DEST NAME` takes a passing screen into `screens/`.

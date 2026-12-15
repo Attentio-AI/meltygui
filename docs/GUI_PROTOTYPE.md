@@ -530,6 +530,55 @@ host that runs its root on every frame has nothing recorded and gets a frame
 request, as before. Without it a cached root keeps passing the value it read
 on its last run ([test_gui_readers.py](../tests/test_gui_readers.py)).
 
+### Relative layout
+
+The [style guide](GUI_STYLING.md#measured-relative-margins) covers the
+current interface. The [review](GUI_STYLING_REVIEW.md) separates working
+placements from the proposed reset and formatting layers.
+
+**Ownership and movement.** In the ImGui binding, `visual_hierarchy.h`
+groups original paint by containment, alignment, repetition and whitespace.
+The first submission starts from an empty tree. On a changed batch the
+grouping pass uses previous neighbors to resolve ambiguous breaks.
+`visual_paint.h` resolves distinct boundaries per side. The same tree can
+suggest that a chart belongs to a row without telling us whether moving
+the row will grow its panel.
+
+**Measured placement.** [Layout.draw](../meltygui/core/styling/layout_style.py)
+selects the path for a retained scope.
+
+- Native rules handle ordinary supported margins and provide the fallback.
+  Existing fills still supply the levels for relative colors and radii.
+- For eligible Python bodies, [the tracer](../meltygui/core/styling/layout_trace.py)
+  uses [Rust Source](../native/source/src/layout.rs) to trace geometry through
+  helpers and decisions. It prepares a plan and records the executed path.
+  The binding’s `layout.h` and `layout.py` answer questions about edge movement
+  without calling the application again. A change of branch can require a new
+  recording. The retained plan does not cache all possible branches.
+- [Children](../meltygui/core/styling/layout_children.py) observes selected
+  cursor reads, length contributions, wrapping edges and column partitions
+  inside child windows and hosted apps. This path shares allocation checks
+  with the retained solver. It recognizes specific source expressions and
+  can miss an equivalent calculation written through another helper.
+
+[Layout relations](../meltygui/core/styling/layout_relations.py) join records
+within a window to the objects supplying measurements. An index addresses an
+element for one submission. The inspector and solvers query only the needed
+differences and directions. [Exploration](../meltygui/core/styling/layout_basis.py)
+uses QR and singular values to identify independent responses. The
+[inverse solver](../meltygui/core/styling/layout_inverse.py) and joint
+margin path use `Fit` to select adjustments and replay the requested change.
+[Axis checks](../meltygui/core/styling/layout_axes.py) validate the remaining
+space before signed gaps are added, preserving deliberate overlaps.
+
+**Limits of verification.** Native `layout_commit` updates recorded items and
+vertices on the recording frame. Later submissions apply verified offsets to
+the drawing calculations. Paint bounds, allocation, hit bounds and clipping
+can differ. Clip pushes are missing from the tape, and cache validation can
+miss Boolean branches. Check pixels and input in addition to record equality.
+See [shared tests](../tests/test_layout_relations.py) and the
+[gauntlet](DEVELOPMENT.md#the-imgui-layout-gauntlet).
+
 ### Class styles
 
 A class supplies the raw inputs of a style. A block keeps its normalized
@@ -539,6 +588,7 @@ The native frame queue watches class namespaces on CPython 3.12 and later.
 The callback only queues a token. On the render thread, `class_style.py`
 compares inputs and marks affected blocks or decorated subtrees for redraw.
 On 3.11 this comparison takes place at the start of an existing frame.
+
 ### Relative fonts: `style(font_size=...)`, `style(weight=...)`
 
 A font is relative to the font around it ([the interface](GUI_VIEW_GUIDE.md#10-drawing),

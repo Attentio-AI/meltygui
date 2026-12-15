@@ -1,15 +1,19 @@
 # Styling MeltyGUI views
 
-**Draft for app authors | 12 December 2026**
+**Guide for app authors | 15 December 2026**
+
+This page describes the current interface. The [styling review](GUI_STYLING_REVIEW.md)
+tracks the proposed local rules, reset workflow and measured limits.
 
 Start with the smallest change that expresses your intent. Use a property to change a look, `inside` to pick calls, `view` to replace a renderer, and `effect` to change how a fill is painted. A view can keep drawing and editing its value the same way under all four.
 
-This guide covers the Rust `@gui` runtime. See [setup](DEVELOPMENT.md#setup) and the [view guide](GUI_VIEW_GUIDE.md) for the host and input model. Effects require the matching native renderer and a `meltygui-imgui` build with `STYLE_EFFECT` (2.0.21 in this checkout). Each numbered example is a complete file. Save them separately and run each with the project's Python, for example `.venv/bin/python camera.py`.
+This guide covers the Rust `@gui` runtime. See [setup](DEVELOPMENT.md#setup) and the [view guide](GUI_VIEW_GUIDE.md) for the host and input model. Effects require the matching native renderer and a `meltygui-imgui` build with `STYLE_EFFECT`. Each numbered example is a complete file. Save them separately and run each with the project's Python, for example `.venv/bin/python camera.py`.
 
 | I want to… | Start with |
 | --- | --- |
 | Restyle a view I already use | [The camera inspector](#1-style-an-editable-dictionary) |
 | Understand which row wins | [Overlapping selectors](#resolve-overlapping-selectors) |
+| Find out why two properties affect different elements | [Style levels today](#style-levels-today) |
 | See which edges move together | [Inspect an edge derivative](#inspect-an-edge-derivative) |
 | Understand coupled margins and fixed columns | [Anchoring and shared space](#anchoring-and-shared-space) |
 | Substitute a renderer in one place | [The counter](#2-swap-a-view-while-keeping-its-state) |
@@ -106,6 +110,7 @@ Reassign a list or mapping to signal an edit. Changing its contents in place
 doesn't change the class attribute. CPython 3.12 and later can wake an idle
 window on assignment. On 3.11, changes are picked up on the next frame.
 Use `@save(to_code=True)` to keep literal edits in the class's source.
+
 ### Write relative rules
 
 A rule requests inputs by parameter name. Use `lambda parent, delta: ...` when you need both or `lambda: ...` for a constant. For a fill, `parent` is the styled value beneath it and `delta` is the difference between the two original values. A child written at 0.25 on a parent written at 0.20 has a delta of 0.05. If the parent becomes 0.30, `parent + delta` gives 0.35. Adding another 0.03 at each level compounds as the nesting deepens.
@@ -140,14 +145,31 @@ rules. Signed results survive interpolation and inheritance. At drawing time,
 negative radii and outline widths use zero, alpha stays in 0 to 1 and font
 lookup uses 4 to 96 points and weights 100 to 900. A view’s raster tint stays sharp.
 
-Each original opaque fill advances one stop. Siblings share a stop. The last entry repeats.
+### Style levels today
+
+A stop is one entry in a style list. Each property advances through its own
+eligible elements. A conversation card in Entry Points illustrates why the
+hierarchy overlay alone cannot predict every property.
+
+| Property | What advances today |
+| --- | --- |
+| Background and radius | An authored opaque fill, including a view tint where applicable. An inferred paragraph alone supplies no fill. |
+| Outline | An outlined fill. A missing outline consumes no stop. |
+| Margin | Views, widgets and qualifying containers, including inferred groups. Coincident sides share a stop. |
+| Text | The font context of the view or block and nested opaque fills. A pushed font can keep a written offset. |
+
+For example, the disc and wedges in a usage pie can follow the same metadata
+line. Moving the line can move the whole pie without giving each wedge a
+separate margin. Giving a text-only group a new background is still planned.
+
+**Background and radius.** Each original opaque fill advances one stop. Siblings share a stop. The last entry repeats.
 Use `level=lambda parent: parent + 0.5` on the same style to blend adjacent answers halfway.
-`parent` is the resolved RGBA before compositing. `delta` compares the original colours.
+For backgrounds, `parent` is the resolved RGBA before compositing. `delta` compares the original colours.
 Read components as `parent.r`, `parent.g`, `parent.b`, `parent.a` or unpack them.
 A number or RGB operand preserves alpha. Use `parent * (1, 1, 1, 0.8)` to fade.
 Changing opacity leaves the hierarchy intact, even at zero.
 
-Margins and outlines use the same list and `level` syntax. Each list starts where its property takes effect.
+**Margins and outlines.** Both use the same list and `level` syntax. Each list starts where its property takes effect.
 
 ```python
 with style(margin=[8, (6, 4, 6, 4), lambda parent: parent / 2],
@@ -168,7 +190,22 @@ with style(margin=(0, -2, 0, -2)):
 
 Painted containers can expand into space beside them. Their contents move
 with them. The surrounding viewport still clips drawing and input.
-Margin stops advance on views and containing boxes. A four-number **list** gives four successive uniform margins. Use a **tuple** for four sides. The written margin delta is zero on every side.
+
+A four-number **list** gives four successive uniform margins. Use a **tuple**
+for four sides. A margin rule sees the surrounding margin as `parent` and
+four zeros as `delta`. Both `margin=0` and a rule returning zero leave an
+authored 8 px gap intact when applied alone. To remove that gap in a
+supported stack, subtract 8 px once from the preceding bottom margin or
+4 px from each facing side.
+
+Nested style blocks resolve each property separately. Two numeric offsets can
+add. An inner list or rule can replace an outer one. In a three-card test,
+two nested lists with bottom offsets of −8 and +5 left a 13 px gap where
+the author wrote 8 px. One −3 offset gave 5 px. The proposed
+[ordered layers](GUI_STYLING_REVIEW.md#reset-then-format) would give each
+rule the previous result. `current` and `original` are unavailable as style
+lambda arguments today.
+
 The visual hierarchy prototype also applies margins to draw-list cards with text or
 images, and to groups inferred from repeated rows, columns and whitespace. These
 use `kind='box'`. A group and its parent share a side when their original edges
@@ -188,8 +225,9 @@ invisible buttons at the line start, even when their contents are scrolled out.
 Fills alone keep their existing rectangle rules. Highlights follow their controls.
 Try `style(margin=[0, 3, 2, 0])` on a view drawing rows of cards. The leading zero leaves the view itself alone. The next two stops
 adjust the rows and the cards where the grouping finds both. See
-`~/Desktop/cleanslate/style_hierarchy_demo.py`. Only the margin pass uses implied
-groups in this iteration. Other relative properties still follow painted fills.
+`~/Desktop/cleanslate/style_hierarchy_demo.py`. For an embedded application,
+`~/Desktop/tile-view/entry_point_wrapped_minimal.py` exposes `EntryStyle`
+next to Entry Points. Its live editor writes changes back to that class.
 
 Use `style(hierarchy=True)` to see the painted groups, including at zero margin.
 Cyan, amber, pink, green and violet mark increasing depth. Faint edges show the
@@ -202,8 +240,15 @@ grouping of neighbours that moved together biases the decision. The native pass
 tracks items by ImGui scope and submission order. The offline runner receives stable
 IDs. Both use original geometry before insets.
 
-Outline stops advance inside an outlined fill. A fill with no outline consumes no stop. Siblings use the same stop.
-For a selective margin, try `margin=lambda kind: 4.0 if kind == 'box' else None`. The available kinds are `view` (including ImGui widgets), `box` (a containing fill or inferred group), `rect` and `line`. A margin rule can also ask for `parent` and `depth`. `None` skips that element without advancing the list. Descendants try the same stop again. A fractional step skips the element if either answer skips it. Return zero to reserve no space and advance to the next stop.
+For a selective margin, try `margin=lambda kind: 4.0 if kind == 'box' else None`.
+The available kinds are `view` (including ImGui widgets), `box` (a containing
+fill or inferred group), `rect` and `line`. A rule returning `None` skips
+that element. Descendants try the same stop again. A fractional step skips
+the element if either answer skips it. Zero consumes a stop.
+
+The current margin API also accepts `depth`. The proposed
+[local rules](GUI_STYLING_REVIEW.md#local-style-rules) leave this argument
+out. Use a list to express successive levels without counting ancestors.
 
 Colour rules use extended Rec. 2020 channels with an sRGB transfer curve. Shader calculations use **linear** colour. A 0.5 in one is not the same brightness as a 0.5 in the other.
 
@@ -242,8 +287,14 @@ recorded geometry before the capture ends. Subsequent draws use the original
 spacing helper, field or expression with those offsets. For example, a
 40 px card followed by `imgui.dummy(100, 48)` can get 7 px more bottom
 margin by reserving 55 px. Neither the card nor its data changes.
-New inputs or a changed drawing path need a fresh recording.
-No extra body run is needed in the same frame.
+A new drawing path needs a fresh recording. This can happen on a subsequent
+requested frame without running the body twice in one frame.
+
+**Known limits.** The placement check covers recorded geometry. A local
+draw-list clip can stay behind on first paint or reorder. A Boolean branch
+change can reuse stale offsets even after invalidation. Compare the first
+draw with a fresh recording and a warm redraw when testing a new layout.
+See [reproductions](GUI_STYLING_REVIEW.md#failures-to-reproduce-first).
 
 Try `~/Desktop/cleanslate/implicit_layout.py`. Each 40 px card sets the next
 cursor position 48 px below its start. The panel separately sums 48 px per
@@ -259,8 +310,11 @@ from its first draw. A recording that cannot be applied directly requests
 a follow-up frame.
 
 ImGui children can also contain lists built inside a view or a
-`gui_module` application. For example, an application can already draw
-its scrolling rows like this, with the caller supplying the style.
+`gui_module` application. The host currently tracks explicit
+`imgui.begin_child(...)` and `imgui.end_child()` calls. In a hosted app,
+`with imgui.begin_child(...)` can cause a second close. The
+[gauntlet](DEVELOPMENT.md#the-imgui-layout-gauntlet) works around this
+during measurement. The following example shows the body of an open child.
 
 ```python
 # Host
@@ -658,7 +712,9 @@ The experiment links scalar helper calls and numeric field reads through
 shared item objects in arguments and loops. It can follow an item through
 a dictionary wrapper. The native hierarchy groups original paint using
 retained leaf identities when present and local record indices otherwise.
-Text-only groups support spacing. A fixed background can stay still.
+Groups of linked draw-list text can support spacing. Ordinary `imgui.text`
+and `text_wrapped` can use styled metrics but currently record generic items
+without the same visual links. A fixed background can stay still.
 The solver tries shared measurements first. Visual plans also probe additive
 offsets on geometric arguments, local updates and intermediate arithmetic.
 The live margin path observes paint and concentrates adjustments on flow
