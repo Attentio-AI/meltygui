@@ -29,6 +29,8 @@ import collections
 import contextlib
 import copy
 import itertools
+import json
+import os
 import re
 import sys
 import tempfile
@@ -423,9 +425,11 @@ def counted_children():
 
 
 def leaves(value, path='STATE'):
-    """Every plain value of a STATE with where it is and its type: a tracked number left behind shows as a new type."""
+    """Every plain value of a STATE with where it is and its type: a tracked number left behind shows as a new type.
+    What a screen measures for its own next frame (keys starting `measured`) is its to change."""
     if isinstance(value, dict):
-        return [x for key, item in value.items() for x in leaves(item, f'{path}.{key}')]
+        return [x for key, item in value.items() if not str(key).startswith('measured')
+                for x in leaves(item, f'{path}.{key}')]
     if isinstance(value, (list, tuple)):
         return [x for i, item in enumerate(value) for x in leaves(item, f'{path}[{i}]')]
     return [(path, type(value).__name__, value)]
@@ -520,6 +524,26 @@ def measured(mode, name, source=None):
         return {f'readout failed: {type(e).__name__}: {str(e)[:60]}': 1}
 
 
+def apart(mode, name):
+    """One screen's counts from a child process. A tracked number that reaches arithmetic the tape lacks raises inside
+    an open child window or style push, ImGui asserts while unwinding, and the next screen then takes the process
+    down: this way such a screen costs only itself."""
+    read, write = os.pipe()
+    child = os.fork()
+    if child == 0:
+        try:
+            os.write(write, json.dumps(dict(measured(mode, name))).encode())
+        finally:
+            os._exit(0)
+    os.close(write)
+    with os.fdopen(read, 'rb') as pipe:
+        data = pipe.read()
+    status = os.waitpid(child, 0)[1]
+    if os.WIFSIGNALED(status) or not data:
+        return {f'readout crashed: signal {os.WTERMSIG(status)}' if os.WIFSIGNALED(status) else 'readout crashed': 1}
+    return json.loads(data)
+
+
 def shown(found):
     return ', '.join(f'{k} {v}' for k, v in found.items() if v and not k.startswith('_'))
 
@@ -529,7 +553,7 @@ def main(mode, picked):
     if mode in CONTROLS:
         print(f'{"control":34}', shown(measured(mode, 'control', CONTROLS[mode])), '\n')
     for name in picked or gauntlet.names():
-        found = measured(mode, name)
+        found = measured(mode, name) if mode == 'hosted' else apart(mode, name)     # hosting holds a window: no fork
         print(f'{name[:34]:34}', shown(found))
         total.update(found)
     print('\nTOTAL')

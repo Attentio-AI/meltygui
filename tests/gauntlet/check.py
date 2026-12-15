@@ -13,6 +13,7 @@ import os
 import sys
 import traceback
 import warnings
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -32,7 +33,24 @@ NEEDS = {
     'responsive': ['get_content_region_available', 'same_line'], 'accordion': ['push_clip_rect'],
     'styled': ['push_style_var'], 'aligned': ['calc_text_size', 'get_content_region_available'],
     'splitter': ['begin_child', 'invisible_button', ('is_item_active', 'mouse_delta', 'get_mouse_drag_delta')],
+    'wrap': [('text_wrapped', 'push_text_wrap_pos', 'wrap_width'), 'begin_child'],
+    'typeset': ['set_window_font_scale', 'calc_text_size', ('get_text_line_height', 'get_font_size', 'get_frame_height')],
+    'fitting': ['calc_text_size', 'get_content_region_available'],
+    'tiles': [(' % ', 'divmod'), (' // ', 'divmod', 'int('), ('invisible_button', 'dummy')],
+    'breakpoints': ['get_content_region_available', 'begin_child'],
+    'overflow': ['begin_child', 'set_scroll_y', 'get_content_region_available'],
+    'clamps': [('min(', 'max('), ('round(', 'int(', ' // ')],
+    'popups': [('begin_popup', 'get_foreground_draw_list', 'begin_combo'), 'set_next_window_position'],
+    'feedback': [('get_item_rect_size', 'get_item_rect_max', 'calc_text_size', 'get_cursor_pos')],
 }
+# The techniques about abrupt changes (screens from 101 on), and whether each must name its BREAKS: the STATE
+# numbers along which the layout jumps. `abrupt` sweeps each one. Lever: STEPS points from LOW to HIGH times the
+# starting value, and JUMP, the pixels by which equal steps must move the layout unequally.
+ABRUPT = {'wrap': True, 'typeset': True, 'fitting': True, 'tiles': True, 'breakpoints': True, 'branches': True,
+          'overflow': True, 'clamps': True, 'popups': True, 'feedback': False}
+STEPS, LOW, HIGH, JUMP = 24, 0.6, 1.4, 3.0
+RICH = 250          # glyphs a screen with no measured original must draw
+KEPT = 'measured'   # STATE keys a screen may write itself: what it measured for the next frame
 COUNTED = ('same_line', 'begin_child', 'begin_group', 'columns', 'begin_table', 'indent', 'text', 'button', 'dummy',
            'invisible_button', 'collapsing_header', 'tree_node')
 
@@ -96,15 +114,107 @@ def bare(path):
     return not os.waitpid(child, 0)[1]
 
 
-def check(folder, say=print):
-    """The problems with FOLDER/app.py, none when it passes. Writes FOLDER/out.png."""
+def abrupt(app, host, key):
+    """Where the layout changes abruptly along STATE[key]: equal steps that do not move it equally. [] when it is smooth.
+    Items appearing at some steps only count; a list that grows by the same amount each step does not."""
+    value = app.STATE[key]
+    points = [value * (LOW + (HIGH - LOW) * i / STEPS) for i in range(STEPS + 1)]
+    if type(value) is int:
+        points = sorted({max(0, round(p)) for p in points})
+        if len(points) < 7:
+            points = list(range(max(0, value - 3), value + 4))
+    laid = []
+    for point in points:
+        with gauntlet.moved(app, key, point):
+            laid.append(host.settled(app.draw))
+    host.settled(app.draw)
+    steps = []      # (from, to, pixels moved per unit or None when items came or went, extent grown per unit)
+    for (a, before), (b, after) in pairwise(zip(points, laid)):
+        moved = float(np.abs(after - before).max()) / (b - a) if len(before) == len(after) and len(before) else None
+        extent = float(np.abs(after.max(axis=0) - before.max(axis=0)).max()) / (b - a) if len(before) and len(after) else 0.0
+        steps.append((a, b, moved, extent))
+    span = (points[-1] - points[0]) / (len(points) - 1)
+    fresh = [s for s in steps if s[2] is None]
+    if len(fresh) > len(steps) / 2:     # a list getting longer: abrupt only where its extent does not grow evenly
+        rates, jumps = [(a, b, extent) for a, b, _, extent in steps], []
+    else:                               # items come or go at a few places: each is a switch
+        rates, jumps = [(a, b, moved) for a, b, moved, _ in steps if moved is not None], [(a + b) / 2 for a, b, *_ in fresh]
+    values = sorted(rate for _, _, rate in rates)
+    if values and (values[-1] - values[0]) * span > JUMP:
+        middle = values[len(values) // 2]
+        jumps += [(a + b) / 2 for a, b, rate in rates if abs(rate - middle) * span > JUMP]
+    return sorted({round(j, 1) for j in jumps}), (points[0], points[-1])
+
+
+def scrolls(app, host):
+    """(a child window's content is taller than it, one is scrolled away from the top), seen while a frame is drawn."""
+    imgui = gauntlet.imgui
+    begin, end = imgui.begin_child, imgui.end_child
+    seen = [False, False]
+
+    def close():
+        seen[0] |= imgui.get_scroll_max_y() > 0
+        seen[1] |= imgui.get_scroll_y() > 0
+        return end()
+
+    class Opened:       # `with imgui.begin_child(...)` ends through the binding, past a patched end_child
+        def __init__(self, child):
+            self.child = child
+
+        def __bool__(self):
+            return bool(self.child)
+
+        def __enter__(self):
+            return self.child
+
+        def __exit__(self, *exc):
+            close()
+
+        def __getattr__(self, name):
+            return getattr(self.child, name)
+
+    imgui.begin_child, imgui.end_child = (lambda *a, **k: Opened(begin(*a, **k))), close
+    try:
+        host.settled(app.draw)
+    finally:
+        imgui.begin_child, imgui.end_child = begin, end
+    return tuple(seen)
+
+
+def layers(app, host):
+    """Whether a frame at the starting STATE opens a layer above the page: a pop up, a tooltip, or foreground paint."""
+    imgui = gauntlet.imgui
+    names = ('begin_popup', 'begin_popup_modal', 'begin_combo', 'begin_tooltip', 'get_foreground_draw_list')
+    real = {name: getattr(imgui, name) for name in names}
+    seen = [False]
+
+    def watch(name):
+        def call(*args, **kwargs):
+            opened = real[name](*args, **kwargs)
+            seen[0] |= name in ('begin_tooltip', 'get_foreground_draw_list') or bool(opened)
+            return opened
+        return call
+
+    for name in names:
+        setattr(imgui, name, watch(name))
+    try:
+        host.settled(app.draw)
+    finally:
+        for name in names:
+            setattr(imgui, name, real[name])
+    return seen[0]
+
+
+def check(folder, say=print, notes=None):
+    """The problems with FOLDER/app.py, none when it passes. Writes FOLDER/out.png. `notes` gets what kit.keep
+    records beside a screen: its `size` and the `breaks` found."""
     folder = Path(folder)
     importable = bare(folder / 'app.py')
     with gauntlet.Host((800, 600)) as host:     # a context exists while the screen is imported
-        return examine(folder, host, importable, say)
+        return examine(folder, host, importable, say, {} if notes is None else notes)
 
 
-def examine(folder, host, importable, say):
+def examine(folder, host, importable, say, notes):
     path = folder / 'app.py'
     problems = []
     try:
@@ -120,6 +230,9 @@ def examine(folder, host, importable, say):
         return [f'app.py has no {name}' for name in missing]
     host.size = size = tuple(float(v) for v in app.SIZE)
     host.fresh()
+    notes.update(size=[int(v) for v in app.SIZE], breaks={})
+    target = json.loads((folder / 'target.json').read_text()) if (folder / 'target.json').exists() else {}
+    technique = target.get('technique')
     start = copy.deepcopy(app.STATE)
     try:
         for _ in range(gauntlet.SETTLE):
@@ -131,13 +244,16 @@ def examine(folder, host, importable, say):
         return problems + ['draw() raised']
     if not np.array_equal(gauntlet.layout(), base):
         problems.append('two frames with the same STATE differ: the layout must not depend on time or on a frame count')
-    if not same(app.STATE, start):
+    if not same(*({k: v for k, v in state.items() if not k.startswith(KEPT)} for state in (app.STATE, start))):
         problems.append('draw() changed STATE without any input')
+    start = copy.deepcopy(app.STATE)        # with what the screen measured for itself
     found = gauntlet.shapes()
     drawn = boxes(found, size)
     glyphs = sum(kind == 'glyph' for kind, *_ in drawn)
     if glyphs < GLYPHS:
         problems.append(f'only {glyphs} glyphs drawn: the screen is nearly empty')
+    elif 'subject' in target and glyphs < RICH:
+        problems.append(f'only {glyphs} glyphs drawn: a real screen of this kind shows more (at least {RICH})')
     gauntlet.picture(found, size, host.atlas).save(folder / 'out.png')
     rects = [box[1:] for box in drawn]
     if rects:
@@ -147,12 +263,11 @@ def examine(folder, host, importable, say):
             f'in a {size[0]:.0f} x {size[1]:.0f} window')
         if x1 > size[0] + 1:
             problems.append('content runs past the right edge of the window')
-    target = json.loads((folder / 'target.json').read_text()) if (folder / 'target.json').exists() else {}
-    if target and rects:
+    if target.get('items') and rects:
         score = overlap(rects, target, size)
         say(f'  overlap with the target layout {score:.2f} (coarse {CELL} px cells; text metrics differ, '
             f'so {GOOD} or more is a good match)')
-        if score < POOR:
+        if score < POOR and technique not in ABRUPT:     # a rework may leave its original's layout behind
             problems.append(f'overlap with the target is {score:.2f}: the regions are not where the target has them')
     if len(start) < 2:
         problems.append('STATE needs at least two entries that change the layout')
@@ -179,11 +294,43 @@ def examine(folder, host, importable, say):
                      else name if name in COUNTED else None)
             if group:
                 calls[group] += 1
-    for need in NEEDS.get(target.get('technique'), ()):
+    if ABRUPT.get(technique):
+        named = getattr(app, 'BREAKS', ())
+        named = (named,) if isinstance(named, str) else tuple(named)
+        if not named:
+            problems.append('app.py has no BREAKS: name the STATE numbers along which the layout changes abruptly')
+        for key in named:
+            if type(start.get(key)) not in (int, float) or not start[key]:
+                problems.append(f'BREAKS names {key!r}, which is not a STATE number above zero')
+                continue
+            try:
+                jumps, (low, high) = abrupt(app, host, key)
+            except Exception:
+                traceback.print_exc()
+                problems.append(f'draw() raised while STATE[{key!r}] was swept from {LOW} to {HIGH} times its value')
+                host.fresh()
+                continue
+            say(f'  STATE[{key!r}] from {low:g} to {high:g}: ' + (f'abrupt at {", ".join(f"{j:g}" for j in jumps[:8])}' if jumps else 'moves evenly'))
+            if jumps:
+                notes['breaks'][key] = jumps
+            else:
+                problems.append(f'BREAKS names {key!r}, but from {low:g} to {high:g} the layout only moves evenly: '
+                                'nothing wraps, switches or stops there')
+    if technique == 'feedback' and not any(key.startswith(KEPT) for key in start):
+        problems.append(f'TASK.md asks for sizes kept for the next frame: STATE has no key starting with {KEPT!r}')
+    if technique == 'popups' and not layers(app, host):
+        problems.append('no layer is open as the screen starts: STATE is to start with one of its drop downs or menus open')
+    if technique == 'overflow':
+        taller, scrolled = scrolls(app, host)
+        if not taller:
+            problems.append('no child window holds more than fits: the content must be taller than its region as the screen starts')
+        elif not scrolled:
+            problems.append('nothing is scrolled: STATE is to start with the scroll position away from the top')
+    for need in NEEDS.get(technique, ()):
         options = need if isinstance(need, tuple) else (need,)
         if not any(option in text for option in options):
             problems.append(f'this screen is to be built the way TASK.md says, and app.py never uses {" or ".join(options)}')
-    if target.get('technique') == 'styled' and calls['dummy']:
+    if technique == 'styled' and calls['dummy']:
         problems.append('TASK.md asks for spacing through style values: app.py still uses dummy spacers')
     say('  calls in app.py: ' + ', '.join(f'{k} {v}' for k, v in calls.most_common()))
     say(f'  app.py is {len(text.splitlines())} lines')

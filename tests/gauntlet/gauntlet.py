@@ -12,10 +12,10 @@ Add one:        kit.py makes the folder an author works in (BRIEF.md, API.md, th
                 check.py checks what they wrote, kit.py keep puts it in screens/. tests/test_gauntlet.py picks it up.
 Measure:        readout.py runs the layout recorder and the seed finder over every screen.
 """
-import collections
 import copy
 import ctypes
 import importlib.util
+import itertools
 import json
 import sys
 from pathlib import Path
@@ -171,10 +171,8 @@ def picture(found, size, atlas):
     width, height, pixels = atlas
     font = Image.frombytes('RGBA', (width, height), bytes(pixels))
     image = Image.new('RGB', tuple(map(int, size)), (18, 18, 22))
-    by = collections.OrderedDict()
-    for shape in found:
-        by.setdefault(shape[1], []).append(shape)
-    for clip, group in by.items():
+    # In drawing order, a run of shapes with one clip rectangle at a time: a pop up stays above the page under it.
+    for clip, group in itertools.groupby(found, key=lambda shape: shape[1]):
         box = max(0, int(clip[0])), max(0, int(clip[1])), min(image.width, int(clip[2])), min(image.height, int(clip[3]))
         if box[2] <= box[0] or box[3] <= box[1]:
             continue

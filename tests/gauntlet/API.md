@@ -73,3 +73,33 @@ picture or icon as a coloured box or a simple shape.
 | `imgui.is_item_active()`, `imgui.get_io().mouse_delta` | a drag: the item is held, the pointer moved by that much this frame |
 | `draw_list.push_clip_rect(x0, y0, x1, y1, True)` / `pop_clip_rect()` | what is drawn between them shows only inside the box |
 | `imgui.is_item_visible()`, `get_window_width()`, `get_window_height()`, `get_item_rect_size()` | |
+
+## Wrapping, type size, scrolling and layers (checked on this build)
+
+| Call | Notes |
+|---|---|
+| `imgui.calc_text_size(text, wrap_width=w)` | the size of the text wrapped at `w`: `.y` grows by one line height per line. Without `wrap_width` it is one line |
+| `imgui.push_text_wrap_pos(x)` / `pop_text_wrap_pos()` | `x` in window coordinates; `0.0` wraps at the region's right edge. `text_wrapped` does that for one text |
+| `imgui.set_window_font_scale(s)` | scales all text of the current window from here on, and of child windows begun while it is set. At 1.5 a line is 19.5 px and a framed control 25.5. `calc_text_size`, `get_text_line_height()`, `get_font_size()` and `get_frame_height()` follow it. Set it back to 1.0 when done |
+| `imgui.get_scroll_y()`, `set_scroll_y(y)`, `get_scroll_max_y()` | of the current child window. Its vertical bar shows only while the content is taller than it, and takes `imgui.get_style().scrollbar_size` (14 px) off `get_content_region_available().x`, from the frame after the content changed |
+| `imgui.get_item_rect_size()` after `end_group()` | the size of everything the group held: what a screen can keep in STATE for its next frame |
+| `imgui.get_foreground_draw_list()` | paints above every window, in screen coordinates, and takes no room |
+
+A pop up is a small window of its own above the page. The checker moves no pointer, so place it yourself:
+
+```python
+imgui.button("Sort by: Name", 160, 0)
+x, bottom = imgui.get_item_rect_min().x, imgui.get_item_rect_max().y
+if STATE["open"] == "sort":
+    if not imgui.is_popup_open("sort_menu"):
+        imgui.open_popup("sort_menu")
+    imgui.set_next_window_position(x, bottom + 2)        # anchored under its button
+    if imgui.begin_popup("sort_menu"):
+        for label in ("Name", "Date", "Size"):
+            imgui.selectable(label, label == "Name")
+        imgui.end_popup()
+```
+
+A tooltip is placed the same way: `imgui.set_next_window_position(x, y)`, then `imgui.begin_tooltip()`, its
+content, `imgui.end_tooltip()`. Nothing is ever hovered while the checker runs: do not make the layout depend on
+`is_item_hovered()`.

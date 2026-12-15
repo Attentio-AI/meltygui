@@ -40,6 +40,10 @@ the font differs. Where a region of the original stretches with the window, take
 (`get_content_region_available()`), not from a constant. Unless you paint the text yourself, let ImGui wrap long
 text (`text_wrapped`, `push_text_wrap_pos`): do not break it into lines by hand to copy the original's line breaks.
 
+Some screens have no original, or rework a finished screen into something that behaves differently. `TASK.md` says so
+when yours is one: what it says about the content, the window size and the target then replaces this section, and the
+checker prints no overlap to aim for. Look at `out.png` all the same: it has to look like a real screen.
+
 ## Live state
 
 STATE holds at least three entries that change the layout, and the widgets on the screen read and write them. Pick what

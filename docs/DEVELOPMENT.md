@@ -147,9 +147,10 @@ MELTY_BENCH=1 .venv/bin/python examples/tensor_live.py
 
 ### The ImGui layout gauntlet
 
-`tests/gauntlet/screens/` holds 100 plain Dear ImGui screens (dialogs, invoices, help and
-manual pages, API references, a plot, a flow chart, a chat list), each written by a separate
-author from a measured real layout with no knowledge of Melty's layout analysis. Use them
+`tests/gauntlet/screens/` holds 140 plain Dear ImGui screens (dialogs, invoices, help and
+manual pages, API references, a plot, a flow chart, a chat list, and from 101 on a calendar,
+a photo grid, an inbox, a chat, a dashboard and the like), each written by a separate
+author with no knowledge of Melty's layout analysis, the first 100 from a measured real layout. Use them
 to try layout work against code nobody shaped for it. A screen is `TITLE`, `SIZE`, a
 `STATE` of plain values and `draw()`; its `.json` is the layout it reproduces and names
 how it was built: widgets, tables, panes, flow, painted, panels drawn before or measured
@@ -158,6 +159,15 @@ rows, a layout that reflows with its width, sections clipped part way open, spac
 style values, alignment by measuring, or panes with a draggable splitter.
 `tests/gauntlet/gauntlet.py` runs them headless (`Host`, `variants`, `layout`), and
 `tests/test_gauntlet.py` checks each one draws and follows its `STATE`.
+
+Screens 101 to 140 are about layouts that change abruptly: text that wraps, type size that
+drives the layout, things fitted to the room with a "+N more", tiled grids placed by index,
+structure that switches at breakpoints, rows chosen by the data, content that overflows and
+scrolls, sizes with limits and steps, open pop ups, and sizes measured on one frame for the
+next. Fourteen rework an earlier screen (`base` in the `.json`), the rest are new subjects
+(`subject`). Each names its `BREAKS`, the `STATE` numbers along which it jumps, and its
+`.json` records in `breaks` where a sweep from 0.6 to 1.4 times the starting value found the
+layout moving unlike its usual step (`check.py` `abrupt`, to the nearest sweep step).
 
 ```sh
 .venv/bin/python tests/gauntlet/gauntlet.py look            # pictures in /tmp/gauntlet
@@ -174,7 +184,8 @@ the tape predicted: right, unknown or wrong. Wrong must stay at zero. `solver`, 
 and `hosted` are the coverage numbers for layout work on code it was not written against:
 requests solved and placed as predicted, the unknown share of a screen, and how many screens
 the measured solver places under a margin. `solver` and `hosted` run a control first that
-the solver must handle.
+the solver must handle. Every screen but `hosted` is measured in a child process, because a
+screen that raises under tracing can leave ImGui in a state that takes the next one down.
 
 Everything needed to write another screen is beside them. `kit.py new NAME DEST` makes the
 folder an author works in: `BRIEF.md` and `API.md` (what every author is told), `TASK.md`

@@ -7,9 +7,13 @@ DEST gets BRIEF.md and API.md (what every author is told), TASK.md (this screen:
 technique), target.json, target.png drawn from it, and source.png when a picture is kept beside the .json.
 An author is given DEST and nothing else, least of all what the screens are tested against.
 
-A target is {size, items [kind, left, top, right, bottom], groups, source, family, technique}. The 100
-here came from the visual hierarchy benchmark and the invoice samples of 2026-12-14 (`key` names the
+A target is {size, items [kind, left, top, right, bottom], groups, source, family, technique}. The first
+100 came from the visual hierarchy benchmark and the invoice samples of 2026-12-14 (`key` names the
 scene). An invoice's page picture is not kept: `url` is the published sample it was measured from.
+
+The screens from 101 on are about abrupt changes (check.py ABRUPT): a target there has no measured
+original of its own. `base` names the screen it reworks (the author starts from that screen's app.py),
+or `subject` describes a screen to invent. `breaks` is where check.py found each BREAKS number to jump.
 """
 import json
 import shutil
@@ -37,6 +41,17 @@ TECHNIQUES = {
     'accordion': "Give each section an opening fraction in STATE: 0 is closed, 1 is open, anything between is the section caught half way through opening. A section takes that fraction of its full height in the layout: reserve that much, clip to it with the draw list's `push_clip_rect`, and paint the section's content at full size behind the clip, so what is below slides as the section opens. Fractions outside 0 to 1 count as 0 or 1.",
     'styled': "Shape the layout through ImGui's style, not through spacers: `push_style_var` for item spacing, frame padding, indent spacing, cell padding and a child window's padding, and `push_item_width` or `set_next_item_width` for the width of controls. STATE holds two or three of those style values. No `dummy` spacers and no cursor moves.",
     'aligned': "Align by measuring. Right align and centre text and controls by working out their place from `calc_text_size` and `get_content_region_available()`, make rows end exactly at the right edge, and keep the bottom row (buttons, totals, a footer) at the bottom of its region from the height that is left. STATE holds the width and height of the main region (a child window of that size), and everything keeps its alignment when they change.",
+    # From screen 101 on: layouts that change abruptly. check.py ABRUPT makes each one prove where.
+    'wrap': "Text that wraps is what sizes this screen. Paragraphs, descriptions and long labels wrap at the width of their region (`text_wrapped`, `push_text_wrap_pos`, or `calc_text_size(text, wrap_width=w)` for text you paint yourself), and everything that follows a text, and every panel or card painted around one, takes its place and its height from the wrapped height. STATE holds the width of the main region (a child window that wide) and the texts. Narrowing the region at the right place pushes a word onto a new line and moves all that follows.",
+    'typeset': "Type size drives the layout. STATE holds a text scale (apply it with `set_window_font_scale`) and the width of the main region (a child window that wide). Headings, body text and captions are different multiples of that scale. Text wraps at its region's width, a single line label that no longer fits is cut and ends in '...' (measure with `calc_text_size` until it fits), and rows, cards and buttons take their height from the text (`get_text_line_height()`, `get_frame_height()`), never from fixed numbers.",
+    'fitting': "Things are fitted to the room there is: as many as fit are shown and the rest is summarised. A row of tags, tabs, breadcrumbs or avatars shows the ones that fit in the width and ends with '+N more'; a title is cut with '...' by measuring it; a list shows as many whole rows as fit in the height, then a line saying how many more there are. STATE holds the width and the height of the main region (a child window of that size) and the items.",
+    'tiles': "A tiled grid placed by index. STATE holds the tile size, the gap, the number of items and the width of the main region (a child window that wide). The number of columns is how many tiles fit in that width, at least one; tile i goes to column `i % columns` and row `i // columns`; the last row may be part filled, and what is below the grid follows its number of rows. Paint each tile yourself (a filled box, its picture as a coloured block, a caption cut with '...' when it does not fit) and reserve its room with `invisible_button` or `dummy`.",
+    'breakpoints': "The layout changes its structure with its width, at two or three widths you choose. STATE holds the width of the main region (a child window that wide). Above the widest breakpoint everything sits side by side in full; below each one things are restructured, not just squeezed: a sidebar becomes a strip of short labels or moves on top as a row, labels beside their fields move above them, a table drops its less important columns or turns each row into a small card, a row of buttons becomes one 'More' button. Each branch draws different things, chosen by an `if` on the width.",
+    'branches': "Rows of different kinds, chosen by the data. STATE holds a list of entries of at least four kinds (say a heading, a plain row, a row with a second line, a row with a progress bar or a badge, a note, a group that is expanded or collapsed), and each kind is drawn by its own code at its own height. Optional parts are drawn only when an entry has them (a subtitle, a count above zero, an attachment line). A limit in STATE cuts a long list off with 'Show N more', and an empty list shows an empty state instead.",
+    'overflow': "Content longer than its region. The long part sits in a child window whose height is in STATE, with more rows than fit: STATE also holds the number of rows and the scroll position, which starts away from the top (`set_scroll_y` whenever it differs from `get_scroll_y()`). The scroll bar is there only while the content is taller than the region, and while it is there the rows are narrower by its width: rows take their width from `get_content_region_available().x`, and the text in them wraps or is cut to it. A header row stays in place above the scrolling part.",
+    'clamps': "Sizes with limits and steps. STATE holds the width and the height of the main region (a child window of that size). Panes share the width by fractions, but none goes below its minimum or above its maximum (`min`, `max`), and when they no longer all fit the least important one is left out. A preview keeps its aspect ratio and is fitted inside its box, held by the width or by the height, whichever binds. Sizes snap to whole steps: a grid of 8 pixels, whole rows, whole columns (`round`, `int`, `//`).",
+    'popups': "Layers above the page. STATE names which of the screen's drop downs or menus is open (or none) and how tall the main region is (a child window of that height), and the screen draws the open one: a panel of rows anchored under the control it belongs to, and above it instead when there is no room below. Use ImGui's pop ups (`open_popup`, `begin_popup`, placed with `set_next_window_position`) or a panel painted last on `get_foreground_draw_list()`. A tooltip beside the row STATE names, placed the same way.",
+    'feedback': "Sizes measured on one frame and used on the next. Some things cannot know their size before they are drawn: measure them once drawn (`get_item_rect_size()` after a group, `calc_text_size`, the cursor) and keep the result in STATE under a key that starts with `measured`, then use it on the next frame: to centre a block of unknown size in its region, to give every card in a row the height of the tallest, to make a label column as wide as its widest label, to right align a group of buttons. After any change the screen is settled again within two frames.",
     'splitter': "Build it as resizable panes: child windows side by side, and stacked where the original stacks regions, with a thin bar between them that can be dragged (`invisible_button`; while it is held, the pointer's movement changes the pane's size in STATE, kept above a minimum). The panes' sizes live in STATE and everything inside a pane takes its width from `get_content_region_available()`.",
 }
 ORIGINALS = {       # by family; {name} is the source's file name
@@ -67,17 +82,37 @@ def outline(target):
 
 
 def task(target, dest, pictured):
-    name = Path(target['source'].split(' page ')[0].split('#')[0]).name
-    original = ORIGINALS.get(target['family'], PAGE).format(name=name)
-    picture = 'source.png shows it.' if pictured else 'There is no source.png: target.png is all there is, so invent the content.'
-    w, h = target['size']
+    import check
+    how = TECHNIQUES[target['technique']]
+    if 'subject' in target:
+        about = f"""**The screen:** {target['subject']}. There is no original to copy, so this folder has no source.png, target.png or measured layout: invent realistic content, enough for a real screen (a few hundred characters of text at least), and choose SIZE yourself, between 640 x 480 and 1100 x 800.
+
+**How to build it:** {how}"""
+    else:
+        name = Path(target['source'].split(' page ')[0].split('#')[0]).name
+        original = ORIGINALS.get(target['family'], PAGE).format(name=name)
+        picture = 'source.png shows it.' if pictured else 'There is no source.png: target.png is all there is, so invent the content.'
+        w, h = target['size']
+        about = f"**The original:** {original}. {picture} It has {len(target['items'])} measured pieces in {len(target['groups'])} groups, in a window of {w} x {h}."
+        if 'base' in target:
+            about += f"""
+
+**This screen exists already.** `app.py` in this folder is a finished version by another author. Rework it into this: {how}
+
+Keep what it shows and where its regions are, and rebuild whatever the new behaviour needs: it may end up larger or with more content than the original (SIZE is yours to raise), and it need not match target.png any more."""
+        else:
+            about += f"""
+
+**How to build this one:** {how}
+
+Where the original has nothing that calls for this, work it into the screen where it fits best and keep the rest as the original has it."""
+    if check.ABRUPT.get(target['technique']):
+        about += """
+
+**Say where it jumps.** Beside STATE, add `BREAKS = ("width", ...)`: the STATE numbers along which this layout changes abruptly (a word wraps, a column is added or dropped, a branch switches, a limit is reached, something stops growing). Each must do so somewhere between 0.6 and 1.4 times its starting value: the checker sweeps each one through that range and fails when the layout only moves evenly. A number that simply makes a list longer does not count."""
     return f"""# This screen
 
-**The original:** {original}. {picture} It has {len(target['items'])} measured pieces in {len(target['groups'])} groups, in a window of {w} x {h}.
-
-**How to build this one:** {TECHNIQUES[target['technique']]}
-
-Where the original has nothing that calls for this, work it into the screen where it fits best and keep the rest as the original has it.
+{about}
 
 Check it with `{sys.executable} {HERE / 'check.py'} {dest}`.
 Every signature of the binding is in `{Path(gauntlet.imgui.__file__).parent / 'core.pyi'}`.
@@ -90,10 +125,16 @@ def new(name, dest):
     dest = Path(dest).resolve()
     dest.mkdir(parents=True, exist_ok=True)
     picture = source.with_suffix('.png')
+    if 'base' in target:        # a rework: the measured pieces and the picture are its base's
+        base = json.loads((gauntlet.SCREENS / f'{target["base"]}.json').read_text())
+        target.update(items=base['items'], groups=base['groups'], size=target.get('size') or base['size'])
+        picture = gauntlet.SCREENS / f'{target["base"]}.png'
+        shutil.copy(gauntlet.SCREENS / f'{target["base"]}.py', dest / 'app.py')
     if picture.exists():
         shutil.copy(picture, dest / 'source.png')
-    shutil.copy(source, dest / 'target.json')
-    outline(target).save(dest / 'target.png')
+    (dest / 'target.json').write_text(json.dumps(target))
+    if target['items']:
+        outline(target).save(dest / 'target.png')
     for page in ('BRIEF.md', 'API.md'):
         shutil.copy(HERE / page, dest / page)
     (dest / 'TASK.md').write_text(task(target, dest, picture.exists()))
@@ -103,12 +144,16 @@ def new(name, dest):
 def keep(dest, name):
     import check
     dest = Path(dest)
-    problems = check.check(dest, say=lambda line: None)
+    notes = {}
+    problems = check.check(dest, say=lambda line: None, notes=notes)
     if problems:
         sys.exit('\n'.join(f'FAIL: {p}' for p in problems))
     shutil.copy(dest / 'app.py', gauntlet.SCREENS / f'{name}.py')
-    shutil.copy(dest / 'target.json', gauntlet.SCREENS / f'{name}.json')
-    if (dest / 'source.png').exists():
+    target = json.loads((dest / 'target.json').read_text())
+    if 'base' in target or 'subject' in target:     # the window is the author's, and so is where it jumps
+        target.update(size=notes['size'], breaks=notes['breaks'], items=[], groups=[])
+    (gauntlet.SCREENS / f'{name}.json').write_text(json.dumps(target))
+    if (dest / 'source.png').exists() and 'base' not in target:
         shutil.copy(dest / 'source.png', gauntlet.SCREENS / f'{name}.png')
     print(gauntlet.SCREENS / f'{name}.py')
 

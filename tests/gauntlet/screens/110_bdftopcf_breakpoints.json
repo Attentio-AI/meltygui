@@ -1,0 +1,1 @@
+{"size": [994, 745], "source": "/usr/share/man/man1/bdftopcf.1.gz", "family": "manpages", "technique": "breakpoints", "key": "s1240-r4", "items": [], "groups": [], "base": "88_bdftopcf", "breaks": {"width": [603.0, 635.5, 668.5, 701.0, 733.5, 766.0, 798.5, 831.5, 864.0, 896.5, 929.0, 961.5]}}
