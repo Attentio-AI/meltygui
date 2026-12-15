@@ -2,6 +2,11 @@
 
 **15 December 2026 | Implementation and worked examples**
 
+**Use the Jacobian to explore edits.** Start with a visible result and
+ask which source values can change it. The [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop)
+connects that question to a right-click edit and the forward update from
+code. The examples below describe today's layout measurements.
+
 When a conversation opens halfway, why does a taller card push the next
 row by only half as much? Which measurement could add a gap without
 stretching the card? These are the forward and inverse questions behind
@@ -237,8 +242,15 @@ The second observation makes the columns independent. Preserving the inset
 requires zero padding change, leaving +6 for margin. If only padding can
 be edited, this request has no exact solution with those constraints.
 If the inset response is unknown, there is insufficient evidence to
-claim that it stays fixed. Those are two different reasons to decline
-a placement.
+claim that it stays fixed. The current solver can decline either request.
+
+**Approximation to try.** With only padding editable, compare the current
+rejection with moving padding by 6 px. The row advances the full 6 px
+and the title also moves 6 px within the row. An equal-weight least-squares
+compromise would move both by 3 px. Let the developer explore the difference,
+change which relationship matters and reverse the edit. If the response is
+unknown, offer the known source directly and observe the result. A slope
+alone cannot tell us which source the developer wants to write.
 
 This is an illustrative system. The style author's two shares of a
 [shared gap](GUI_STYLING_REVIEW.md#shared-space-and-visual-ownership)

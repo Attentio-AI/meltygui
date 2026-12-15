@@ -1572,18 +1572,20 @@ working example.
 
 ## 18. Styling
 
-**Current direction, 2026-12-15.** The app supplies the starting geometry
-and relationships. The style author decides how to change them. Ordinary
-ImGui code and Melty views should work without predicting a style or
-cooperating with its implementation. Views can measure styled content
-provided the layout settles. This revises the 9 December measurement rule.
+**Current direction, 2026-12-15.** Let the developer change the entire UI
+at 120 fps and keep designing even when the result looks broken. When an
+exact solution is out of reach, try a useful approximation before giving up
+control. The [two-wave plan](GUI_STYLING_TRIALS.md#live-editing-loop) starts
+with editing the running UI from code and reaching the code from the UI.
 
-Start with the [local style decisions](#local-style-decisions) and
-[design rationale](GUI_STYLING_REVIEW.md#design-direction). The dated
-history below includes superseded experiments. The [guide](GUI_STYLING.md)
-covers what callers can use now. The [24 studies](GUI_STYLING_EVIDENCE.md)
-record observations. The [next experiment](GUI_STYLING_REVIEW.md#next-milestone)
-is a proposal. The review leaves the placement algorithm open.
+The app supplies the starting geometry and relationships. Ordinary ImGui
+code and Melty views can measure styled content provided layout settles.
+They need no styling-specific cooperation. This revises the 9 December
+measurement rule.
+
+See [current decisions](#local-style-decisions), the [design rationale](GUI_STYLING_REVIEW.md#design-direction),
+[working interface](GUI_STYLING.md) and [evidence](GUI_STYLING_EVIDENCE.md). The history below includes superseded
+experiments. The placement algorithm remains open.
 
 - **Styling stays out of `@gui`** (2026-11-30). "With @renderfunc, styling was
   deeply part of the framework. Part of the @gui redesign motivation is getting
@@ -2467,11 +2469,20 @@ is a proposal. The review leaves the placement algorithm open.
 
 <a id="local-style-decisions"></a>
 
+- **Edit the application from either side** (2026-12-15). Build on the
+  source editing workflow in the earlier `@render_func` inspector. In `@gui`,
+  start from a rendered property, follow its inputs back to an editable
+  source and let the developer change it. Use automatic differentiation
+  to explore what each numeric input affects. Code edits flow back to
+  the running UI. `@save(to_code=True)`, the Rust editor, `Source.tree`
+  and `draw_any` are central to this workflow. See the
+  [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop).
 - **Keep the full range of edits** (2026-12-15). The developer using the
   tool designs it by changing a style and watching the live result. A small
   gesture should be able to rearrange the entire UI at 120 fps. Preserve
-  transformation coverage. Improve predictability by making that range
-  easy to explore, reverse and refine. The developer chooses which
+  transformation coverage. When an exact solution fails, try a useful
+  approximation before limiting an edit. Make the range easy to explore,
+  reverse and refine. The developer chooses which
   relationships to keep and how simple or complex the style should be.
 - **Two waves of live comparisons** (2026-12-15). Keep all twelve original
   assignments. Try relative dimensions, widget visibility and branching,

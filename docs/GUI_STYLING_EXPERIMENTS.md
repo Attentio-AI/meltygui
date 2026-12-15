@@ -2,11 +2,11 @@
 
 **15 December 2026 | Current baseline and proposed research**
 
-**Can a style change a relationship in an ordinary UI while keeping the
-rest of that UI usable?** The best starting point is one concrete change
-such as adding space after a conversation. Check whether the application
-measures, paints, clips, scrolls and handles input consistently throughout
-the edit.
+Start with the [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop).
+Use these diagnostics to find where control is lost. When an exact fit fails,
+try an approximate transformation and compare the visible responses. Push
+past the first awkward layout. Check that you can still drag, reverse, edit
+the source and see the result.
 
 The [decisions](GUI_REQUIREMENTS.md#local-style-decisions) describe the
 goal. The [design review](GUI_STYLING_REVIEW.md#next-milestone) describes
@@ -160,8 +160,10 @@ If only the known source works, investigate input discovery. If geometry
 cannot distinguish two sources, vary a second configuration or
 [observe a second edge](GUI_LAYOUT_AD.md#when-two-inputs-look-identical). If no eligible measurement changes the gap, record that limit.
 Only when usable columns reach fitting does a comparison of fit algorithms
-answer the question. A deliberately unsupported request should leave the
-view usable.
+answer the question. For an infeasible request, compare a partial fit and
+direct editing of a contributing value with the exact-only baseline.
+For an unknown dependency, keep known inputs available and distinguish
+observed motion from a prediction. Record the control that remains.
 
 ### 4. How do sibling contributions combine?
 

@@ -4,6 +4,12 @@
 
 ## Design direction
 
+**Let the design break without breaking the ability to design.** The
+developer using the UI can push an edit to extremes, see it immediately
+and change direction. Try an approximation before limiting the range.
+The [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop) works
+toward making the code and the running UI two ways to edit the same thing.
+
 **The app supplies the starting layout. The style author does the design.**
 The original example was a heading that stays two points larger than its
 subheading as the typography changes. The same idea applies to a label's
@@ -82,7 +88,7 @@ can refer to different things. See the [selector review](#authoring-review-from-
 
 ## How far to infer layout
 
-**Stop when the visible behavior is reasonable, predictable and stable over time.** Several hierarchies can explain the same drawing. Exact agreement with the author's structure is useful diagnostic evidence, never a completion criterion. Add complexity only when a real interaction exposes a problem.
+**Infer enough to make the requested change possible and controllable.** Several hierarchies can explain the same drawing. Exact agreement with the author's structure is useful diagnostic evidence, never a completion criterion. Add complexity only when a real interaction exposes a problem.
 
 1. **Group what should move together.** Start from the unstyled drawing. Use containment, alignment, repetition and spacing to find local groups. When several explanations fit, use a simple convention. Splitting a 12 px gap equally lets either sibling adjust its share without discovering which line of code the author thought of as spacing.
 2. **Keep the grouping stable.** Carry the same groups through style layers and slider edits. When content or available space changes, favor existing relationships where the evidence is ambiguous. A row can wrap into two lines. Unaffected rows should keep their style levels.
@@ -221,11 +227,15 @@ Margin changes reused the recording. Every reversal rebuilt it. Idle checks exec
 
 ## Next milestone
 
-Start by watching the edit. Use the [experiment sequence](GUI_STYLING_EXPERIMENTS.md#proposed-sequence)
+Follow the [two-wave plan](GUI_STYLING_TRIALS.md). Start with a shared
+color. Change it in code, then right-click a styled button and change
+the same source from there. Check the dependent uses in both directions.
+Extend that interaction to a derived gap. Use the
+[experiment sequence](GUI_STYLING_EXPERIMENTS.md#proposed-sequence)
 to investigate unexpected behavior. For example, the [four child widths](GUI_STYLING_EXPERIMENTS.md#1-can-we-trust-the-measurement)
 show where both the rate and finite replay missed real motion.
 
-**Proposed experiment.** Change one conversation gap in a retained view and
+**Layout diagnostic.** Change one conversation gap in a retained view and
 an embedded ImGui app. Check the requested gap, the position of the next
 row, its visible clip and hit area, and whether the last row is reachable.
 Compare with each view’s plain layout. Repeat the edit during a conversation

@@ -1,10 +1,32 @@
 # Two waves of relative styling experiments
 
-**15 December 2026. Design plan only.** The budget is four Astra 6.3 and eight Fable 5.2 agents at a time. A and F identify the model. The numbers identify assignments, not additional concurrent seats. All twelve original briefs keep their IDs.
+**How much control can I put under my fingertips, and how quickly can I explore it?**
 
-The developer using the tool is also its designer. They change a style, watch the result and decide what to try next. The existing layout and its measured responses give them a starting point. Can a small gesture rearrange the whole UI at 120 fps? Can they reverse it, stop anywhere and keep working?
+The developer using the tool designs it while it runs. A flick of the mouse should be able to rearrange the whole UI at 120 fps. The existing drawing and its Jacobian give the developer somewhere to start. They discover the design by changing a rule, seeing what happens and changing it again.
 
-**Keep the full range of edits.** If a candidate gains predictability by ignoring part of the requested change, count that as lost coverage. Compare two independent approaches to the same gesture with the current build as a reference. The current build can win. When the current interface cannot express a request, show the plain UI and label that limit.
+**Let the design break without breaking the ability to design.** Push an edit through overlap, clipping and major reflow. If an exact solution is unavailable, try a useful, reversible approximation before limiting the edit. A smooth slider that silently stops affecting half the interface has lost coverage. Keep the gesture responsive and the means to revise or undo it within reach. The developer decides which relationships to keep.
+
+**The application is an interface for editing its own construction.** Start at either end of the [live editing loop](#live-editing-loop). Edit code and see the UI change. Right-click the result, follow its contributors back to the source, edit one and see every dependent use respond.
+
+**15 December 2026. Plan only.** Four Astra 6.3 and eight Fable 5.2 agents at a time. The numbers identify assignments. All twelve original briefs keep their IDs. Compare two approaches against the current build. The current build can win. Where it cannot express the edit, show the plain UI and record the gap.
+
+## Live editing loop
+
+**Existing pieces.** Lukas developed source selection and editing through the `@render_func` inspector over many iterations. Its parameter rows in `meltygui/view/inspection_view.py` distinguish the resolved result from the value at a selected source. `set_anywhere` in `parameter_core.py` handles the write. Use that interaction as prior work for `@gui`. The new work connects the following pieces.
+
+- The [Rust editor](NATIVE_EDITOR.md#what-works) offers an inline picker for color literals. [`Source.tree`](NATIVE_EDITOR.md#sourcetree-the-code-as-keys-and-values) exposes code as editable values. `draw_any` can route an RGB float tuple to the ordinary picker.
+- [`@save`](GUI_VIEW_GUIDE.md#5-state) gives the developer a class to edit from either side. With `@save(to_code=True)` the class's own code stores its values. A file-backed tree edit can update the live class. Ordinary class edits write back at checkpoint or exit. A private text copy has a separate lifetime.
+- The [layout inspector](GUI_STYLING.md#inspect-an-edge-derivative) already relates selected edges to measurements. Following an arbitrary rendered property to an editable source and completing the round trip is a goal for these trials. The existing layout recorder covers selected numeric paths.
+
+**First demonstration.** Use a private example where two ordinary buttons share a style color from a source-backed class. Give a third button the same initial RGB from an independent field. Keep `source = Source(Look)` alive for the comparison. Show `draw_editor(source.file)`, `draw_any(source.tree)` and the buttons together. Keep the buttons free of styling code.
+
+1. **Code to UI.** Edit the tuple in the Rust editor, then edit it through the tree picker. Check the literal, live field and both dependent buttons after each change. The unrelated button stays put. Identify which host applies text edits to the live class. Test file-backed edits separately from a private buffer.
+2. **UI to code.** Right-click a button and pick its background. Follow the winning rule, inherited contributions and writable inputs. Select the shared field, change it and watch both buttons. Repeat with a local contribution and watch just one change. Where there is no local owner yet, compare offering a local style override with navigating to the shared definition. Check that right drag still resizes.
+3. **A derived value.** Repeat on a gap with two contributing inputs. Use the [Jacobian](GUI_LAYOUT_AD.md#when-two-inputs-look-identical) to show what each would move, including effects on siblings. Compare dragging the chosen input directly with dragging the result and solving for that input. A dependency trace identifies origins. A derivative describes sensitivity. The developer chooses the scope.
+4. **An extreme edit.** Push beyond the exact fit, pause without releasing, reverse and keep editing. Compare the best available local change with the exact-only result. Record the requested and achieved change and which other relationships moved. If the mapping is ambiguous or a derivative vanishes, keep the known sources directly editable. Approximate the response while keeping the source target explicit. Equal pixels cannot identify an owner.
+5. **Back again.** Undo, edit the source from the other side, checkpoint and reopen. Check the intended field, unaffected code, other uses and return to idle. Try an edit that moves its own control, as in the earlier theming lab work. Keep live feedback independent of file I/O and verify the editor, tree and running value converge.
+
+**Who tests it.** In wave one, A2 and F2 use the same source-backed control for Fit and establish the forward comparison. Each other pair records what drives its edit and where the response runs out. In wave two the [combined inspector](#combined-inspector) owns the round trip. Space supplies a derived numeric case and Authoring compares the effort of reaching the same result from each side. No pair waits for another implementation to start. Reuse the existing slots.
 
 ## What should stay recognizable?
 
@@ -43,7 +65,7 @@ Use the [five design questions](GUI_STYLING_REVIEW.md#design-direction) througho
 
 This uses **4 Astra and 8 Fable**. All six comparisons can start independently. Structure and Disclosure share a set of user actions. Texture values and Texture rendering share a five-coordinate test strip. Neither pair waits for a partner's implementation.
 
-**The handoff between waves.** Review one ten-second live edit and one ten-second transfer per pair. Retain the smallest convincing result, its failure case and the unchanged reference. Decide which sizing behavior, branch syntax, override behavior and texture interpretation to carry forward. Mark unresolved choices explicitly. No selection is implied by the examples below.
+**The handoff between waves.** Review one ten-second live edit and one ten-second transfer per pair. Retain the most useful range of control, its failure case and the unchanged reference. Include a code-to-UI example and identify the source to reach from the result. Decide which sizing behavior, branch syntax, override behavior and texture interpretation to carry forward. Mark unresolved choices explicitly. No selection is implied by the examples below.
 
 ## Wave two
 
@@ -72,6 +94,8 @@ This uses **3 Astra and 7 Fable**. Reserve the remaining Astra and Fable seats f
 See [the design decisions](GUI_REQUIREMENTS.md#local-style-decisions), [current API](GUI_STYLING.md), [runtime routes](GUI_PROTOTYPE.md#relative-layout) and [studies](GUI_STYLING_EVIDENCE.md). Names below are gauntlet **screen IDs**, independent of the order of the clips. Paths beginning with `binding/` refer to `meltygui-imgui/meltygui_imgui/`. The test files named for each pair are starting points.
 
 ## How to run a pair
+
+**Protect the ability to keep designing.** Identify the rule or editable value that drives the gesture. Try a sweeping change, including one that exceeds an exact fit. Try a reversible approximation before reducing coverage. Compare what the gesture requested with what moved, then reverse it. Record a remaining limit even if the result looks good.
 
 1. **Predict.** State what should change, what must stay put and one observation that would make you abandon the idea. Capture the reference on the current runner. Inspect stock without a style, stock with the closest available edit, and your build with the requested edit. Identify any difference in the requests. Also remove the style on your build.
 2. **Explore.** Make the smallest working version on the hard case. Try a restrained and an exaggerated setting. Then vary one decision at a time. Keep one losing example with its reason. Remove the new part once to show it caused the difference. Stop tuning when the next fix would need a special case for this screen.
@@ -217,6 +241,8 @@ Have each generator contribute common quantities such as relief, roughness and t
 
 During wave two, A2 assembles the smallest selected combination in a private comparison tree. F2 independently checks where it fails. The lead judges it live. No other pair depends on this tree. If a design is unresolved, keep the reference for that part and identify the missing comparison.
 
+**Lead with the live editing loop.** A2 connects the right-click target to the source-backed field, using the shared and independent buttons first. F2 tries the same interaction on another caller, changes the source during a drag and checks for stale targets. Compare known ownership alone with ownership plus measured sensitivity for the two-input gap. Verify both directions and an extreme reversal before judging the combined appearance.
+
 1. Start with the ordinary Camera dictionary in a fixed-width inspector, an independent second copy and a following button. Verify baseline, an empty style and zero offsets.
 2. Fill width and wrap height. Hide Exposure. Close Lens over Aperture and Focus. The following button should move up once and remain clickable. Restore Lens and verify that Distance, focus behavior and independent branch choices survived.
 3. Force Focus open, then closed. Resize while closed. Remove the override and inspect the user's choice. A parent forced shut must hide a forced-open descendant until its parent reopens.
@@ -252,6 +278,8 @@ Keep today's native measurement and raster coupling. Try half, quarter and eight
 
 Use the Type sweep on 169 Smart Home and 121 Inbox. First change only one text stop at a time by ±2 pt to find the actual owner. Then sweep all stops. Smart Home has a fixed room height and a note measured **before** opening its child. Inbox measures tag widths but writes a 16 px height. Separate measuring in a different font from genuinely running out of room. Use 134's quoted text as a contrasting measured block.
 
+Both Fit candidates start with the forward half of the live editing loop. Drive one shared style value through a file-backed class in a private example. Compare an editor edit, a tree edit and a live control. Check which uses changed and record what the reverse path needs to find. Keep the stock layout comparison independent.
+
 ### A2 — Content sets the required space
 
 Estimate the difference between original and styled content requirements, retaining the original insets. Apply it once to a wrapping or demonstrably content-sized box, then to the next row, enclosing panel, clip, scroll range and hit area. Compare height growth only with growth and shrinkage. Check the prepainted panel and the label drawn before its fill. Preserve hard viewport dimensions, explicit fixed sizes and the anchor. A fixed room card is a limit case. If growth is unsupported there, show it. Reject a fix that changes paint alone or adds line growth twice.
@@ -272,9 +300,11 @@ Start with the three 40 px cards in `tests/test_layout_styles.py` (`feed`, 8 px 
 
 Reproduce the 303 → 302 → 303 board from study 20 at +16 across and +6 down. In the original reduction a one-pixel squeeze lost both overrides. Repeat at 420 px with a column removed and replaced. Test the enclosed board directly, since the demo window has a larger minimum. Compare with the same content and widths unstyled.
 
+Supply the combined inspector with a two-input gap example. Compare a direct source edit and a drag on the resulting gap. Show what changes when the developer keeps the label inset fixed, then lets it move. Record the result beyond the exact range, including any dead travel in the control.
+
 ### A3 — Measured placement
 
-Use the existing relations to identify which adjustable advance or partition can realize the requested change. Replace whole-layout rejection with independently verified changes where the evidence permits. Compare preserving a feasible axis with limiting only the failing request to the room available. Verify combined changes against the actual drawing. Separate a missing relationship, missing source and failed fit. Unknown motion is unsafe to treat as a fixed edge. Reject if helper extraction loses a working gap, or a label, panel or local clip stays behind.
+Use the existing relations to identify which adjustable advance or partition can realize the requested change. Compare the exact fit with a partial solution that keeps each responsive direction and lets the developer choose which relationship to relax. Try direct manipulation of the driving input when the inverse is inconclusive. Measure how much of each requested change survives. Verify combined changes against the actual drawing. Separate a missing relationship, missing source and failed fit. Unknown motion is unsafe to treat as a fixed edge. Reject if helper extraction loses a working gap, or a label, panel or local clip stays behind.
 
 ### F3 — Native sequence placement
 
@@ -328,6 +358,8 @@ Use the shader's existing `size`, `p` and `shape`. Compare a constant radius wit
 
 Use an editable dictionary containing a nested dictionary, text, a number and a Boolean, the retained three-card feed, 59 Form and 29 Chats. Start with no style. Use a single dial `d` from −1 through 0 to 1. On a reference card aim for an 8 px gap becoming 4, 8, 12 px, an 18 pt principal label becoming 16, 18, 20 pt and a secondary label staying 2 pt smaller where the written difference is −2. Keep the text contrast and the card's internal spacing recognizable. The reference targets match strength. Transfer is judged by the relationship.
 
+Try each recipe starting from the source and again from the visible result. Count the steps to find the right scope, change it, see all affected uses and reverse it. Include a control that restyles itself. Use a direct edit of the underlying field as the reference if the inspector is unavailable.
+
 ### F7 — Explicit stops
 
 Use the existing list syntax with a small palette of signed offsets. Try two versus four stops. Try a repeated final stop versus a skipped element. Supply the whole mapping in one place, including the neutral case. Try an extra wrapper, an omitted fill, and moving the same content into a child window. Reject if an unrelated wrapper forces renumbering the whole design. Report where the intended data path, actual view and painted box disagree.
@@ -361,11 +393,13 @@ A separate Linux OSMesa capture check on 156 and 169 held the same caller, warme
 
 **Review each wave.** Allow two minutes of motion for wave one and one minute forty for wave two, plus hands-on review. For each pair, show three synchronized panes in shuffled order with one shared dial. Include the stock styled version. For Light the reference is uniform strength. For Authoring use one flat set of signed offsets calibrated on the reference, plus the two candidate recipes. Keep a plain reference available. Show a ten-second edit on the development case and ten seconds on transfer, then stop. Swap positions on a close call. Use the 30-screen wall to spot common pulses, followed by the live, readable layouts to make the decision.
 
+Ask **how far could you push the design and still keep editing it?** Try to reach the driving value from the result, change it, then return through the same range. Record any lost response, available approximation and the first moment you lost control. A dramatic or ugly intermediate composition can be intentional.
+
 Ask **which one would you keep dragging, and where did it first surprise you?** Record the choice, tie or neither and the moment.
 
 Ask **what could you still recognize, and what became easy to confuse?** Briefly reduce the grid until labels are hard to read, then return to native size to check the actual interaction. Record this separately from which version looks best.
 
-Then show the caller code. Can the reviewer identify which value to edit, predict the next move and change just that property? A surprise in a transfer case gets a second look. Prefer stock on a tie with stock, then the simpler explanation on a tie between improvements. Keep a result that only works in one context labeled that way. No pooled score.
+Then show the caller code. Can the reviewer identify which value to edit, predict the next move and change just that property? A surprise in a transfer case gets a second look. Compare coverage before breaking ties. At equal reach and usability prefer stock on a tie, then the simpler explanation between improvements. Keep a result that only works in one context labeled that way. No pooled score.
 
 **At the end of wave two, reuse the same slots.** Only combine candidates that showed a visible benefit. Use fresh comparison trees. Keep each individual result reproducible. A2 and F2 finish their inspector check before taking the Fit × Space comparison. Each combination has one implementation owner. The lead personally tries the interactions and judges the live design in context. The second agent looks for counterexamples. Start with the reference, each single winner and the combination. If the combination loses, remove one change at a time. Compare these combinations independently before assembling a final candidate.
 
@@ -385,4 +419,4 @@ Then show the caller code. Can the reviewer identify which value to edit, predic
 - **Transfer.** Include a retained view, a hosted loop, a nested `draw_any`, a Melty child window, a top-level OS window and the external caller. Use isolated sample data for Entry Points. Test first load, missing data, reopening and switching back. Repeat on the original 30, then screen the larger [gauntlet](DEVELOPMENT.md#the-imgui-layout-gauntlet) once on the shortlist for new crashes and failures. Inspect changes visually. Count host failures separately.
 - **Cost.** Compare before and after on the same quiet device. Use `.venv/bin/python tests/benchmark_gui_redraw.py --trees 5:4,2:512 --hot --frames 600` for framework changes. Report the 512-child redraw against the project's under-8-ms target. Separately time cold entry, warm scrub, release, reorder and input to presentation in a real window. Record median and p95, long frames, atlas growth, body executions and return to idle. The 120 fps budget is 8.33 ms for the entire frame. Offline capture and the CPU submission benchmark each answer different questions.
 
-**Finish when** the reviewer can get the intended change on a new caller with an understandable rule, prefers the live result through reversal and release, and the usable range survives the checks above. If the evidence is mixed, retain the working behavior and name the smallest remaining design choice. Move only the demonstrated changes into the shared implementation. Leave the comparison machinery outside the app.
+**Finish when** the developer can make sweeping edits on a new caller, reach the intended source from the result, see the change propagate back through the UI and keep editing through reversal and release. Check the range, input and frame cost above. If the evidence is mixed, retain the working behavior and name the smallest remaining design choice. Move only the demonstrated changes into the shared implementation. Leave the comparison machinery outside the app.

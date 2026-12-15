@@ -396,6 +396,7 @@ once typing rests.
 
 - **What is in it.** The names a module, a class or a function assigns, with
   the value: a number, a text, True / False, None, or a Python tuple cached for that reading.
+  A three-float tuple gets the usual color picker through `draw_any`.
   Assign a replacement tuple to edit it. A `Branch` holds the items of a
   list, dict, set or call; `Code` (a `str`: the source text) for any
   other expression. A class is a `Branch` of its body, a function one of
@@ -478,14 +479,16 @@ median 2.38 / 2.43 ms, p99 5.04 / 4.90 ms.
   again**, before the reading is handed over (3.7 to 5.3 ms inside a class or
   function of thousands of lines). Parts per nested statement would bound it
   ([the crate's README](../native/source/README.md#known-gaps)).
-- A tuple is a `Branch`, so a view registered for a shape of tuples (a colour
-  swatch for three floats) does not see it.
 - Targets that are no single name (`self.x = 1`, `a, b = 1, 2`), decorators,
   imports and the keyword statements are not surfaced; strings over several
   lines, bytes, f-strings and implicit concatenations are `Code`.
 - `CodeDict`'s other sinks (the live object, launch overrides, pending saves)
   and its runtime side (positional arguments bound to signatures, enums
-  resolved) are not on it: the tree is of the text alone.
+  resolved) are separate. One path into a live class already works.
+  A file-backed tree write to a supported class assignment goes through
+  `Tree._apply` and `app_save._tree_edit`. A private `Source(text, path)`
+  edits its own text. See the [planned round trip](GUI_STYLING_TRIALS.md#live-editing-loop)
+  for how this relates to selecting a value from the running UI.
 - A `Branch` holds its source weakly: keep the `Source`.
 
 ## Background models
