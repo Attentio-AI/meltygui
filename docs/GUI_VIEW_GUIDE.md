@@ -787,6 +787,30 @@ def uptime(input_value: Clock, started=False, draw_state=None, cache=None):
   render thread when the view is retired or the window closes. `field` in
   [color_picker_view.py](../meltygui/view/common/color_picker_view.py) keeps an fp16
   texture this way and bakes it again only when its hue changes.
+- **When the input changes, let the state object update its resource.**
+  A single view can show many successive values. Melty builds the annotated
+  state object once per view (section 5). Give it the current value whenever
+  the body runs. It can reuse what it holds, update it, or release it and
+  acquire a replacement. A cached frame can replay without running the body.
+
+  The colour picker keeps one `Picture` as the hue changes. Here is a
+  simplified version of its texture drawing code.
+
+  ```python
+  @gui(listen=(), no_save=('picture',))
+  def field(hue: float, picture: Picture, selector, room, width=0.0, height=0.0, cache=None):
+      if not picture.texture:
+          cache.on_retire(cache.current, picture.close)
+      texture = picture.show(selector, hue, room)
+      imgui.get_window_draw_list().add_image(texture, (0.0, 0.0), (width, height))
+  ```
+
+  The caller writes `field(hue, selector=kind, room=room)`. `Picture.show`
+  compares the current inputs with the ones it baked. For a subscription,
+  the state object would detach from the old source when the source changes.
+  `close` releases whatever is still held at retirement and leaves the object
+  ready for reuse. Adding `key=hue` would give each hue a different view
+  identity. Use keys to distinguish items in a collection (section 4).
 
 ## 12. Public views: publish what you build, use what exists
 
