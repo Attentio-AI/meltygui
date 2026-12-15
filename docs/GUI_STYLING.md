@@ -8,6 +8,8 @@ look. The [design direction](GUI_STYLING_REVIEW.md#design-direction)
 explains why.
 The [evidence review](GUI_STYLING_EVIDENCE.md) lists known limits.
 
+**Prefer a [style class](#use-a-class-as-a-live-style) for a look you want to edit.** Give `style_editor` and `style` the same class. One edit reaches every use.
+
 Start with the smallest change that expresses your intent. Use a property to change a look, `inside` to pick calls, `view` to replace a renderer, and `effect` to change how a fill is painted. A view can keep drawing and editing its value the same way under all four.
 
 This guide covers the Rust `@gui` runtime. See [setup](DEVELOPMENT.md#setup) and the [view guide](GUI_VIEW_GUIDE.md) for the host and input model. Effects require the matching native renderer and a `meltygui-imgui` build with `STYLE_EFFECT`. Each numbered example is a complete file. Save them separately and run each with the project's Python, for example `.venv/bin/python camera.py`.
@@ -95,18 +97,31 @@ Ordinary rules such as `background` and `radius` continue inside child views unt
 ### Use a class as a live style
 
 ```python
+from meltygui import os_window, style
+from meltygui.rust import draw_button, style_editor
+
+
 class EntryStyle:
-    radius = 8
+    radius = 6
     font_size = 2
     margin = (4, 2, 4, 2)
 
-raised = style(EntryStyle)
-EntryStyle.radius = 5
-with raised:
-    draw_any(settings)
+
+@os_window(name="Style preview")
+def preview():
+    style_editor(EntryStyle)
+    with style(EntryStyle):
+        draw_button("Preview", width=180, height=48)
 ```
 
-`with style(EntryStyle):` and `@style(EntryStyle)` use the same class attributes.
+Drag a number in the editor. The editor writes the class attribute directly.
+Keep the controls outside the block to hold their own appearance steady.
+Use plain fields for values you want to drag. Define computed rules in code,
+for example `margin = lambda: (0, 0, 0, 0)`. A rule on a class receives the
+named style inputs it requests, with no instance or implicit `self`.
+
+`with style(EntryStyle):`, a stored `raised = style(EntryStyle)` and
+`@style(EntryStyle)` use the same class attributes.
 The class can inherit values and supply rules, effects or an `inside` table.
 Only style keywords are read. Explicit keywords win, including zero and
 `None` (`style(EntryStyle, margin=None)` leaves margin to the surrounding style).

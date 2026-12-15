@@ -39,6 +39,7 @@ VIEWS = {
     'draw_texture': 'meltygui.view.common.texture_view',
     'draw_tiles': 'meltygui.view.common.tiles_view',
     'draw_value': 'meltygui.view.common.value_view',
+    'style_editor': 'meltygui.view.common.style_editor_view',
 }
 # end
 

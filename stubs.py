@@ -10,7 +10,7 @@ It writes three stubs and one table, from the sources alone (nothing is imported
     meltygui/view/__init__.pyi   the modules of `meltygui.view` (and view/common/__init__.pyi)
     meltygui/rust.py             its `VIEWS` table, between the two marker lines
 
-A module-level `@gui` function named `draw_<thing>` is published as `meltygui.rust.draw_<thing>`.
+Module-level `@gui` functions named `draw_<thing>` or `style_editor` are published in `meltygui.rust`.
 rust.pyi declares each one with the signature a caller sees (`signature`): the view's own parameters,
 then the names every `@gui` call takes for the framework (`FRAMEWORK`).
 To publish a package's modules the way `view` is, add it to `PACKAGES` and give it the
@@ -46,7 +46,7 @@ REJECTED = ('glfw_window', 'window_pos')
 
 
 def gui_views():
-    """`draw_*` name -> module, for every module-level function under `@gui`."""
+    """Public view name -> module, for module-level functions under `@gui`."""
     from meltygui.core.runtime.public_exports import _module_statements, _sources
     views = {}
     for path in _sources(ROOT):
@@ -55,7 +55,8 @@ def gui_views():
             continue
         module = '.'.join(('meltygui', *path.relative_to(ROOT).with_suffix('').parts))
         for node in _module_statements(ast.parse(source, filename=str(path)).body):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith('draw_'):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not (
+                    node.name.startswith('draw_') or node.name == 'style_editor'):
                 continue
             for decorator in node.decorator_list:
                 target = decorator.func if isinstance(decorator, ast.Call) else decorator
@@ -150,7 +151,7 @@ def imports(rows):
 def rust_stub(core, views):
     """rust.pyi: the views (and `CORE`'s `draw_*` functions) as signatures, the rest of `CORE` re-exported."""
     needs = {}
-    drawn = {name: module for name, module in (core | views).items() if name.startswith('draw_')}
+    drawn = {name: module for name, module in core.items() if name.startswith('draw_')} | views
     defs = [signature(module, name, needs) for name, module in drawn.items()]
     plain = ''.join(f'import {original}\n' if module is None else f'from {module} import {original}\n'
                     if name == original else f'from {module} import {original} as {name}\n'

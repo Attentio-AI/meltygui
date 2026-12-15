@@ -677,6 +677,10 @@ and input aligned. See the [design rationale](GUI_STYLING_REVIEW.md#design-direc
 and [working examples](GUI_STYLING.md) for relative properties, selectors,
 view swaps and shader effects.
 
+For a look you want to tune, prefer a [style class](GUI_STYLING.md#use-a-class-as-a-live-style).
+Call `meltygui.rust.style_editor(Look)` beside the result and put the ordinary
+view calls inside `with style(Look):`. Pass the class itself to both.
+
 ```python
 FACE = (0.20, 0.24, 0.30)                                            # r, g, b[, a]: a colour is floats
 TEXT = (0.92, 0.94, 0.96)

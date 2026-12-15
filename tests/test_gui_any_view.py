@@ -151,6 +151,25 @@ def field(row):
     return 200., row * ROW + ROW * .5
 
 
+def test_style_editor_writes_through_to_the_style_class():
+    from meltygui.rust import style_editor
+
+    class Look:
+        radius = 6
+        margin = (1, 2, 3, 4)
+
+    host = Host(style_editor, style_type=Look, left=0., top=0., width=400., height=240.)
+    try:
+        drag(host, 200., 220., ROW / 2)
+        assert Look.radius == 11
+        host.click(10., ROW * 1.5)
+        drag(host, 200., 220., ROW * 2.5)
+        assert Look.margin == (6, 2, 3, 4)
+        assert host.result[1] is Look
+    finally:
+        host.close()
+
+
 def test_collection_writes_an_edit_into_the_dict_it_came_from(show):
     inner = {'flag': False, 'count': 3}
     data = {'name': 'melty', 'inner': inner}
