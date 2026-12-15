@@ -260,7 +260,7 @@ from meltygui.core.styling.style_table import EMPTY
 # it as (`margin` four sides, `outline` a width, `font_size` and `weight` a number or
 # stops, `font` a family number or stops of them, `level` a number). One more is its name here,
 # its keyword and check in `style`, and where the binding is told it (`recorder`).
-PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level', 'hierarchy')
+PROPERTIES = ('background', 'radius', 'outline', 'margin', 'font_size', 'weight', 'font', 'level', 'hierarchy', 'expanded')
 # The font properties that take stops.
 STOPPED = ('font_size', 'weight', 'font')
 # All a style gives the things under it: those, and what is no rule of a shape or a font (`over`, `joined`).
@@ -674,6 +674,12 @@ def _hierarchy(value):
         raise TypeError('style(hierarchy=...) takes True or False')
     return value
 
+def _expanded(value):
+    # (Trial F12: disclosure.py holds all of it; the binding is told nothing.)
+    from meltygui.core.styling import disclosure
+    return disclosure.checked(value)
+
+
 def _view(view):
     if not callable(view):
         raise TypeError(f'style(view=...) takes what draws the thing: a view, or anything that can be called, not {view!r}')
@@ -720,12 +726,15 @@ class style:
     thing by what it is and what it is in (a view or any Python function, a type, a name, a
     `Shaped`, or a tuple of them, outermost first). A dict is the table as written; a rule is
     asked with the table around it (`parent`) and answers one: `lambda parent: parent | {...}`.
-    `view` is what draws a thing in place of the function the code called: in a row of a table."""
+    `view` is what draws a thing in place of the function the code called: in a row of a table.
+    `expanded` (trial F12) keeps the branches under the style open (True) or closed (False) and takes
+    their toggle away while it holds: a dict's branches, ImGui's tree nodes and collapsing headers.
+    What the user chose is kept, and is back when the style goes (disclosure.py)."""
     __slots__ = PROPERTIES + ('inside', 'effect', 'view', 'same', 'rules', 'drawn', 'given', 'gives', '_source')
 
     def __init__(self, source=MISSING, /, *, background=MISSING, radius=MISSING, outline=MISSING,
                  margin=MISSING, font_size=MISSING, weight=MISSING, font=MISSING, level=MISSING,
-                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING):
+                 inside=MISSING, effect=MISSING, view=MISSING, hierarchy=MISSING, expanded=MISSING):
         self._source = None
         if source is not MISSING or (isinstance(inside, dict) and
                                      any(type(item) is style and item._source is not None for item in inside.values())):
@@ -740,6 +749,7 @@ class style:
         self.outline = None if outline is MISSING or outline is None else _checked(stroke, outline, self.level)
         self.margin = None if margin is MISSING or margin is None else _checked(sides, margin, self.level)
         self.hierarchy = None if hierarchy is MISSING or hierarchy is None else _checked(_hierarchy, hierarchy)
+        self.expanded = None if expanded is MISSING or expanded is None else _checked(_expanded, expanded)
         self.font_size = None if font_size is MISSING or font_size is None else _checked(scalar, 'font_size', font_size)
         self.weight = None if weight is MISSING or weight is None else _checked(scalar, 'weight', weight)
         self.font = None if font is MISSING or font is None else _checked(faced, font)

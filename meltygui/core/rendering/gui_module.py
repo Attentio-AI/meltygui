@@ -111,6 +111,7 @@ from pathlib import Path
 
 from meltygui.core.rendering.gui_imgui_input import CLICK_PIXELS
 from meltygui.core.rendering.gui_prototype import gui
+from meltygui.core.styling import disclosure
 
 # Lever: the calls an app waits for events with; the first never blocks, the others do.
 WAIT_CALLS = ('poll_events', 'wait_events', 'wait_events_timeout')
@@ -790,6 +791,12 @@ class Imgui(Shared):
     WIDE = True
 
     _pack = None    # hdr_color.style_color, bound with the first hosted app
+
+    # Trial F12: a disclosure a style forces is forced for a guest too (core/styling/disclosure.py). On the
+    # class from the start: the app's module keeps each name it asked for, so one bound later is never seen.
+    tree_node = staticmethod(disclosure.tree_node)
+    collapsing_header = staticmethod(disclosure.collapsing_header)
+    set_next_item_open = staticmethod(disclosure.set_next_item_open)
 
     def __init__(self, app):
         if Imgui._pack is None:

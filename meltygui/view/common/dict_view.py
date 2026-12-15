@@ -40,6 +40,10 @@ open boxes, including the field inside the deepest one. The scroll range and
 hit rectangles then use one pitch independent of which rows are on screen.
 
 Levers: the sizes below, `expand=` (levels open by default; opening one costs a pass over its values).
+Trial F12: a style can force a branch (`style(expanded=True | False)`, core/styling/disclosure.py). A
+forced branch has no chevron and no press: open, its key is a plain label over its rows (or, with the
+`OPEN` lever at 'none', it has no row of its own: `Node.headless`); closed, its row is its summary.
+`Rows.forced` is where that is asked, `Rows.grow` where it decides; `Tree.flipped` is never written by it.
 Not here yet: rows of different heights, sets, add / delete / reorder, search, undo of an edit.
 """
 from bisect import bisect_right
@@ -52,6 +56,8 @@ from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, keyed
+from meltygui.core.styling import disclosure, style_calls
+from meltygui.core.styling.style_table import EMPTY
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
 GAP = 2.                         # space above and below a row's value
@@ -101,8 +107,11 @@ class Node:
     """One open dict: its keys in order, the open dicts among its values (`open`: entry index to Node)
     and the rows it shows (`rows`, its own row excluded). `order` and `starts` are the open entries
     and the row each one stands at, for `entry`. `path` is its keys from the top, `name` the same as
-    the prefix of its rows' view identities. `keyed` is how the dict is read and written."""
-    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent', 'writable')
+    the prefix of its rows' view identities. `keyed` is how the dict is read and written.
+    `table` is the style table in force inside the dict, and `headless` 1 when a style keeps it open
+    with no row of its own: its rows then begin where that row would be."""
+    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent', 'writable',
+                 'table', 'headless')
 
     def __init__(self, value, path, name, parent):
         self.keyed = keyed(value.__class__)
@@ -110,6 +119,7 @@ class Node:
             raise TypeError(f'draw_collection cannot read a {value.__class__.__name__} by keys: see keyed_as (core/rendering/keyed.py)')
         self.value, self.keys, self.open = value, self.keyed.keys(value), {}
         self.path, self.name, self.depth = path, name, len(path)
+        self.table, self.headless = EMPTY, 0
         self.parent = parent if type(value) is tuple else None
         self.writable = (parent is None or parent.writable) if type(value) is tuple else self.keyed.put is not None
 
@@ -137,7 +147,7 @@ class Node:
             self.starts.append(index + below)
             child = self.open[index]
             self.deepest = max(self.deepest, child.deepest)
-            below += child.rows
+            below += child.rows - child.headless
         self.rows = len(self.keys) + below
 
     def entry(self, row):
@@ -146,25 +156,60 @@ class Node:
         at = bisect_right(self.starts, row) - 1
         if at < 0:
             return row, -1
-        index, inside = self.order[at], row - self.starts[at] - 1
-        rows = self.open[index].rows
+        index = self.order[at]
+        child = self.open[index]
+        inside, rows = row - self.starts[at] - 1 + child.headless, child.rows
         return (index, inside) if inside < rows else (index + 1 + inside - rows, -1)
 
 
 class Rows:
     """The rows of one collection: the tree of its open dicts. Made for a dict, a number of levels
-    open by default and the paths whose state is flipped; `window` lists rows, `flip` opens and closes."""
+    open by default and the paths whose state is flipped; `window` lists rows, `flip` opens and closes.
+    `forces` is what a style forces branches by (disclosure.py: `forces`), or None: none is forced."""
 
-    def __init__(self, value, expand, flipped):
-        self.value, self.expand, self.flipped = value, expand, set(flipped)
-        self.top = self.grow(value, (), '')
+    def __init__(self, value, expand, flipped, forces=None):
+        self.value, self.expand, self.flipped, self.forces = value, expand, set(flipped), forces
+        self.growing = []       # the ids of the dicts being grown, outermost first: a forced dict is not opened inside itself
+        self.top = self.root()
 
     count = property(lambda self: self.top.rows)
 
-    def grow(self, value, path, name, parent=None):
+    def root(self):
+        """The node of the whole value, found anew."""
+        return self.grow(self.value, (), '', None, self.forces[0] if self.forces else EMPTY)
+
+    def forced(self, node, key, item):
+        """(whether a style forces the branch `item` under `key` of `node`: True, False or None; the
+        table in force inside it). The rows of the table that end at the branch decide, then the block."""
+        table = node.table
+        if table is EMPTY:
+            return self.forces[1], table
+        given, table = style_calls.item(table, item, key)
+        state = given.expanded if given is not None else None
+        return self.forces[1] if state is None else state, table
+
+    def grow(self, value, path, name, parent=None, table=EMPTY, headless=0):
         """The node of the open dict `value` at `path`, with the nodes of the dicts open below it."""
         node = Node(value, path, name, parent)
-        if len(path) + 1 < self.expand:
+        node.table, node.headless = table, headless
+        if self.forces is not None:
+            # A style may force some: every dict among the values is asked, and one that is left alone
+            # is as the user has it. A pass over the values, as for a level that is open by default.
+            default, bare = len(path) + 1 < self.expand, self.forces[2] == 'none'
+            self.growing.append(id(value))
+            for index, key in enumerate(node.keys):
+                item = node.item(key)
+                if item is MISSING or not nests(item, key):
+                    continue
+                state, inside = self.forced(node, key, item)
+                if state is None:
+                    state, kept = default != (path + (key,) in self.flipped), True
+                else:
+                    state, kept = state and id(item) not in self.growing, False
+                if state:
+                    node.open[index] = self.grow(item, path + (key,), named(name, key), node, inside, int(bare and not kept))
+            self.growing.pop()
+        elif len(path) + 1 < self.expand:
             # Its dicts are open by default: every one that was not flipped shut.
             for index, key in enumerate(node.keys):
                 item = node.item(key)
@@ -184,16 +229,16 @@ class Rows:
         """Follow the dicts where they changed under the tree: returns the node to use for `node`."""
         value = node.value
         if node.keyed.count(value) != len(node.keys):
-            return self.grow(value, node.path, node.name, node.parent)
+            return self.grow(value, node.path, node.name, node.parent, node.table, node.headless)
         for index, child in list(node.open.items()):
             key = node.keys[index]
             item = node.item(key)
             if item is MISSING:
-                return self.grow(value, node.path, node.name, node.parent)
+                return self.grow(value, node.path, node.name, node.parent, node.table, node.headless)
             if item is child.value:
                 node.open[index] = self.check(child)
             elif nests(item, key):
-                node.open[index] = self.grow(item, child.path, child.name, node)
+                node.open[index] = self.grow(item, child.path, child.name, node, child.table, child.headless)
             else:
                 del node.open[index]
         node.measure()
@@ -209,10 +254,10 @@ class Rows:
         index, inside = node.entry(first)
         keys, open = node.keys, node.open
         while row < stop and index < len(keys):
-            if inside < 0:
+            child = open.get(index) if open else None
+            if inside < 0 and not (child is not None and child.headless):
                 found.append((row, node, index))
                 row += 1
-            child = open.get(index) if open else None
             if child is not None and row < stop:
                 row = self.walk(child, max(inside, 0), stop, row, found)
             index, inside = index + 1, -1
@@ -227,10 +272,11 @@ class Rows:
             if at < 0:
                 break
             child, row = node.open[node.order[at]], base + node.starts[at]
-            if row == first or row + child.rows < first:
+            if row == first or row + child.rows - child.headless < first:
                 break
-            found.append((row, child))
-            node, base = child, row + 1
+            if not child.headless:      # (one with no row of its own has no box either)
+                found.append((row, child))
+            node, base = child, row + 1 - child.headless
         return found
 
     def flip(self, row):
@@ -243,12 +289,16 @@ class Rows:
         item = node.item(key)
         if item is MISSING or not nests(item, key):
             return None
-        path = node.path + (key,)
+        path, table = node.path + (key,), EMPTY
+        if self.forces is not None:
+            state, table = self.forced(node, key, item)
+            if state is not None:
+                return None             # a style holds it: nothing toggles it, and the user's choice stays
         self.flipped ^= {path}
         if index in node.open:
             del node.open[index]
         else:
-            node.open[index] = self.grow(item, path, named(node.name, key), node)
+            node.open[index] = self.grow(item, path, named(node.name, key), node, table)
         self.settle(self.top)
         return self.flipped
 
@@ -309,8 +359,9 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     # Asked on every run: a scroll then runs this view, which declares the rows that came into sight.
     scrolled = event.scrolled()
     rows = tree.rows
-    if rows is None or rows.value is not input_value or rows.expand != expand:
-        rows = tree.rows = Rows(input_value, expand, map(tuple, tree.flipped))
+    forces = disclosure.forces() if disclosure.USED[0] else None
+    if rows is None or rows.value is not input_value or rows.expand != expand or rows.forces != forces:
+        rows = tree.rows = Rows(input_value, expand, map(tuple, tree.flipped), forces)
     elif not scrolled:
         # No scroll brought this run: the dict may have changed outside.
         rows.top = rows.check(rows.top)
@@ -329,7 +380,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     items = [node.item(node.keys[index]) for _, node, index in shown]
     if any(item is MISSING for item in items):
         # A key in view is gone: the dict changed outside.
-        rows.top = rows.grow(rows.value, (), '')
+        rows.top = rows.root()
         shown = rows.window(first, count)
         items = [node.item(node.keys[index]) for _, node, index in shown]
     # The dicts that began above the first row in view; one whose row is in view is boxed at that row.
@@ -351,7 +402,9 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             size = imgui.core._box_text(label, node.depth + 2)
             text_y = (line - size.y) * .5
             wide_key = min(arrow + size.x + PAD, max(split - PAD - x, 1.))
-            flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=line)
+            # A branch a style forces has no chevron and no press: its key is a label where it was.
+            state = rows.forced(node, key, value)[0] if forces is not None else None
+            flipped = state is None and branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=line)[0]
             if flipped:
                 # A flip moves only the rows below this one: they are read again, and this same
                 # run declares them where they are now.
@@ -369,7 +422,14 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             draw_list.add_text(x + arrow, y + text_y, table.text, label)
             draw_list.pop_clip_rect()
             held = inner.count(value)
-            draw_list.add_text(split + PAD, y + text_y, table.dim, f'{held} item{"s" * (held != 1)}')
+            summary = f'{held} item{"s" * (held != 1)}'
+            if state is False and disclosure.SUMMARY[0] == 'keys' and held:
+                # Forced shut: what is inside can only be read here. The first keys, then how many more.
+                keys = inner.keys(value)
+                summary = ', '.join(str(one)[:LABEL] for one in keys[:disclosure.KEYS]) + f' +{held - disclosure.KEYS}' * (held > disclosure.KEYS)
+            draw_list.push_clip_rect(split, y, width - BAR, y + line, True)
+            draw_list.add_text(split + PAD, y + text_y, table.dim, summary)
+            draw_list.pop_clip_rect()
             continue
         # A leaf's key, painted here in view coordinates: the body runs for every scroll.
         text_y = (line - imgui.core._box_text('', node.depth + 1).y) * .5

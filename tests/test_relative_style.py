@@ -117,7 +117,7 @@ def row(background=None, radius=None, margin=None, font_size=None, weight=None, 
         outline=None):
     """What a `@style` writes for its view."""
     return {'background': background, 'radius': radius, 'outline': outline, 'margin': margin, 'font_size': font_size,
-            'weight': weight, 'font': font, 'level': level, 'hierarchy': None}
+            'weight': weight, 'font': font, 'level': level, 'hierarchy': None, 'expanded': None}
 
 
 @pytest.fixture(autouse=True)
