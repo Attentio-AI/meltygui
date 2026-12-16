@@ -59,6 +59,45 @@ one place, the rule that interprets it easy to find and the call visible
 where it is used. When two real uses want the same behavior, you have
 evidence for what to share. See [feature ownership](APPS.md#designing-a-feature).
 
+## Design the tool
+
+The author decides which relationships to keep, exaggerate or replace.
+Give them simple, consistent rules for what participates in an edit.
+A stack of overlapping cards might be exactly what they were looking for.
+Test whether the intended card takes the click, the drag stays active
+and the author can reverse it or make another edit. A particular design
+can have a minimum gap. The styling tool should let its author change it.
+
+### What a rule sees
+
+Each style layer receives a design, changes it and passes the result
+inward. An omitted attribute keeps what that scope received. If an outer
+style replaced every background with one color, changing the radius
+inside it leaves that color alone. The original differences may be gone.
+Removing the outer style lets the original differences flow in again.
+
+For an additive rule, `parent` is the surrounding value resolved in this
+layer. `delta` is child minus parent as both entered this layer. Returning
+`parent + delta` keeps their relationship. If a layer changes a pair from
+30 and 20 to 28 and 25, the next layer inherits a difference of −3.
+An unchanged local relationship deserves the same treatment wherever
+it occurs. A different surface behind a card can legitimately change
+its final color. Keep the rule local, without asking it to reconstruct
+the original design or count ancestors.
+
+### How far an edit travels
+
+A label needs only its local inputs to ask for more room. Its row can
+grow, push the next pane and move the edge of the native window. Let
+the change travel as far as the connected layout permits. At a physical
+limit such as the display edge, keep the request editable and try a
+useful approximation. Reverse the drag and check the displaced edges
+as well as the label. Moving an edge and editing the code that defines
+a shared minimum are separate choices.
+
+These are [design goals for styling](GUI_STYLING_REVIEW.md#local-style-rules).
+The [author guide](GUI_STYLING.md) describes what works today.
+
 ## What does the limit make possible?
 
 - **Color.** Drag a channel above white, adjust a second channel and come

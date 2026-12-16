@@ -2487,6 +2487,19 @@ experiments. The placement algorithm remains open.
 
 <a id="local-style-decisions"></a>
 
+- **Simple participation rules** (2026-12-16). Prefer a few consistent
+  rules for which elements participate. Let authors use styles to decide
+  what looks right, including when a result surprises them.
+- **How far an edit travels** (2026-12-16). Carry relative changes as far
+  as the connected layout allows. A larger label can push a column, its
+  neighbors and the native window edge. Keep going until a real limit,
+  such as the edge of the display. Crossing a view or window boundary
+  alone is no reason to switch to absolute placement.
+- **Local defaults** (2026-12-16). An omitted attribute keeps what the
+  local scope received. An explicit rule can preserve a relationship or
+  replace it. A wrapped view may have less information than its caller.
+  It need not reconstruct values from outside the scope or enforce a
+  separate idea of visual harmony.
 - **Power in everyday use** (2026-12-15). Design for developers shaping
   their own tools. Favor the range and speed of edits they can make with
   practice, even when the more powerful interaction takes longer to learn.
