@@ -19,7 +19,7 @@ working in its simplest form, then use it to decide what deserves refinement.
 Expect to revise the code. Keep each choice close to what it affects so the
 next idea is cheap to try.
 
-Each layer transforms the preceding result. Omitted attributes persist. Additive rules receive only the newly resolved `parent` and incoming `delta` (child minus parent). Halve ambiguous sibling gaps once, retaining both shares. Push connected edges through native windows. Editing shared constraints requires separate intent.
+Each layer transforms the preceding result. Omitted attributes persist. Additive rules receive only the newly resolved `parent` and incoming `delta` (child minus parent). Halve ambiguous sibling gaps once, retaining both shares. Push shared layout edges up to the containing native window. Contact alone connects nothing. Editing shared constraints requires separate intent.
 
 See [Designing Melty](docs/DESIGN.md) for worked examples and a design exercise.
 
