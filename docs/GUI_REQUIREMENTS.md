@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-16 (Lukas)  Separate relative styling, layout understanding and placement, differentiation and source discovery, and live editing in the [three implementation comparisons](GUI_STYLING_REIMPLEMENTATION.md). Put all additional framework usage in `~/Desktop/relative-styles` and point the same callers at each experimental worktree.
+
 2026-12-15 (Lukas)  Apply the [design principles](DESIGN.md) across Melty. Design for practiced use and reversible exploration. Start with the interfaces. Write the caller first and make the API easy to remember. “Build the house before painting the mailbox” and expect to iterate on the code.
 
 2026-12-15 (Lukas)  HDR and Rec. 2020 are the default for color choices, including palettes. Keep the default HDR picker and preserve the full range when editing, displaying and saving colors.

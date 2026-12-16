@@ -1,5 +1,7 @@
 # Two waves of relative styling experiments
 
+**16 December 2026.** The [three implementation comparisons](GUI_STYLING_REIMPLEMENTATION.md) have their own briefs and current application list. All additional framework usage for those comparisons belongs in `relative-styles`. The earlier feature trials below remain a separate plan.
+
 **How much control can I put under my fingertips, and how quickly can I explore it?**
 
 The developer using the tool designs it while it runs. A flick of the mouse should be able to rearrange the whole UI at 120 fps. The existing drawing and its Jacobian give the developer somewhere to start. They discover the design by changing a rule, seeing what happens and changing it again.
