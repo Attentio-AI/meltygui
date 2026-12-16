@@ -2497,6 +2497,10 @@ experiments. The placement algorithm remains open.
   alone is no reason to switch to absolute placement. Follow shared layout
   edges to the containing native window. Mere contact with an independent
   window creates no [layout connection](WINDOW_COLLISION_COLUMNS.md#window-to-window-collisions-native-containment-only).
+- **When contained windows cannot fit** (2026-12-16). Once movable edges
+  have exhausted the available room, Lukas favors allowing overlap or
+  clipping so the author can keep editing and reverse the gesture. The
+  choice between those approximations remains open.
 - **Local defaults** (2026-12-16). An omitted attribute keeps what the
   local scope received. An explicit rule can preserve a relationship or
   replace it. A wrapped view may have less information than its caller.
