@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  Include `draw_text` and `draw_list` in the widget library plan. Compare [simple list calls and variants that accept a child item renderer](GUI_WIDGET_INTERFACES.md#list-interface-experiments) before settling the interface.
+
 2026-12-17 (Lukas)  Have the framework refresh the [reference radio group and tabs](GUI_WIDGET_INTERFACES.md#three-reference-designs) after edits so their bodies need no cache parameter or scheduled wake. Preserve continuous typing in `draw_editor`.
 
 2026-12-16 (Lukas)  The [radio group](GUI_WIDGET_INTERFACES.md#three-reference-designs) should work as a loop over buttons that returns the selected value. When the caller accepts the edit, the marker should move without another pointer event or an explicit `cache.wake_next` in the view.

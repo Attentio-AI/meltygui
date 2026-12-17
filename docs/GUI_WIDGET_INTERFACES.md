@@ -178,6 +178,59 @@ look up the list by that key.
 Shift-click toggles one member, as in the [old tab bar](../meltygui/view/tab_view.py)
 and Lukas's April 2 brief. Radio buttons still select one value.
 
+### List interface experiments
+
+**Agreed on December 17.** Build toward `draw_list` for selection and
+`draw_text` for plain text. Compare several ways to write the list before
+choosing its signature. These calls are sketches. The renderer keyword,
+its arguments and who handles a row press are open.
+
+Use the same task finder for each version. First try plain names, then
+stable task IDs whose titles can repeat. Finally show a second line and
+a control within a row.
+
+```python
+# Plain choices
+_, task = draw_list(task, choices=names)
+
+# Same interaction, separate display names
+_, task_id = draw_list(task_id, choices=ids, label=title)
+
+# Candidate A. The list owns selection and draws the highlight.
+@gui(height=None)
+def task_details(input_value: str):
+    draw_text(title(input_value))
+    draw_text(status(input_value))
+
+
+_, task_id = draw_list(task_id, choices=ids, item=task_details)
+```
+
+```python
+# Candidate B. The child can show selection and report a press.
+@gui(height=None)
+def task_button(input_value: str, selected=False):
+    mark = "●" if selected else "○"
+    pressed, _ = draw_button(f"{mark}  {title(input_value)}", width=None)
+    return pressed, input_value
+
+
+_, task_id = draw_list(task_id, choices=ids, item=task_button)
+```
+
+Compare the simple calls and both renderer contracts with replacing a
+default row through a scoped style. In each case the first argument to
+`draw_list` is the selection. The child's first argument is one choice.
+The list owns scrolling, stable keys, keyboard navigation and the selected
+value or list. A child should never need the whole list's state.
+
+Try a star button inside the row. Can it toggle a favorite without also
+opening the task? Filter, reorder and resize the list while two titles
+match. Increase the font and margin, then scroll to the last row. Try
+the same calls in a chat sidebar and the single-line session picker.
+Compare the amount of caller code, what the child needs to know, whether
+it can be styled independently and how many offscreen bodies run.
+
 ### Editing the collection itself
 
 ```python

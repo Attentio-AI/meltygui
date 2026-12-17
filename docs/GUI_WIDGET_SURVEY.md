@@ -43,6 +43,7 @@ before copying an example. The table below covers all 18 entries in
 | Inspect a value, settings, property tree | `draw_any(model)`, `draw_collection(settings, expand=1)` | Dispatch by value or edit a keyed collection. `draw_value` and `draw_none` are display fallbacks. |
 | Run a Python function | `draw_function(fn)` | Edit arguments and call a function that returns promptly. |
 | Code, document, multiline or submit field | `draw_editor(Source(path))` | Code uses `Source`. Strings can use `single_line=True, on_submit=send`. |
+| Edit a Python file as a property tree | `source = Source(path)` then `draw_editor(source)` and `draw_any(source.tree)` | Both panes work on [the same source](../meltygui/model/source_model.py). |
 | Right-click menu | `@context_menu({"Reset": reset})` from `meltygui` | The decorator assembles sections for `draw_context_menu`. |
 | Splitter, panes, rearrangeable tiles | `columns`, `rows` from `meltygui`, or `draw_tiles(tree, views=VIEWS)` | Fixed composition or user-chosen tile contents. |
 | Pattern, textured background | `draw_texture("grid")` | Procedural patterns. |
@@ -62,7 +63,8 @@ in that demo.
 
 ## Build order
 
-Everything below is a proposal. The levels describe reuse. A widget can
+Lukas approved `draw_text` and `draw_list` as priorities. The signatures
+and build order are proposals. The levels describe reuse. A widget can
 move up or down as the implementations teach us what belongs together.
 Use the [agreed vocabulary](GUI_WIDGET_INTERFACES.md#parameter-vocabulary).
 
@@ -112,8 +114,8 @@ intact. I would settle the first three with callers before the second wave.
    to a scalar when swapping views.
 3. **Parts and styling.** I'd publish `draw_tab` with `draw_tabs` so
    `(draw_tabs, draw_tab)` is importable from the application's usual
-   namespace. Test the same need on a single row in a list. Start with a
-   replaceable row view before adding a custom renderer parameter. A
+   namespace. For lists, [compare simple calls and explicit item renderers](GUI_WIDGET_INTERFACES.md#list-interface-experiments)
+   alongside a row replaced through style. A
    string of draw-list commands in one body hides individual rows from
    selectors.
 4. **Overflow.** Compare wrapping tabs with putting the remaining tabs in a
@@ -140,7 +142,7 @@ interactions and reading the code.
 | C. Numbers | Change speed, drag through zero and back, type a value, and reuse the call for int and float. Include an unbounded HDR value and a read-only value. |
 | D. Progress | Display several jobs at zero, partial and complete. Reorder them and stop updates. The display should rest and retain the right job identity. |
 | E. Choice identity | Use duplicated basenames, `1` and `"1"`, a filtered-out current value and an in-place list. Reorder while selected. Start with the reference radio and tab callers. |
-| F. Scrolling choices | Test 0, 1 and 10,000 rows. Shrink the choices while open, press Down and Enter, change margins, scroll to the final row and click it. Use the finder and a popup as two callers. |
+| F. Scrolling choices | Compare the [list interfaces](GUI_WIDGET_INTERFACES.md#list-interface-experiments) on the same finder. Test 0, 1 and 10,000 rows. Shrink choices, press Down and Enter, change margins and click the final row. Repeat in a popup. |
 
 A, B, C and D work on the primitives. E and F explore the two questions
 that could otherwise block all the choice widgets. They can run beside the
@@ -187,6 +189,28 @@ imports, guessed parameter names, existing views used, new local controls
 and any trips into the legacy sources. Run the same tasks with the new
 index and compare the resulting callers. A local control is justified if
 the agent can demonstrate a missing interaction.
+
+### Discovery survey, December 17
+
+Six fresh Opus 5.5 agents worked in three pairs. Each pair received the
+same brief without API names. Both could use the guide, exports and stubs.
+One also started with the Available today index above. They recorded first
+guesses and wrote caller sketches. We checked the imports against the
+published names and inspected the calls. No sketches were executed.
+
+| Brief | Both agents imported from `meltygui.rust` | Where they differed or got stuck |
+| --- | --- | --- |
+| Settings with a checkbox, combo, gain, HDR and reset | `draw_bool`, `draw_dropdown`, `draw_float`, `draw_color` | Both corrected `draw_checkbox`, `draw_combo` and `draw_drag_float`. Both found `@context_menu`. One added an invalid `cache.invalidate()` call. The [menu handler](../meltygui/view/common/context_menu_view.py) already invalidates the owner. |
+| Edit a Python file beside a styled property tree | `draw_editor`, `draw_any`, `style_editor` | The guide-only sketch used `source.tree`. The index-assisted sketch required a source-backed class and missed the general tree. The index above now shows the expression. |
+| Filter tasks with duplicate titles, run one, show status | `draw_str`, `draw_button` | Both guessed `draw_list` and `draw_text`, then built a local scroller of keyed buttons. Both declared every filtered row and used a read-only string field for status. |
+
+All six sketches used published view names in their final imports. Each
+pair converged on the same imports. The sample is too small to infer an
+index advantage. Correct imports alone missed important differences.
+For the next comparison check whether the code edits an arbitrary file,
+displays a status line and declares only the visible rows. Use the
+[list experiment](GUI_WIDGET_INTERFACES.md#list-interface-experiments)
+to compare a plain title with a child view on that same task finder.
 
 ## Survey scope
 
