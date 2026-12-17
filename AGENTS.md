@@ -97,7 +97,7 @@ one thing, edited from either side.
 
 **A `draw_any` inspector for settings or style presets.** Give each preset
 its own `@save(to_code=True)` class. Create `dusk = Source(Dusk)` once.
-Call `draw_any(dusk.tree)` or simply `draw_any(dusk)` in the inspector.
+Call `draw_any(dusk)` in the inspector.
 Wrap the preview in `with style(Dusk):`. The [same fields](docs/DESIGN.md#start-with-the-interfaces)
 drive both. Adding a field to the class adds its control.
 

@@ -8,7 +8,7 @@ look. The [design direction](GUI_STYLING_REVIEW.md#design-direction)
 explains why.
 The [evidence review](GUI_STYLING_EVIDENCE.md) lists known limits.
 
-**Prefer a [style class](#use-a-class-as-a-live-style) for a look you want to edit.** For a [`draw_any` inspector](DESIGN.md#start-with-the-interfaces), create `dusk = Source(Dusk)` once, call `draw_any(dusk.tree)` and apply `style(Dusk)`. One edit reaches every use.
+**Prefer a [style class](#use-a-class-as-a-live-style) for a look you want to edit.** For a [`draw_any` inspector](DESIGN.md#start-with-the-interfaces), create `dusk = Source(Dusk)` once, call `draw_any(dusk)` and apply `style(Dusk)`. One edit reaches every use.
 
 Start with the smallest change that expresses your intent. Use a property to change a look, `inside` to pick calls, `view` to replace a renderer, and `effect` to change how a fill is painted. A view can keep drawing and editing its value the same way under all four.
 

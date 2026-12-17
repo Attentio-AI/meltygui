@@ -83,9 +83,8 @@ A search field can use a string.
 
 To [edit a preset with `draw_any`](DESIGN.md#start-with-the-interfaces),
 define its fields on a `@save(to_code=True)` class. Create `dusk = Source(Dusk)`
-once and call `draw_any(dusk.tree)` in the inspector. The following
-`with style(Dusk):` reads the updated class. `draw_any(dusk)` exposes the
-[same editable keys](NATIVE_EDITOR.md#sourcetree-the-code-as-keys-and-values).
+once and call `draw_any(dusk)` in the inspector. The following
+`with style(Dusk):` reads the updated class.
 Passing the bare class to `draw_any` displays its read-only representation.
 
 ### Controls on one line
@@ -900,9 +899,8 @@ and [working examples](GUI_STYLING.md) for relative properties, selectors,
 view swaps and shader effects.
 
 For a look you want to tune, prefer a [style class](GUI_STYLING.md#use-a-class-as-a-live-style).
-Use [`draw_any(dusk.tree)`](#code-and-controls) for a preset's source fields
-or `meltygui.rust.style_editor(Dusk)` for its live attributes. Keep the
-inspector outside `with style(Dusk):` so only the preview changes.
+Keep [`draw_any(dusk)`](#code-and-controls) outside `with style(Dusk):`
+so only the preview changes.
 
 ```python
 FACE = (0.20, 0.24, 0.30)                                            # r, g, b[, a]: a colour is floats

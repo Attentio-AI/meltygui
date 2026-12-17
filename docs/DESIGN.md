@@ -36,7 +36,7 @@ class Camera:
 def inspector():
     with columns(("Style", "Camera")) as panes:
         with panes.cell("Style"):
-            draw_any(dusk.tree)
+            draw_any(dusk)
         with panes.cell("Camera"), style(Dusk):
             draw_any(Camera.settings, expand=1)
 ```
