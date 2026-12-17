@@ -131,12 +131,10 @@ intact. I would settle the first three with callers before the second wave.
 
 [First-wave assignments and shared comparisons](GUI_WIDGET_WAVE_ONE.md)
 
-I'd give **18 Opus agents** six assignments, three independent implementations
-each. Write the same caller and checks once for each row before starting
-the candidates. Compare the current library alongside every candidate.
-Each implementation gets its own worktree. Preserve the original caller,
-local saved state and a one-command demo. Choose after trying the
-interactions and reading the code.
+The original plan allocated three independent attempts to each of six
+assignments. Use the [trial plan](GUI_WIDGET_WAVE_ONE.md#how-to-run-a-trial)
+to measure first-pass quality and identify friction. The table is for
+review after submission.
 
 | Assignment | Shared comparison |
 | --- | --- |
@@ -149,16 +147,9 @@ interactions and reading the code.
 
 A, B, C and D work on the primitives. E and F explore the two questions
 that could otherwise block all the choice widgets. They can run beside the
-primitives. Reconcile overlapping work in the value and choice modules once
-per family. Do not merge three competing measurements or row engines.
-
-**Next waves.** Compare radio, tabs, list, menu and breadcrumbs against the
-chosen lower layers. Use one file browser to exercise the winners together,
-then try the other five applications. Compare candidates on the caller
-staying unchanged, the simplicity of the body, actual input and geometry,
-and measured frame cost. Have the author show their ideal body next to
-what they needed to write. Repeated workarounds are candidates for the
-framework backlog.
+primitives. Keep the implementations separate while we improve how agents
+work. The [file browser](GUI_WIDGET_CALLERS.md#1-browse-a-folder-and-preview-a-file)
+remains a possible integration exercise for a later round.
 
 ### What is already known
 

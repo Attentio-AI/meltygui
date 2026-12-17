@@ -1,9 +1,30 @@
 # First widget wave
 
-**Prepared 17 December 2026.** Compare three independent implementations
-of each of six assignments. This is a plan for 18 Opus agents. No
-candidate has been selected. The public API is listed in
-[the widget catalog](GUI_WIDGET_SURVEY.md#available-today).
+**17 December 2026.** Can a fresh agent take an ordinary request and
+independently deliver a working view that reads like the
+[reference examples](../examples/widget_designs.py)? Use the six
+assignments below to improve instructions, documentation and tools.
+Keep the submissions as evidence. Library integration is deferred.
+
+## How to run a trial
+
+Give the agent the user's task, the agreed call and its workspace. Let
+it find the usual project guidance, run checks and fix its own mistakes.
+Observe without sending hints, diagnoses or review requests. If the agent
+gets stuck, keep the failure. Preserve the first submitted result, its
+tool calls and any tests it chose to run. Review it separately.
+
+Record the first attempt to run the view and the first submission
+separately. A self-correction tells us where the environment caused
+friction even when the finished view works. Count every attempt, including
+unfinished ones. A1 and F2 received coaching and belong to the pilot
+record only.
+
+After review, change the smallest useful part of the environment and try
+again with fresh agents and clean copies. Include an unfamiliar task to
+check whether the improvement carries over. Keep the following fixtures
+and pilot observations for the reviewer. Avoid copying them into the task
+prompt.
 
 ## Shared caller
 
@@ -64,7 +85,7 @@ passed child that receives selection and reports a press. Use the
 Try a favorite button inside one row. Watch whether it also opens the job.
 Keep `item=` provisional until the comparison.
 
-## How to choose
+## Review after submission
 
 1. Use the candidate from an outside caller. Try nested and floating views,
    empty data and previously saved state. Open two instances and change
@@ -76,10 +97,14 @@ Keep `item=` provisional until the comparison.
    an edit and after reopening. Record idle body runs and any duplicate
    renders. Measure shared framework changes separately from concurrent
    builds.
-4. Choose once per family after using all three. Review overlap between A
-   and C on the value views, and E and F on choices. Bring a single
-   implementation of each shared behavior into the next layer. The first
-   integrated caller is the [file browser](GUI_WIDGET_CALLERS.md#1-browse-a-folder-and-preview-a-file).
+4. Compare each submission to the examples. Could you write the view
+   again from memory? Does it reuse existing views and let Melty own
+   layout, state and invalidation? Record the code you would have to
+   rewrite and why. Leave the submitted implementation intact.
+5. Locate the first wrong turn in the tool calls. Did the agent find the
+   right example? Did it follow the example and still fail? Did the
+   checks catch the failure? Identify what to change and how a fresh run
+   could disprove the diagnosis.
 
 ## Reference observations
 
@@ -120,7 +145,7 @@ on an otherwise quiet machine, one candidate at a time.
     --output .venv/comparison/redraw.json
 ```
 
-## Worktrees and launch order
+## Original worktree allocation
 
 Use `~/Desktop/meltygui-` followed by the suffix in the table. A1 is
 `~/Desktop/meltygui-size-intrinsic`. The numbers identify assignments
@@ -174,16 +199,10 @@ their implementations independent of the other candidates.
 - Treat a red mark as a framework diagnostic. The comparison still
   counts duplicate runs with developer mode off.
 
-## Brief for each agent
+## Example task prompt
 
-Read your assignment, the interface sketches and the reference observations.
-Use the comparison before changing anything. Make the smallest view you
-would enjoy writing again from memory. Keep application state with the caller
-and style choices outside the behavior. Flag a substantial increase in shared
-framework code. Use the result, then ask “What do I wish I could do next?”
-Try building that too. Keep the original comparison runnable.
-
-Bring back the worktree, runnable example, shortest useful caller, actual
-return values, comparison output, interactions tried and any failures.
-Identify shared changes and how another widget would reuse them. Leave the
-selection of a winner and integration to the review across all three.
+I want to find a job in a list of 10,000 where two jobs can have the
+same title. Build a reusable `@gui` view with
+`draw_list(selected, options=jobs, label=title, search_text=query)`.
+I want to customize the contents of a row and still select the right
+job. Work in the assigned experiment and leave a runnable example.

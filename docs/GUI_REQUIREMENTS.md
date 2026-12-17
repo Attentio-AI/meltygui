@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  The [widget trials](GUI_WIDGET_WAVE_ONE.md) measure how reliably agents independently produce working views that read like the reference examples. Observe failures without coaching or revising the submissions. Improve the global instructions, MeltyGUI docs and tools between runs. Defer library integration for now.
+
 2026-12-17 (Lukas)  Keep double render diagnostics for framework work. Client apps run quietly by default. Enable the red outline and label with `Toggles.developer_mode = True`.
 
 2026-12-17 (Lukas)  [Use Source directly](NATIVE_EDITOR.md#sourcetree-the-code-as-keys-and-values) for recursive dictionary access and `draw_any(source)`. Keep `.tree` available. Edits from code, held branches and the property view should reach cached readers without the caller managing invalidation.
