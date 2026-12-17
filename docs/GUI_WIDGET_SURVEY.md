@@ -212,6 +212,10 @@ displays a status line and declares only the visible rows. Use the
 [list experiment](GUI_WIDGET_INTERFACES.md#list-interface-experiments)
 to compare a plain title with a child view on that same task finder.
 
+A [larger follow-up](SOURCE_DISCOVERY.md) compares the first guesses and
+lookup results of 36 fresh sessions. It also checks why `Source.tree` can
+be hard to find through completion.
+
 ## Survey scope
 
 Twenty Opus 5.5 reports covered current views (3), legacy behavior (3),
