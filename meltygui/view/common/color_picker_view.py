@@ -58,7 +58,7 @@ from meltygui.model.color_model import _srgb_plus_marker
 from meltygui.model.color_model import _srgb_plus_pick
 from meltygui.model import display_model
 from meltygui.model.display_model import Display
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, draw_float, high, look, row
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, draw_float, fit as fit_box, look, row
 
 # Levers: sizes in logical pixels.
 PEAK = 32.0                     # the brightest colour a picker can show, in multiples of white: 5 stops
@@ -929,8 +929,9 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
 def draw_color(input_value: tuple, selector=HDR, headroom=PEAK, hardware_max=None, sdr_white_max=None, editable=True,
                width=0.0, height=0.0, canvas=None, event=None):
     """A chip of the colour; a press opens the picker under it. Returns (True, colour) in every
-    run the picker changed it. The chip is drawn from what the picker returned."""
-    height = high(height, canvas)
+    run the picker changed it. The chip is drawn from what the picker returned. A wrapping width
+    (`width=None`) is twice the chip's height."""
+    width, height = fit_box(width, height, canvas, 2.0 * (height if canvas.height is not None else box_row()))
     color = whole(input_value)
     event.reach(0.0, 0.0, width if editable else 0.0, height)
     if not editable:

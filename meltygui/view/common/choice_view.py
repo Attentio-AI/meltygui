@@ -27,7 +27,7 @@ import meltygui_imgui as imgui
 import meltygui.core.windowing.window_constants as glfw
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, high, look, row
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, fit, look, row
 
 TINT = SLATE                    # the tint the box's and the list's colours are made from
 GAP = 2.0                       # between the box and the list
@@ -152,8 +152,14 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
 @gui(cursor=mouse_cursor.HAND, height=None)
 def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, canvas=None, event=None):
     """Returns (True, choice) in the run another one is picked. The box shows what the list
-    returned, so a pick is seen in the run it is made in."""
-    height = high(height, canvas)
+    returned, so a pick is seen in the run it is made in. A wrapping width (`width=None`) is that
+    of the longest label, so a pick does not move the box's edge."""
+    if canvas.width is None:
+        labels = [text for text, _ in entries(choices, label)] + [shown(choices, input_value, label)]
+        across = max(imgui.core._box_text(text).x for text in labels) + 3.0 * PAD + imgui.core._box_text(ARROW).x
+    else:
+        across = width
+    width, height = fit(width, height, canvas, across)
     pressed = event.left_mouse_down()
     hot = event.is_hovered()
     picked, value = options(input_value, name='options', popup=pressed, choices=choices, label=label,
