@@ -96,6 +96,20 @@ def high(height, canvas, fills=1):
     return height
 
 
+def fit(width, height, canvas, text):
+    """The size a value view draws in: the one its caller gave, or on an axis that wraps `text` with
+    PAD on either side across and `box_row()` high, which is then what the view measures."""
+    across = canvas.width is None
+    tall = canvas.height is None
+    if across:
+        width = min(width, imgui.core._box_text(text).x + 2. * PAD)
+    if tall:
+        height = min(height, box_row())
+    if across or tall:
+        imgui.dummy(width if across else 0., height if tall else 0.)    # the box is a draw list shape
+    return width, height
+
+
 def look(tint):
     """The colour table of a view tinted `tint`. To restyle the views, change a row. A table is kept
     per tint and per version of this function, so an edit here shows at once; one to a `Tint`
@@ -339,9 +353,9 @@ def number(value, tint, shown, step, editable, width, height, cache, draw_state,
 @gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field', 'start'), height=None)
 def draw_int(input_value: int, editable=True, field=None, start=None, width=0.0, height=0.0, canvas=None,
              draw_state=None, cache=None, event=None):
-    """A whole number: drag sideways to change it, click to type it."""
+    """A whole number: drag sideways to change it, click to type it. `width=None` is as wide as the number."""
     warm()
-    height = high(height, canvas)
+    width, height = fit(width, height, canvas, str(input_value))
     value = number(input_value, INT, str, lambda start: 1, editable, width, height, cache, draw_state, field, start,
                    event)
     return value != input_value, value
@@ -351,9 +365,10 @@ def draw_int(input_value: int, editable=True, field=None, start=None, width=0.0,
 @gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field', 'start'), height=None)
 def draw_float(input_value: float, editable=True, field=None, start=None, width=0.0, height=0.0, canvas=None,
                draw_state=None, cache=None, event=None):
-    """A number: drag sideways to change it by hundredths of what it was, click to type it."""
+    """A number: drag sideways to change it by hundredths of what it was, click to type it. `width=None` is as
+    wide as the number."""
     warm()
-    height = high(height, canvas)
+    width, height = fit(width, height, canvas, format(input_value, DIGITS))
     value = number(input_value, FLOAT, lambda value: format(value, DIGITS), lambda start: max(abs(start), 1.0) * FINE,
                    editable, width, height, cache, draw_state, field, start, event)
     return value != input_value, value
