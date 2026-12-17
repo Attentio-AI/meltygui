@@ -146,6 +146,34 @@ Reserve an agent desktop when starting the interactive check and release
 it when done. Use A1 through F1, then A2 through F2 and A3 through F3
 for the separate quiet timing pass. Run implementation work in parallel.
 
+## Pilot notes
+
+A1 ran as `1683dd61-b1f3-4517-b748-1036d55ab6ed` and F2 as
+`063a34e4-d00f-43e0-bf7f-e0985dac7e47`. These are experiments. Keep
+their implementations independent of the other candidates.
+
+- Run the benchmark directly so its exit status reaches the tool. A render
+  error can look like a tiny field or an idle list. The benchmark now fails
+  with the original message. In a [Host](../tests/editor_host.py) test,
+  `check_render(host)` from `benchmark_widget_comparison` checks the same
+  thing. Check after the action, before another frame can clear the error.
+- [Button sizing](../tests/test_button_view.py) and [text editing](../tests/test_gui_any_view.py)
+  show how to measure a real rectangle and type inside it. Check fixed and
+  fill sizes too. The stock closed dropdown formats one label for 10,000
+  choices at fixed and fill widths. Count label calls before timing.
+- [Scrolling](GUI_VIEW_GUIDE.md#8-lists-and-scrolling) and
+  [the collection view](../meltygui/view/common/dict_view.py) show how
+  to declare visible rows. For [injected state](GUI_VIEW_GUIDE.md#5-state)
+  use `def view(input_value, found: Found, options=()):`. A plain class
+  parameter defaulted to `None` receives `None`. Try a reordered list
+  of the same length and a click below the last filtered result.
+- For a standalone demo, put `@os_window` directly on a plain function.
+  It starts automatically. Omit a second decorator and a call to the
+  function. For a demo imported by a test, use the guard at the bottom of
+  [widget_comparison.py](../examples/widget_comparison.py).
+- Treat a red mark as a framework diagnostic. The comparison still
+  counts duplicate runs with developer mode off.
+
 ## Brief for each agent
 
 Read your assignment, the interface sketches and the reference observations.
