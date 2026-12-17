@@ -19,13 +19,11 @@ working in its simplest form, then use it to decide what deserves refinement.
 Expect to revise the code. Keep each choice close to what it affects so the
 next idea is cheap to try.
 
+Each layer transforms the preceding result. Omitted attributes persist. Additive rules receive only the newly resolved `parent` and incoming `delta` (child minus parent). Halve ambiguous sibling gaps once, retaining both shares. Push shared layout edges up to the containing native window. Contact alone connects nothing. Editing shared constraints requires separate intent.
+
 See [Designing Melty](docs/DESIGN.md) for worked examples and a design exercise.
 
 ## Building with Melty
-
-**Default to HDR and Rec. 2020.** Call `draw_color` or `draw_color_picker`
-without `selector=` to keep the full HDR picker. Preserve negative RGB
-channels and values above 1.0 in Melty's extended sRGB tuples.
 
 **Use Melty’s built-in behavior when composing a UI.** Choose the existing
 component that owns the interaction, even if the brief only describes how it
@@ -44,6 +42,10 @@ divider and the window edges before release.
 `width=None` or `height=None` wraps contents.
 `width=1e8` or `height=1e8` fills the remaining parent space.
 For a full-width row that wraps its height, use `width=1e8, height=None`.
+
+**Default to HDR and Rec. 2020.** Call `draw_color` or `draw_color_picker`
+without `selector=` to keep the full HDR picker. Preserve negative RGB
+channels and values above 1.0 in Melty's extended sRGB tuples.
 
 **Models expose stateful systems as Python values; plain views render them;
 core_render injects reusable plumbing; Melty owns shared/global runtime state.**

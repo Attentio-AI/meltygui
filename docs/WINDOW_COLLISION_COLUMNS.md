@@ -66,7 +66,7 @@ For example, two windows may have vertical order `A.top < B.top < A.bottom < B.b
 
 A child can compress until its minimum size; contact then propagates to other edges and shifts the layout. Outside-facing edges meeting each other use contact without an invented outer margin. Historical requirements retain interior spacing/order for overlapping edges; exact spacing values are layout policy rather than a universal value specified here.
 
-If available space cannot satisfy all minimum sizes, do not silently invent a new overlap policy or violate the display/size constraints. The historical request is to propagate the constraint to movable outer geometry, including opposite-edge motion when packed. The precise fallback when the backend cannot supply enough space remains unresolved.
+First propagate the constraint to movable outer geometry, including opposite-edge motion when packed. If the containing frame still cannot accommodate all minimum sizes, favor a reversible approximation that keeps the gesture active. Overlap between contained windows or clipping at the frame are both reasonable options (Lukas, 16 December 2026). The choice remains open. Check that the author can still reach the control and drag back.
 
 ## Nested windows and coordinate relationships
 

@@ -142,6 +142,18 @@ layers and the proposal to apply their combined placement once remain open.
 Returning `parent + delta` preserves the local difference. With an 18 pt parent and a 12 pt child, raising the parent to 24 pt takes the child to 18 pt because its offset is −6 pt.
 
 Each subsequent layer computes the difference from the values it receives.
+If the first layer instead sets the pair to 24 and 16, the second sees
+−8. Moving the parent to 26 with the same relative rule gives 18.
+Leaving font size out of the second layer keeps 24 and 16. A local rule
+can replace a relationship completely. A later layer may have no way
+to recover it from its inputs.
+
+**Test the transformation.** Compare the same local inputs in two
+contexts, then deliberately change the surroundings. Check both the
+value the author requested and the visible response. A rule that changes
+only radius should preserve the incoming background, even if an earlier
+rule replaced it. A test can pin the exact appearance of a chosen style.
+Leave the author free to choose another one. See [Design the tool](DESIGN.md#design-the-tool).
 
 ## Shared space and visual ownership
 
