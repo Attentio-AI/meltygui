@@ -307,7 +307,8 @@ def number(value, tint, shown, step, editable, width, height, cache, draw_state,
     elif editable:
         if event.left_mouse_down():
             start = value
-        if event.left_mouse_drag() and start is not None:
+        # The release can carry the drag's last motion (a quick flick): it is part of the drag.
+        if (event.left_mouse_drag() or event.left_mouse_up()) and start is not None:
             value = kind(start + int(event.total_dx / NOTCH) * step(start))
         if event.left_mouse_clicked():
             field = Field(repr(value), node)    # a click: type the number
