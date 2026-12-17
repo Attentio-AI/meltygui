@@ -35,6 +35,7 @@ VIEWS = {
     'draw_function': 'meltygui.view.common.function_view',
     'draw_int': 'meltygui.view.common.value_view',
     'draw_none': 'meltygui.view.common.value_view',
+    'draw_query': 'meltygui.view.common.query_view',
     'draw_str': 'meltygui.view.common.value_view',
     'draw_texture': 'meltygui.view.common.texture_view',
     'draw_tiles': 'meltygui.view.common.tiles_view',

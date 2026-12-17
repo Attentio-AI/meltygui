@@ -360,10 +360,11 @@ def draw_float(input_value: float, editable=True, field=None, start=None, width=
 
 
 @is_default_for(str)
-@gui(cursor=mouse_cursor.TEXT, no_save=('field',), height=None)
-def draw_str(input_value: str, editable=True, field=None, width=0.0, height=0.0, canvas=None, draw_state=None,
-             cache=None, event=None):
-    """A line of text: click to type. A text of several lines, or a very long one, is shown read only."""
+@gui(cursor=mouse_cursor.TEXT, no_save=('field', 'asked'), height=None)
+def draw_str(input_value: str, editable=True, focus=False, field=None, asked=False, width=0.0, height=0.0, canvas=None,
+             draw_state=None, cache=None, event=None):
+    """A line of text: click to type. A text of several lines, or a very long one, is shown read only.
+    `focus=True` hands it the keyboard, typing at the end, in the run it turns true."""
     warm()
     height = high(height, canvas)
     value = input_value
@@ -381,9 +382,16 @@ def draw_str(input_value: str, editable=True, field=None, width=0.0, height=0.0,
     event.reach(0.0, 0.0, width if typing else 0.0, height)
     if event.focus_lost():
         field = None
+    # `focus` asks in the run it turns true: the True a run of this view alone reads from its state is no new ask.
+    handed = focus and not asked
+    draw_state.asked = focus            # writing the same value costs nothing
     if typing:
         if field is None and event.left_mouse_down():
             field = Field(value, cache.current, whole=False)
+        elif field is None and handed:
+            cache.focus.take(cache.current)
+            field = Field(value, cache.current, whole=False)
+            field.session.doc.select(len(value))
         if field is not None:
             field.pointer(event)
     if field is not None and (pressed or text):
