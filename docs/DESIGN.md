@@ -53,9 +53,11 @@ above it. A [wrapped button followed by a field](GUI_VIEW_GUIDE.md#controls-on-o
 leaves the field exactly the space that remains. A later call cannot ask
 an earlier one to leave room.
 
-A style wrapper gives the author a different place to reason about the
-whole arrangement. The view can stay in ordinary Python order even when
-a style changes how its parts appear together.
+That order is a preference for writing views. A style author works at the
+level of the whole arrangement. The style system must work with the view
+as written, even if it mixes manual positions, conditional calls and a
+field that takes all the space before its button runs. The style author
+can choose either visual order without rewriting the view.
 
 ## Build the house before painting the mailbox
 

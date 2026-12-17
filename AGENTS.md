@@ -42,8 +42,15 @@ divider and the window edges before release.
 `width=None` or `height=None` wraps contents.
 `width=1e8` or `height=1e8` fills the remaining parent space.
 For a full-width row that wraps its height, use `width=1e8, height=None`.
-On one line, draw fixed-width and wrapped controls first. Put the control
-that fills the remaining width last, as in the [button and field example](docs/GUI_VIEW_GUIDE.md#controls-on-one-line).
+
+**When writing `@gui` views**, prefer fixed-width and wrapped controls first
+on a line, followed by the control that fills the remaining width. See the
+[button and field example](docs/GUI_VIEW_GUIDE.md#controls-on-one-line).
+
+**When working on styles**, keep the system independent of these authoring
+conventions. Styles must work on messy views as written, including views
+that put the filling control first. Styles are free to arrange controls in
+either order.
 
 **Default to HDR and Rec. 2020.** Call `draw_color` or `draw_color_picker`
 without `selector=` to keep the full HDR picker. Preserve negative RGB

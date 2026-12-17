@@ -95,17 +95,17 @@ releasing. Can you tell which constraint changed and undo just that edit?
 **Explored.** The `meltygui-wrap-trailing` worktree compared copied
 measurements with a real wrapped button in `examples/wrap_trailing.py`.
 The button learned its width before the field ran, even when shown on
-the right. The [local rule](GUI_VIEW_GUIDE.md#controls-on-one-line) keeps
-that order visible in the code. Draw Center first and let the pan field
-fill the rest.
+the right. When [writing the view](GUI_VIEW_GUIDE.md#controls-on-one-line),
+we prefer to draw Center first and let the pan field fill the rest.
 
 ### Reorder controls through a style
 
 **Proposed by Lukas.** Could a relative style reorder elements in the
-draw list? Take the same row and move Center to the right of the field
-from outside the view. Keep the Python calls and their return values in
-the original order. Compare changing paint order with changing where the
-controls sit on the line. Which does the author want when controls overlap?
+draw list? Try two unchanged views. One draws Center first. The other
+fills the line with the field before drawing Center and clips the button.
+Can a style put Center on either side in both views while each Python
+function keeps its own call order and return values? Compare changing
+paint order with moving the controls along the line.
 
 Lengthen the caption, drag the field, then remove the style. Do clicks,
 focus and the current value stay with the intended control throughout?

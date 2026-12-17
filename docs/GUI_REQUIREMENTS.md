@@ -1,6 +1,6 @@
 # Rust `@gui`: requirements and design decisions
 
-2026-12-17 (Lukas)  Keep the [immediate-mode model within a view](DESIGN.md#keep-immediate-mode-local). On [one line](GUI_VIEW_GUIDE.md#controls-on-one-line), draw fixed-width or wrapped elements first and the element that fills the remaining width last. Explore [draw-list reordering](EXPERIMENT_IDEAS.md#reorder-controls-through-a-style) separately in relative styles.
+2026-12-17 (Lukas)  Prefer [immediate-mode composition within a view](DESIGN.md#keep-immediate-mode-local). On [one line](GUI_VIEW_GUIDE.md#controls-on-one-line), put fixed-width and wrapped elements first and the filling element last. This authoring preference places [no restriction on styles](#local-style-decisions).
 
 2026-12-17 (Lukas)  Save [guidance for missing keys](EXPERIMENT_IDEAS.md#let-the-running-app-point-out-a-missing-key) for a future experiment. Explore using automatic differentiation to trace ambiguous calls in a running view and guide the author to a direct source edit.
 
@@ -2515,6 +2515,12 @@ experiments. The placement algorithm remains open.
 
 <a id="local-style-decisions"></a>
 
+- **Style existing views as written** (2026-12-17). Styles must work on
+  messy views that follow none of our `@gui` best practices. Neither the
+  input view nor the styled result has to put the filling control last.
+  The style author can choose the arrangement independently of the view’s
+  call order. [Draw-list reordering](EXPERIMENT_IDEAS.md#reorder-controls-through-a-style)
+  remains an experiment.
 - **Modifying a view** (2026-12-16). Keep automatic differentiation for
   editing views and separate it from ordinary style application. Lukas
   wants to try baking a style into the original code so the view keeps

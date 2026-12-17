@@ -38,8 +38,8 @@ on the view call or its `@gui` decorator.
 Use `width=1e8, height=None` for a full-width row that grows with its contents.
 Use `width=None, height=1e8` for a full-height sidebar that fits its contents.
 Omitting an axis uses the view's default, normally fill. Explicit `1e8`
-overrides a fixed or wrapping default. On [one line](#controls-on-one-line),
-put the control that fills the remaining width last.
+overrides a fixed or wrapping default. When writing a view, prefer to put
+the filling control [last on its line](#controls-on-one-line).
 
 **Running.** The runtime is in `~/Desktop/meltygui` (merged there on
 2026-11-13) and in the worktree it was built in, `~/Desktop/meltygui-rust-editor`.
@@ -85,9 +85,12 @@ A search field can use a string.
 
 ### Controls on one line
 
-**Draw fixed-width and wrapped controls first, then the one that fills
-the remaining width.** Each call uses the space available when it runs.
-`imgui.same_line()` places the next control after the previous one.
+**Our preferred order inside an `@gui` view** is fixed-width and wrapped
+controls first, then the one that fills the remaining width. Each call uses
+the space available when it runs. `imgui.same_line()` places the next control
+after the previous one. This preference applies only to writing views.
+[Styles](GUI_REQUIREMENTS.md#local-style-decisions) must accept other orders
+and can choose a different visual arrangement.
 
 For example, draw a wrapped button or a label before a float field.
 `draw_float` fills the rest by default. The button measures its own styled
