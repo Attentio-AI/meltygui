@@ -158,6 +158,17 @@ def draw_str(input_value: str = ..., editable=True, field=None, *, name: str = .
     """A line of text: click to type. A text of several lines, or a very long one, is shown read only."""
 
 
+def draw_tab(input_value: str = ..., selected=False, *, shift=False, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """One tab in draw_tabs. Returns (pressed, label). Style it with the (draw_tabs, draw_tab) selector."""
+
+
+def draw_tabs(input_value: object = None, options=(), label=..., *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Pick a value from a sequence or a {caption: value} mapping. Returns (changed, selection).
+    Use label= to name sequence items. A list selection is edited in place. Shift-click toggles one item.
+    A missing selection stays unchanged until a press. Use width=None to wrap the strip.
+    Tabs flow onto new rows as needed. A fixed height keeps them on one row."""
+
+
 def draw_texture(input_value: str = ..., tile: Tile = ..., color=(0.5, 0.5, 0.5, 0.25), scale=16.0, size=1.0, angle=0.0, owned=False, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """The pattern `input_value` (one of `KINDS`) over the whole view, in `color`: marks `scale`
     apart and `size` across, in logical pixels, turned by `angle` degrees. A kind that is not

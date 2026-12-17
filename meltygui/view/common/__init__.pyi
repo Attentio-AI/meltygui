@@ -11,6 +11,7 @@ from . import function_view as function_view
 from . import icon_picker_view as icon_picker_view
 from . import layout_inspector_view as layout_inspector_view
 from . import style_editor_view as style_editor_view
+from . import tabs_view as tabs_view
 from . import texture_view as texture_view
 from . import tiles_view as tiles_view
 from . import value_view as value_view

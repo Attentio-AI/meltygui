@@ -2,8 +2,8 @@
 
 **17 December 2026. Interface review before implementation.** Use `options=`
 for available values in the planned API. A list as the first argument
-selects multiple values. The current dropdown and runnable reference
-designs still use `choices=`. The [public view guide](GUI_VIEW_GUIDE.md#12-public-views-publish-what-you-build-use-what-exists)
+selects multiple values. The published `draw_tabs` uses `options=`. The current dropdown and
+radio sketch still use `choices=`. The [public view guide](GUI_VIEW_GUIDE.md#12-public-views-publish-what-you-build-use-what-exists)
 and [published names](../meltygui/rust.py) describe what runs today.
 
 See the [widget survey](GUI_WIDGET_SURVEY.md) for the current catalog and
@@ -13,7 +13,7 @@ the applications behind those proposals.
 ## Three reference designs
 
 **For review.** Run these from the MeltyGUI checkout in separate processes.
-The [designs](../examples/widget_designs.py) are local examples. The
+The [designs](../examples/widget_designs.py) use the public tabs alongside local radio and menu examples. The
 [playground](../examples/widget_playground.py) exercises the installed views.
 Neither adds names to `meltygui.rust`.
 
@@ -30,9 +30,9 @@ edit the same file path. All three selections survive a restart.
 
 ```python
 _, Review.mode = draw_radio(Review.mode, choices=MODES, horizontal=True)
-_, Review.path = draw_tabs(Review.path, choices=FILES, label=basename, name="file")
+_, Review.path = draw_tabs(Review.path, options=FILES, label=basename, name="file")
 with style(inside={(draw_tabs, draw_tab): style(font_size=3, radius=4)}):
-    draw_tabs(Review.compare, choices=FILES, name="compare")
+    draw_tabs(Review.compare, options=FILES, name="compare")
 ```
 
 **Radio buttons.** Click anywhere on the caption. The marker moves, and
@@ -51,7 +51,7 @@ The tab under the pointer reads Shift at press time. Its transient
 alone changes the selection, using the small Python function `select`.
 Giving every tab the mutable list caused duplicate renders in the first
 sketch. Each tab now receives just its title and selected state.
-The underline is independent of hover. The style in the caller changes
+Only the background changes on selection. The style in the caller changes
 only the lower strip. Look in `draw_tab` for the sizing and ink.
 
 **Menu bar.** Choose File → Recent → README.md. The first strip follows
@@ -175,7 +175,7 @@ the view in multi-select mode. Report a change only when the selection
 changes. To select a list as one item, use a stable key for the choice and
 look up the list by that key.
 
-**Proposed gestures for tabs and lists.** A click replaces the selection.
+**Tab gestures, also proposed for lists.** A click replaces the selection.
 Shift-click toggles one member, as in the [old tab bar](../meltygui/view/tab_view.py)
 and Lukas's April 2 brief. Radio buttons still select one value.
 

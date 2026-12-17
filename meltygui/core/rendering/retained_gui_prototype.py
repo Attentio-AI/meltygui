@@ -807,9 +807,10 @@ class RetainedGui:
                         or (old_args is not arguments and (old_args.keys() != arguments.keys()
                             or any(not _same(old_args[k], v) for k, v in arguments.items()
                                    if k not in PLACED)))):
-                    # The caller can return a normalized value (e.g. a rounded
-                    # literal) after input already drew the field this frame.
-                    if new_input and not dirty and self.hosted and self.paced and self.executor.ran_since(node, self.since):
+                    # A second run for fresh arguments would overwrite an undelivered edit.
+                    # A caller can also normalize the value after the input pass.
+                    if ((new_input or pending) and not dirty and self.hosted and self.paced
+                            and self.executor.ran_since(node, self.since)):
                         self.wake_next(node)
                     else:
                         graph.invalidate_node(node)

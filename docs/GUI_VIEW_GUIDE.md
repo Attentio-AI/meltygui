@@ -87,6 +87,24 @@ once and call `draw_any(dusk)` in the inspector. The following
 `with style(Dusk):` reads the updated class.
 Passing the bare class to `draw_any` displays its read-only representation.
 
+### Tabs
+
+Pass the current selection and the available values. The caller draws the chosen content.
+
+```python
+from meltygui import style
+from meltygui.rust import draw_tabs
+
+_, state.preset = draw_tabs(state.preset, options=PRESETS)
+with style(state.preset):
+    preview()
+```
+
+Here `PRESETS` maps display names to style classes. A sequence works too.
+Use `draw_tabs(path, options=files, label=basename)` to display short names
+and keep full paths. A list as the selection enables [multiple selection](GUI_WIDGET_INTERFACES.md#single-and-multiple-selection).
+The background marks each selected tab.
+
 ### Controls on one line
 
 **Our preferred order inside an `@gui` view** is fixed-width and wrapped
@@ -1063,6 +1081,7 @@ What is there already:
 | Editable properties, settings or code as a tree | `draw_any(source)` for the file, `draw_any(source["Knobs"])` for one branch after loading ([example](../examples/gui_editor_tree.py)) |
 | A button | [Toolbar example](#code-and-controls) with `pressed, _ = draw_button('Run', width=None)` |
 | A function to call with arguments the user edits | `ran, _ = draw_function(fit, name='fit')` from `meltygui.rust`: its parameters as values (`draw_any` of a dict the view keeps, each starting at its default or what its type builds) and a button that calls it, in that run, so only for a call that returns at once. `ran` is true in the run of a call that returned; what it returned is the view's `result` (`ran, _, state = draw_function(fit, return_extras=True)`, then `state.result`); an exception appears in a floating window. A class is called the same way and builds an instance ([function_view.py](../meltygui/view/common/function_view.py)) |
+| A row of choices | [`draw_tabs(value, options=items)`](#tabs) from `meltygui.rust` |
 | One of a few choices | `draw_dropdown(value, choices=CHOICES)` from `meltygui.rust`. `CHOICES` is a sequence of the choices (`label=` names those that are not text) or a dict `{label: choice}`; in a dict a value that is a dict is a submenu, to any depth, and the value is the leaf picked ([choice_view.py](../meltygui/view/common/choice_view.py)) |
 | Tiles the user splits and joins from their corners, as in Blender | `draw_tiles(tree, name='tiles', views=VIEWS, width=width, height=height)` from `meltygui.rust`; `VIEWS` is a module tuple of `@gui` views of a tile's dict, and each tile picks one from a dropdown in its head; the tree is plain dicts and may start as `{}` or bare nested `{'cells': [{}, {}]}` (ids, axes and sizes are filled in); a divider drag runs only the resized tiles, and `draw_tiles` once at its end to write the sizes; no cell goes around it: where it ends on the window's edge a divider pushed against that edge resizes the window, and given a `width` / `height` elsewhere it keeps them and the push moves the window's left / top edge; `width=None` / `height=None` wraps it to its tiles' minimums ([tiles_view.py](../meltygui/view/common/tiles_view.py)) |
 | A member of an `Enum` | `changed, mode = draw_enum(mode, name='mode', width=240.0)` from `meltygui.rust`, and what `draw_any` draws one with: the members side by side, the current one lit, a press picks. `IntEnum` and `StrEnum` stay what they are; a `Flag` holds several, each flipped by a press; members that do not fit the width are a dropdown; `width=None` is as wide as the row ([enum_view.py](../meltygui/view/common/enum_view.py)) |

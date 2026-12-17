@@ -1,15 +1,13 @@
 """Review sketches for radio buttons, tabs and menus on MeltyGUI.
 
 Run with Melty's Python. Start at review() for the caller.
-These views are local to this example. Try Shift-click on the lower tabs.
+Try Shift-click on the lower tabs.
 """
 from os.path import basename
 
 from meltygui import gui, imgui, os_window, save, style
-from meltygui.core.input import mouse_cursor
-from meltygui.rust import draw_button
+from meltygui.rust import draw_button, draw_tab, draw_tabs
 from meltygui.view.common.choice_view import entries, extent, options
-from meltygui.view.common.value_view import PAD, SLATE, box, box_row, look
 
 
 @gui(height=None)
@@ -23,64 +21,6 @@ def draw_radio(input_value: object, choices=(), label=str, horizontal=False):
         if pressed:
             value = choice
     return value != input_value, value
-
-
-def select(value, choice, shift):
-    if not isinstance(value, list):
-        if value == choice:
-            return False, value
-        return True, choice
-
-    if shift:
-        if choice in value:
-            value.remove(choice)
-        else:
-            value.append(choice)
-    elif value == [choice]:
-        return False, value
-    else:
-        value[:] = [choice]
-    return True, value
-
-
-@gui(cursor=mouse_cursor.HAND, width=None, height=None, no_save=("shift",))
-def draw_tab(input_value: str, selected=False, shift=False, draw_state=None,
-             width=0.0, height=0.0, canvas=None, event=None):
-    pressed = event.left_mouse_down()
-    if pressed:
-        draw_state.shift = event.shift
-
-    if canvas.width is None:
-        width = min(width, imgui.core._box_text(input_value).x + 2.0 * PAD)
-    if canvas.height is None:
-        height = min(height, box_row())
-    imgui.dummy(width, height)
-
-    colors = look(SLATE)
-    face = colors.on if event.is_hovered() else colors.field
-    ink = imgui.get_window_draw_list()
-    y = box(ink, colors, width, height, face)
-    ink.push_clip_rect(0.0, 0.0, width, height, True)
-    ink.add_text(PAD, y, colors.text, input_value)
-    if selected:
-        ink.add_rect_filled(0.0, height - 2.0, width, height, colors.text)
-    ink.pop_clip_rect()
-    return pressed, input_value
-
-
-@gui(height=None)
-def draw_tabs(input_value: object, choices=(), label=str):
-    multiple = isinstance(input_value, list)
-    changed = False
-    value = input_value
-    for i, (text, choice) in enumerate(entries(choices, label)):
-        if i:
-            imgui.same_line()
-        active = choice in value if multiple else choice == value
-        pressed, _, tab = draw_tab(text, key=str(choice), selected=active, return_extras=True)
-        if pressed:
-            changed, value = select(value, choice, tab.shift)
-    return changed, value
 
 
 @gui(width=None, height=None)
@@ -146,13 +86,13 @@ def review():
     imgui.text(f"Mode    {Review.mode}")
 
     imgui.dummy(0.0, 12.0)
-    _, Review.path = draw_tabs(Review.path, choices=FILES, label=basename, name="file")
+    _, Review.path = draw_tabs(Review.path, options=FILES, label=basename, name="file")
     imgui.text(f"File    {Review.path}")
 
     imgui.dummy(0.0, 12.0)
     imgui.text("Compare")
     with style(inside={(draw_tabs, draw_tab): style(font_size=3, radius=4)}):
-        draw_tabs(Review.compare, choices=FILES, name="compare")
+        draw_tabs(Review.compare, options=FILES, name="compare")
     imgui.text(f"{Review.compare}")
 
     imgui.dummy(0.0, 12.0)

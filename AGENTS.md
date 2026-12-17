@@ -136,6 +136,9 @@ When Lukas decides something about `@gui` in chat, add a dated line to
   `Source(path)` directly to `draw_editor`. Source owns all code file I/O.
   Keep specs and apps within its capabilities. Leave out manual loading,
   saving, draft copies and unsaved-change prompts.
+- For [tabs](docs/GUI_VIEW_GUIDE.md#tabs) that switch views or presets, use
+  `_, state.tab = draw_tabs(state.tab, options=tabs)` from `meltygui.rust`.
+  Pass a list as the selection to compare several tabs.
 - Call public views directly. For a toolbar use `draw_button("Open", width=None)`
   and `imgui.same_line()`. Keep styling around the calls. Avoid local wrappers
   that measure labels, move a shared cursor or hide a single view call.

@@ -19,6 +19,7 @@ from meltygui.rust import (
     draw_float,
     draw_int,
     draw_str,
+    draw_tabs,
     draw_texture,
     draw_tiles,
 )
@@ -27,6 +28,7 @@ from meltygui.rust import (
 WIDGETS = {
     'draw_button': (draw_button, 'Apply', 'Cancel', {}),
     'draw_dropdown': (draw_dropdown, 'North', 'East', {'choices': ['North', 'East', 'South', 'West']}),
+    'draw_tabs': (draw_tabs, 'North', 'East', {'options': ['North', 'East', 'South', 'West']}),
     'draw_str': (draw_str, 'Sunrise', 'Sunset', {'editable': True}),
     'draw_int': (draw_int, 42, -12, {'editable': True}),
     'draw_float': (draw_float, 0.75, -0.25, {'editable': True}),
@@ -44,11 +46,12 @@ DOTS = (0.50, 0.70, 0.85, 0.22)
 
 def sample(name, preset='Default'):
     a, b, arguments = deepcopy(WIDGETS[name][1:])
+    choices = 'options' if 'options' in arguments else 'choices'
     if preset == 'Empty':
         a = type(a)()
         b = type(b)()
-        if 'choices' in arguments:
-            arguments['choices'] = []
+        if choices in arguments:
+            arguments[choices] = []
     if preset == 'Extreme':
         if isinstance(a, str):
             a = 'A very long label / ' * 12
@@ -58,8 +61,8 @@ def sample(name, preset='Default'):
         elif type(a) in (int, float):
             a = type(a)(10**9)
             b = -a
-        if 'choices' in arguments:
-            arguments['choices'] = [a, b] + [f'Choice {i}' for i in range(3, 31)]
+        if choices in arguments:
+            arguments[choices] = [a, b] + [f'Choice {i}' for i in range(3, 31)]
     return {'A': a, 'B': b, 'args': arguments, 'changes': {'A': 0, 'B': 0}}
 
 
