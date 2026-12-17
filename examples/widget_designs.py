@@ -13,7 +13,7 @@ from meltygui.view.common.value_view import PAD, SLATE, box, box_row, look
 
 
 @gui(height=None)
-def draw_radio(input_value: object, choices=(), label=str, horizontal=False, cache=None):
+def draw_radio(input_value: object, choices=(), label=str, horizontal=False):
     value = input_value
     for i, (text, choice) in enumerate(entries(choices, label)):
         if horizontal and i:
@@ -22,10 +22,7 @@ def draw_radio(input_value: object, choices=(), label=str, horizontal=False, cac
         pressed, _ = draw_button(caption, key=str(choice), width=None)
         if pressed:
             value = choice
-    if value == input_value:
-        return False, input_value
-    cache.wake_next(cache.current)
-    return True, value
+    return value != input_value, value
 
 
 def select(value, choice, shift):
@@ -72,7 +69,7 @@ def draw_tab(input_value: str, selected=False, shift=False, draw_state=None,
 
 
 @gui(height=None)
-def draw_tabs(input_value: object, choices=(), label=str, cache=None):
+def draw_tabs(input_value: object, choices=(), label=str):
     multiple = isinstance(input_value, list)
     changed = False
     value = input_value
@@ -83,10 +80,6 @@ def draw_tabs(input_value: object, choices=(), label=str, cache=None):
         pressed, _, tab = draw_tab(text, key=str(choice), selected=active, return_extras=True)
         if pressed:
             changed, value = select(value, choice, tab.shift)
-
-    if changed:
-        # Earlier tabs drew the old selection. Refresh the strip once.
-        cache.wake_next(cache.current)
     return changed, value
 
 
@@ -96,7 +89,7 @@ def menu(input_value: dict, title=""):
     if not input_value:
         return False, input_value
 
-    initial = None
+    initial = {}
     if pressed:
         width, height = extent(input_value)
         initial = {"left": 0.0, "top": imgui.get_cursor_pos_y(), "width": width, "height": height}

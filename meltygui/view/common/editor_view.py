@@ -1099,6 +1099,13 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         source.ready()
         if not source.loaded:
             source = LOADING
+    # During typing the caller can still be returning an earlier result from this burst.
+    # An unrelated replacement must be loaded before applying the key.
+    typing = isinstance(source, str) and (event.text() or event.key_down(glfw.KEY_BACKSPACE)
+                                          or event.key_down(glfw.KEY_DELETE))
+    if typing and state.editor is not None and path == state.editor.path:
+        if any(source is earlier for earlier in state.editor.echoes):
+            source = state.editor.gave
     ed = session(state, source, language if not single_line else None, fold_defaults, wake, path, cache.waker(node))
     # A command asked in a frame (`state.pane` from a view's body, such as an `on_open` that jumps the editor on another
     # file) runs this view in the next: it may have run in this one, and the keyboard it takes would run the view that
@@ -1347,6 +1354,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     ed.returned = doc.version
     if ed.given is ed.source:
         return done, input_value
+    ed.echoes = (ed.gave, *ed.echoes[:1]) if done and typing else ()
     ed.gave = doc.text
     return done, ed.gave
 

@@ -810,6 +810,7 @@ output is shown again:
 | --- | --- |
 | An argument changed | Numbers, strings and bools compare by value. Every other object compares by identity. |
 | A child returned `changed` | The parent runs to receive it and returns it upward. |
+| A view returned an edit | Melty checks the caller's value on the next frame. A group can simply return its new selection even when it drew the previous one. |
 | Its state was written with another value | `draw_state.name = value`. |
 | Something its body asked `event` about happened | Section 6. |
 | `cache.invalidate(obj)` | For an object changed in place by code outside the views that show it. |
@@ -1076,7 +1077,6 @@ did not check.
 | --- | --- |
 | `begin_child` in a cached view (`fb94b9e2eed2`) | `scroll=True` |
 | The view that opened a popup is not run again with the pick (`9ed33b19b8e3`) | Draw after the popup call, from its return |
-| A view is not run again when its caller passes back the edit it returned: an ImGui button or checkbox that drew before the edit stays stale until the pointer moves (`90293f1fa9dd`). A view that was passed nothing is run again | Draw after handling the input, or `cache.wake_next(cache.current)` in the run that returns the edit |
 | A pick in a popup opened from a popup (a submenu) runs the outer popup and its caller twice in that frame (`1bd0b2d648ed`) | Nothing: the value is right, the double render mark shows for a second |
 | A left drag on an OS window's body does not move it unless the root holds a `columns` / `rows` layout (`78d4ccd04ec6`) | Drag the title bar |
 | A view larger than 8192 px raises (`c3b99fd82886`) | Child views in a scroll view |

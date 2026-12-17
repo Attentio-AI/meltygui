@@ -58,11 +58,10 @@ a second copy of which popup is open.
 
 ### What to review before adopting these designs
 
-- **What should the framework make simpler?** The radio group and tab strip
-  schedule a single redraw on a change because earlier children can still
-  show the old selection. The first radio sketch returned the right value
-  and kept the old marker until another input. Try removing the scheduled
-  redraw when the [cached edit issue](GUI_VIEW_GUIDE.md#14-known-traps) is fixed.
+- **Does the selection follow the edit?** Press a new choice and leave the
+  pointer still. Check both the new and old markers. The group returns the
+  edit and Melty refreshes its children automatically, including tabs
+  selected in place in a list.
 - **Where does identity come from?** The examples use string keys derived
   from the full values, independently of the display labels. Distinct
   objects with identical string representations need a better key before

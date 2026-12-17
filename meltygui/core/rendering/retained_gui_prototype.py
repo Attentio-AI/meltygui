@@ -198,6 +198,7 @@ class RetainedGui:
         # The host runs an input pass every frame (`_take_later`), the only place `later` is served: a host
         # without one (the legacy bridge) would never run a view whose wake waits there.
         self.paced = False
+        self.confirming = False
         # Under a host with a tree, what runs every view (a bake of the font atlas, a rule that was
         # written) counts an epoch instead of marking them all (`_renew`): `atlas` is the epoch as
         # each view call compares it (with the font around the call: the wrapper's `around`), so a
@@ -351,6 +352,7 @@ class RetainedGui:
         self.since, self.paced = self.executor.runs, True
         if self.hosted:
             self.marked = True
+            self.confirming = self.graph.confirm(self.graphics)
             self._renew()
         if self.later:
             (self.due if self.hosted else self.woken).extend(self.later)
@@ -386,6 +388,7 @@ class RetainedGui:
             self.levels.held = 0
             self.since = self.executor.runs
             self._renew()
+            self.graph.confirm(self.graphics)
         # A view follows its caller within a few frames of an edit the caller did not take (retained.rs, `SETTLE`).
         if self.graph.settle() and self.request_frame:
             self.request_frame()
@@ -1085,12 +1088,22 @@ class RetainedGui:
         # input repaint. An edit that returned another value changed nothing they show: the caller
         # passes the new one where it belongs. Two views of an equal number or text share no model.
         self.geometry.frozen.clear()
-        if _same(self.graph.result(node, False)[1], input_value):
-            self.graph.invalidate(_alias(input_value), exclude=node)
         if input_value is ABSENT:
-            # The view owns its value, so no caller passes the edit back to it: it runs once more
-            # by itself, for a body that drew before it knew (an ImGui button with its value as label).
             self.wake_next(node)
+            return
+        if _same(self.graph.result(node, False)[1], input_value):
+            if type(input_value) in (str, int, float, bool, type(None)):
+                return
+            for peer in self.graph.peers(_alias(input_value)):
+                if peer == node:
+                    continue
+                # A parent still declaring this child has not finished its run yet.
+                if self.paced and (peer in self.stack or self.executor.ran_since(peer, self.since)):
+                    self.wake_next(peer)
+                else:
+                    self.graph.invalidate_node(peer)
+        if self.request_frame:
+            self.request_frame()
 
     def _abort_execution(self, node, events):
         self.geometry.abort(node)
@@ -1466,7 +1479,9 @@ class RetainedGui:
         # A frame with a new size and no button pressed or released: what the input still woke (a
         # view with a live widget ticks on every frame, a key reaches the focused one) runs with
         # the tree, at the new size. A run here would be at the old one, and the tree's a second.
-        held = resizing and old is not None and old[1] == router.sample[1]
+        # On confirmation, deliver input through the tree so the caller supplies
+        # the current value before the next key or pointer sample is consumed.
+        held = self.confirming or (resizing and old is not None and old[1] == router.sample[1])
         # Resolve actual widget ownership before allowing background gestures. While the layout
         # drags an edge, its last move below may still resize what this sample woke: they run
         # once, after it, in the host's flush.

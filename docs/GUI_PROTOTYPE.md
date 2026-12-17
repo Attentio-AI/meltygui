@@ -82,15 +82,17 @@ changed, model.name = field(model.name)   # the edit is kept: the caller passes 
 field('fixed')                            # edits show for a few frames, then 'fixed' again
 ```
 
-A retained view does not run every frame, so the host holds the edit it
-returned as its live input while the caller has not answered: typing is never
-lost to a caller that is a frame behind. A caller that still passes its old
-value `SETTLE` frames later (3, in
-[retained.rs](../native/gui_prototype/src/retained.rs)) is run once more and
-what it passes then is shown. A caller that keeps the edit in a model passes the
-model's value at that point, so nothing is reverted; one that passes a new value
-of its own is followed at once. Small differences in timing between the hosts
-are expected, the value a few frames later is not: see
+The declaration that receives a returned edit still has the previous arguments.
+After delivery, the host asks the caller again on the next frame and refreshes
+the drawing. This covers children declared before the edit became known,
+including a list selection edited in place. An unchanged scalar button label
+only reports a press. A menu command never replaces the menu dictionary.
+
+For edits between values of the same built-in scalar type, the view holds
+the edit while the caller repeats its previous value. The three-frame
+`SETTLE` window in [retained.rs](../native/gui_prototype/src/retained.rs)
+limits this grace period. A new value from the caller takes effect at its
+declaration. A static value wins again when the grace period ends. See
 [test_gui_immediate.py](../tests/test_gui_immediate.py),
 [test_gui_immediate_view.py](../tests/test_gui_immediate_view.py) and the
 bridge cases in [test_gui_legacy_bridge.py](../tests/test_gui_legacy_bridge.py).

@@ -140,6 +140,11 @@ changed, source = draw_editor(source, state=state, errors=analysis.errors, impor
   returned text back to keep an edit. A caller that keeps passing the same text
   sees it again a few frames after each edit, as with any `@gui` view
   ([GUI prototype](GUI_PROTOTYPE.md#a-view-shows-what-its-caller-passes)).
+  During consecutive text input or deletion, the editor recognizes the
+  previous two string objects from the burst as possible late replies. A
+  distinct replacement loads before the next key. An intentional return
+  of the very same earlier string during the burst also counts as a reply.
+  A `Source` needs no string history.
 - **Everything shown besides the text is a plain value**, read again only when
   the object passed changes: `errors`, `imports`, `tints`, `live`, `breakpoints`,
   `paused`, `marks`, `folds`, `search`, `ghost`. A retained view does not see an

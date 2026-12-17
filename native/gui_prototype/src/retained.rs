@@ -55,6 +55,10 @@ struct Node {
     anchors: Vec<Py<PyAny>>,
 }
 
+fn scalar(value: &Bound<'_, PyAny>) -> bool {
+    value.is_exact_instance_of::<PyInt>() || value.is_exact_instance_of::<PyBool>()
+        || value.is_exact_instance_of::<PyFloat>() || value.is_exact_instance_of::<PyString>()
+}
 pub(crate) fn same_argument(a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<bool> {
     if a.is(b) {
         return Ok(true);
@@ -126,6 +130,8 @@ pub struct RetainedGraph {
     woken: Vec<u64>,
     // Views whose returned edit their caller has not passed back yet (`settle`).
     settling: HashSet<u64>,
+    // Results already received by a caller. Confirm on its next frame.
+    delivered: HashSet<u64>,
     // Views whose drawing moved what they laid out (a margin's containers), each with its capture
     // (`cascade`): `remap` says where a layout rectangle is drawn, `unmap` what is drawn at a point.
     cascades: HashMap<u64, Cascade>,
@@ -205,6 +211,7 @@ impl RetainedGraph {
     fn remove_node(&mut self, py: Python<'_>, id: u64) -> PyResult<()> {
         if let Some(n) = self.nodes.remove(&id) {
             self.visibility_revision += 1;
+            self.delivered.remove(&id);
             self.placements.remove(&id);
             self.cascades.remove(&id);
             if let Some(children)=self.placements.get_mut(&n.parent) {children.remove(&id);}
@@ -360,6 +367,7 @@ impl RetainedGraph {
             visibility_revision: 0,
             woken: Vec::new(),
             settling: HashSet::default(),
+            delivered: HashSet::default(),
             cascades: HashMap::default(),
         }
     }
@@ -717,14 +725,19 @@ impl RetainedGraph {
         }
         n.executions += 1;
         n.value = result.get_item(1)?.unbind();
-        // A view that was passed nothing owns its value and its state holds the edit: there is no
-        // caller's value to protect the edit from, and none to follow.
-        if changed && !n.caller_input.bind(py).is(absent(py)) {
-            drop(n.input.replace(n.value.clone_ref(py)));
-            (n.settle, n.verify) = (SETTLE, false);
-            self.settling.insert(id);
+        // Keep a scalar edit live through a late caller's echo. In particular,
+        // never substitute a menu command for the dictionary that produced it.
+        if changed {
+            let input = n.caller_input.bind(py);
+            let value = n.value.bind(py);
+            if input.get_type().is(&value.get_type()) && scalar(value)
+                && !same_argument(n.input.borrow().bind(py), value)? {
+                drop(n.input.replace(n.value.clone_ref(py)));
+                (n.settle, n.verify) = (SETTLE, false);
+                self.settling.insert(id);
+            }
+            n.pending = true;
         }
-        n.pending |= changed;
         let parent = n.parent;
         for child in removed {
             self.remove_node(py, child)?;
@@ -741,10 +754,33 @@ impl RetainedGraph {
             .get_mut(&id)
             .ok_or_else(|| PyRuntimeError::new_err("retired view"))?;
         let result = (n.pending, n.value.clone_ref(py));
-        if consume {
+        if consume && n.pending {
+            let input = n.caller_input.bind(py);
+            let press = n.settle == 0 && (scalar(input) || input.is_none())
+                && same_argument(input, n.value.bind(py))?;
+            if !input.is(absent(py)) && !press {
+                self.delivered.insert(id);
+            }
             n.pending = false;
         }
         Ok(result)
+    }
+    /// The declaration receiving a result still has the old arguments.
+    /// The next declaration can tell us what the caller actually kept.
+    fn confirm(&mut self, py: Python<'_>, graphics: bool) -> PyResult<bool> {
+        if self.delivered.is_empty() { return Ok(false); }
+        for id in std::mem::take(&mut self.delivered) {
+            let Some(node) = self.nodes.get(&id) else { continue };
+            let parent = node.parent;
+            // Only a headless leaf with its result already live has nothing to refresh.
+            let redraw = graphics || !node.children.is_empty()
+                || !same_argument(node.input.borrow().bind(py), node.value.bind(py))?;
+            if redraw {
+                self.mark(parent);
+                self.mark(id);
+            }
+        }
+        Ok(true)
     }
     fn dirty(&self, id: u64) -> bool {
         self.nodes.get(&id).is_some_and(|n| n.dirty)
@@ -848,6 +884,9 @@ impl RetainedGraph {
                 self.aliases.remove(key);
             }
         }
+    }
+    fn peers(&self, key: &str) -> Vec<u64> {
+        self.aliases.get(key).into_iter().flatten().copied().collect()
     }
     #[pyo3(signature=(key,exclude=0))]
     fn invalidate(&mut self, key: &str, exclude: u64) -> usize {
@@ -1092,6 +1131,7 @@ impl RetainedGraph {
         for id in self.nodes.keys() {self.geometry.remove(py,*id);}
         self.dirty_set.clear();self.unclipped_dirty.clear();self.compose_set.clear();self.portals.clear();
         self.nodes.clear();
+        self.delivered.clear();
         self.aliases.clear();
         self.identities = PyDict::new(py).unbind();
     }
@@ -1116,6 +1156,7 @@ impl RetainedGraph {
         self.cascades.clear();
         self.geometry=Geometry::default();self.dirty_set.clear();self.unclipped_dirty.clear();self.compose_set.clear();self.portals.clear();
         self.nodes.clear();
+        self.delivered.clear();
         self.aliases.clear();
         self.identities.bind(py).clear();
     }

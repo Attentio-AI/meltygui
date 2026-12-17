@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  Have the framework refresh the [reference radio group and tabs](GUI_WIDGET_INTERFACES.md#three-reference-designs) after edits so their bodies need no cache parameter or scheduled wake. Preserve continuous typing in `draw_editor`.
+
 2026-12-16 (Lukas)  The [radio group](GUI_WIDGET_INTERFACES.md#three-reference-designs) should work as a loop over buttons that returns the selected value. When the caller accepts the edit, the marker should move without another pointer event or an explicit `cache.wake_next` in the view.
 
 2026-12-16 (Lukas)  Review [reference designs](GUI_WIDGET_INTERFACES.md#three-reference-designs) for radio buttons, tabs and the menu bar before the implementation wave. Build the widget playground on `draw_tiles` with editable inputs, independent sizing, relative styles, nested and floating instances, empty and extreme values, live returns and implementation source.
