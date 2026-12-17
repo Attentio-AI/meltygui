@@ -22,6 +22,7 @@ CORE = {
 
 # stubs.py writes the lines down to `# end`
 VIEWS = {
+    'draw_alias': 'meltygui.view.common.alias_view',
     'draw_bool': 'meltygui.view.common.value_view',
     'draw_button': 'meltygui.view.common.button_view',
     'draw_collection': 'meltygui.view.common.dict_view',
