@@ -5,6 +5,29 @@
 selection. This page compares existing calls and proposals. The [public view guide](GUI_VIEW_GUIDE.md#12-public-views-publish-what-you-build-use-what-exists)
 and [published names](../meltygui/rust.py) describe what runs today.
 
+## Parameter vocabulary
+
+Lukas approved these names on December 16. Use the ones that fit the view.
+The examples below include proposed calls. Check the [public signatures](../meltygui/rust.pyi)
+for the arguments a view accepts today.
+
+| When the caller supplies… | Use |
+| --- | --- |
+| The value to display or edit | `input_value`, usually passed by position |
+| Available selections | `choices` |
+| A function that names a choice | `label` |
+| Whether the user can edit a value | `editable` |
+| Lower and upper numeric bounds | `min_value`, `max_value` |
+| Drag sensitivity | `speed` |
+| Text to filter by | `search_text` |
+| Members to include or exclude | `included`, `excluded` |
+| Whether to arrange items horizontally | `horizontal` |
+| How many levels to open initially | `expand` |
+| A function to call when opening an item | `on_open` |
+| A function to call when submitting an edit | `on_submit` |
+| Whether to include hidden files | `show_hidden` |
+| Whether to pick a folder | `choose_folder` |
+
 ## Picking a value
 
 Try writing the next three lines after reading the first.

@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-16 (Lukas)  Use the [shared parameter vocabulary](GUI_WIDGET_INTERFACES.md#parameter-vocabulary) when designing widget interfaces. The same name carries the same meaning across views.
+
 2026-12-16 (Lukas)  In [views that support multiple selection](GUI_WIDGET_INTERFACES.md#single-and-multiple-selection), passing a list as `input_value` selects that mode, even for an empty list. `choices=` holds the available values in either mode.
 
 2026-12-16 (Lukas)  Use `choices=` for the available values in selection views. Design the [widget interfaces](GUI_WIDGET_INTERFACES.md) before comparing implementations. Build reusable views in layers so authors can compose them from memory and style their parts.
