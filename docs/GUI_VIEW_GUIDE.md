@@ -1080,7 +1080,7 @@ did not check.
 | --- | --- |
 | `begin_child` in a cached view (`fb94b9e2eed2`) | `scroll=True` |
 | The view that opened a popup is not run again with the pick (`9ed33b19b8e3`) | Draw after the popup call, from its return |
-| A pick in a popup opened from a popup (a submenu) runs the outer popup and its caller twice in that frame (`1bd0b2d648ed`) | Nothing: the value is right, the double render mark shows for a second |
+| A pick in a popup opened from a popup (a submenu) runs the outer popup and its caller twice in that frame (`1bd0b2d648ed`) | The value is right. With `Toggles.developer_mode = True` the double render mark shows for a second. |
 | A left drag on an OS window's body does not move it unless the root holds a `columns` / `rows` layout (`78d4ccd04ec6`) | Drag the title bar |
 | A view larger than 8192 px raises (`c3b99fd82886`) | Child views in a scroll view |
 | The wheel carries no modifiers and a scroll view takes it first (`c1cc6c3481b5`) | No Ctrl+wheel zoom yet |

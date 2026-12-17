@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  Keep double render diagnostics for framework work. Client apps run quietly by default. Enable the red outline and label with `Toggles.developer_mode = True`.
+
 2026-12-17 (Lukas)  [Use Source directly](NATIVE_EDITOR.md#sourcetree-the-code-as-keys-and-values) for recursive dictionary access and `draw_any(source)`. Keep `.tree` available. Edits from code, held branches and the property view should reach cached readers without the caller managing invalidation.
 
 2026-12-17 (Lukas)  Prefer `options=` for the available values across [selection views](GUI_WIDGET_INTERFACES.md#picking-a-value). This supersedes the December 16 spelling `choices=`. The first argument remains the selection, with a list for multiple selections.
@@ -629,13 +631,14 @@ rust is finally fast enough"). Current numbers:
   one grip's edit ran all of them, and `draw_tiles`, on every frame. The hand
   is a model with `Readers` now: the dragged grip moves the divider or aims
   the join itself and wakes `draw_tiles` only for what needs the tree. (11-15)
-- **A view that runs twice in a frame is marked on screen.** "Let's make it
+- **Developer mode marks views that run twice in a frame.** "Let's make it
   loud. Let's draw red rects around views that double rendered so it's
   immediately visible in the screenshots", with "a little red tag in the top
   right corner that says double render in small text". The executor counts
   runs per frame (`Executor.end_frame`), `RetainedGui.present` draws the mark
   for `DOUBLE_HOLD` seconds (levers: `DOUBLE_*` in
-  `retained_gui_prototype.py`). Always on; layout waves are not exempt. (11-15)
+  `retained_gui_prototype.py`). Counting includes layout waves and stays on
+  even when the marks are hidden. (11-15, updated 12-17)
 - **A resize drag runs a view once a frame**, the first two fixes the mark
   led to ("can you fix the module double render now"). `wake_next` is served
   after the host's tree has run, only for a view nothing else ran

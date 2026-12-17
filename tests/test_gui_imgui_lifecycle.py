@@ -35,6 +35,44 @@ def test_nested_capture_never_creates_or_switches_context(height, monkeypatch):
         cache.close()
 
 
+def test_double_render_mark_follows_developer_mode(monkeypatch):
+    from meltygui.core.runtime.toggles import Toggles
+
+    _ensure_gl_context()
+    cache = RetainedGui()
+    requests = []
+
+    @cache.gui(width=128, height=64)
+    def body():
+        imgui.text('Shared context')
+
+    def present():
+        with cache.capture_frame():
+            cache.request_frame = lambda: requests.append(True)
+            cache.present((0., 0.))
+            cache.request_frame = None
+
+    try:
+        body()
+        cache.invalidate(body)
+        cache.flush()
+        present()
+        assert not cache.doubled and not requests
+        monkeypatch.setattr(Toggles, 'developer_mode', True)
+        present()
+        assert not cache.doubled and not requests
+        for _ in range(2):
+            cache.invalidate(body)
+            cache.flush()
+        present()
+        assert len(cache.doubled) == 1 and requests == [True]
+        monkeypatch.setattr(Toggles, 'developer_mode', False)
+        present()
+        assert not cache.doubled and requests == [True]
+    finally:
+        cache.close()
+
+
 def test_capture_does_not_start_or_finish_the_host_frame(monkeypatch):
     _ensure_gl_context()
     cache = RetainedGui()

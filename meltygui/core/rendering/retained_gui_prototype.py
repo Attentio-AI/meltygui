@@ -1558,12 +1558,12 @@ class RetainedGui:
         """Outline, in red with a tag in the top right corner, every view that ran more than once
         in a frame (`again`: the ones of this frame, from Executor.end_frame), for DOUBLE_HOLD
         seconds after its last such frame. A second run draws the same pixels: this is what shows it."""
+        if not self._toggles.developer_mode or self.inline_roots:
+            self.doubled.clear()
+            return
         now = time.monotonic()
         for node in again or ():
             self.doubled[node] = now
-        if self.inline_roots:       # the legacy bridge places its roots itself: nothing is drawn at them here
-            self.doubled.clear()
-            return
         imgui = self.imgui
         red, ink = DOUBLE_RED, DOUBLE_INK
         imgui.set_window_font_scale(DOUBLE_SCALE)
