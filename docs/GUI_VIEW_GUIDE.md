@@ -111,7 +111,11 @@ elif edited:
 
 Here `Mixer.pan` is the caller’s float. Clicking Center can also finish
 typing in the field. Reading both results lets the caller give Center
-priority. For a toolbar of wrapped buttons, each takes only its own width.
+priority.
+
+A press can finish typing in another control. Decide how the edits compose. An action that replaces a value takes priority. An action that adjusts it acts on the value the field just committed. When the field reports no edit, keep the caller's value.
+
+For a toolbar of wrapped buttons, each takes only its own width.
 
 ```python
 from meltygui import imgui, style

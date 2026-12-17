@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  When a [button press finishes a field edit](GUI_VIEW_GUIDE.md#controls-on-one-line), a replacement such as Reset wins. A step such as +1 adjusts the value just committed. If the field reports no edit, use the caller’s value as the starting point.
+
 2026-12-17 (Lukas)  Prefer [immediate-mode composition within a view](DESIGN.md#keep-immediate-mode-local). On [one line](GUI_VIEW_GUIDE.md#controls-on-one-line), put fixed-width and wrapped elements first and the filling element last. This authoring preference places [no restriction on styles](#local-style-decisions).
 
 2026-12-17 (Lukas)  Save [guidance for missing keys](EXPERIMENT_IDEAS.md#let-the-running-app-point-out-a-missing-key) for a future experiment. Explore using automatic differentiation to trace ambiguous calls in a running view and guide the author to a direct source edit.
