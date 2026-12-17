@@ -2497,6 +2497,10 @@ experiments. The placement algorithm remains open.
 
 <a id="local-style-decisions"></a>
 
+- **Modifying a view** (2026-12-16). Keep automatic differentiation for
+  editing views and separate it from ordinary style application. Lukas
+  wants to try baking a style into the original code so the view keeps
+  the result after the style is removed.
 - **Testing relative styles** (2026-12-16). Prefer checks of what an
   author can see, edit and reverse across implementations. Keep useful
   engine-specific checks separate in [style comparisons](DEVELOPMENT.md#comparing-relative-styles).
