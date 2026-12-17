@@ -437,7 +437,7 @@ def serialize_callable(value):
 
 def _resolve_callable(ref):
     """Inverse of serialize_callable: the live function now at that name, or None."""
-    if ref is None:
+    if ref is None or ref[1] == "__render_func__":
         return None
     name, module = ref[0], canonical_name(ref[1])
     path = canonical_name(f"{module}.{name}")
@@ -562,7 +562,8 @@ class _PicklerOverrides:
                             types.MethodType)):
             if _needs_callable_ref(obj):                 # only when save_global fails
                 ref = serialize_callable(obj)
-                if ref is not None:
+                # Local functions have no reference. Restore None until the caller supplies one.
+                if ref is not None or isinstance(obj, types.FunctionType):
                     return (_resolve_callable, (ref,))
             return NotImplemented                        # normal fn -> save_global (no recursion)
         # Container subclasses save as the plain container plus contents: pickle's

@@ -1,5 +1,6 @@
 """Native state uses the app's object serializer, exclusions and pruning."""
 import gc
+import pickle
 import weakref
 
 import pytest
@@ -100,6 +101,66 @@ def test_an_app_session_keeps_a_view_parameter_named_state(tmp_path, monkeypatch
     [restored] = app_session.load('state-parameter').draw_state_registry.values()
     kept = restored.as_dict().get('state')
     assert kept is not None and (kept.caret, kept.view_text) == (42, 'class Knob:')
+
+
+def test_local_callback_does_not_block_session_or_replace_the_next_caller(tmp_path, monkeypatch):
+    from meltygui.core.runtime import app_session
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path))
+
+    def render(session, prefix, choice):
+        cache = RetainedGui(graphics=False, state_registry=session.draw_state_registry)
+
+        def label(value):
+            return prefix + value
+
+        @cache.gui
+        def view(input_value, label=None, settings: ViewSettings = None):
+            if input_value:
+                settings.selection.append(input_value)
+            return False, label(settings.selection[0])
+
+        with cache.frame():
+            result = view(choice, label=label)[1]
+        cache.close()
+        return result
+
+    session = AppSession()
+    assert render(session, 'old ', 'note') == 'old note'
+    assert app_session.save(session, 'labels') is not None
+    restored = app_session.load('labels')
+    assert render(restored, 'new ', None) == 'new note'
+
+
+@pytest.mark.parametrize('pure_python', [False, True])
+def test_callback_roundtrip_keeps_importable_and_rebound_functions(monkeypatch, pure_python):
+    from meltygui.core.conversion import load_save_v2
+    if pure_python:
+        monkeypatch.setattr(load_save_v2, 'LSDPickler', load_save_v2.LSDPicklerPy)
+
+    def local():
+        pass
+
+    def stale():
+        pass
+
+    stale.__qualname__ = make_view.__qualname__
+    items = []
+    saved = dumps(dict(local=local, normal=restore, rebound=stale, append=items.append, count=42))
+    restored = loads(saved)
+    restored.pop('append')(1)
+    assert restored == dict(local=None, normal=restore, rebound=make_view, count=42)
+
+
+def test_retired_renderer_reference_loads_quietly(caplog):
+    from meltygui.core.conversion.load_save_v2 import _resolve_callable
+
+    class OldLabel:
+        def __reduce__(self):
+            return _resolve_callable, (('label', '__render_func__', 'Function'),)
+
+    saved = pickle.dumps(dict(label=OldLabel(), count=42))
+    assert loads(saved) == dict(label=None, count=42)
+    assert '__render_func__' not in caplog.text
 
 
 def test_cached_descendants_stay_live_and_hidden_views_are_pruned():
