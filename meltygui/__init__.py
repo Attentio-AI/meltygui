@@ -41,6 +41,7 @@ from meltygui.hdr_color import SRGB_PLUS
 
 # Non-render helpers keep explicit locations; @render_func views are discovered.
 _LAZY_EXPORTS = {
+    'beside': ('meltygui.core.rendering.gui_layout_prototype', 'beside'),
     'columns': ('meltygui.core.rendering.gui_layout_prototype', 'columns'),
     'rows': ('meltygui.core.rendering.gui_layout_prototype', 'rows'),
     'Source': ('meltygui.model.source_model', 'Source'),
