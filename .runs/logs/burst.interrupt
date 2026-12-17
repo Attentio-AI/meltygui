@@ -1,0 +1,12 @@
+F.                                                                       [100%]
+=================================== FAILURES ===================================
+______________________ test_an_arrow_ends_rejected_typing ______________________
+tests/test_caller_first.py:146: in test_an_arrow_ends_rejected_typing
+    assert state.editor.doc.text == "x"
+E   AssertionError: assert 'xa' == 'x'
+E     
+E     - x
+E     + xa
+=========================== short test summary info ============================
+FAILED tests/test_caller_first.py::test_an_arrow_ends_rejected_typing - Asser...
+1 failed, 1 passed, 12 deselected in 0.67s

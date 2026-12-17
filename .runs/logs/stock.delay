@@ -1,0 +1,16 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+delay 0 ['xa', 'xab', 'xabc', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd'] xabcd
+.delay 1 ['xa', 'xab', 'xabc', 'xabcd', 'xabc', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd'] xabcd
+.delay 2 ['xa', 'xab', 'xabc', 'xabcd', 'xab', 'xabc', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd'] xabcd
+.F
+=================================== FAILURES ===================================
+_____________________ test_replacement_arriving_with_a_key _____________________
+tests/test_caller_first.py:242: in test_replacement_arriving_with_a_key
+    assert changed and value == "zzb"
+E   AssertionError: assert (True and 'xab' == 'zzb'
+E     
+E     - zzb
+E     + xab)
+=========================== short test summary info ============================
+FAILED tests/test_caller_first.py::test_replacement_arriving_with_a_key - Ass...
+1 failed, 3 passed, 15 deselected in 0.71s

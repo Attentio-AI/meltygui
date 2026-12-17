@@ -1,0 +1,4 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+duplicates [None, None, None, None, None] {1: 'pair', 2: 'draw_editor', 3: 'pane', 4: 'band', 5: 'block', 6: 'end', 7: 'caret', 8: 'margin', 9: 'draw_editor', 10: 'pane', 11: 'band', 12: 'block', 13: 'end', 14: 'caret', 15: 'margin', 17: 'switch', 18: 'drag', 19: 'switch'}
+.
+1 passed, 14 deselected in 1.01s

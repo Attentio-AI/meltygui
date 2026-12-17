@@ -1,0 +1,25 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+...direct keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.cached keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.nested keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.direct uppercase ['xa', 'XAb', 'XABc', 'XABCd'] ['xa', 'XAb', 'XABc', 'XABCd'] XABCD XABCD 5 5
+.cached uppercase ['xa', 'XAb', 'XABc', 'XABCd'] ['xa', 'XAb', 'XABc', 'XABCd'] XABCD XABCD 5 5
+.nested uppercase ['xa', 'XAb', 'XABc', 'XABCd'] ['xa', 'XAb', 'XABc', 'XABCd'] XABCD XABCD 5 5
+.direct reject ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] x x 1 1
+.cached reject ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] x x 1 1
+.nested reject ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] x x 1 1
+...duplicates [None, None, None, None, None] {1: 'pair', 2: 'draw_editor', 3: 'pane', 4: 'band', 5: 'block', 6: 'end', 7: 'caret', 8: 'margin', 9: 'draw_editor', 10: 'pane', 11: 'band', 12: 'block', 13: 'end', 14: 'caret', 15: 'margin', 17: 'switch', 18: 'drag', 19: 'switch'}
+.
+=============================== warnings summary ===============================
+tests/test_caller_first.py::test_two_panes_share_one_document_without_duplicate_runs
+  /home/lukas/Desktop/meltygui-caller-first/.venv/lib/python3.12/site-packages/_pytest/unraisableexception.py:63: PytestUnraisableExceptionWarning: Exception ignored in: None
+  
+  Traceback (most recent call last):
+    File "<frozen importlib._bootstrap>", line 488, in _call_with_frames_removed
+  RuntimeError: _gui_native::NativeState is unsendable, but is being dropped on another thread
+  
+  
+    warnings.warn(pytest.PytestUnraisableExceptionWarning(msg))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+15 passed, 1 warning in 1.06s

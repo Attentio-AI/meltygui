@@ -1,0 +1,107 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+
+FRAME None None 'LIMIT = 10'
+draw_editor call 'LIMIT = 10'
+session call 'LIMIT = 10'
+session return -
+pane call Editor
+block call Editor
+drag call '10'
+drag return (False, "'10'")
+block return (False, 'Editor')
+pane return (False, 'Editor')
+draw_editor return (False, "'LIMIT = 10'")
+
+FRAME (107.75, 40.0) False 'LIMIT = 10'
+drag call '10'
+drag return (False, "'10'")
+
+FRAME (107.75, 40.0) True 'LIMIT = 10'
+draw_editor call 'LIMIT = 10'
+session call 'LIMIT = 10'
+session return -
+pane call Editor
+pane return (False, 'Editor')
+draw_editor return (False, "'LIMIT = 10'")
+drag call '10'
+drag return (False, "'10'")
+
+FRAME (117.75, 40.0) True 'LIMIT = 10'
+draw_editor call 'LIMIT = 10'
+session call 'LIMIT = 10'
+session return -
+draw_editor return (False, "'LIMIT = 10'")
+drag call '10'
+drag return (True, "'12'")
+block call Editor
+block return (True, 'Editor')
+pane call Editor
+pane return (True, 'Editor')
+draw_editor call 'LIMIT = 10'
+session call 'LIMIT = 10'
+session return -
+draw_editor return (True, "'LIMIT = 12'")
+block call Editor
+block return (False, 'Editor')
+draw_editor call 'LIMIT = 10'
+session call 'LIMIT = 10'
+session return -
+draw_editor return (False, "'LIMIT = 10'")
+
+FRAME (127.75, 40.0) True 'LIMIT = 10'
+draw_editor call 'LIMIT = 10'
+session call 'LIMIT = 10'
+session return -
+pane call Editor
+block call Editor
+drag call '10'
+drag return (True, "'15'")
+block return (True, 'Editor')
+pane return (True, 'Editor')
+draw_editor return (True, "'LIMIT = 15'")
+draw_editor call 'LIMIT = 10'
+session call 'LIMIT = 10'
+session return -
+pane call Editor
+block call Editor
+block return (False, 'Editor')
+pane return (False, 'Editor')
+draw_editor return (False, "'LIMIT = 10'")
+
+FRAME (147.75, 40.0) True 'LIMIT = 10'
+draw_editor call 'LIMIT = 10'
+session call 'LIMIT = 10'
+session return -
+pane call Editor
+block call Editor
+drag call '10'
+drag return (True, "'20'")
+block return (True, 'Editor')
+pane return (True, 'Editor')
+draw_editor return (True, "'LIMIT = 20'")
+draw_editor call 'LIMIT = 10'
+session call 'LIMIT = 10'
+session return -
+pane call Editor
+block call Editor
+block return (False, 'Editor')
+pane return (False, 'Editor')
+draw_editor return (False, "'LIMIT = 10'")
+
+FRAME (147.75, 40.0) False 'LIMIT = 10'
+draw_editor call 'LIMIT = 10'
+session call 'LIMIT = 10'
+session return -
+pane call Editor
+block call Editor
+drag call '10'
+drag return (False, "'10'")
+block return (False, 'Editor')
+pane return (False, 'Editor')
+draw_editor return (False, "'LIMIT = 10'")
+
+FRAME None None 'LIMIT = 10'
+F
+=========================== short test summary info ============================
+FAILED tests/test_editor_view.py::test_a_widget_drag_is_one_undo_step - Asser...
+1 failed in 1.61s

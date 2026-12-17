@@ -1,0 +1,38 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+...direct keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.cached keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.nested keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.direct uppercase ['xa', 'XAb', 'XABc', 'XABCd'] ['xa', 'XAb', 'XABc', 'XABCd'] XABCD XABCD 5 5
+.cached uppercase ['xa', 'XAb', 'XABc', 'XABCd'] ['xa', 'XAb', 'XABc', 'XABCd'] XABCD XABCD 5 5
+.nested uppercase ['xa', 'XAb', 'XABc', 'XABCd'] ['xa', 'XAb', 'XABc', 'XABCd'] XABCD XABCD 5 5
+.direct reject ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] x x 1 1
+Fcached reject ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] x x 1 1
+Fnested reject ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] x x 1 1
+F
+=================================== FAILURES ===================================
+_______________________ test_editor_burst[reject-direct] _______________________
+tests/test_caller_first.py:130: in test_editor_burst
+    assert edits[-1] == "xabcd"
+E   AssertionError: assert 'xd' == 'xabcd'
+E     
+E     - xabcd
+E     + xd
+_______________________ test_editor_burst[reject-cached] _______________________
+tests/test_caller_first.py:130: in test_editor_burst
+    assert edits[-1] == "xabcd"
+E   AssertionError: assert 'xd' == 'xabcd'
+E     
+E     - xabcd
+E     + xd
+_______________________ test_editor_burst[reject-nested] _______________________
+tests/test_caller_first.py:130: in test_editor_burst
+    assert edits[-1] == "xabcd"
+E   AssertionError: assert 'xd' == 'xabcd'
+E     
+E     - xabcd
+E     + xd
+=========================== short test summary info ============================
+FAILED tests/test_caller_first.py::test_editor_burst[reject-direct] - Asserti...
+FAILED tests/test_caller_first.py::test_editor_burst[reject-cached] - Asserti...
+FAILED tests/test_caller_first.py::test_editor_burst[reject-nested] - Asserti...
+3 failed, 9 passed in 1.12s

@@ -1,0 +1,42 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+FFFdirect keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.cached keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.nested keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.direct uppercase ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] XABCD XABCD 5 5
+.cached uppercase ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] XABCD XABCD 5 5
+.nested uppercase ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] XABCD XABCD 5 5
+.direct reject ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] x x 1 1
+.cached reject ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] x x 1 1
+.nested reject ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] x x 1 1
+.
+=================================== FAILURES ===================================
+_________________ test_a_command_is_never_the_next_menu_input __________________
+tests/test_caller_first.py:33: in test_a_command_is_never_the_next_menu_input
+    assert outputs == [len, len]
+E   assert [<built-in function len>] == [<built-in fu...function len>]
+E     
+E     Right contains one more item: <built-in function len>
+E     Use -v to get more diff
+______________ test_the_group_rebuilds_captions_by_release[False] ______________
+tests/test_caller_first.py:72: in test_the_group_rebuilds_captions_by_release
+    assert painted == {"A": False, "B": True}
+E   AssertionError: assert {'A': True, 'B': False} == {'A': False, 'B': True}
+E     
+E     Differing items:
+E     {'A': True} != {'A': False}
+E     {'B': False} != {'B': True}
+E     Use -v to get more diff
+______________ test_the_group_rebuilds_captions_by_release[True] _______________
+tests/test_caller_first.py:72: in test_the_group_rebuilds_captions_by_release
+    assert painted == {"A": False, "B": True}
+E   AssertionError: assert {'A': True, 'B': False} == {'A': False, 'B': True}
+E     
+E     Differing items:
+E     {'A': True} != {'A': False}
+E     {'B': False} != {'B': True}
+E     Use -v to get more diff
+=========================== short test summary info ============================
+FAILED tests/test_caller_first.py::test_a_command_is_never_the_next_menu_input
+FAILED tests/test_caller_first.py::test_the_group_rebuilds_captions_by_release[False]
+FAILED tests/test_caller_first.py::test_the_group_rebuilds_captions_by_release[True]
+3 failed, 9 passed in 1.10s

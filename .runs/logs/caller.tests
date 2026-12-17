@@ -1,0 +1,299 @@
+........................FFFF...F.......FF............................... [ 28%]
+.........FFFFFFFFFFFFFFFFFF............................................. [ 57%]
+..........................FF............................................ [ 85%]
+........................F...........                                     [100%]
+=================================== FAILURES ===================================
+_ test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text[root] _
+tests/test_gui_immediate_view.py:146: in test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text
+    assert rig.frame(keys=[(getattr(glfw, f'KEY_{char}'), 0)], text=char) == 'query' + '123'[:count]
+E   AssertionError: assert 'query2' == 'query12'
+E     
+E     - query12
+E     ?      -
+E     + query2
+_ test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text[panel] _
+tests/test_gui_immediate_view.py:146: in test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text
+    assert rig.frame(keys=[(getattr(glfw, f'KEY_{char}'), 0)], text=char) == 'query' + '123'[:count]
+E   AssertionError: assert 'query2' == 'query12'
+E     
+E     - query12
+E     ?      -
+E     + query2
+_ test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text[window] _
+tests/test_gui_immediate_view.py:146: in test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text
+    assert rig.frame(keys=[(getattr(glfw, f'KEY_{char}'), 0)], text=char) == 'query' + '123'[:count]
+E   AssertionError: assert 'query2' == 'query12'
+E     
+E     - query12
+E     ?      -
+E     + query2
+_ test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text[nested] _
+tests/test_gui_immediate_view.py:146: in test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text
+    assert rig.frame(keys=[(getattr(glfw, f'KEY_{char}'), 0)], text=char) == 'query' + '123'[:count]
+E   AssertionError: assert 'query2' == 'query12'
+E     
+E     - query12
+E     ?      -
+E     + query2
+_____________________ test_a_widget_drag_is_one_undo_step ______________________
+tests/test_editor_view.py:139: in test_a_widget_drag_is_one_undo_step
+    assert ed.doc.line(2) == 'LIMIT = 20' and len(UndoManager.stack.history) == 1
+E   AssertionError: assert ('LIMIT = 10' == 'LIMIT = 20'
+E     
+E     - LIMIT = 20
+E     ?         ^
+E     + LIMIT = 10
+E     ?         ^)
+_____________________ test_inline_widgets_edit_their_token _____________________
+tests/test_editor_view.py:266: in test_inline_widgets_edit_their_token
+    assert ed.doc.line(2) == 'LIMIT = 20'
+E   AssertionError: assert 'LIMIT = 10' == 'LIMIT = 20'
+E     
+E     - LIMIT = 20
+E     ?         ^
+E     + LIMIT = 10
+E     ?         ^
+_____________ test_lead_cells_move_the_line_through_the_column_map _____________
+tests/test_editor_view.py:298: in test_lead_cells_move_the_line_through_the_column_map
+    assert ed.doc.line(4).startswith('TIxyNT = (0.') and '(0.2,' not in ed.doc.line(4) and declared(editor, 'picker')
+E   AssertionError: assert (True and '(0.2,' not in 'TIxyNT = (0.2, 0.4, 0.8)'
+E    +  where True = <built-in method startswith of str object at 0x780e42392f10>('TIxyNT = (0.')
+E    +    where <built-in method startswith of str object at 0x780e42392f10> = 'TIxyNT = (0.2, 0.4, 0.8)'.startswith
+E    +      where 'TIxyNT = (0.2, 0.4, 0.8)' = line(4)
+E    +        where line = <meltygui.editor.document.Document object at 0x780e4236c6d0>.line
+E    +          where <meltygui.editor.document.Document object at 0x780e4236c6d0> = <meltygui.editor.editor.Editor object at 0x780e5cdeaea0>.doc
+E     
+E     '(0.2,' is contained here:
+E       TIxyNT = (0.2, 0.4, 0.8)
+E     ?          +++++)
+_ test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[root] _
+tests/test_gui_immediate.py:120: in test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind
+    assert rig.edit(plus) == step    # typing: each edit goes on from the last, the wait starts again
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert 1 == 2
+E    +  where 1 = edit(plus)
+E    +    where edit = <test_gui_immediate.Rig object at 0x780e62dcc680>.edit
+_ test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[child] _
+tests/test_gui_immediate.py:120: in test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind
+    assert rig.edit(plus) == step    # typing: each edit goes on from the last, the wait starts again
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert 1 == 2
+E    +  where 1 = edit(plus)
+E    +    where edit = <test_gui_immediate.Rig object at 0x780e62db6450>.edit
+_ test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[deep] _
+tests/test_gui_immediate.py:120: in test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind
+    assert rig.edit(plus) == step    # typing: each edit goes on from the last, the wait starts again
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert 1 == 2
+E    +  where 1 = edit(plus)
+E    +    where edit = <test_gui_immediate.Rig object at 0x780e62ded5e0>.edit
+_ test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[window] _
+tests/test_gui_immediate.py:120: in test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind
+    assert rig.edit(plus) == step    # typing: each edit goes on from the last, the wait starts again
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert 1 == 2
+E    +  where 1 = edit(plus)
+E    +    where edit = <test_gui_immediate.Rig object at 0x780e62def4d0>.edit
+_ test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[nested] _
+tests/test_gui_immediate.py:120: in test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind
+    assert rig.edit(plus) == step    # typing: each edit goes on from the last, the wait starts again
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert 1 == 2
+E    +  where 1 = edit(plus)
+E    +    where edit = <test_gui_immediate.Rig object at 0x780e5cded040>.edit
+_ test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[scroll] _
+tests/test_gui_immediate.py:120: in test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind
+    assert rig.edit(plus) == step    # typing: each edit goes on from the last, the wait starts again
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert 1 == 2
+E    +  where 1 = edit(plus)
+E    +    where edit = <test_gui_immediate.Rig object at 0x780e5ca07c20>.edit
+_______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-root] ________
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+_______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-child] _______
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+_______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-deep] ________
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-window] _______
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-nested] _______
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-scroll] _______
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+_______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-root] ________
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+_______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-child] _______
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+_______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-deep] ________
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-window] _______
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-nested] _______
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+______ test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-scroll] _______
+tests/test_gui_immediate.py:132: in test_a_caller_that_takes_the_edit_late_ends_on_the_edit
+    assert set(shown) == {11}        # inside the wait nothing flickers
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert {10} == {11}
+E     
+E     Extra items in the left set:
+E     10
+E     Extra items in the right set:
+E     11
+E     Use -v to get more diff
+_ test_an_edit_to_a_passed_value_is_the_callers_and_the_state_reads_it[input_value] _
+tests/test_gui_value.py:194: in test_an_edit_to_a_passed_value_is_the_callers_and_the_state_reads_it
+    assert getattr(one.state(), name) == 11         # the edit, before the caller has passed it back
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: assert 10 == 11
+E    +  where 10 = getattr(<meltygui.core.rendering._gui_native.NativeState object at 0x780e5cab9540>, 'input_value')
+E    +    where <meltygui.core.rendering._gui_native.NativeState object at 0x780e5cab9540> = state()
+E    +      where state = <test_gui_value.Rig object at 0x780e62dfb620>.state
+_ test_an_edit_to_a_passed_value_is_the_callers_and_the_state_reads_it[amount] _
+tests/test_gui_value.py:194: in test_an_edit_to_a_passed_value_is_the_callers_and_the_state_reads_it
+    assert getattr(one.state(), name) == 11         # the edit, before the caller has passed it back
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: assert 10 == 11
+E    +  where 10 = getattr(<meltygui.core.rendering._gui_native.NativeState object at 0x780e5cab9840>, 'amount')
+E    +    where <meltygui.core.rendering._gui_native.NativeState object at 0x780e5cab9840> = state()
+E    +      where state = <test_gui_value.Rig object at 0x780e62df8080>.state
+____________ test_stale_caller_echo_does_not_undo_independent_edit _____________
+tests/test_retained_gui_prototype.py:262: in test_stale_caller_echo_does_not_undo_independent_edit
+    assert number(10) == (False, 11)
+E   assert (False, 10) == (False, 11)
+E     
+E     At index 1 diff: 10 != 11
+E     Use -v to get more diff
+============================= slowest 3 durations ==============================
+0.46s call     tests/test_editor_view.py::test_inline_widgets_edit_their_token
+0.46s call     tests/test_gui_immediate_view.py::test_a_checkbox_keeps_a_click_its_caller_takes[direct]
+0.40s call     tests/test_gui_immediate_view.py::test_a_multi_line_editor_follows_a_static_text_and_keeps_its_undo_stack_usable
+=========================== short test summary info ============================
+FAILED tests/test_gui_immediate_view.py::test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text[root]
+FAILED tests/test_gui_immediate_view.py::test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text[panel]
+FAILED tests/test_gui_immediate_view.py::test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text[window]
+FAILED tests/test_gui_immediate_view.py::test_the_editor_shows_typing_at_once_and_then_follows_a_caller_that_keeps_its_text[nested]
+FAILED tests/test_editor_view.py::test_a_widget_drag_is_one_undo_step - Asser...
+FAILED tests/test_editor_view.py::test_inline_widgets_edit_their_token - Asse...
+FAILED tests/test_editor_view.py::test_lead_cells_move_the_line_through_the_column_map
+FAILED tests/test_gui_immediate.py::test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[root]
+FAILED tests/test_gui_immediate.py::test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[child]
+FAILED tests/test_gui_immediate.py::test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[deep]
+FAILED tests/test_gui_immediate.py::test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[window]
+FAILED tests/test_gui_immediate.py::test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[nested]
+FAILED tests/test_gui_immediate.py::test_edits_frame_after_frame_are_never_lost_to_a_caller_that_is_behind[scroll]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-root]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-child]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-deep]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-window]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-nested]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[1-scroll]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-root]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-child]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-deep]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-window]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-nested]
+FAILED tests/test_gui_immediate.py::test_a_caller_that_takes_the_edit_late_ends_on_the_edit[2-scroll]
+FAILED tests/test_gui_value.py::test_an_edit_to_a_passed_value_is_the_callers_and_the_state_reads_it[input_value]
+FAILED tests/test_gui_value.py::test_an_edit_to_a_passed_value_is_the_callers_and_the_state_reads_it[amount]
+FAILED tests/test_retained_gui_prototype.py::test_stale_caller_echo_does_not_undo_independent_edit
+28 failed, 224 passed, 1 warning in 3.88s

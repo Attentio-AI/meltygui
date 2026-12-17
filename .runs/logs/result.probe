@@ -1,0 +1,106 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+.FFdirect keep ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] xd xd 2 2
+Fcached keep ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] xd xd 2 2
+Fnested keep ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] xd xd 2 2
+Fdirect uppercase ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] XD XD 2 2
+Fcached uppercase ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] XD xd 2 2
+Fnested uppercase ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] XD xd 2 2
+Fdirect reject ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] x xd 2 2
+Fcached reject ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] x xd 2 2
+Fnested reject ['xa', 'xb', 'xc', 'xd'] ['xa', 'xb', 'xc', 'xd'] x xd 2 2
+F
+=================================== FAILURES ===================================
+______________ test_the_group_rebuilds_captions_by_release[False] ______________
+tests/test_caller_first.py:72: in test_the_group_rebuilds_captions_by_release
+    assert painted == {"A": False, "B": True}
+E   AssertionError: assert {'A': True, 'B': False} == {'A': False, 'B': True}
+E     
+E     Differing items:
+E     {'A': True} != {'A': False}
+E     {'B': False} != {'B': True}
+E     Use -v to get more diff
+______________ test_the_group_rebuilds_captions_by_release[True] _______________
+tests/test_caller_first.py:72: in test_the_group_rebuilds_captions_by_release
+    assert painted == {"A": False, "B": True}
+E   AssertionError: assert {'A': True, 'B': False} == {'A': False, 'B': True}
+E     
+E     Differing items:
+E     {'A': True} != {'A': False}
+E     {'B': False} != {'B': True}
+E     Use -v to get more diff
+________________________ test_editor_burst[keep-direct] ________________________
+tests/test_caller_first.py:124: in test_editor_burst
+    assert model == doc.text == expected
+E   AssertionError: assert 'xd' == 'xabcd'
+E     
+E     - xabcd
+E     + xd
+________________________ test_editor_burst[keep-cached] ________________________
+tests/test_caller_first.py:124: in test_editor_burst
+    assert model == doc.text == expected
+E   AssertionError: assert 'xd' == 'xabcd'
+E     
+E     - xabcd
+E     + xd
+________________________ test_editor_burst[keep-nested] ________________________
+tests/test_caller_first.py:124: in test_editor_burst
+    assert model == doc.text == expected
+E   AssertionError: assert 'xd' == 'xabcd'
+E     
+E     - xabcd
+E     + xd
+_____________________ test_editor_burst[uppercase-direct] ______________________
+tests/test_caller_first.py:124: in test_editor_burst
+    assert model == doc.text == expected
+E   AssertionError: assert 'XD' == 'XABCD'
+E     
+E     - XABCD
+E     + XD
+_____________________ test_editor_burst[uppercase-cached] ______________________
+tests/test_caller_first.py:124: in test_editor_burst
+    assert model == doc.text == expected
+E   AssertionError: assert 'XD' == 'xd'
+E     
+E     - xd
+E     + XD
+_____________________ test_editor_burst[uppercase-nested] ______________________
+tests/test_caller_first.py:124: in test_editor_burst
+    assert model == doc.text == expected
+E   AssertionError: assert 'XD' == 'xd'
+E     
+E     - xd
+E     + XD
+_______________________ test_editor_burst[reject-direct] _______________________
+tests/test_caller_first.py:124: in test_editor_burst
+    assert model == doc.text == expected
+E   AssertionError: assert 'x' == 'xd'
+E     
+E     - xd
+E     + x
+_______________________ test_editor_burst[reject-cached] _______________________
+tests/test_caller_first.py:124: in test_editor_burst
+    assert model == doc.text == expected
+E   AssertionError: assert 'x' == 'xd'
+E     
+E     - xd
+E     + x
+_______________________ test_editor_burst[reject-nested] _______________________
+tests/test_caller_first.py:124: in test_editor_burst
+    assert model == doc.text == expected
+E   AssertionError: assert 'x' == 'xd'
+E     
+E     - xd
+E     + x
+=========================== short test summary info ============================
+FAILED tests/test_caller_first.py::test_the_group_rebuilds_captions_by_release[False]
+FAILED tests/test_caller_first.py::test_the_group_rebuilds_captions_by_release[True]
+FAILED tests/test_caller_first.py::test_editor_burst[keep-direct] - Assertion...
+FAILED tests/test_caller_first.py::test_editor_burst[keep-cached] - Assertion...
+FAILED tests/test_caller_first.py::test_editor_burst[keep-nested] - Assertion...
+FAILED tests/test_caller_first.py::test_editor_burst[uppercase-direct] - Asse...
+FAILED tests/test_caller_first.py::test_editor_burst[uppercase-cached] - Asse...
+FAILED tests/test_caller_first.py::test_editor_burst[uppercase-nested] - Asse...
+FAILED tests/test_caller_first.py::test_editor_burst[reject-direct] - Asserti...
+FAILED tests/test_caller_first.py::test_editor_burst[reject-cached] - Asserti...
+FAILED tests/test_caller_first.py::test_editor_burst[reject-nested] - Asserti...
+11 failed, 1 passed in 1.11s

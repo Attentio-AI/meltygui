@@ -1,0 +1,5 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+2:512   raw                      views=  513 mean=  0.334 ms median=  0.331 p95=  0.353 per view=  0.65 us
+2:512   gui_redraw               views=  513 mean=  3.877 ms median=  3.802 p95=  4.397 per view=  7.56 us
+2:512   gui_parent               views=  513 mean=  1.569 ms median=  1.532 p95=  1.812 per view=  3.06 us
+2:512   gui_hot                  views=  513 mean=  0.170 ms median=  0.169 p95=  0.185 per view=  0.33 us

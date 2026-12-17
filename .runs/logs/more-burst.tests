@@ -1,0 +1,22 @@
+............F..........................                                  [100%]
+=================================== FAILURES ===================================
+_________ test_a_callers_own_term_is_stepped_and_read_through_the_pane _________
+tests/test_editor_find_view.py:153: in test_a_callers_own_term_is_stepped_and_read_through_the_pane
+    assert pane.search == Search('', 0, 0) and ed.marks['hits'] is None
+E   AssertionError: assert (Search(term='...ex=1, count=3) == Search(term='...ex=0, count=0)
+E     
+E     Differing attributes:
+E     ['term', 'index', 'count']
+E     
+E     Drill down into differing attribute term:
+E       term: 'total' != ''
+E       + total...
+E     
+E     ...Full output truncated, use '-vv' to show)
+============================= slowest 3 durations ==============================
+0.76s call     tests/test_editor_file_view.py::test_typing_runs_the_editor_once_a_frame
+0.60s call     tests/test_editor_file_view.py::test_the_file_is_the_value_and_an_edit_is_in_it
+0.44s call     tests/test_editor_file_view.py::test_lint_tints_spelling_and_the_roster_are_the_sources_own
+=========================== short test summary info ============================
+FAILED tests/test_editor_find_view.py::test_a_callers_own_term_is_stepped_and_read_through_the_pane
+1 failed, 38 passed in 4.11s

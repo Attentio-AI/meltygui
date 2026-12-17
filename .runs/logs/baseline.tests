@@ -1,0 +1,25 @@
+........................................F............................... [ 28%]
+........................................................................ [ 57%]
+........................................................................ [ 85%]
+....................................                                     [100%]
+=================================== FAILURES ===================================
+_____________ test_lead_cells_move_the_line_through_the_column_map _____________
+tests/test_editor_view.py:298: in test_lead_cells_move_the_line_through_the_column_map
+    assert ed.doc.line(4).startswith('TIxyNT = (0.') and '(0.2,' not in ed.doc.line(4) and declared(editor, 'picker')
+E   AssertionError: assert (True and '(0.2,' not in 'TIxyNT = (0.2, 0.4, 0.8)'
+E    +  where True = <built-in method startswith of str object at 0x734a98cb7dc0>('TIxyNT = (0.')
+E    +    where <built-in method startswith of str object at 0x734a98cb7dc0> = 'TIxyNT = (0.2, 0.4, 0.8)'.startswith
+E    +      where 'TIxyNT = (0.2, 0.4, 0.8)' = line(4)
+E    +        where line = <meltygui.editor.document.Document object at 0x734a1ff63b50>.line
+E    +          where <meltygui.editor.document.Document object at 0x734a1ff63b50> = <meltygui.editor.editor.Editor object at 0x734a98e0cec0>.doc
+E     
+E     '(0.2,' is contained here:
+E       TIxyNT = (0.2, 0.4, 0.8)
+E     ?          +++++)
+============================= slowest 3 durations ==============================
+1.19s call     tests/test_gui_immediate_view.py::test_a_checkbox_keeps_a_click_its_caller_takes[direct]
+0.46s call     tests/test_editor_view.py::test_inline_widgets_edit_their_token
+0.39s call     tests/test_gui_immediate_view.py::test_a_multi_line_editor_follows_a_static_text_and_keeps_its_undo_stack_usable
+=========================== short test summary info ============================
+FAILED tests/test_editor_view.py::test_lead_cells_move_the_line_through_the_column_map
+1 failed, 251 passed in 4.50s

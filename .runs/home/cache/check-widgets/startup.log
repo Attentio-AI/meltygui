@@ -1,0 +1,34 @@
+2026-12-16 21:02:39  review  (pid 2575479)
+     +ms    dms  phase
+       0      0  launcher exec
+       0      0  interpreter + stdlib
+      97     97  wayland window API ready
+     147     50  wayland.init
+     169     22  owner window created
+     197     29  owner context current
+     347    150  imgui/numpy/GL imported (bg)
+     682    334  meltygui imported (bg)
+     700     18  fonts loaded
+     701      1  session loaded
+     701      0  meltygui configured
+     751     49  1 window(s) created
+     889    138  first frame presented
+  total 889 ms
+
+2026-12-16 21:03:23  review  (pid 2578836)
+     +ms    dms  phase
+       0      0  launcher exec
+       0      0  interpreter + stdlib
+     101    101  wayland window API ready
+     172     71  wayland.init
+     205     33  owner window created
+     241     36  owner context current
+     344    103  imgui/numpy/GL imported (bg)
+     659    315  meltygui imported (bg)
+     680     22  fonts loaded
+     686      5  session loaded
+     686      0  meltygui configured
+     727     41  1 window(s) created
+     842    115  first frame presented
+  total 842 ms
+

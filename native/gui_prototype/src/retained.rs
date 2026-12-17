@@ -126,6 +126,10 @@ pub struct RetainedGraph {
     woken: Vec<u64>,
     // Views whose returned edit their caller has not passed back yet (`settle`).
     settling: HashSet<u64>,
+    // Compare returning the result alone with asking its caller again.
+    caller_first: bool,
+    result_only: bool,
+    delivered: HashSet<u64>,
     // Views whose drawing moved what they laid out (a margin's containers), each with its capture
     // (`cascade`): `remap` says where a layout rectangle is drawn, `unmap` what is drawn at a point.
     cascades: HashMap<u64, Cascade>,
@@ -360,6 +364,9 @@ impl RetainedGraph {
             visibility_revision: 0,
             woken: Vec::new(),
             settling: HashSet::default(),
+            caller_first: std::env::var("MELTY_EDIT").as_deref() == Ok("caller"),
+            result_only: std::env::var("MELTY_EDIT").as_deref() == Ok("result"),
+            delivered: HashSet::default(),
             cascades: HashMap::default(),
         }
     }
@@ -719,7 +726,7 @@ impl RetainedGraph {
         n.value = result.get_item(1)?.unbind();
         // A view that was passed nothing owns its value and its state holds the edit: there is no
         // caller's value to protect the edit from, and none to follow.
-        if changed && !n.caller_input.bind(py).is(absent(py)) {
+        if changed && !self.caller_first && !self.result_only && !n.caller_input.bind(py).is(absent(py)) {
             drop(n.input.replace(n.value.clone_ref(py)));
             (n.settle, n.verify) = (SETTLE, false);
             self.settling.insert(id);
@@ -742,9 +749,33 @@ impl RetainedGraph {
             .ok_or_else(|| PyRuntimeError::new_err("retired view"))?;
         let result = (n.pending, n.value.clone_ref(py));
         if consume {
+            if self.caller_first && n.pending && !n.caller_input.bind(py).is(absent(py)) {
+                // An unchanged button caption signals a press, not a replacement value.
+                let input = n.caller_input.bind(py);
+                let scalar = input.is_none() || input.is_exact_instance_of::<PyString>()
+                    || input.is_exact_instance_of::<PyInt>() || input.is_exact_instance_of::<PyBool>()
+                    || input.is_exact_instance_of::<PyFloat>();
+                if !scalar || !same_argument(input, n.value.bind(py))? {
+                    self.delivered.insert(id);
+                }
+            }
             n.pending = false;
         }
         Ok(result)
+    }
+    /// Called before input. A cached caller gets one chance to supply the next input.
+    fn ask_callers(&mut self) -> bool {
+        if self.delivered.is_empty() { return false; }
+        let mut asked = false;
+        for id in std::mem::take(&mut self.delivered) {
+            if let Some(n) = self.nodes.get(&id) {
+                let parent = n.parent;
+                self.mark(parent);
+                self.mark(id);
+                asked = true;
+            }
+        }
+        asked
     }
     fn dirty(&self, id: u64) -> bool {
         self.nodes.get(&id).is_some_and(|n| n.dirty)
@@ -848,6 +879,9 @@ impl RetainedGraph {
                 self.aliases.remove(key);
             }
         }
+    }
+    fn peers(&self, key: &str) -> Vec<u64> {
+        self.aliases.get(key).into_iter().flatten().copied().collect()
     }
     #[pyo3(signature=(key,exclude=0))]
     fn invalidate(&mut self, key: &str, exclude: u64) -> usize {

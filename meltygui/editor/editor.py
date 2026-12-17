@@ -203,6 +203,7 @@ class Editor:
         self.coloured = False      # the lexer has been seen loaded
         # The caller's last input value and the view's last return (a caller's `Source` is both).
         self.given = self.gave = text if source is None else source
+        self.unanswered = []
         self.shape = None          # (line, structure) of the caret's line, as `rest` left it
         self.inside = None         # (line, column) of the widget token the caret is in
         self.selection = (0, 0)    # as last painted

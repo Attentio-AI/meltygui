@@ -1,0 +1,12 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+duplicates [[2], [2], None, None, None] {1: 'pair', 2: 'draw_editor', 3: 'pane', 4: 'band', 5: 'block', 6: 'end', 7: 'caret', 8: 'margin', 9: 'draw_editor', 10: 'pane', 11: 'band', 12: 'block', 13: 'end', 14: 'caret', 15: 'margin', 17: 'switch', 18: 'drag', 19: 'switch'}
+F
+=================================== FAILURES ===================================
+___________ test_two_panes_share_one_document_without_duplicate_runs ___________
+tests/test_caller_first.py:203: in test_two_panes_share_one_document_without_duplicate_runs
+    assert not any(duplicates)
+E   assert not True
+E    +  where True = any([[2], [2], None, None, None])
+=========================== short test summary info ============================
+FAILED tests/test_caller_first.py::test_two_panes_share_one_document_without_duplicate_runs
+1 failed, 14 deselected in 1.05s

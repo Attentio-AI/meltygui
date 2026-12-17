@@ -1,0 +1,6 @@
+.......................................                                  [100%]
+============================= slowest 3 durations ==============================
+0.76s call     tests/test_editor_file_view.py::test_typing_runs_the_editor_once_a_frame
+0.53s call     tests/test_editor_file_view.py::test_the_file_is_the_value_and_an_edit_is_in_it
+0.47s call     tests/test_editor_file_view.py::test_lint_tints_spelling_and_the_roster_are_the_sources_own
+39 passed in 4.02s

@@ -13,6 +13,7 @@ from types import FunctionType
 import ctypes
 import math
 import inspect
+import os
 import time
 
 from meltygui.core.rendering.gui_size import FILL, FILL_FROM, UNBOUNDED, canvas as _canvas
@@ -147,6 +148,9 @@ class RetainedGui:
         self.uniques = {}
         self.caller_keys = {}
         self.graph = RetainedGraph()
+        self.caller_first = os.environ.get('MELTY_EDIT') == 'caller'
+        self.keep_burst = self.caller_first and os.environ.get('MELTY_BURST') == '1'
+        self.answering = False
         # Remembered resolutions of repeated declarations, declared natively.
         self.declared = Declarations(self.graph, self.identities, self.imgui)
         self.declared.exempt(PLACED)
@@ -349,6 +353,8 @@ class RetainedGui:
         # of the input pass, so a view the input runs has one and the tree leaves it alone.
         self.levels.held = 0
         self.since, self.paced = self.executor.runs, True
+        if self.caller_first:
+            self.answering = self.graph.ask_callers()
         if self.hosted:
             self.marked = True
             self._renew()
@@ -387,7 +393,11 @@ class RetainedGui:
             self.since = self.executor.runs
             self._renew()
         # A view follows its caller within a few frames of an edit the caller did not take (retained.rs, `SETTLE`).
-        if self.graph.settle() and self.request_frame:
+        if self.caller_first:
+            if not marked:
+                self.graph.ask_callers()
+            self.answering = False
+        elif self.graph.settle() and self.request_frame:
             self.request_frame()
         previous = self.root_ids.copy()
         self.frame_roots = set()
@@ -1086,11 +1096,21 @@ class RetainedGui:
         # passes the new one where it belongs. Two views of an equal number or text share no model.
         self.geometry.frozen.clear()
         if _same(self.graph.result(node, False)[1], input_value):
-            self.graph.invalidate(_alias(input_value), exclude=node)
+            if self.keep_burst and self.paced:
+                for peer in self.graph.peers(_alias(input_value)):
+                    if peer != node:
+                        if self.executor.ran_since(peer, self.since):
+                            self.wake_next(peer)
+                        else:
+                            self.graph.invalidate_node(peer)
+            else:
+                self.graph.invalidate(_alias(input_value), exclude=node)
         if input_value is ABSENT:
             # The view owns its value, so no caller passes the edit back to it: it runs once more
             # by itself, for a body that drew before it knew (an ImGui button with its value as label).
             self.wake_next(node)
+        elif self.caller_first and self.request_frame:
+            self.request_frame()
 
     def _abort_execution(self, node, events):
         self.geometry.abort(node)
@@ -1276,6 +1296,9 @@ class RetainedGui:
 
     def flush(self):
         """Run only dirty functions, then replay retained packets bottom-up."""
+        # A pending answer puts this frame's input pass in the caller's tree.
+        if self.answering:
+            return
         from meltygui.core.melty import Melty
         fonts = Melty.font_mgr
         if fonts is not None and fonts.bakes != self.bakes and not self.hosted:

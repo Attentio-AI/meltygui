@@ -754,7 +754,7 @@ def shared(source, kind):
     return next((model for model in source.each(source.models) if type(model) is kind), None)
 
 
-def session(state, value, language, fold_defaults, wake, path, waker=None):
+def session(state, value, language, fold_defaults, wake, path, waker=None, typing=False):
     """The view's `Editor`, created on first use and restored from `state`.
     `wake` runs this view again from Python; `waker` is the same for the
     source's reading thread, which holds no interpreter.
@@ -784,11 +784,16 @@ def session(state, value, language, fold_defaults, wake, path, waker=None):
         ed.doc.select(state.caret, state.anchor)
         if language == 'python':
             syntax.warm(wake)
-    elif source is None and value is not ed.gave and value != ed.gave:
-        # Not what this view returned: the caller's text. The host hands a run its own last edit until
-        # the caller passes another value, or still passes the old one a few frames on (retained.rs, `SETTLE`).
-        ed.load(value)
-        ed.returned = ed.doc.version
+    elif source is None:
+        # Experimental control: compare a stale reply with an unrelated replacement.
+        if value is ed.gave or value == ed.gave:
+            ed.unanswered.clear()
+        elif typing and (value == ed.given or value in ed.unanswered):
+            ed.unanswered.append(ed.gave)
+        else:
+            ed.unanswered.clear()
+            ed.load(value)
+            ed.returned = ed.doc.version
     ed.given = value
     ed.wake, ed.waker = wake, waker
     return ed
@@ -1099,7 +1104,8 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         source.ready()
         if not source.loaded:
             source = LOADING
-    ed = session(state, source, language if not single_line else None, fold_defaults, wake, path, cache.waker(node))
+    typing = cache.keep_burst and (event.text() or event.key_down(glfw.KEY_BACKSPACE) or event.key_down(glfw.KEY_DELETE))
+    ed = session(state, source, language if not single_line else None, fold_defaults, wake, path, cache.waker(node), typing)
     # A command asked in a frame (`state.pane` from a view's body, such as an `on_open` that jumps the editor on another
     # file) runs this view in the next: it may have run in this one, and the keyboard it takes would run the view that
     # had it again (the double render mark).
@@ -1332,8 +1338,8 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     peek(ed, y - scroll_y, width, height, language, fold_defaults, roster)
     if ed.search.open:
         bar(ed, width, height)
-    if changed:
-        # An inline widget edited the text: run again to follow it.
+    if changed and not cache.keep_burst:
+        # Caller-first already schedules a follow-up after an inline edit.
         cache.invalidate_id(node)
     if moved or edited:
         ed.rest()

@@ -1,0 +1,26 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+delay 0 ['xa', 'xab', 'xabc', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd'] xabcd
+.delay 1 ['xa', 'xab', 'xac', 'xabd', 'xac', 'xabd', 'xabd', 'xabd', 'xabd', 'xabd', 'xabd', 'xabd'] xabd
+Fdelay 2 ['xa', 'xab', 'xabc', 'xad', 'xab', 'xabc', 'xad', 'xad', 'xad', 'xad', 'xad', 'xad'] xad
+F.
+=================================== FAILURES ===================================
+______________________ test_editor_delayed_acceptance[1] _______________________
+tests/test_caller_first.py:228: in test_editor_delayed_acceptance
+    assert model == state.editor.doc.text == "xabcd"
+E   AssertionError: assert 'xabd' == 'xabcd'
+E     
+E     - xabcd
+E     ?    -
+E     + xabd
+______________________ test_editor_delayed_acceptance[2] _______________________
+tests/test_caller_first.py:228: in test_editor_delayed_acceptance
+    assert model == state.editor.doc.text == "xabcd"
+E   AssertionError: assert 'xad' == 'xabcd'
+E     
+E     - xabcd
+E     ?   --
+E     + xad
+=========================== short test summary info ============================
+FAILED tests/test_caller_first.py::test_editor_delayed_acceptance[1] - Assert...
+FAILED tests/test_caller_first.py::test_editor_delayed_acceptance[2] - Assert...
+2 failed, 2 passed, 15 deselected in 0.70s

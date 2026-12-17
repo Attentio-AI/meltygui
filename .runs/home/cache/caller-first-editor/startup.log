@@ -1,0 +1,71 @@
+2026-12-16 20:57:40  caller_first_editor  (pid 2551811)
+     +ms    dms  phase
+       0      0  launcher exec
+       0      0  interpreter + stdlib
+     113    113  wayland window API ready
+     156     42  wayland.init
+     189     33  owner window created
+     221     33  owner context current
+     369    148  imgui/numpy/GL imported (bg)
+     717    348  meltygui imported (bg)
+     736     18  fonts loaded
+     736      1  session loaded
+     737      0  meltygui configured
+     861    125  1 window(s) created
+    1289    427  first frame presented
+  total 1289 ms
+
+2026-12-16 20:58:02  caller_first_editor  (pid 2554617)
+     +ms    dms  phase
+       0      0  launcher exec
+       0      0  interpreter + stdlib
+     116    116  wayland window API ready
+     165     48  wayland.init
+     193     28  owner window created
+     228     35  owner context current
+     374    145  imgui/numpy/GL imported (bg)
+     691    317  meltygui imported (bg)
+     966    275  code stack imported (bg)
+     997     32  fonts loaded
+    1003      6  session loaded
+    1004      0  meltygui configured
+    1059     55  1 window(s) created
+    1164    105  first frame presented
+  total 1164 ms
+
+2026-12-16 20:59:26  caller_first_editor  (pid 2560613)
+     +ms    dms  phase
+       0      0  launcher exec
+       0      0  interpreter + stdlib
+     112    112  wayland window API ready
+     154     42  wayland.init
+     184     30  owner window created
+     212     28  owner context current
+     348    136  imgui/numpy/GL imported (bg)
+     666    317  meltygui imported (bg)
+     936    270  code stack imported (bg)
+     968     32  fonts loaded
+     974      6  session loaded
+     974      0  meltygui configured
+    1027     53  1 window(s) created
+    1099     72  first frame presented
+  total 1099 ms
+
+2026-12-16 21:02:14  caller_first_editor  (pid 2573575)
+     +ms    dms  phase
+       0      0  launcher exec
+       0      0  interpreter + stdlib
+     111    111  wayland window API ready
+     161     50  wayland.init
+     188     27  owner window created
+     230     42  owner context current
+     328     98  imgui/numpy/GL imported (bg)
+     639    310  meltygui imported (bg)
+     905    267  code stack imported (bg)
+     937     32  fonts loaded
+     943      6  session loaded
+     943      0  meltygui configured
+    1000     56  1 window(s) created
+    1102    103  first frame presented
+  total 1102 ms
+

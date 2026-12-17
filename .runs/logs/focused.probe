@@ -1,0 +1,12 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+...direct keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.cached keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.nested keep ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] xabcd xabcd 5 5
+.direct uppercase ['xa', 'XAb', 'XABc', 'XABCd'] ['xa', 'XAb', 'XABc', 'XABCd'] XABCD XABCD 5 5
+.cached uppercase ['xa', 'XAb', 'XABc', 'XABCd'] ['xa', 'XAb', 'XABc', 'XABCd'] XABCD XABCD 5 5
+.nested uppercase ['xa', 'XAb', 'XABc', 'XABCd'] ['xa', 'XAb', 'XABc', 'XABCd'] XABCD XABCD 5 5
+.direct reject ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] x x 1 1
+.cached reject ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] x x 1 1
+.nested reject ['xa', 'xab', 'xabc', 'xabcd'] ['xa', 'xab', 'xabc', 'xabcd'] x x 1 1
+...
+14 passed in 0.74s

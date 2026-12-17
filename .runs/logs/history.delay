@@ -1,0 +1,6 @@
+Registered default for InvalidateTracker.keep_for_frames: tint=(0.22271497547626495, 0.674418568611145, 0.2395225167274475)
+delay 0 ['xa', 'xab', 'xabc', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd'] xabcd
+.delay 1 ['xa', 'xab', 'xabc', 'xabcd', 'xabc', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd'] xabcd
+.delay 2 ['xa', 'xab', 'xabc', 'xabcd', 'xab', 'xabc', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd', 'xabcd'] xabcd
+..
+4 passed, 15 deselected in 0.70s
