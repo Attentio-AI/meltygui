@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  Save [guidance for missing keys](EXPERIMENT_IDEAS.md#let-the-running-app-point-out-a-missing-key) for a future experiment. Explore using automatic differentiation to trace ambiguous calls in a running view and guide the author to a direct source edit.
+
 2026-12-17 (Lukas)  The [widget trials](GUI_WIDGET_WAVE_ONE.md) measure how reliably agents independently produce working views that read like the reference examples. Observe failures without coaching or revising the submissions. Improve the global instructions, MeltyGUI docs and tools between runs. Defer library integration for now.
 
 2026-12-17 (Lukas)  Keep double render diagnostics for framework work. Client apps run quietly by default. Enable the red outline and label with `Toggles.developer_mode = True`.

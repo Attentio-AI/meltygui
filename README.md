@@ -43,6 +43,9 @@ start with the [live editing loop](docs/GUI_STYLING_TRIALS.md#live-editing-loop)
 from code to the UI and back. Follow [one opening chat row](docs/GUI_LAYOUT_AD.md#one-half-open-chat)
 to see how measurements help [diagnose a layout change](docs/GUI_STYLING_EXPERIMENTS.md).
 
+Browse [experiment ideas](docs/EXPERIMENT_IDEAS.md) from Hub chats and see
+what earlier trials left open.
+
 For framework design, feature ownership and render-function patterns, see
 [Contributing](CONTRIBUTING.md). [Development](docs/DEVELOPMENT.md) covers setup,
 checks and packaging; [Architecture gaps](docs/ARCHITECTURE_DEBT.md) tracks the
