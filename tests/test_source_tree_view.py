@@ -94,6 +94,94 @@ def test_the_tree_shows_the_code(show):
     assert keys(host) == ['GAIN', 'ON', 'NAME', 'COUNT', 'Knobs', 'level', 'label']
 
 
+@pytest.mark.parametrize('alias', [False, True])
+def test_shared_source_edit_runs_cached_parent_once(alias):
+    from meltygui import columns
+
+    source = Source("""class Look:
+    gain = 0.75
+    enabled = True
+    tint = (0.15, 0.62, 1.4)
+    layers = [{"opacity": 0.8}, {"opacity": 0.3}]
+""", 'look.py')
+    state, reports = EditorState(), []
+
+    @gui
+    def properties(input_value: object):
+        with columns(('code', 'values')) as panes:
+            with panes.cell('code'):
+                edited, _ = draw_editor(source, state=state)
+            with panes.cell('values'):
+                changed, _ = draw_any(source, expand=4)
+            if edited or changed:
+                reports.append((edited, changed))
+
+    host = Host(properties, input_value=source if alias else [], width=800., height=550.)
+    cache = host.cache
+    try:
+        source.settle()
+        host.frame()
+        collection = next(node for node, record in cache.records.items() if record[2].__name__ == 'draw_collection')
+        cache.executor.end_frame()
+        twice = []
+        for row, steps in ((2, [(0, True), (0, False)]), (6, [(0, True), (32, True), (-16, True), (-16, False)])):
+            x, y = cache.graph.convert_point((185., ROW * (row + .5)), source=collection, source_content=True)
+            for dx, down in steps:
+                host.frame((x + dx, y), down)
+                twice.extend(cache.records[n][2].__name__ for n in cache.executor.end_frame() or ())
+                source.settle()
+        host.frame()
+        twice.extend(cache.records[n][2].__name__ for n in cache.executor.end_frame() or ())
+        assert source['Look']['enabled'] is False and source['Look']['layers'][0]['opacity'] != .8
+        assert state.editor.seen == source.head
+        assert reports == [(False, True)] * 3
+        assert not twice
+    finally:
+        host.close()
+        source.close()
+
+
+def test_direct_source_follows_shape_and_returns_the_buffer():
+    source, rows = Source(TEXT), Tree()
+    host = Host(draw_any, input_value=source, tree=rows, expand=2, width=400., height=560.)
+    try:
+        assert host.result[1] is source
+        host.click(200., ROW * 1.5)
+        assert source['ON'] is False and host.result[1] is source
+        source.text = 'options = [1, 2]\n'
+        source.settle()
+        host.frame()
+        assert [node.keys[i] for _, node, i in rows.rows.window(0, 9)] == ['options', 0, 1]
+    finally:
+        host.close()
+        source.close()
+
+
+@pytest.mark.parametrize('read', [len, lambda b: 'extra' in b, lambda b: tuple(b.keys())])
+def test_cached_structural_read_follows_a_held_branch(read):
+    seen = []
+
+    @gui(listen=())
+    def summary(input_value: object):
+        seen.append(read(input_value))
+        return False, input_value
+
+    source = Source(TEXT)
+    branch = source['Knobs']
+    host = Host(summary, input_value=branch, width=100., height=32.)
+    try:
+        before = read(branch)
+        host.frame()
+        assert seen == [before]
+        source.text += '    extra = 3\n'
+        source.settle()
+        host.frame()
+        assert seen[-1] != before and seen[-1] == read(branch)
+    finally:
+        host.close()
+        source.close()
+
+
 def test_source_color_is_one_row_and_margin_items_edit_the_tuple(show):
     host = show('background = (0.47, 0.26, 0.37)\nmargin = (10, 13, 16, 8)\n')
     assert keys(host) == ['background', 'margin', 0, 1, 2, 3]
@@ -193,6 +281,30 @@ def test_typing_in_the_editor_shows_in_the_tree(show, drawn):
     assert host.source.text.startswith('GAIN = 0.525\n')
     landed(host)
     assert drawn == [0.5, 7, 0.525] and host.source.tree['GAIN'] == 0.525
+
+
+def test_held_keys_follow_nested_add_and_remove_in_the_editor(show):
+    host = show()
+    branch = host.source['Knobs']
+    held = branch.keys()
+    assert held[-1] == 'label'
+    pane = host.state.pane
+    end = len(TEXT.rstrip())
+    pane.select(end)
+    pane.focus()
+    host.frame()
+    host.frame(keys=[ENTER])
+    host.frame(text='extra = 3')
+    landed(host)
+    assert list(held) == list(branch) == keys(host)[-3:] == ['level', 'label', 'extra']
+    assert held[-1] == 'extra' and held.index('extra') == 2
+    pane.select(len(host.source.text.rstrip()), end)
+    host.frame()
+    host.frame(keys=[(glfw.KEY_BACKSPACE, 0)])
+    landed(host)
+    assert host.source.text == TEXT
+    assert list(held) == list(branch) == keys(host)[-2:] == ['level', 'label']
+    assert held[-1] == 'label' and 'extra' not in held
 
 
 def test_a_key_typed_in_the_editor_is_a_row_of_the_tree(show, drawn):

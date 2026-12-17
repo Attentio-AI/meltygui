@@ -32,13 +32,17 @@ class Knobs:
 ENTER = (glfw.KEY_ENTER, 0)
 
 
-def caller(scope=None, rows=None, seen=None):
+def caller(scope=None, rows=None, seen=None, direct=False):
     """A caller that draws the code of a module, as an app does: it asks for the tree in a frame."""
     seen.append(framing())
-    return draw_any(scope.tree, name='tree', tree=rows, expand=2, left=0., top=0., width=400., height=560.)
+    value = scope if direct else scope.tree
+    changed, result = draw_any(value, name='tree', tree=rows, expand=2, left=0., top=0., width=400., height=560.)
+    if direct:
+        assert result is scope
+    return changed, result
 
 
-@pytest.fixture
+@pytest.fixture(params=['tree', 'direct'])
 def show(tmp_path, request):
     hosts = []
 
@@ -49,7 +53,7 @@ def show(tmp_path, request):
         spec = importlib.util.spec_from_file_location(name, path)
         module = sys.modules[name] = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        host = Host(caller, scope=Source(of(module)), rows=Tree(), seen=[])
+        host = Host(caller, scope=Source(of(module)), rows=Tree(), seen=[], direct=request.param == 'direct')
         host.path, host.scope, host.rows, host.name = path, host.arguments['scope'], host.arguments['rows'], name
         hosts.append(host)
         return host

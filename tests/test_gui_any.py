@@ -152,6 +152,22 @@ def test_rows_follow_a_dict_changed_outside():
     assert rows.count == 3
 
 
+def test_direct_source_rows_follow_shape_and_dispatch(registry):
+    from meltygui import Source
+
+    source = Source('a = 1\nb = [2]\n')
+    assert default_for(source) is default_for(source.tree) is dict_view.draw_collection
+    rows = Rows({'code': source}, 3, ())
+    rows.top.open[0].put('a', 9)
+    assert source.text.startswith('a = 9')
+    source.text = 'c = [3]\nb = 4\n'
+    source.settle()
+    rows.top = rows.check(rows.top)
+    assert [n.keys[i] for _, n, i in rows.window(0, 9)] == ['code', 'c', 0, 'b']
+    own = is_default_for(Source)(view('own'))
+    assert default_for(source) is own
+
+
 def test_a_dict_with_a_view_of_its_own_is_a_leaf(registry):
     is_default_for('transform')(view('transform'))
     rows = Rows({'transform': {'x': 1}, 'plain': {'y': 2}}, 3, ())

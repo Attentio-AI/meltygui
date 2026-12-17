@@ -76,6 +76,22 @@ def test_tuple_values_dispatch_and_follow_source_edits(source):
     assert settled(source)['background'] == (0.1, 0.9, 0.3)
 
 
+def test_temporary_source_keeps_its_branch_alive():
+    child = Source('a = [1, 2]\n')['a']
+    child[1] = 3
+    assert child.plain() == [1, 3]
+
+
+@pytest.mark.parametrize('read', [len, lambda b: 'gain' in b, lambda b: b.keys(), lambda b: list(b),
+                                  lambda b: b.keys()[0], lambda b: b.keys().index('gain')])
+def test_held_branch_notes_structural_reads(source, read, monkeypatch):
+    branch = source.tree['Knobs']
+    reads = []
+    monkeypatch.setattr(source.grown, 'note', lambda: reads.append(True))
+    read(branch)
+    assert reads
+
+
 def test_a_branch_is_read_like_a_mapping(source):
     tree = source.tree
     knobs = tree['Knobs']

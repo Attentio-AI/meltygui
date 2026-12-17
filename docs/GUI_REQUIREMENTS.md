@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  [Use Source directly](NATIVE_EDITOR.md#sourcetree-the-code-as-keys-and-values) for recursive dictionary access and `draw_any(source)`. Keep `.tree` available. Edits from code, held branches and the property view should reach cached readers without the caller managing invalidation.
+
 2026-12-17 (Lukas)  Prefer `options=` for the available values across [selection views](GUI_WIDGET_INTERFACES.md#picking-a-value). This supersedes the December 16 spelling `choices=`. The first argument remains the selection, with a list for multiple selections.
 
 2026-12-17 (Lukas)  Include `draw_text` and `draw_list` in the widget library plan. Compare [simple list calls and variants that accept a child item renderer](GUI_WIDGET_INTERFACES.md#list-interface-experiments) before settling the interface.
@@ -749,8 +751,9 @@ rust is finally fast enough"). Current numbers:
   view: only one made in place reaches the views of the same object
   (`_propagate` in retained_gui_prototype.py), so equal numbers or texts in
   other rows, or in a second collection of the same dict, are not run. (11-25)
-- **Code is such a value.** `draw_editor(source)` and `draw_any(source.tree)`
-  show the same source, and an edit in either appears in the other. (11-12)
+- **Code is such a value.** `draw_editor(source)` and `draw_any(source)`
+  show the same source, and an edit in either appears in the other.
+  `draw_any(source.tree)` also works. (11-12, updated 12-17)
 - **Its views follow the gesture rule** of section 9. (11-12)
 
 ## 11. The editor and `Source`

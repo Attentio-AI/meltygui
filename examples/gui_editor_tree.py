@@ -1,42 +1,30 @@
-"""A source as text and as a tree, side by side: `draw_editor(source)` and `draw_any(source.tree)`.
+"""One source in two panes with draw_editor(source) and draw_any(source).
 
     .venv/bin/python examples/gui_editor_tree.py [file.py]
 
-Without a file it opens a scratch copy of gui_editor_sample.py. On the left the
-native editor, on the right the same code as rows of keys and values
-(`Source.tree`, model/tree_model.py): the names a module, a class or a function
-assigns, parameters with their defaults, the items of lists, dicts and calls.
-Drag a number, press a True / False chip or type into a text on the right and
-the text on the left changes; type on the left and the rows follow once the
-typing rests. Code that is no literal is a text field holding its source.
-Nothing is written back to the file.
+The example edits a disposable copy of the requested file or gui_editor_sample.py.
+Drag a number in the right pane and watch its literal change on the left.
+Rename a field in the editor and watch the right pane follow.
 """
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
-from meltygui import os_window
-from meltygui.model.source_model import Source
-from meltygui.rust import draw_any
-from meltygui.state.editor_state import EditorState
-from meltygui.view.common.editor_view import draw_editor
+from meltygui import Source, columns, os_window
+from meltygui.rust import draw_any, draw_editor
 
-if len(sys.argv) > 1:
-    PATH = Path(sys.argv[1])
-else:
-    PATH = Path(tempfile.mkdtemp(prefix='melty-editor-tree-')) / 'sample.py'
-    shutil.copy(Path(__file__).with_name('gui_editor_sample.py'), PATH)
-
-SHARE = .58        # the editor's share of the width
-GAP = 8.
-source = Source(PATH.read_text(), str(PATH))
-state = EditorState()
+sample = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("gui_editor_sample.py")
+scratch = Path(tempfile.mkdtemp(prefix="melty-editor-tree-")) / sample.name
+shutil.copyfile(sample, scratch)
+source = Source(scratch)
 
 
-@os_window(name='Source and its tree', app_id='meltygui-gui-editor-tree', width=1360, height=840, use_cache=False)
-def app(width=None, height=None):
-    split = width * SHARE
-    draw_editor(source, name='source', state=state, left=0., top=0., width=split, height=height, path=str(PATH))
-    # The same code as keys and values: an edit here is a splice of the source, which the editor follows.
-    draw_any(source.tree, name='tree', expand=1, left=split + GAP, top=GAP, width=width - split - GAP * 2, height=height - GAP * 2)
+@os_window(name="Source and its tree", app_id="meltygui-gui-editor-tree", width=1360, height=840)
+def app(split: list):
+    with columns(("code", "properties"), sizes=split or (790, None)) as panes:
+        with panes.cell("code"):
+            draw_editor(source)
+        with panes.cell("properties"):
+            draw_any(source)
+        split[:] = panes.sizes()

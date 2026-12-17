@@ -41,6 +41,18 @@ class KeyPath(str):
         return made
 
 
+class LiveKeys:
+    """Keys that follow edits in place. Rows must check their shape even when the count agrees."""
+    __slots__ = ()
+
+    def updated(self):
+        """Whether a new reading of this whole subtree needs checking."""
+        raise NotImplementedError
+
+    def changed(self):
+        raise NotImplementedError
+
+
 class Keyed:
     __slots__ = ('keys', 'get', 'put', 'count')
 

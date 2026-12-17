@@ -43,9 +43,8 @@ Not there yet: adding, removing and reordering keys; undo of a write (it is an e
 for the editor's history); targets that are no single name (`self.x = 1`).
 """
 import sys
-import weakref
 
-from meltygui.core.rendering.keyed import keyed_as
+from meltygui.core.rendering.keyed import LiveKeys, keyed_as
 from meltygui.model import _source_native
 
 KINDS = tuple(_source_native.TREE_KINDS)
@@ -187,13 +186,23 @@ def keys_of(name):
     return tuple('locals' if part == '<locals>' else part for part in name.split('.'))
 
 
-class Keys:
+class Keys(LiveKeys):
     """The keys of a branch in text order, read where they are asked for: `len`, an index, `.index`,
     iteration. It follows the text like its branch."""
-    __slots__ = ('branch', 'first', 'held', 'stamp')
+    __slots__ = ('branch', 'first', 'held', 'stamp', 'shape', 'checked')
 
     def __init__(self, branch):
         self.branch, self.first, self.held, self.stamp = branch, 0, (), -1
+        self.shape, self.checked = branch.tree.shape, branch.tree.stamp
+
+    def updated(self):
+        self.branch.at()
+        return self.checked != self.branch.tree.stamp
+
+    def changed(self):
+        self.branch.at()
+        self.checked = self.branch.tree.stamp
+        return self.shape != self.branch.tree.shape
 
     def __len__(self):
         return len(self.branch)
@@ -263,6 +272,7 @@ class Branch:
     def at(self):
         """Its entry in the tree as last read, or -1 when the text has it no longer."""
         self.tree.sync()
+        self.tree.note()
         return self.entry()
 
     def entry(self):
@@ -280,7 +290,6 @@ class Branch:
     def __getitem__(self, key):
         tree = self.tree
         node = self.at()
-        tree.note()
         if tree.pending:
             write = tree.pending.get((self.path, key))
             # (A list or dict written is answered by its Branch: a write to an item of it has to reach the text.)
@@ -318,6 +327,7 @@ class Branch:
         return iter(Keys(self))
 
     def keys(self):
+        self.at()
         return Keys(self)
 
     def values(self):
@@ -388,7 +398,7 @@ class Tree:
     asked for; from then on every reading of the source grows the tree too."""
 
     def __init__(self, source):
-        self.source = weakref.proxy(source)
+        self.source = source  # A branch held from a temporary Source keeps its text alive.
         self.top = Branch(self)
         self.shape = None          # the keys of the tree as last read, hashed (None: nothing read yet)
         self.version = -1          # the version of the text it was read from

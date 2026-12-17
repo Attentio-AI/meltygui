@@ -601,7 +601,7 @@ def test_the_pane_handle_takes_commands_and_gives_geometry(editor):
 def site(line):
     """The key of the first source site on `line` of SOURCE: what a breakpoint there is kept by."""
     source = Source(SOURCE)
-    source.keys = ()
+    source.site_keys = ()
     source.ask(now=True)
     source.land()
     return source.site(line)[0][1]

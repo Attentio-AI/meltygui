@@ -33,6 +33,13 @@ import os
 import sys
 import types
 from bisect import bisect_left
+from typing import TYPE_CHECKING
+
+from meltygui.model.source_model import _SourceMapping
+
+if TYPE_CHECKING:
+    from meltygui.model.source_file_model import File
+    from meltygui.model.tree_model import Branch
 
 # Lever: how many `__wrapped__` are followed (a decorator that wraps itself would never end).
 WRAPS = 32
@@ -106,28 +113,30 @@ def where(thing):
     return path, () if module else keys_of(name)
 
 
-class Scope:
-    __slots__ = ('path', 'keys', 'at', 'file')
+class Scope(_SourceMapping):
+    """Edit this definition by key or through .text. Its .file holds the entire source."""
+    __slots__ = ('path', 'key_path', 'at', 'file')
+    file: 'File'
 
     def __init__(self, thing, at=None):
         from meltygui.model.source_file_model import opened
         from meltygui.model.source_version_model import capture, version
-        self.path, self.keys = where(thing)
+        self.path, self.key_path = where(thing)
         self.at = at
         capture(self.path)             # how its repository is now is the launch version (once, on a thread)
         self.file = opened(self.path) if at in (None, 'disk') else version(self.path, at)
         if isinstance(thing, type) and not self.file.fixed:
-            self.file.classes[self.keys] = thing
+            self.file.classes[self.key_path] = thing
 
     @property
-    def tree(self):
+    def tree(self) -> 'Branch':
         """The scope as keys and values (model/tree_model.py), read and written like a dict.
         The view that asks runs again when a reading lands: with other keys it is another object."""
         file = self.file
         file.tree
         grown = file.grown
         grown.note()
-        return grown.under(self.keys)
+        return grown.under(self.key_path)
 
     def lines(self):
         """(first, last) line of the scope in the text as last read; None when the code has it no longer."""
@@ -144,7 +153,7 @@ class Scope:
         """The source of the scope: the whole file for a module, else the lines of the definition
         (as last read, like the tree). Set it and the file changes: what differs is spliced."""
         file = self.file
-        if not self.keys:
+        if not self.key_path:
             return file.text
         lines = self.lines()
         return '' if lines is None else file.native.span(*lines)
@@ -154,7 +163,7 @@ class Scope:
         file = self.file
         if file.fixed:
             return
-        if not self.keys:
+        if not self.key_path:
             file.text = text
             return
         self.tree
@@ -178,5 +187,5 @@ class Scope:
         self.file.jump(line, column)
 
     def __repr__(self):
-        name = '.'.join(key for key in self.keys if key != 'locals') or 'the module'
+        name = '.'.join(key for key in self.key_path if key != 'locals') or 'the module'
         return f'<Source of {name} in {self.path}{f" at {self.at}" if self.at else ""}>'

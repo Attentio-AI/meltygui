@@ -43,7 +43,7 @@ before copying an example. The table below covers all 18 entries in
 | Inspect a value, settings, property tree | `draw_any(model)`, `draw_collection(settings, expand=1)` | Dispatch by value or edit a keyed collection. `draw_value` and `draw_none` are display fallbacks. |
 | Run a Python function | `draw_function(fn)` | Edit arguments and call a function that returns promptly. |
 | Code, document, multiline or submit field | `draw_editor(Source(path))` | Code uses `Source`. Strings can use `single_line=True, on_submit=send`. |
-| Edit a Python file as a property tree | `source = Source(path)` then `draw_editor(source)` and `draw_any(source.tree)` | Both panes work on [the same source](../meltygui/model/source_model.py). |
+| Edit a Python file as a property tree | `source = Source(path)` then `draw_editor(source)` and `draw_any(source)` | Both panes work on [the same source](../meltygui/model/source_model.py). |
 | Right-click menu | `@context_menu({"Reset": reset})` from `meltygui` | The decorator assembles sections for `draw_context_menu`. |
 | Splitter, panes, rearrangeable tiles | `columns`, `rows` from `meltygui`, or `draw_tiles(tree, views=VIEWS)` | Fixed composition or user-chosen tile contents. |
 | Pattern, textured background | `draw_texture("grid")` | Procedural patterns. |
@@ -129,6 +129,8 @@ intact. I would settle the first three with callers before the second wave.
 
 ## First wave
 
+[First-wave assignments and shared comparisons](GUI_WIDGET_WAVE_ONE.md)
+
 I'd give **18 Opus agents** six assignments, three independent implementations
 each. Write the same caller and checks once for each row before starting
 the candidates. Compare the current library alongside every candidate.
@@ -202,7 +204,7 @@ published names and inspected the calls. No sketches were executed.
 | Brief | Both agents imported from `meltygui.rust` | Where they differed or got stuck |
 | --- | --- | --- |
 | Settings with a checkbox, combo, gain, HDR and reset | `draw_bool`, `draw_dropdown`, `draw_float`, `draw_color` | Both corrected `draw_checkbox`, `draw_combo` and `draw_drag_float`. Both found `@context_menu`. One added an invalid `cache.invalidate()` call. The [menu handler](../meltygui/view/common/context_menu_view.py) already invalidates the owner. |
-| Edit a Python file beside a styled property tree | `draw_editor`, `draw_any`, `style_editor` | The guide-only sketch used `source.tree`. The index-assisted sketch required a source-backed class and missed the general tree. The index above now shows the expression. |
+| Edit a Python file beside a styled property tree | `draw_editor`, `draw_any`, `style_editor` | The guide-only sketch used `source.tree`. The index-assisted sketch required a source-backed class and missed the general tree. The index above now shows the shorter direct call. |
 | Filter tasks with duplicate titles, run one, show status | `draw_str`, `draw_button` | Both guessed `draw_list` and `draw_text`, then built a local scroller of keyed buttons. Both declared every filtered row and used a read-only string field for status. |
 
 All six sketches used published view names in their final imports. Each

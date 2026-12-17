@@ -1351,6 +1351,10 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         ed.kept = ed.tick
         state.view_first, state.view_rows, state.view_text, state.view_numbers = ed.snapshot()
     done = doc.version != ed.returned
+    if done and ed.given is ed.source:
+        # A sibling's splice updates this pane too. Only its author reports the edit to the parent.
+        edits = ed.source.since(ed.returned)
+        done = any(entry[5] is ed for entry in (ed.source.log if edits is None else edits))
     ed.returned = doc.version
     if ed.given is ed.source:
         return done, input_value

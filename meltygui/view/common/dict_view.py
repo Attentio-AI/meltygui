@@ -51,7 +51,7 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.core.rendering.keyed import KeyPath, Keyed, keyed
+from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
 GAP = 2.                         # space above and below a row's value
@@ -102,13 +102,14 @@ class Node:
     and the rows it shows (`rows`, its own row excluded). `order` and `starts` are the open entries
     and the row each one stands at, for `entry`. `path` is its keys from the top, `name` the same as
     the prefix of its rows' view identities. `keyed` is how the dict is read and written."""
-    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent', 'writable')
+    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent', 'writable', 'live')
 
     def __init__(self, value, path, name, parent):
         self.keyed = keyed(value.__class__)
         if self.keyed is None:
             raise TypeError(f'draw_collection cannot read a {value.__class__.__name__} by keys: see keyed_as (core/rendering/keyed.py)')
         self.value, self.keys, self.open = value, self.keyed.keys(value), {}
+        self.live = (self.keys,) if isinstance(self.keys, LiveKeys) else ()
         self.path, self.name, self.depth = path, name, len(path)
         self.parent = parent if type(value) is tuple else None
         self.writable = (parent is None or parent.writable) if type(value) is tuple else self.keyed.put is not None
@@ -133,10 +134,18 @@ class Node:
         """Count the rows again, after `open` or the rows of an open entry changed."""
         self.order, self.starts, below = sorted(self.open), [], 0
         self.deepest = self.depth
+        # One reading covers all branches below a live root. A plain dict can hold several.
+        live = isinstance(self.keys, LiveKeys)
+        if not live:
+            self.live = ()
         for index in self.order:
             self.starts.append(index + below)
             child = self.open[index]
             self.deepest = max(self.deepest, child.deepest)
+            if not live and child.live:
+                if not self.live:
+                    self.live = []
+                self.live.extend(child.live)
             below += child.rows
         self.rows = len(self.keys) + below
 
@@ -183,7 +192,11 @@ class Rows:
     def check(self, node):
         """Follow the dicts where they changed under the tree: returns the node to use for `node`."""
         value = node.value
-        if node.keyed.count(value) != len(node.keys):
+        if isinstance(node.keys, LiveKeys):
+            changed = node.keys.changed()
+        else:
+            changed = node.keyed.count(value) != len(node.keys)
+        if changed:
             return self.grow(value, node.path, node.name, node.parent)
         for index, child in list(node.open.items()):
             key = node.keys[index]
@@ -311,8 +324,8 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     rows = tree.rows
     if rows is None or rows.value is not input_value or rows.expand != expand:
         rows = tree.rows = Rows(input_value, expand, map(tuple, tree.flipped))
-    elif not scrolled:
-        # No scroll brought this run: the dict may have changed outside.
+    elif not scrolled or (rows.top.live and any(keys.updated() for keys in rows.top.live)):
+        # Live keys can change under a scroll, including while the first reading arrives.
         rows.top = rows.check(rows.top)
     top = scroll_offset[1]
     table, draw_list = look(SLATE), imgui.get_window_draw_list()

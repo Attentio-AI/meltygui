@@ -218,6 +218,30 @@ def test_collection_declares_the_rows_in_view_only(show):
     assert sorted(key for key, item in data.items() if item == -1) == [f'item {first + 1}']
 
 
+@pytest.mark.parametrize('nested', [False, True])
+def test_live_scroll_checks_the_source_once_and_follows_edits(show, monkeypatch, nested):
+    from meltygui import Source
+
+    source = Source('a = [' + ', '.join('[1]' for _ in range(512)) + ']\n')
+    host = collection(show, {'code': source} if nested else source, expand=3 + nested)
+    rows = host.tree.rows
+    checks = []
+    check = rows.check
+
+    def counted(node):
+        checks.append(node.path)
+        return check(node)
+
+    monkeypatch.setattr(rows, 'check', counted)
+    host.frame((200., 100.), wheel=-20.)
+    assert not checks
+    source.text = 'b = [2, 3]\n'
+    source.settle()
+    host.frame((200., 100.), wheel=1.)
+    assert [node.keys[i] for _, node, i in rows.window(0, 9)] == (['code'] if nested else []) + ['b', 0, 1]
+    source.close()
+
+
 def test_collection_routes_by_key_and_by_shape(show, registry):
     drawn = []
 

@@ -246,8 +246,8 @@ A prototype (2026-11-17, by Claude; **Lukas has not reviewed it**), beside
 ```python
 toggles = Source(Toggles)              # a class, a function, a method, a module, or a Path
 notes = Source('~/desktop/file.py')    # a str that names a file is that file
-draw_any(toggles.tree)                 # a class's body, a function's parameters and locals, a module's names
-toggles.tree['show_fps'] = False       # the file on disk says so: nothing to save
+draw_any(toggles)                      # the editable properties of this class
+toggles['show_fps'] = False            # set an existing value once the file has loaded
 toggles.text                           # its source; set it and the file changes
 draw_editor(toggles.file, ...)         # the whole file's `Source` (a `File`): sessions, facts, the tree
 
@@ -288,8 +288,9 @@ code: no load, no save, no dirty flag, no pending text.
   that is said on stderr and, like a `Path`, the first edit creates it. Any
   other str is a path only when a file is there, else the text it always was;
   that look costs a text of one line about 1 us (one `stat`).
-  `Source(thing)` returns a `Scope`, which is not an instance of `Source`: pass
-  `scope.file` where a `Source` is wanted (`draw_editor`).
+  `Source(thing)` returns a `Scope`. Both `draw_editor(scope)` and
+  `draw_editor(scope.file)` edit the whole file. `draw_any(scope)` edits
+  the values in that scope.
 - **Versions** are `at=`: `'disk'` (the default), `'launch'`, or a git revision.
   A version that is not the file is a `Fixed`: a write to it is ignored.
 
@@ -396,24 +397,53 @@ without its three sources, and frame times while a value is dragged, are in the
 
 ## `Source.tree`: the code as keys and values
 
-A prototype (2026-11-12, branch `rust-source-tree`): the Rust counterpart of what
-the code dict (`core_syntax.parse_to_dict`, `CodeDict`) reads and writes.
-`source.tree` is the code of a `Source` as a mapping, read and written like a
-dict, and `draw_any` draws it unmodified:
+Use the same object in both panes. Try
+[gui_editor_tree.py](../examples/gui_editor_tree.py) on a disposable copy.
 
 ```python
-source = Source(text, path)
-draw_editor(source, state=state, ...)                # the text
-draw_any(source.tree, name='tree', ...)              # the same code as rows of keys and values
+from meltygui import Source, columns, os_window
+from meltygui.rust import draw_any, draw_editor
 
-source.tree['Knobs']['gain']                         # 0.5
-source.tree['Knobs']['gain'] = 0.75                  # one splice: every editor on the source shows it
-source.tree['Knobs']['scale']['parameters']['factor'] = 3.0
+source = Source("class Knobs:\n    gain = 0.5\n", "knobs.py")
+
+
+@os_window
+def inspect_code():
+    with columns(("code", "settings")) as panes:
+        with panes.cell("code"):
+            draw_editor(source)
+        with panes.cell("settings"):
+            draw_any(source, expand=2)
 ```
 
-`examples/gui_editor_tree.py` shows both side by side: drag a number or press a
-chip on the right and the text changes; type on the left and the rows follow
-once typing rests.
+A file, a class scope and a scratch buffer all accept the same mapping
+operations. For example, after loading, an action can edit a nested value.
+
+```python
+knobs = source["Knobs"]
+knobs["gain"] = 0.75
+```
+
+A held branch follows the code by key path. Item reads, membership,
+length and key iteration register cached readers. The existing tree
+notifies them when a reading lands. A file can have no keys yet on its
+first frame. Use `get` or `in` when a definition might be absent.
+A source stays truthy even when empty, so checking for a document
+doesn't force a tree read. Use `len(source)` for the number of keys.
+
+When two panes share a source, the pane where the user edited it reports
+`changed=True`. The other follows the change without reporting it again.
+The readers of one tree wake together. Holding a branch also keeps its
+source alive, including a scratch buffer created in the same expression.
+
+- **Mapping operations.** Read by key, iterate, use `len`, `in`, `keys()`,
+  `items()`, `values()` or `get()`. Assign to an existing key to replace its
+  value. A missing key raises `KeyError`. Use the editor to add, rename
+  or remove statements. `source.tree` still exposes the branch itself,
+  including `kind`, `span` and `plain()`.
+- **Names.** `scope.keys()` lists the scope's entries. Its locator is now
+  `scope.key_path`. The internal set of source sites requested for
+  breakpoint placement moved from `source.keys` to `source.site_keys`.
 
 - **What is in it.** The names a module, a class or a function assigns, with
   the value: a number, a text, True / False, None, or a Python tuple cached for that reading.

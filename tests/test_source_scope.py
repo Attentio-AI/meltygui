@@ -89,6 +89,15 @@ def test_source_of_a_text_is_what_it_was():
         Source('GAIN = 1\n', at='launch')                           # a text has no versions
 
 
+def test_source_truth_does_not_read_the_tree(tmp_path):
+    empty = Source()
+    scope = Source(tmp_path / 'empty.py')
+    assert empty and scope and scope.file
+    assert empty.grown is None and scope.file.grown is None
+    assert len(empty) == len(scope) == 0
+    assert empty and scope and scope.file
+
+
 def test_where_the_code_of_a_thing_is(knobs):
     path = knobs.__file__
     assert where(knobs) == (path, ())
@@ -116,6 +125,24 @@ def test_the_tree_is_the_scope(knobs):
     assert Source(knobs.Knobs.scale).tree['locals']['inner']['parameters']['q'] == 1
     assert Source(knobs.twice).tree['locals']['a'] == 2                         # the definition that stands
     assert cls.tree is cls.tree is Source(knobs.Knobs).tree is module.tree['Knobs']     # one object while the keys are the same
+
+
+def test_direct_source_mapping(knobs):
+    scope = Source(knobs.Knobs)
+    for value in (scope, scope.file, Source(knobs), Source(TEXT)):
+        branch = value.tree
+        assert list(value) == list(value.keys()) == list(branch)
+        assert len(value) == len(branch) and 'gain' in scope and 'missing' not in value
+        assert list(value.items()) == list(branch.items()) and list(value.values()) == list(branch.values())
+        assert value.get('missing', 3) == 3 and value.get('gain') == branch.get('gain')
+        with pytest.raises(KeyError):
+            value['missing'] = 3
+    scope['gain'] = 0.75
+    scope.file['Knobs']['scale']['parameters']['factor'] = 4
+    assert scope['scale'] is scope.tree['scale'] and scope['scale']['parameters']['factor'] == 4
+    assert knobs.Knobs.gain == 0.75
+    flush()
+    assert Path(knobs.__file__).read_text() == TEXT.replace('-0.25', '0.75').replace('factor=2.0', 'factor=4')
 
 
 def test_a_write_is_in_the_file_and_in_every_scope(knobs):

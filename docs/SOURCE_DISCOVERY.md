@@ -2,6 +2,10 @@
 
 **17 December 2026 | API discovery study**
 
+**After the survey.** `draw_any(source)` and `source["Knobs"]["gain"]`
+now work directly. The first guesses below were scored against the earlier
+API. See the [current example](NATIVE_EDITOR.md#sourcetree-the-code-as-keys-and-values).
+
 When asked for an editable **property inspector**, none of 12 agents
 reached for `draw_any(s.tree)`. When asked for an editable **tree of
 keys and values**, 11 of 12 did. In a separate check, the editor's
@@ -77,9 +81,9 @@ matched within each pair.
 
 Both prompts continued with “Edits on either side should change the same
 file.” We counted the first expression for the property pane. We did not
-score the surrounding layout. In the checked default dispatch,
-`draw_any(s)` displays the fallback representation of a scope. A tree
-branch reaches the collection editor.
+score the surrounding layout. At the time of the study, `draw_any(s)`
+displayed the fallback representation of a scope. A tree branch reached
+the collection editor.
 
 | Separate task | Matched current API | Observed pattern |
 | --- | --- | --- |

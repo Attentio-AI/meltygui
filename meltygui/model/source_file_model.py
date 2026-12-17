@@ -35,9 +35,13 @@ import os
 import sys
 import threading
 from weakref import WeakValueDictionary
+from typing import TYPE_CHECKING
 
 from meltygui.model import _source_native
 from meltygui.model.source_model import Source, Splice
+
+if TYPE_CHECKING:
+    from meltygui.model.tree_model import Branch
 
 FILES = {}        # real path -> File
 _opening = threading.Lock()
@@ -185,7 +189,7 @@ class File(Source):
         self.put(text)
 
     @property
-    def tree(self):
+    def tree(self) -> 'Branch':
         """The code as keys and values (`Source.tree`). The first reading is the io thread's; outside
         a frame it is waited for, so the tree is whole when this returns."""
         grown = self.grown

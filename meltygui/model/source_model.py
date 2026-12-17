@@ -48,6 +48,12 @@ import builtins
 import sys
 import weakref
 from collections import namedtuple
+from typing import TYPE_CHECKING
+
+from meltygui.core.rendering.keyed import keyed_as
+
+if TYPE_CHECKING:
+    from meltygui.model.tree_model import Branch, Keys
 
 try:
     from meltygui.model import _source_native
@@ -73,7 +79,52 @@ LOG = 512
 LONGEST = 4096
 
 
-class Source:
+class _SourceMapping:
+    """Source and Scope share their branch's keys and edits."""
+    __slots__ = ()
+
+    def __getitem__(self, key):
+        return self.tree[key]
+
+    def __setitem__(self, key, value):
+        self.tree[key] = value
+
+    def __bool__(self):
+        # A source is present even while loading or empty. Only len() needs its tree.
+        return True
+
+    def __len__(self):
+        return len(self.tree)
+
+    def __contains__(self, key):
+        return key in self.tree
+
+    def __iter__(self):
+        return iter(self.tree)
+
+    def keys(self) -> 'Keys':
+        return self.tree.keys()
+
+    def values(self):
+        return self.tree.values()
+
+    def items(self):
+        return self.tree.items()
+
+    def get(self, key, default=None):
+        return self.tree.get(key, default)
+
+
+keyed_as(_SourceMapping, keys=_SourceMapping.keys, put=_SourceMapping.__setitem__, count=len)
+
+
+class Source(_SourceMapping):
+    """Edit code as text or by key. Draw it with draw_editor(source) or draw_any(source).
+
+    Source(text, path) keeps a private buffer. Source(path), Source(cls) and
+    Source(function) give a Scope on disk. Both support source['gain'] = 0.75
+    and expose the same editable keys through source.tree.
+    """
     # A text nobody may change: a version of the code that is not the file (model/source_version_model.py).
     fixed = False
 
@@ -117,7 +168,7 @@ class Source:
         self.stamp = 0             # rises with every arrival
         self.lint = False          # readings also look for undefined names and misfitting calls (`problems`)
         self.stale = False         # what the readings depend on changed (`live`): the writer asks again
-        self.keys = None           # source site keys whose lines readings find (`placed`, `site`), besides every session's
+        self.site_keys = None           # source site keys whose lines readings find (`placed`, `site`), besides every session's
         self.found = {}            # the landed fact tables read so far, by name
         self.grown = None          # the `Tree` behind `tree` (model/tree_model.py), once someone read it
         self.inline = False        # the reading last asked for was read by its asker (`now`): the thread woke nobody for it
@@ -139,7 +190,7 @@ class Source:
         return None if found is None else self.splice(*found, by=by)
 
     @property
-    def tree(self):
+    def tree(self) -> 'Branch':
         """The code as a mapping of keys and values, read and written like a
         dict (model/tree_model.py): `source.tree['Knobs']['gain'] = 0.75`
         splices the text. `draw_any(source.tree)` draws it. The same object
@@ -227,7 +278,7 @@ class Source:
         it, and the keys of all of them are placed."""
         from meltygui.core.runtime.toggles import Toggles
         sessions = self.each()
-        keys = [self.keys] + [session.keys for session in sessions]
+        keys = [self.site_keys] + [session.keys for session in sessions]
         keys = None if all(found is None for found in keys) else list({key for found in keys for key in found or ()})
         others = [(session.term, session.rows) for session in sessions if session.rows is not rows]
         # The reading thread holds no interpreter: it wakes by handle (`RetainedCache.waker`), never by calling Python.
@@ -362,10 +413,10 @@ class Source:
     def site(self, line):
         """[(first line, key path)] of the source sites that cover `line`, in
         source order: what a breakpoint on that line is kept by, never the
-        line. Empty until a reading asked for with `keys` set has landed."""
+        line. Empty until a reading asked for with `site_keys` set has landed."""
         return [(first, tuple(key)) for first, key in self.native.site(line)]
 
-    # [(key path, first line or None)] of `keys` in the landed reading: where each breakpoint stands.
+    # [(key path, first line or None)] of `site_keys` in the landed reading: where each breakpoint stands.
     placed = property(lambda self: [(tuple(key), line) for key, line in self.fact('placed')])
 
     def lookup(self, line, column):
