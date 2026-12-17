@@ -58,7 +58,7 @@ from meltygui.model.color_model import _srgb_plus_marker
 from meltygui.model.color_model import _srgb_plus_pick
 from meltygui.model import display_model
 from meltygui.model.display_model import Display
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, draw_float, high, look, row
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, draw_float, look, row, wrap
 
 # Levers: sizes in logical pixels.
 PEAK = 32.0                     # the brightest colour a picker can show, in multiples of white: 5 stops
@@ -83,6 +83,7 @@ FAINT = 1e-4                    # a saturation or value under this has no hue of
 BAR = 18.0                      # width of the hue bar
 GAP = 8.0                       # between the field, the bar and the channels; under a chip
 SPACE = 2.0                     # between two channel rows, each as high as the font makes a value (`row()`)
+CHIP = 2.0                      # a wrapping chip is this many rows wide
 LETTER = 16.0                   # room for a channel's letter left of its number
 CHECK = 6.0                     # side of a chip's checker squares, seen through a clear colour
 LOWEST = -1.0                   # the least a colour channel can be dragged or typed to
@@ -927,10 +928,12 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
 @is_default_for(Shaped(tuple, (3,), float))
 @gui(cursor=mouse_cursor.HAND, height=None)
 def draw_color(input_value: tuple, selector=HDR, headroom=PEAK, hardware_max=None, sdr_white_max=None, editable=True,
-               width=0.0, height=0.0, canvas=None, event=None):
+               width=0.0, height=0.0, min_width=0., min_height=0., canvas=None, event=None):
     """A chip of the colour; a press opens the picker under it. Returns (True, colour) in every
     run the picker changed it. The chip is drawn from what the picker returned."""
-    height = high(height, canvas)
+    chip_width = CHIP * box_row() - 2. * PAD if canvas.width is None else 0.     # measured only when it wraps
+    width, height = wrap(width, height, canvas, extra=chip_width, min_width=min_width,
+                         min_height=min_height)
     color = whole(input_value)
     event.reach(0.0, 0.0, width if editable else 0.0, height)
     if not editable:

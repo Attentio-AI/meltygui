@@ -27,7 +27,7 @@ import meltygui_imgui as imgui
 import meltygui.core.windowing.window_constants as glfw
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, high, look, row
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, look, row, wrap
 
 TINT = SLATE                    # the tint the box's and the list's colours are made from
 GAP = 2.0                       # between the box and the list
@@ -150,10 +150,18 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
 
 
 @gui(cursor=mouse_cursor.HAND, height=None)
-def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, canvas=None, event=None):
+def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, min_width=0., min_height=0., canvas=None,
+                  event=None):
     """Returns (True, choice) in the run another one is picked. The box shows what the list
     returned, so a pick is seen in the run it is made in."""
-    height = high(height, canvas)
+    # Wrapping, the box is as wide as its longest choice: a pick does not move the next control.
+    # A fixed or filling box labels nothing but the choice it shows.
+    chevron = imgui.core._box_text(ARROW).x
+    texts = ()
+    if canvas.width is None:
+        texts = [text for text, _ in entries(choices, label)] + [shown(choices, input_value, label)]
+    width, height = wrap(width, height, canvas, *texts, extra=2. * PAD + chevron, min_width=min_width,
+                         min_height=min_height)
     pressed = event.left_mouse_down()
     hot = event.is_hovered()
     picked, value = options(input_value, name='options', popup=pressed, choices=choices, label=label,
@@ -164,7 +172,7 @@ def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, can
         fill = table.on
     draw_list = imgui.get_window_draw_list()
     y = box(draw_list, table, width, height, fill)
-    arrow = width - PAD - imgui.core._box_text(ARROW).x
+    arrow = width - PAD - chevron
     draw_list.push_clip_rect(0.0, 0.0, arrow - PAD, height, True)
     draw_list.add_text(PAD, y, table.text, shown(choices, value, label))
     draw_list.pop_clip_rect()
