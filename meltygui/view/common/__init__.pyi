@@ -3,6 +3,7 @@ from . import button_view as button_view
 from . import choice_view as choice_view
 from . import color_picker_view as color_picker_view
 from . import context_menu_view as context_menu_view
+from . import count_view as count_view
 from . import dict_view as dict_view
 from . import editor_view as editor_view
 from . import enum_view as enum_view

@@ -28,6 +28,7 @@ VIEWS = {
     'draw_color': 'meltygui.view.common.color_picker_view',
     'draw_color_picker': 'meltygui.view.common.color_picker_view',
     'draw_context_menu': 'meltygui.view.common.context_menu_view',
+    'draw_count': 'meltygui.view.common.count_view',
     'draw_dropdown': 'meltygui.view.common.choice_view',
     'draw_editor': 'meltygui.view.common.editor_view',
     'draw_enum': 'meltygui.view.common.enum_view',
