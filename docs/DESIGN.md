@@ -58,9 +58,17 @@ just a few lines of usage.
 Read a view from top to bottom. Each call can use the results of the calls
 above it. A [wrapped button followed by a field](GUI_VIEW_GUIDE.md#controls-on-one-line)
 leaves the field exactly the space that remains. A later call cannot ask
-an earlier one to leave room.
+an earlier one to leave room. We accept that limitation. If the field runs
+first, its return value might even decide whether the button exists.
 
-That order is a preference for writing views. A style author works at the
+This is why we declined a `with row():` or `with flow():` wrapper that
+collects controls before deciding where they go. For example, when a
+style enlarges just the labels in `draw_tabs`, the strip can measure a
+label in one font and draw it in another. Investigate that mismatch
+with the original loop intact. The view author should be able to follow
+each call without reasoning about a second layout pass.
+
+Putting the button first is a preference for writing views. A style author works at the
 level of the whole arrangement. The style system must work with the view
 as written, even if it mixes manual positions, conditional calls and a
 field that takes all the space before its button runs. The style author

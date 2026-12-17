@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  Keep [immediate mode local](DESIGN.md#keep-immediate-mode-local). We accept that a call cannot see future siblings. Leave whole-group rearrangement to styles. The proposed `with row():` and `with flow():` wrappers would move that responsibility into the view.
+
 2026-12-17 (Lukas)  Keep selection inline in `draw_tabs` so the press and its effect are readable together.
 
 2026-12-17 (Lukas)  Publish [`draw_tabs`](GUI_VIEW_GUIDE.md#tabs) in MeltyGUI. Show selection through the tab background alone. Keep the label color unchanged and omit the underline.
