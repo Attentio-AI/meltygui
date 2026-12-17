@@ -151,7 +151,17 @@ def draw_int(input_value: int = ..., editable=True, field=None, start=None, *, n
     """A whole number: drag sideways to change it, click to type it."""
 
 
+def draw_job(input_value: float = 0.0, title='', *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Show a job named `title` at done share `input_value`. Returns (True, input_value) in the
+    run Cancel is pressed. Width fills by default, height is a row."""
+
+
 def draw_none(input_value: None = None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple: ...
+
+
+def draw_progress(input_value: float = 0.0, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Show `input_value`, the done share of a job, as a bar. Width fills by default, height is
+    a row. Read only: returns nothing, the caller gets (False, value)."""
 
 
 def draw_str(input_value: str = ..., editable=True, field=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
