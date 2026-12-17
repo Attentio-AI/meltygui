@@ -5,6 +5,87 @@
 selection. This page compares existing calls and proposals. The [public view guide](GUI_VIEW_GUIDE.md#12-public-views-publish-what-you-build-use-what-exists)
 and [published names](../meltygui/rust.py) describe what runs today.
 
+## Three reference designs
+
+**For review.** Run these from the MeltyGUI checkout in separate processes.
+The [designs](../examples/widget_designs.py) are local examples. The
+[playground](../examples/widget_playground.py) exercises the installed views.
+Neither adds names to `meltygui.rust`.
+
+```sh
+.venv/bin/python examples/widget_designs.py
+.venv/bin/python examples/widget_playground.py
+```
+
+### Start at the caller
+
+Open `review()` at the end of the design file. It keeps one mode, a file
+path and a list of paths to compare. The menu and the single tab strip
+edit the same file path. All three selections survive a restart.
+
+```python
+_, Review.mode = draw_radio(Review.mode, choices=MODES, horizontal=True)
+_, Review.path = draw_tabs(Review.path, choices=FILES, label=basename, name="file")
+with style(inside={(draw_tabs, draw_tab): style(font_size=3, radius=4)}):
+    draw_tabs(Review.compare, choices=FILES, name="compare")
+```
+
+**Radio buttons.** Click anywhere on the caption. The marker moves, and
+the caller gets the value behind the caption. The group is a loop over
+the dropdown's `entries` and ordinary `draw_button` calls. Remove
+`horizontal=True` to stack them. A style targeting `(draw_radio, draw_button)`
+can change these buttons without affecting the menu headings.
+
+**Tabs.** Select the second `main.py`. The path below should change to
+`tests/main.py`. Both files keep their own keys. In Compare, click one
+file, Shift-click another, then Shift-click them both off. The same list
+now holds no paths. A subsequent click still edits a list.
+
+The tab under the pointer reads Shift at press time. Its transient
+`shift` parameter reaches the strip through `return_extras=True`. The strip
+alone changes the selection, using the small Python function `select`.
+Giving every tab the mutable list caused duplicate renders in the first
+sketch. Each tab now receives just its title and selected state.
+The underline is independent of hover. The style in the caller changes
+only the lower strip. Look in `draw_tab` for the sizing and ink.
+
+**Menu bar.** Choose File → Recent → README.md. The first strip follows
+the path. Choose Run → Run again twice. Each pick should increment Runs
+once. The menu calls the existing dropdown popup `options` for nesting,
+keyboard input and dismissal. The group calls the chosen action after
+iterating the headings, so an action can change the menu. No view stores
+a second copy of which popup is open.
+
+### What to review before adopting these designs
+
+- **What should the framework make simpler?** The radio group and tab strip
+  schedule a single redraw on a change because earlier children can still
+  show the old selection. The first radio sketch returned the right value
+  and kept the old marker until another input. Try removing the scheduled
+  redraw when the [cached edit issue](GUI_VIEW_GUIDE.md#14-known-traps) is fixed.
+- **Where does identity come from?** The examples use string keys derived
+  from the full values, independently of the display labels. Distinct
+  objects with identical string representations need a better key before
+  these examples can serve as general library views.
+- **What happens at the edge?** The sketches use ordinary horizontal flow.
+  At small widths the strip can run out of space. Compare wrapping with
+  putting remaining tabs in the existing dropdown. The heading opens on
+  press. Switching headings on hover is still a design choice.
+
+### Compare installed widgets
+
+The playground starts with two independently editable instances. In
+Inputs, choose `draw_dropdown`. Change a choice, pick it in A, then check B
+and Returns. The count records edits even when the latest return is
+already `(False, value)`. Try Empty and Extreme, then Default. Switch width
+and height separately between Wrap, Fill and Fixed. Float B, move it,
+and compare with A while changing the appearance offsets.
+
+The tile selectors can put any pane in another tile. To compare a new
+candidate, add its public view, two initial inputs and keyword arguments
+to `WIDGETS` in the playground. Run the same caller in each candidate's
+checkout. The Implementation tile uses `Source` on the live definition.
+**Edits there write directly to the file in that checkout.**
 ## Parameter vocabulary
 
 Lukas approved these names on December 16. Use the ones that fit the view.
