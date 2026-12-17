@@ -139,6 +139,11 @@ def draw_enum(input_value: Enum = ..., editable=True, *, name: str = ..., key: s
     is the row's."""
 
 
+def draw_exposure(input_value: float = ..., *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Exposure in stops: a Neutral button, then a field to drag that fills the rest. Returns
+    (True, stops) when either changed it. Width fills by default, height wraps."""
+
+
 def draw_float(input_value: float = ..., editable=True, field=None, start=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """A number: drag sideways to change it by hundredths of what it was, click to type it."""
 

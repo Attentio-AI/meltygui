@@ -31,6 +31,7 @@ VIEWS = {
     'draw_dropdown': 'meltygui.view.common.choice_view',
     'draw_editor': 'meltygui.view.common.editor_view',
     'draw_enum': 'meltygui.view.common.enum_view',
+    'draw_exposure': 'meltygui.view.common.exposure_view',
     'draw_float': 'meltygui.view.common.value_view',
     'draw_function': 'meltygui.view.common.function_view',
     'draw_int': 'meltygui.view.common.value_view',
