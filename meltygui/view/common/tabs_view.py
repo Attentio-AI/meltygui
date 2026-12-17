@@ -39,22 +39,17 @@ def draw_tab(input_value: str, selected=False, width=0.0, height=0.0, canvas=Non
     return pressed, input_value
 
 
-def select(value, choice, shift):
-    if not isinstance(value, list):
-        if value == choice:
-            return False, value
-        return True, choice
-
-    if shift:
-        if choice in value:
-            value.remove(choice)
-        else:
-            value.append(choice)
-    elif value == [choice]:
-        return False, value
+def select_many(selection, choice, shift):
+    if not shift:
+        only = [choice]
+        if selection == only:
+            return False
+        selection[:] = only
+    elif choice in selection:
+        selection.remove(choice)
     else:
-        value[:] = [choice]
-    return True, value
+        selection.append(choice)
+    return True
 
 
 def fit(choices, width):
@@ -96,6 +91,10 @@ def draw_tabs(input_value: object = None, options=(), label=str, width=0.0, heig
         wide = widths[i] if widths else None
         pressed, _, tab = draw_tab(text, selected=selected, key=(key, count),
                                    width=wide, height=tall, return_extras=True)
-        if pressed:
-            changed, value = select(input_value, choice, tab.shift)
+        if not pressed:
+            continue
+        if multiple:
+            changed = select_many(value, choice, tab.shift)
+        elif not selected:
+            changed, value = True, choice
     return changed, value
