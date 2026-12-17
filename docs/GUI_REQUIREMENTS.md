@@ -2660,6 +2660,8 @@ experiments. The placement algorithm remains open.
   as an alternative to editing code in a text editor. It's inherently unsafe and meant to be."
   Writing into site-packages from a wheel "is intended behavior for now"; "to_code will
   eventually be smart enough to open pr's against meltygui on github but not yet."
+- **Style presets in examples** (2026-12-17). Give each preset its own
+  `@save(to_code=True)` class and pass it directly to `style(Dusk)`.
 - **Source tree edits update live saved fields** (2026-12-12). Editing a literal field through
   `draw_any(Source(StyleParams).tree)` updates the same `@save(to_code=True)` class before
   the following `with style(...)` reads it, without reloading the module.

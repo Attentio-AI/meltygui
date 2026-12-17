@@ -519,7 +519,6 @@ class RetainedGui:
         decoration_name = decoration.get('name')
         # The views whose body pushes a style (`with style(...)`): the views they call are told it below.
         levels = self.levels
-        telling = levels.telling
         # The binding's number for the font in force where a view is called (0 with a binding that has none).
         font_here = getattr(self.imgui, 'style_font', None) or int
 
@@ -552,6 +551,10 @@ class RetainedGui:
             # view runs again (below).
             around = self.atlas + font_here()
             stamp = around + generation[0]
+            if relative_style.OPEN[0]:
+                active = levels.current(parent)
+                if active is not None:
+                    stamp |= active['stamp']
             # One native crossing resolves the identity and, for a call whose
             # keyword arguments, flow position and state geometry match the
             # remembered resolution, declares the view again. A child under an
@@ -563,7 +566,7 @@ class RetainedGui:
             scope = geometry.cell_scope
             outcome = declared.declare(parent, renderer_id, keyed, key, kwargs.get('name', decoration_name),
                                        stamp,
-                                       (scope is None or scope[0].owner != parent) and not (telling and parent in telling),
+                                       scope is None or scope[0].owner != parent,
                                        True,       # unbound: no host places the view itself
                                        not geometry.frozen, self.auto_layout, input_value, kwargs,
                                        geometry.bindings)
@@ -1198,7 +1201,6 @@ class RetainedGui:
 
     def _drop_capture(self, node):
         self.executor.forget_capture(node)
-        self.levels.telling.discard(node)
         self.levels.forget(node)
         self.raster_policy.retire(node)
         info = self.capture_info.pop(node, None)
@@ -1344,6 +1346,10 @@ class RetainedGui:
             self.fresh.discard(node)
             self.root_ids.discard(node)
             self.levels.lettered.pop(node, None)
+            self.levels.pushed.pop(node, None)
+            self.levels.spans.pop(node, None)
+            self.levels.blocks.discard(node)
+            self.levels.spacing.discard(node)
             self.levels.classes.pop(node, None)
             self.levels.changed.discard(node)
 

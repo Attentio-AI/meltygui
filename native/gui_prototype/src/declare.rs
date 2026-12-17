@@ -49,9 +49,9 @@ fn compare(previous: &Bound<'_, PyDict>, current: &Bound<'_, PyDict>, exempt: &[
 }
 
 struct Slot {
-    // The caller's keyword arguments and position-default generation.
+    // Low 64 bits track font and position defaults. High bits identify the call's style.
     kwargs: Py<PyDict>,
-    generation: u64,
+    generation: u128,
     // Layout cursor coordinates the resolution depended on; None: explicit axis.
     flow: (Option<f64>, Option<f64>),
     // The room right of / below the cursor a size that fills its parent was resolved from.
@@ -136,7 +136,7 @@ impl Declarations {
     /// `flow_y` are the cursor coordinates it depended on, None when explicit.
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (handle, kwargs, generation, flow_x, flow_y, automatic_width, automatic_height, resolved, state))]
-    fn remember(&mut self, py: Python<'_>, handle: usize, kwargs: Py<PyDict>, generation: u64, flow_x: Option<f64>,
+    fn remember(&mut self, py: Python<'_>, handle: usize, kwargs: Py<PyDict>, generation: u128, flow_x: Option<f64>,
                 flow_y: Option<f64>, automatic_width: Option<f64>, automatic_height: Option<f64>,
                 resolved: Bound<'_, PyTuple>,
                 state: Py<NativeState>) -> PyResult<()> {
@@ -189,7 +189,7 @@ impl Declarations {
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (parent, renderer, keyed, key, name, generation, scoped, unbound, thawed, auto_layout, input, kwargs, bindings=None))]
     fn declare<'py>(slf: &Bound<'py, Self>, py: Python<'py>, parent: u64, renderer: u128, keyed: bool,
-                    key: Option<Bound<'py, PyAny>>, name: Option<Bound<'py, PyAny>>, generation: u64, scoped: bool,
+                    key: Option<Bound<'py, PyAny>>, name: Option<Bound<'py, PyAny>>, generation: u128, scoped: bool,
                     unbound: bool, thawed: bool, auto_layout: bool, input: Bound<'py, PyAny>,
                     kwargs: Bound<'py, PyDict>, bindings: Option<Bound<'py, PyDict>>) -> PyResult<Bound<'py, PyAny>> {
         // Phase one, under this table's borrow: identity, the remembered call
