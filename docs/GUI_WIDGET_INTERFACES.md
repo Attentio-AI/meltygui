@@ -1,0 +1,192 @@
+# Widget interfaces you can write from memory
+
+**16 December 2026. Interface review before implementation.** Lukas chose
+`choices=` for selection views. The rest of this page compares existing calls
+and proposals. The [public view guide](GUI_VIEW_GUIDE.md#12-public-views-publish-what-you-build-use-what-exists)
+and [published names](../meltygui/rust.py) describe what runs today.
+
+## Picking a value
+
+Try writing the next three lines after reading the first.
+
+```python
+changed, mode = draw_dropdown(mode, choices=modes)
+changed, mode = draw_radio(mode, choices=modes)
+changed, mode = draw_tabs(mode, choices=modes)
+changed, mode = draw_list(mode, choices=modes)
+```
+
+These are alternative presentations of the same value. The first exists.
+The proposed siblings have the same first three parameters as the
+[current dropdown](../meltygui/view/common/choice_view.py).
+
+| Parameter | What to pass |
+| --- | --- |
+| `input_value` | The current selection, usually passed by position. |
+| `choices=()` | A sequence of possible values or a dictionary mapping display names to values. |
+| `label=str` | How to display each sequence item. Dictionary keys already supply the names. |
+
+```python
+changed, tab = draw_tabs(tab, choices=paths, label=os.path.basename)
+changed, scale = draw_radio(scale, choices={"Half": 0.5, "Full": 1.0})
+changed, panel = draw_list(panel, choices=panels, label=title)
+```
+
+Return the selected object. Two different paths can have the same basename.
+An empty collection or a filtered-out selection leaves the input unchanged.
+The caller can pass `None` for no selection. A dropdown also understands
+nested dictionaries as submenus. The shared calls above use flat choices.
+
+**Proposed return behavior.** For a single selection, picking the current
+value returns `(False, input_value)`. The present dropdown reports a pick
+even on the current value. Check callers that rely on that event before
+changing it. A button or a menu command can fire repeatedly.
+
+### Multiple tabs
+
+The [old tab bar](../meltygui/view/tab_view.py) took selected tabs as a list.
+Lukas's April 2 brief used `input_value` and `collection` and asked for
+Shift to toggle membership. The [old dropdown](../meltygui/view/dropdown_view.py)
+used `collection` too. The December Cleanslate sketch uses one current tab
+and `choices=`. Keep the latter spelling across the family.
+
+```python
+changed, tab = draw_tabs(tab, choices=tabs)
+changed, selected_tabs = draw_tabs(selected_tabs, choices=tabs)
+```
+
+**Open for review.** I'd try a single value for one selection and a list for
+multiple selections in tabs and lists. An ordinary click replaces the
+selection. Shift toggles one member. Preserve the caller's list in place,
+including when it becomes empty. The cost is that a list itself is ambiguous
+as a single choice. If we need to select list objects, the alternative is a
+separate multi-select call. Radio buttons edit one value.
+
+### Editing the collection itself
+
+```python
+changed, settings = draw_collection(settings, expand=1, editable=True)
+changed, settings = draw_collection_as_tabs(settings)
+```
+
+The first exists. The second is a proposal from the [old collection view](../meltygui/view/collection_view.py)
+and Lukas's August 1 brief. Inner dictionaries supply the tabs. Other fields
+share a General tab. The view keeps track of the open tab and reports edits
+to settings. Switching tabs alone leaves `changed` false. This is why
+`draw_collection_as_tabs(settings)` and `draw_tabs(tab, choices=tabs)`
+take different inputs.
+
+## Actions and text
+
+```python
+pressed, _ = draw_button("Run", width=None)
+changed, enabled = draw_bool(enabled)
+changed, title = draw_str(title, editable=enabled)
+draw_editor(Source(path), on_open=show)
+```
+
+These are current calls. Keep the button's text in the first argument. Legacy
+`draw_button` took a separate `label=` for a value row. Keep `name=` for the
+view and `key=` for a repeated item. Use the full path for a file key so two titles can
+match without the views exchanging state. See [identity](GUI_VIEW_GUIDE.md#4-identity-name-and-key).
+
+For display and simple actions I'd try these calls first.
+
+```python
+draw_text("Nothing selected")
+draw_icon(icon)
+draw_separator()
+draw_progress(fraction)
+changed, pinned = draw_toggle(pinned)
+```
+
+Here `draw_text` displays a string. The [old text view](../meltygui/view/text_view.py)
+also edited code. Today `draw_str` edits one line and `draw_editor` owns documents.
+A separate public icon button needs a use that `draw_button(icon)` can't express.
+
+## Numeric editors
+
+```python
+changed, gain = draw_float(gain, min_value=-12.0, max_value=12.0, speed=0.1)
+changed, count = draw_int(count, min_value=1, speed=1)
+changed, gain = draw_float_slider(gain, min_value=-12.0, max_value=12.0)
+changed, count = draw_int_slider(count, min_value=1, max_value=32)
+```
+
+Keep `min_value`, `max_value` and `speed` from the [old controls](../meltygui/view/control_view.py).
+Lukas used these exact names for the inputs inspector on June 9. A bound
+describes the value. `min_width` and `max_width` describe layout. `speed` is
+the sensitivity of a drag. The slider maps its track to the interval.
+
+Today [draw_float and draw_int](../meltygui/view/common/value_view.py) already
+take `editable=`. The bounds and speed above are proposed. Keep the current
+drag behavior when omitted. The old integer slider is the precedent for the
+proposed float sibling.
+
+## Menus
+
+```python
+draw_menu_bar({"File": {"Open": request_open, "Recent": recent}, "Run": runs})
+picked, command = draw_menu_bar({"View": {"Files": "files", "Search": "search"}})
+if picked:
+    show_panel(command)
+```
+
+These are alternative examples. Pass the menu itself as `input_value`. The
+first level gives the headings. Below that, use the dropdown's nested dicts.
+Keep the [old menu bar](../meltygui/view/menu_view.py) action convention from
+the code editor. A callable leaf runs once. A pick returns `(True, leaf)`,
+otherwise `(False, input_value)`. A dropdown selecting a function as data
+must leave it uncalled.
+
+## Files and search
+
+```python
+changed, folder = draw_breadcrumbs(folder)
+_, search_text = draw_search_box()
+changed, folder = draw_files(folder, search_text=search_text, on_open=show)
+picked, path = draw_file_selector(folder, choose_folder=True)
+```
+
+- `draw_breadcrumbs` edits a path. Keep the caller's path type.
+- `draw_search_box` edits a string. `search_text=` filters another view.
+  The Cleanslate sketch uses `draw_search(folder, on_open=show)` for
+  project search. A field and a folder search have different inputs.
+- `draw_files` edits the folder. Opening a file calls `on_open(path)` once
+  and leaves the folder alone. The same `show(path, line=None, column=0)`
+  can receive a jump from the editor or a search result.
+- `draw_file_selector` reports a confirmed pick. Navigating inside the
+  selector leaves the caller's value alone. `choose_folder=True` changes
+  what can be confirmed. Keep `show_hidden=` where a caller controls
+  visibility. See the [old file views](../meltygui/view/file_view.py).
+
+## Try the interfaces together
+
+```python
+@gui
+def project(input_value: str, on_open=None):
+    _, search_text = draw_search_box()
+    return draw_files(input_value, search_text=search_text, on_open=on_open)
+
+
+@os_window
+def editor():
+    draw_menu_bar({"File": {"Open": request_open}})
+    with columns(("files", "code")) as layout:
+        with layout.cell("files"):
+            _, Project.folder = project(Project.folder, on_open=show)
+        with layout.cell("code"):
+            _, Project.tab = draw_tabs(Project.tab, choices=Project.tabs, label=os.path.basename)
+            if Project.tab is not None:
+                draw_editor(Source(Project.tab), name="editor", key=Project.tab, on_open=show)
+```
+
+This sketch uses string paths, a saved `Project` and the `show` function from
+`~/Desktop/cleanslate/ideal/code_editor_demo.py`. Read the selected path
+after drawing the tabs so the editor and its key agree on the same frame.
+
+For the first comparison, use two files called `main.py` in different
+directories. Change the tab font and spacing from outside the view. Select
+the second file, narrow the window, then switch back. The label, hit area,
+source and per-file caret should still agree. Also try swapping a single
+selection for a dropdown with the same caller arguments.
