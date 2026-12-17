@@ -1,5 +1,22 @@
 # MeltyGUI: contribution essentials
 
+## What Melty is for
+
+> *“I can write the code I want and the world wraps around it to show me the
+> visualization I need.”* — Lukas
+
+Lukas wants to do calculus on large, high-dimensional tensors in ordinary
+PyTorch. The ambition behind `draw_voxels`, `draw_any` and `draw_editor` is
+for the symbol in the code to become the UI. **The PyTorch you would have
+written anyway should be enough to ask the question.** Melty takes care
+of getting the right values into view.
+
+Relative styling is one place we practice this. We explore how a property
+changes as we move through the view hierarchy. Now finish the thought with
+your own best idea.
+
+**Let me see how this tensor changes with respect to _____.**
+
 ## How we design Melty
 
 **Design for the hundredth use.** The person using a tool can also shape it.
