@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  Keep the [immediate-mode model within a view](DESIGN.md#keep-immediate-mode-local). On [one line](GUI_VIEW_GUIDE.md#controls-on-one-line), draw fixed-width or wrapped elements first and the element that fills the remaining width last. Explore [draw-list reordering](EXPERIMENT_IDEAS.md#reorder-controls-through-a-style) separately in relative styles.
+
 2026-12-17 (Lukas)  Save [guidance for missing keys](EXPERIMENT_IDEAS.md#let-the-running-app-point-out-a-missing-key) for a future experiment. Explore using automatic differentiation to trace ambiguous calls in a running view and guide the author to a direct source edit.
 
 2026-12-17 (Lukas)  The [widget trials](GUI_WIDGET_WAVE_ONE.md) measure how reliably agents independently produce working views that read like the reference examples. Observe failures without coaching or revising the submissions. Improve the global instructions, MeltyGUI docs and tools between runs. Defer library integration for now.

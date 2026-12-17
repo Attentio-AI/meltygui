@@ -92,13 +92,23 @@ releasing. Can you tell which constraint changed and undo just that edit?
 
 ### Keep the action within reach
 
-**Explored.** Put Center beside a filling pan field. Enlarge just the
-button’s font, change its caption to Center pan and narrow the row past
-the point where both fit. Compare staying on one line with moving the
-action below. Can an author write two ordinary view calls and let the
-button tell the field how much space remains? The `meltygui-wrap-trailing`
-worktree compares copied measurements with a real wrapped button in
-`examples/wrap_trailing.py`.
+**Explored.** The `meltygui-wrap-trailing` worktree compared copied
+measurements with a real wrapped button in `examples/wrap_trailing.py`.
+The button learned its width before the field ran, even when shown on
+the right. The [local rule](GUI_VIEW_GUIDE.md#controls-on-one-line) keeps
+that order visible in the code. Draw Center first and let the pan field
+fill the rest.
+
+### Reorder controls through a style
+
+**Proposed by Lukas.** Could a relative style reorder elements in the
+draw list? Take the same row and move Center to the right of the field
+from outside the view. Keep the Python calls and their return values in
+the original order. Compare changing paint order with changing where the
+controls sit on the line. Which does the author want when controls overlap?
+
+Lengthen the caption, drag the field, then remove the style. Do clicks,
+focus and the current value stay with the intended control throughout?
 
 ### Edit the row under the pointer
 

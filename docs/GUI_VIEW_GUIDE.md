@@ -38,7 +38,8 @@ on the view call or its `@gui` decorator.
 Use `width=1e8, height=None` for a full-width row that grows with its contents.
 Use `width=None, height=1e8` for a full-height sidebar that fits its contents.
 Omitting an axis uses the view's default, normally fill. Explicit `1e8`
-overrides a fixed or wrapping default.
+overrides a fixed or wrapping default. On [one line](#controls-on-one-line),
+put the control that fills the remaining width last.
 
 **Running.** The runtime is in `~/Desktop/meltygui` (merged there on
 2026-11-13) and in the worktree it was built in, `~/Desktop/meltygui-rust-editor`.
@@ -82,8 +83,32 @@ For a class's settings use `draw_any(Source(Knobs))`. Both forms let you
 Source owns file I/O and writes edits as they happen.
 A search field can use a string.
 
-Compose a row in reading order. `width=None` lets each button measure its
-own styled label and padding. The default width fills the available space.
+### Controls on one line
+
+**Draw fixed-width and wrapped controls first, then the one that fills
+the remaining width.** Each call uses the space available when it runs.
+`imgui.same_line()` places the next control after the previous one.
+
+For example, draw a wrapped button or a label before a float field.
+`draw_float` fills the rest by default. The button measures its own styled
+caption and padding, so the row needs no width calculation.
+
+```python
+from meltygui import imgui
+from meltygui.rust import draw_button, draw_float
+
+center, _ = draw_button("Center", width=None)
+imgui.same_line()
+edited, pan = draw_float(Mixer.pan)
+if center:
+    Mixer.pan = 0.0
+elif edited:
+    Mixer.pan = pan
+```
+
+Here `Mixer.pan` is the caller’s float. Clicking Center can also finish
+typing in the field. Reading both results lets the caller give Center
+priority. For a toolbar of wrapped buttons, each takes only its own width.
 
 ```python
 from meltygui import imgui, style

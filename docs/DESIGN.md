@@ -46,6 +46,17 @@ return shape. Put related calls side by side. Which special cases would
 someone have to memorize? Revisit those decisions while the code is still
 just a few lines of usage.
 
+### Keep immediate mode local
+
+Read a view from top to bottom. Each call can use the results of the calls
+above it. A [wrapped button followed by a field](GUI_VIEW_GUIDE.md#controls-on-one-line)
+leaves the field exactly the space that remains. A later call cannot ask
+an earlier one to leave room.
+
+A style wrapper gives the author a different place to reason about the
+whole arrangement. The view can stay in ordinary Python order even when
+a style changes how its parts appear together.
+
 ## Build the house before painting the mailbox
 
 Build the simplest version that lets someone perform the whole task. For
