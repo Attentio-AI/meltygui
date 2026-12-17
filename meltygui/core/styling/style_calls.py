@@ -31,11 +31,7 @@ What is where:
   called by a collection for an item of its value. The values on the way to it are things it is
   in, though no view was called for them.
 
-Why an unchanged call can stay unasked: the row of a call depends on the table where it is made and
-on what is called. A body that runs under another table than last time, or opens a block with
-another one, has every call told anew (relative_style.py: `begin_view`, `Levels.push`). A call for
-an item of a collection depends on the values on the way too, so those are compared run to run
-(`Capture.walked`). A shape can also change without a new value, so those calls use the same check.
+The resolved row is part of the native declaration stamp, including for paths and shapes.
 
 Levers: what a thing's name is (`Views.call`: `name=`, else a `key` that is a str, else the last
 of the keys a `KeyPath` carries when that is a str); which row gives a property (style_table.py: `rank`).
@@ -359,7 +355,6 @@ def row_of(start, below, steps, step):
         if kept is None:
             kept = below['calls'] = {}
         key = (steps, step)
-        below['owned'] = True           # (`Levels.push`: when this block is another one, its views are told anew)
         row = kept.get(key)
     if row is None:
         relative = RELATIVE
@@ -370,11 +365,10 @@ def row_of(start, below, steps, step):
     return row
 
 
-def one(cache, target, start, steps, step, walk, args, kwargs):
+def one(cache, target, start, steps, step, args, kwargs):
     """Call a view of the graph that rows name: its row is handed to the engine for this one
     call (`Levels.calling`, taken in `Levels.tell`), and the table inside it is in force while
-    it runs. For collection paths and shapes, compare the replacement and row with the last run.
-    The same object can now match a different selector."""
+    it runs. The same object can now match a different selector."""
     levels, stack = cache.levels, cache.stack
     if stack:
         parent = stack[-1]
@@ -390,21 +384,6 @@ def one(cache, target, start, steps, step, walk, args, kwargs):
             if address not in levels.checked:
                 RELATIVE.recheck(rule, levels, parent)
                 levels.checked.add(address)
-    forced = False
-    if walk and parent:
-        scope, last = cache.captures.get(parent), MISSING
-        current = (step.view, row['key'] if row is not None else None)
-        if scope.__class__ is levels.kind:
-            if scope.walked is None:
-                scope.walked = []
-            at, walks = len(scope.walked), scope.walks
-            scope.walked.append(current)
-            if walks is not None and at < len(walks):
-                last = walks[at]
-        if last != current:
-            forced = parent not in levels.telling
-            if forced:
-                levels.telling.add(parent)
     inside = TABLE.get() if row is None else row['inside']
     opened = RELATIVE.OPEN
     if row is not None:
@@ -420,8 +399,6 @@ def one(cache, target, start, steps, step, walk, args, kwargs):
         if row is not None:
             opened[0] -= 1
             levels.calling = None
-        if forced:
-            levels.telling.discard(parent)
 
 
 class Scoped:
@@ -477,7 +454,7 @@ class Views(Scoped):
             target, retained = drawer(function, step.view)
         cache = drawing()
         if retained and cache is not None and not step.asks and not (steps and any(held.asks for held in steps)):
-            return one(cache, target, start, steps, step, walk, args, kwargs)
+            return one(cache, target, start, steps, step, args, kwargs)
         blocks = [(held.block, held.table) for held in steps]
         if step is not PLAIN:
             blocks.append((step.block, step.table))
