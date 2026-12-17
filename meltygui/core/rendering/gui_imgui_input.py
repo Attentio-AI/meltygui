@@ -367,7 +367,7 @@ class ImGuiInput:
                 focus.escape(self.keys)
         if inputs:
             self.deliver(position, buttons, old, wheel, modifiers, scrolled)
-        if context_menu.MENUS:
+        if context_menu.MENUS or context_menu.INSPECT:
             self.right_click(position, buttons)
         if self.keys:
             self.keys.clear()
@@ -484,6 +484,10 @@ class ImGuiInput:
             self.active.discard(node)
 
     def retire(self, node):
+        menu = self.menu
+        if menu is not None and menu.node == node and menu.inspect is not None:
+            menu.inspect.close()        # the inspected view is gone: the views around it run their own body again
+            self.menu = None
         self.active.discard(node)
         self.settle_hover.discard(node)
         self.right_active.discard(node)

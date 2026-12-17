@@ -2502,6 +2502,30 @@ experiments. The placement algorithm remains open.
   them right at the widget, wherever the app keeps those values. Moving a
   value should require no new framework code for that storage pattern.
   See the [live editing loop](GUI_STYLING_TRIALS.md#live-editing-loop).
+- **Right click any view to inspect its inputs: an experiment** (2026-12-16).
+  Lukas asked for three independent prototypes of one framework change, each
+  in its own worktree, with nothing moved into production. As relayed by the
+  lead agent, not in his words: any ordinary `@gui` view can be right-clicked
+  to inspect and edit its actual input properties in code. One registration
+  at module level, `meltygui.inspection_gui(draw_inspection_popover_fintents)`,
+  whose argument is a standard `@gui` function
+  `def draw_inspection_popover_fintents(input_value: dict)` that calls
+  `meltygui.rust.draw_any(input_value)`. The framework manages placement,
+  lifetime, right release against drag and the combination with a view's
+  menu, using the standard Melty context menu rendering. The view is passed a
+  mutable dict like `Source.tree`, with real writes back to the determining
+  code and edits shown live. Generalize the existing automatic
+  differentiation to reach derived inputs through helpers. Preserve the
+  identity of independent equal values, shared uses, nested views and
+  ordinary direct call arguments. Aim for broad coverage without app
+  annotations, fixture special cases or changes to callers. Target zero extra
+  overhead on the normal path even with an inspector registered, and measure
+  before and after, including 512 views, idle and the cost of opening. The
+  three share one example, `examples/inspect_inputs.py`, run unchanged. This
+  worktree (`meltygui-inspect-owner`) is the view-owned variation: the clicked
+  view's own retained lifecycle owns the inspection, with a one-shot trace in
+  a real demand-driven run and a live edit that stays attached as the view
+  changes. Nothing here is decided: the comparison and review are the lead's.
 - **Locality and relativity** (2026-12-15). A right-click brings a widget’s
   inputs to the widget. “Immutability is relative to the context it’s
   displayed in.” Keep the UI structure and gesture the same. In safe

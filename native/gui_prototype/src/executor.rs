@@ -467,6 +467,15 @@ impl Executor {
         drop(previous);
         Ok(())
     }
+    /// Run `node` with another renderer from here on (core/input/inspection.py): the same
+    /// identity, state and capture, another body. Nothing else of its record changes, and no
+    /// other view of the definition is touched.
+    fn rebody(&mut self, node: u64, renderer: Py<Renderer>) {
+        if let Some(record) = self.records.get_mut(&node) {
+            let previous = std::mem::replace(&mut record.renderer, renderer);
+            drop(previous);
+        }
+    }
     fn set_caller_keys(&mut self, node: u64, caller_keys: Py<PyAny>) {
         if let Some(record) = self.records.get_mut(&node) {
             let previous = std::mem::replace(&mut record.caller_keys, caller_keys);

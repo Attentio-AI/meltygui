@@ -260,7 +260,11 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
     factories = dict(inject or {})
     identity = native.identities.renderer(_renderer_name(func, state_id))
 
-    def compile_plan():
+    def compile_plan(inner=None, after=None):
+        """The native renderer of this view. `inner`: a body to run in place of the view's own
+        (the same parameters), `after`: a step in place of its `AFTER` row. Both are for one
+        view of the definition (core/input/inspection.py: `Executor.rebody`); the definition's
+        own renderer is compiled with neither."""
         signature = inspect.signature(func)
         annotations = parameter_annotations(func)
         parameters = []
@@ -297,8 +301,9 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
                     factory = kind
             supplied = parameter.default is not inspect.Parameter.empty or name not in FILLED
             parameters.append((name, supplied, default, factory, kind))
-        body = func
-        after = AFTER.get(_renderer_name(func))
+        body = func if inner is None else inner
+        if after is None:
+            after = AFTER.get(_renderer_name(func))
         hidden = ()
         if (asked or after is not None) and not var_kwargs:
             # (`cache` has a default here: an immediate view outside a window has none, and runs every frame.)
@@ -306,7 +311,7 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
             hidden = tuple(name for name in wanted if name not in signature.parameters)
             parameters.extend((name, name == 'cache', None, None, None) for name in hidden)
         if asked:
-            body = asking(func, tuple(asked), hidden)
+            body = asking(body, tuple(asked), hidden)
         if after is not None:
             # (`asking` takes the hidden names off before the view's own body; else `followed` does.)
             body = followed(body, after, 'cache' in hidden and not asked)
@@ -334,6 +339,7 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
         return renderer(input_value, **kwargs)
 
     wrapper.__gui_native__ = renderer
+    wrapper.__gui_plan__ = compile_plan
     # Retained captures call the native renderer directly and refresh through this.
     wrapper.__gui_refresh__ = refresh
     wrapper.decoration = decoration

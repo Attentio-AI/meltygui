@@ -151,7 +151,10 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
     draw_list.pop_clip_rect()
     if not picked:
         return
-    cache.focus.close()             # the keyboard returns to whoever had it
+    # The keyboard returns to whoever had it. A menu shown beside a view's inputs closes with them
+    # (core/input/inspection.py: the inputs are the popup it was opened from).
+    menu = cache.imgui_input.menu
+    cache.focus.close(menu.inspect.host or None if menu is not None and menu.inspect is not None else None)
     try:
         call(action, cache, owner)
     except Exception:

@@ -988,6 +988,9 @@ class RetainedGui:
     def _refresh(self, node):
         # A source edit: recompile the parameter plan before the body runs.
         self.declarations[node].renderer.__gui_refresh__()
+        menu = self.imgui_input.menu
+        if menu is not None and menu.inspect is not None:
+            menu.inspect.refreshed(node)        # a view that is inspected runs a body of its own (inspection.py)
         # What the old body asked its Event about is forgotten: the new one asks again as it runs.
         event = self.inputs.get(node)
         if event is QUIET:

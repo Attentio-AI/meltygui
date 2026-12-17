@@ -37,11 +37,14 @@ from meltygui.core.rendering.gui_prototype import AFTER, _renderer_name
 
 # view name (`_renderer_name`) -> {label: function}
 MENUS = {}
+# [view, its body] of `meltygui.inspection_gui` (core/input/inspection.py), or empty: with one, a
+# right click on any view shows that view's inputs, and the view it was on owns the popup.
+INSPECT = []
 
 
 class Menu:
     """The open context menu of one surface (`ImGuiInput.menu`)."""
-    __slots__ = ('node', 'sections', 'left', 'top', 'width', 'height', 'fresh')
+    __slots__ = ('node', 'sections', 'left', 'top', 'width', 'height', 'fresh', 'inspect')
 
     def __init__(self, node, sections, left, top, width, height):
         self.node = node                    # the view it is a popup of; 0: the surface, for an immediate root
@@ -49,6 +52,7 @@ class Menu:
         self.left, self.top = left, top     # where it opened, in that view's coordinates
         self.width, self.height = width, height
         self.fresh = True                   # until it was declared once: the popup's open event
+        self.inspect = None                 # the Inspection of `node` when the click opened one (inspection.py)
 
 
 def check(options):
@@ -110,13 +114,14 @@ def click(cache, hit, position):
     router = cache.imgui_input
     records, parent, inputs = cache.records, cache.graph.parent, cache.inputs
     menu_body = draw_context_menu.__gui_definition__[0]
+    inspector = INSPECT[1] if INSPECT else None
     sections = []
     node = hit
     while node:
         record = records.get(node)
         if record is not None:
-            if record[2] is menu_body:
-                return                      # a click in an open menu is that menu's
+            if record[2] is menu_body or record[2] is inspector:
+                return                      # a click in an open menu, or in the inputs, is its own
             options = MENUS.get(_renderer_name(record[2]))
             if options:
                 sections.append((node, options))
@@ -128,16 +133,24 @@ def click(cache, hit, position):
     options = MENUS.get(router.root)
     if options:
         sections.append((0, options))
-    if not sections:
+    # With an inspector the clicked view owns the popup, menu or not: it shows its inputs.
+    owned = inspector is not None and hit in records
+    if not sections and not owned:
         return
-    target = sections[0][0]
+    old = router.menu
+    if old is not None and old.inspect is not None:
+        old.inspect.close()
+    target = hit if owned else sections[0][0]
     if target:
         left, top = router.local(target, position)
     else:
         left, top = position[0] - cache.origin[0], position[1] - cache.origin[1]
-    router.menu = Menu(target, sections, left, top, *extent(sections))
+    router.menu = Menu(target, sections, left, top, *(extent(sections) if sections else (0.0, 0.0)))
     # A menu opens on the release, so the press that closed the last one may open the next.
     cache.focus.shut.clear()
+    if owned:
+        from meltygui.core.input.inspection import Inspection
+        router.menu.inspect = Inspection(cache, target)     # its run, and the runs around it, are the trace
     if target:
         cache.invalidate_id(target)         # its run declares the popup (`show`)
     elif cache.request_frame:
@@ -151,6 +164,9 @@ def show(cache, node):
     menu = router.menu
     if menu is None or menu.node != node:
         return
+    if menu.inspect is not None:
+        from meltygui.core.input.inspection import show as inspect
+        return inspect(cache, node, menu)
     from meltygui.view.common.context_menu_view import draw_context_menu, extent
     if menu.fresh:
         # Measured where it is declared: with the font in force there (`style(font_size=...)`).

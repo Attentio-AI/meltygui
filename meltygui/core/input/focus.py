@@ -62,8 +62,10 @@ class Focus:
         """Whether the keyboard is with `node`, a view in it or a popup opened from it."""
         return self.keyboard is not None and self.inside(self.keyboard, node)
 
-    def take(self, node):
-        """Move the keyboard to `node` (None releases it). A popup that held it and does not hold `node` closes."""
+    def take(self, node, closing=True):
+        """Move the keyboard to `node` (None releases it). A popup that held it and does not hold `node` closes.
+        `closing` off: the keyboard is handed back by a popup that closed (`shed`), and the popups
+        that one was opened from stay, also when none of them had the keyboard before it."""
         old = self.keyboard
         if node == old:
             return
@@ -71,7 +73,7 @@ class Focus:
         tell(old, False)
         self.keyboard, self.dropped = node, False
         tell(node, True)
-        if old is not None:
+        if old is not None and closing:
             for at, popup in enumerate(self.stack):
                 if self.inside(old, popup.node) and not self.inside(node, popup.node):
                     self.shed(at)
@@ -149,7 +151,7 @@ class Focus:
             self.closed[popup.handle] = popup.node
         first = closed[0]
         if self.keyboard is not None and self.inside(self.keyboard, first.node):
-            self.take(first.back if first.back in cache.records else None)
+            self.take(first.back if first.back in cache.records else None, closing=False)
         for popup in closed:
             # The declaring view's next run does not declare it: the node retires there.
             if popup.parent in cache.records:
