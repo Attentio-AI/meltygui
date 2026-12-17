@@ -1957,3 +1957,7 @@ class Levels:
 
 
 style_calls.RELATIVE = sys.modules[__name__]        # the glue of tables builds rows and blocks with this file
+
+# The layered engine (layers.py) draws styles unless MELTY_STYLE=stock: it loads here, after all of
+# this file, and takes over the name `style` for what imports it from this module.
+from meltygui.core.styling import layers as _layers     # noqa: E402,F401
