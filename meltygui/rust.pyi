@@ -158,6 +158,11 @@ def draw_str(input_value: str = ..., editable=True, field=None, *, name: str = .
     """A line of text: click to type. A text of several lines, or a very long one, is shown read only."""
 
 
+def draw_text(input_value: str = ..., color=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Draw `input_value`, wrapped at `width`. `color` is (r, g, b[, a]); None keeps the
+    text colour of the theme. Returns (False, input_value): text is read only."""
+
+
 def draw_texture(input_value: str = ..., tile: Tile = ..., color=(0.5, 0.5, 0.5, 0.25), scale=16.0, size=1.0, angle=0.0, owned=False, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """The pattern `input_value` (one of `KINDS`) over the whole view, in `color`: marks `scale`
     apart and `size` across, in logical pixels, turned by `angle` degrees. A kind that is not
