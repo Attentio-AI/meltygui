@@ -1,5 +1,9 @@
 """The scanner reports byte positions within a definition, including nested calls."""
+import pytest
+
 from meltygui.model.source_model import Source
+
+pytestmark = pytest.mark.style_internal  # Source._layout is this engine's private scanner
 
 
 def test_multiline_geometry_spans_and_unicode():

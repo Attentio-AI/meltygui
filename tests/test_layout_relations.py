@@ -1,10 +1,12 @@
 """The same original elements, offsets and signed constraints across layout callers."""
+from itertools import pairwise
+
 import pytest
 from conftest import begin_frame, end_frame
 from editor_host import Host
 from meltygui_imgui.layout import Record, Recorder
 from test_layout_axes import columns, partition
-from test_layout_styles import ROWS, feed, scope_of, styles  # noqa: F401
+from test_layout_styles import ROWS, feed, fills, scope_of, styles  # noqa: F401
 
 from meltygui import gui, imgui, style
 from meltygui.core.styling.layout_children import Children
@@ -12,6 +14,7 @@ from meltygui.core.styling.layout_inspector import _controllers, _measurements
 from meltygui.core.styling.layout_relations import Elements, Rates, containment
 
 
+@pytest.mark.style_internal
 def test_unknown_width_is_not_evidence_of_a_resize():
     begin_frame()
     imgui.begin("Unknown width", flags=imgui.WINDOW_NO_SAVED_SETTINGS)
@@ -34,6 +37,7 @@ def test_unknown_width_is_not_evidence_of_a_resize():
     assert rates["left", "unsampled"] is None
 
 
+@pytest.mark.style_internal
 def test_hosted_unknown_size_cannot_prove_a_fixed_slot(monkeypatch):
     children = Children()
     children.scope = object()
@@ -54,6 +58,7 @@ def test_hosted_unknown_size_cannot_prove_a_fixed_slot(monkeypatch):
         end_frame()
 
 
+@pytest.mark.style_internal
 @pytest.mark.parametrize("gap", [7, -5, -10])
 def test_one_recording_for_native_margins_local_solves_and_inspection(gap):
     view = gui(height=None)(feed)
@@ -100,6 +105,37 @@ def test_one_recording_for_native_margins_local_solves_and_inspection(gap):
         host.close()
 
 
+@pytest.mark.parametrize("gap", [7, -5])
+def test_bottom_margin_moves_later_cards_their_hits_and_the_view_edge(gap):
+    view = gui(height=None)(feed)
+
+    def app():
+        with style(margin=[0, 0, (0, 0, 0, gap)]):
+            return view(ROWS, width=190, left=0, top=0)
+
+    host = Host(app)
+    try:
+        node, capture = scope_of(host, feed)
+        height = 8 + len(ROWS) * (48 + gap)
+        for _ in range(2):
+            panel, = fills(capture, 0xff335588)
+            cards = fills(capture, 0xff554433)
+            assert panel[3] == host.cache.graph.rect(node)[3] == height
+            assert [card[1] for card in cards] == [(48 + gap) * n for n in range(len(ROWS))]
+            host.cache.graph.invalidate_node(node)
+            host.frame()
+        # Hits follow the paint: the space between cards misses, 2 px above each bottom hits.
+        for card, below in pairwise(cards):
+            host.click((card[0] + card[2]) / 2, (card[3] + below[1]) / 2)
+            assert not host.result[0]
+        for card in cards:
+            host.click((card[0] + card[2]) / 2, card[3] - 2)
+            assert host.result[0]
+    finally:
+        host.close()
+
+
+@pytest.mark.style_internal
 def test_original_membership_stays_in_one_window_and_excludes_allocations():
     # Same leaf IDs in another batch. An allocation shorter than the
     # original paint is neither a paint parent nor an inferred clip.
@@ -119,7 +155,33 @@ def test_original_membership_stays_in_one_window_and_excludes_allocations():
     assert elements.face(2) is elements.face(5) is None
 
 
-def test_fixed_partition_guard_preserves_negative_gaps(monkeypatch):
+def test_fixed_partition_guard_preserves_negative_gaps():
+    view = gui(height=100)(partition)
+    rows = columns()
+
+    def app():
+        with style(margin=[0, 0, (0, 0, -16, 0)]):
+            return view(rows, width=300, left=0, top=0)
+
+    host = Host(app)
+    try:
+        node, capture = scope_of(host, partition)
+        for _ in range(2):
+            # Both flexible slots grow 16 px. The 10 px gaps become 6 px overlaps.
+            assert fills(capture, 0xff123456) == [(0, 0, 300, 88)]
+            assert fills(capture, 0xff664455) == [(0, 8, 136, 80), (130, 8, 170, 80), (164, 8, 300, 80)]
+            host.cache.graph.invalidate_node(node)
+            host.frame()
+        # The grown slots take clicks where the gaps were.
+        for x in (125, 175):
+            host.click(x, 34)
+            assert host.result[0]
+    finally:
+        host.close()
+
+
+@pytest.mark.style_internal
+def test_fixed_partition_solve_never_materializes_the_full_replay(monkeypatch):
     materialized = []
     forward = Recorder.forward
 
@@ -156,6 +218,7 @@ def test_fixed_partition_guard_preserves_negative_gaps(monkeypatch):
         host.close()
 
 
+@pytest.mark.style_internal
 def test_containment_only_checks_originally_contained_spans():
     # Resizing a moving parent is fine. Existing overflow and missing
     # clip information cannot establish a containment constraint.

@@ -1,4 +1,5 @@
 """The inspector queries real tapes, including a retained drawing behind a floating readout."""
+import pytest
 from conftest import begin_frame, end_frame
 from editor_host import Host
 from meltygui_imgui.layout import Recorder
@@ -14,6 +15,8 @@ from meltygui.core.styling.layout_inspector import (
     _status,
 )
 from meltygui.view.common.layout_inspector_view import _stroke
+
+pytestmark = pytest.mark.style_internal  # inspect_layout reads this engine's prepare() probes and tapes
 
 
 def _row(width, focus, gap):

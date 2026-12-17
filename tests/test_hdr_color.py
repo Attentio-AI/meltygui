@@ -115,7 +115,8 @@ def test_alpha_helpers_keep_flag_and_rgb():
 
 def test_style_color_survives_imgui_float_conversion():
     imgui = pytest.importorskip('meltygui_imgui')
-    for rgba in ((0.2, 0.3, 0.4, 1.0), (0.9, 0.1, 0.1, 0.3), (0.0, 0.0, 0.0, 0.0)):
+    for rgba in ((0.2, 0.3, 0.4, 1.0), (0.9, 0.1, 0.1, 0.3), (0.0, 0.0, 0.0, 0.0),
+                 (*HC.white(4.0), 0.5), (*HC.p3(1, 0, 0), 1.0), (-0.15, 0.8, 1.4, 0.75)):
         floats = HC.style_color(*rgba)
         assert imgui.get_color_u32_rgba(*floats) == HC.pack_color(*rgba)
 

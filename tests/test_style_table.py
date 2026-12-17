@@ -9,6 +9,8 @@ from meltygui.core.rendering.shaped import Shaped
 from meltygui.core.styling import style_table
 from meltygui.core.styling.style_table import EMPTY, merge, write
 
+pytestmark = pytest.mark.style_internal
+
 
 class Animal:
     pass

@@ -9,6 +9,8 @@ from meltygui_imgui.layout import Recorder
 from meltygui import imgui
 from meltygui.core.styling.layout_basis import prepare
 
+pytestmark = pytest.mark.style_internal  # prepare().solve and place are this engine's solver
+
 
 @pytest.fixture(autouse=True)
 def frame():

@@ -145,6 +145,29 @@ and exits after the first frame:
 MELTY_BENCH=1 .venv/bin/python examples/tensor_live.py
 ```
 
+### Comparing relative styles
+
+Run the full suite when changing the implementation it was written for.
+For a comparison, use the **same test files** with each build's interpreter
+and matching binding. With the checkouts side by side, run these commands
+from each framework root on a reserved desktop.
+
+```sh
+suite=../meltygui/tests
+binding=../meltygui-imgui/tests
+.venv/bin/python -m pytest -q -m 'not style_internal' \
+    "$suite"/test_{relative_style,style_inside,style_calls,style_table,style_effect,style_faults,layout_styles,effect}.py
+.venv/bin/python -m pytest -q -m 'not style_internal' \
+    "$binding"/test_{relative_style,style_cascade,style_margin,style_font,capture_hover,layout}.py
+```
+
+Use `@pytest.mark.style_internal` on checks that require a particular
+representation, such as entries in a solver recording. Plain pytest runs
+them. `-m style_internal` selects them alone. Report deselections separately.
+Keep observable consequences in ordinary tests. For example, click where
+overlapping rows are painted and check which row handled the press, even
+when the renderer has no recording to inspect.
+
 ### Checking layout derivatives
 
 Use the [development binding](#the-imgui-binding). From the MeltyGUI

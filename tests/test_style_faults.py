@@ -6,6 +6,7 @@ a view rastered by itself. The real path needs a reserved desktop:
 """
 import gc
 import math
+import weakref
 from types import SimpleNamespace
 
 import meltygui_imgui as imgui
@@ -15,23 +16,36 @@ import pytest
 import test_relative_style as base
 from test_relative_style import rules                   # fixture
 from meltygui.core.styling import relative_style
-from meltygui.core.styling.relative_style import style
+from meltygui import style
 
 
 @pytest.fixture
-def freed(monkeypatch):
-    """The addresses of the rules that end while the collector is off: what goes with its last
-    holder, and not with a later collection."""
+def uncollected():
+    """The collector off for the case: what goes, goes with its last holder and not with a later
+    collection."""
     gc.collect()                            # what earlier cases left in cycles ends here, not in the case
-    gone, forget = [], imgui.forget_style
-    monkeypatch.setattr(imgui, 'forget_style', lambda address: (gone.append(address), forget(address)))
     gc.disable()
     try:
-        yield gone
+        yield
     finally:
         gc.enable()
 
 
+@pytest.fixture
+def freed(monkeypatch, uncollected):
+    """The addresses of the rules that end while the collector is off, as the binding is told them
+    (`forget_style`)."""
+    gone, forget = [], imgui.forget_style
+    monkeypatch.setattr(imgui, 'forget_style', lambda address: (gone.append(address), forget(address)))
+    return gone
+
+
+def held(refs):
+    """Which of the things behind these weak references are still there."""
+    return [ref() is not None for ref in refs]
+
+
+@pytest.mark.style_internal
 def test_the_rules_a_surface_kept_go_with_it(rules, freed):
     """A surface keeps the rows its views pushed in their last run. It goes, and they go with it:
     its recorders do not hold it in a cycle that waits for the collector."""
@@ -49,7 +63,7 @@ def test_the_rules_a_surface_kept_go_with_it(rules, freed):
     assert freed == [pushed]
 
 
-def test_a_closed_surface_keeps_no_rule(rules, freed, monkeypatch):
+def test_a_closed_surface_keeps_no_rule(rules, uncollected, monkeypatch):
     """The real surface: `close` lets go of the rows of its views, on the thread that closes it, and
     of its views themselves: what a body captured goes with the last name of the view."""
     from conftest import _ensure_gl_context
@@ -61,13 +75,15 @@ def test_a_closed_surface_keeps_no_rule(rules, freed, monkeypatch):
     cache.melty_colors()
 
     def view():
-        lift = style(background=lambda parent, delta: parent + delta + 0.375)
-        captured.append(id(lift.background))
+        rule = lambda parent, delta: parent + delta + 0.375
+        lift = style(background=rule)
+        captured.append(weakref.ref(rule))
 
         @cache.gui(width=40, height=40)
         def card():
-            with style(background=lambda parent, delta: parent + delta + 0.125) as block:
-                told.append(id(block.background))
+            rule = lambda parent, delta: parent + delta + 0.125
+            with style(background=rule):
+                told.append(weakref.ref(rule))
                 imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0.2, 0.2, 0.2, 1.0))
             lift.push()
             lift.pop()
@@ -76,15 +92,23 @@ def test_a_closed_surface_keeps_no_rule(rules, freed, monkeypatch):
     card = view()
     try:
         card()
-        assert freed == []
+        assert held(told + captured) == [True, True]
     finally:
         cache.close()
-    assert freed == told and len(told) == 1
-    assert cache.levels.owner is None and cache.levels not in relative_style.SURFACES
+    assert held(told) == [False] and held(captured) == [True]
     del card
-    assert freed == told + captured
+    assert held(captured) == [False]
 
 
+@pytest.mark.style_internal
+def test_a_closed_surface_releases_its_style_owner():
+    from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+    cache = RetainedGui(graphics=False)
+    cache.close()
+    assert cache.levels.owner is None and cache.levels not in relative_style.SURFACES
+
+
+@pytest.mark.style_internal
 def test_an_instrumented_function_goes_with_its_last_name():
     """A function a table names runs a dispatcher, whose constants hold its record: the record
     does not hold the function back, so the function, its closure and what that captured (a view
@@ -107,23 +131,35 @@ def test_an_instrumented_function_goes_with_its_last_name():
         gc.enable()
 
 
-def test_a_table_goes_with_the_last_style_that_holds_it(rules, freed):
+def test_a_table_goes_with_the_last_style_that_holds_it(rules, uncollected):
     """A table remembers what it does with each thing it met (its steps). None of that holds
     the table back: it goes with the style that wrote it, and the styles of its rows and their
     rules with it."""
     def chip():
         return 'drawn'
-    look = style(background=lambda parent, delta: parent + delta + 0.0625)
-    rule = id(look.background)
+    rule = lambda parent, delta: parent + delta + 0.0625
+    look = style(background=rule)
+    rule = weakref.ref(rule)
     outer = style(inside={chip: look})
     with outer:
         assert chip() == 'drawn'            # a thing a row names: the table keeps its step
-    assert outer.inside.steps and freed == []
+    assert held([rule]) == [True]
     del outer, look
-    assert freed == [rule]
+    assert held([rule]) == [False]
 
 
-def test_the_row_a_table_gives_a_view_does_not_keep_the_table(rules, freed, monkeypatch):
+@pytest.mark.style_internal
+def test_a_table_keeps_a_step_for_a_thing_a_row_names(rules):
+    """What makes the case above one about steps: stock's table keeps them on itself."""
+    def chip():
+        return 'drawn'
+    outer = style(inside={chip: style(background=lambda parent, delta: parent + delta + 0.0625)})
+    with outer:
+        chip()
+    assert outer.inside.steps
+
+
+def test_the_row_a_table_gives_a_view_does_not_keep_the_table(rules, uncollected, monkeypatch):
     """The real surface: a view that a row names takes a row of its own, which holds the table in
     force inside it. The table remembers that row and is not kept by it."""
     from conftest import _ensure_gl_context
@@ -135,8 +171,9 @@ def test_the_row_a_table_gives_a_view_does_not_keep_the_table(rules, freed, monk
     cache.melty_colors()
 
     def views():
-        look = style(background=lambda parent, delta: parent + delta + 0.03125)
-        told.append(id(look.background))
+        rule = lambda parent, delta: parent + delta + 0.03125
+        look = style(background=rule)
+        told.append(weakref.ref(rule))
 
         @cache.gui(width=20, height=20)
         def chip():
@@ -151,15 +188,16 @@ def test_the_row_a_table_gives_a_view_does_not_keep_the_table(rules, freed, monk
     card = views()
     try:
         card()
-        assert freed == []
+        assert held(told) == [True]
     finally:
         cache.close()
     del card
-    assert freed == told
+    assert held(told) == [False]
 
 
 # --- What a block costs: a push that is as it was makes nothing ------------------------------------
 
+@pytest.mark.style_internal
 def test_a_block_that_opens_again_as_it_was_keeps_its_row(rules):
     """The very style, pushed at the same place of a body over the same row and under the same
     table as in the last run, has the row of that run: nothing is made for it. Another table (a
@@ -194,7 +232,33 @@ def test_a_block_that_opens_again_as_it_was_keeps_its_row(rules):
     assert relative_style.OPEN[0] == 0
 
 
-def test_a_surface_with_no_table_and_no_effect_asks_nothing_once_a_frame(rules):
+def test_a_surface_with_no_table_and_no_effect_asks_nothing_once_a_frame(stage):
+    """Colour rules and blocks without a table leave the frames idle. The rule that answers the
+    table of a block is asked as frames arrive, for as long as the block is there."""
+    asked = []
+    lift = style(background=lambda parent, delta: parent + delta + 0.1)
+    asks = style(inside=lambda parent: asked.append(1) or parent)
+    block = [lift]
+
+    def paint(draw_list):
+        with block[0]:
+            draw_list.add_rect_filled(10, 10, 50, 40, MID)
+    stage.show(paint)
+    assert stage.frame() == [] and stage.asked == 0 and not asked
+    block[0] = asks
+    stage.again()
+    del asked[:]
+    stage.frame()
+    assert asked                                        # asked again as a frame arrives, while its block is there
+    block[0] = lift
+    stage.again()
+    del asked[:]
+    stage.frame()
+    assert not asked                                    # the block is gone: nothing is asked
+
+
+@pytest.mark.style_internal
+def test_what_a_frame_asks_of_the_styles_hangs_on_one_flag(rules):
     """What the new code asks once a frame (the rule of a block's table, a look that moves, a
     table a body left in force) hangs on one flag of the surface, which a frame tests and no
     more. Colour rules and blocks without a table leave it down; a table that a rule answers
@@ -359,6 +423,12 @@ def test_a_look_is_told_once_in_a_run_however_often_its_block_opens(stage):
     for at in range(8):
         close(image[20, 9 + 14 * at], (1.0, 0.0, 0.0))
     close(image[20, 16], light(0.1))                    # between two of them
+
+
+@pytest.mark.style_internal
+def test_the_binding_is_handed_a_look_once_in_a_run(stage):
+    """The case above as stock keeps it cheap: one telling for all the blocks of the run."""
+    test_a_look_is_told_once_in_a_run_however_often_its_block_opens(stage)
     assert len(stage.cache.captures[stage.nodes['root']].looks_run) == 1
 
 
@@ -372,14 +442,11 @@ def test_the_ground_of_a_view_with_a_texture_of_its_own_reaches_past_it(stage):
     def paint(draw_list):
         with style(effect=halo):
             chip(left=45, top=30)
+    stage.cache.raster_policy.choose = lambda *observation, **context: True     # the policy wants every view kept
     stage.show(paint)
-    cache, node = stage.cache, stage.nodes['chip']
-    assert cache.gpu.raster(node, True)                 # as the policy does for a view that is cheaper kept
-    cache.graph.request_composition(node)
-    cache._track_capture(node)
     for _ in range(3):
         stage.frame()
-    assert not cache.gpu.raster(node, True)             # it still has one
+    assert stage.cache.gpu.is_raster(stage.nodes['chip'])     # it has one
     image = stage.image()
     close(image[40, 60], light(0.2))                    # the view's own ground
     close(image[40, 41], (0.0, 1.0, 0.0))               # 4 px left of the view
@@ -403,7 +470,7 @@ def test_a_view_that_reads_what_is_behind_it_gets_no_texture_of_its_own(stage):
         seam(draw_list)                                 # grey left of x 60, pale right of it
         chip(left=80, top=30)                           # shows what is 40 px to its left: the grey, then the pale
     stage.show(paint)
-    cache, node = stage.cache, stage.nodes['chip']
+    cache = stage.cache
     cache.raster_policy.choose = lambda *observation, **context: True       # the policy wants every view kept
     for _ in range(6):
         cache.invalidate_id(stage.nodes['root'])
@@ -411,9 +478,16 @@ def test_a_view_that_reads_what_is_behind_it_gets_no_texture_of_its_own(stage):
     image = stage.image()
     close(image[40, 85], light(0.2))                    # 45 px left of it: the grey half
     close(image[40, 105], light(0.8))                   # 65: the pale half
-    assert cache.gpu.raster(node, True)                 # and it had no texture of its own
 
 
+@pytest.mark.style_internal
+def test_a_view_that_reads_what_is_behind_it_is_left_out_of_the_cache(stage):
+    """The case above as stock draws it: the policy leaves the view in the pass around it."""
+    test_a_view_that_reads_what_is_behind_it_gets_no_texture_of_its_own(stage)
+    assert stage.cache.gpu.raster(stage.nodes['chip'], True)        # it had no texture of its own
+
+
+@pytest.mark.style_internal
 def test_linked_uniforms_identify_moving_effects_and_backdrops(stage):
     levels = stage.cache.levels
 
@@ -428,8 +502,9 @@ def test_linked_uniforms_identify_moving_effects_and_backdrops(stage):
     assert usage('return behind(p);') == (False, False, True)
 
 
-@pytest.mark.parametrize('nested', [False, True])
-def test_glass_in_an_already_cached_view(stage, nested):
+def kept_glass(stage, nested):
+    """`chip` over the seam (in `box` when `nested`), kept as a texture by a policy that keeps every
+    view, with glass in it while `active[0]`: gives `active` and the view that is kept."""
     active = [False]
     glass = style(effect=effect('return behind(p + shift);', shift=(-40.0, 0.0)))
 
@@ -444,22 +519,36 @@ def test_glass_in_an_already_cached_view(stage, nested):
         box(left=80, top=30)
     stage.cache.raster_policy.choose = lambda *args, **kwargs: True
     stage.show(paint)
-    cache = stage.cache
     node = stage.nodes['box' if nested else 'chip']
-    assert cache.gpu.is_raster(node)
+    assert stage.cache.gpu.is_raster(node)              # kept before the glass comes
+    return active, node
+
+
+@pytest.mark.parametrize('nested', [False, True])
+def test_glass_in_an_already_cached_view(stage, nested):
+    active, _ = kept_glass(stage, nested)
     for active[0] in (True, False, True):
         image = stage.again('chip')
         if active[0]:
             close(image[40, 85], light(0.2))
             close(image[40, 105], light(0.8))
-            assert not cache.gpu.is_raster(node)
         else:
             close(image[40, 85], light(0.5))
-            assert cache.gpu.is_raster(node)
+
+
+@pytest.mark.style_internal
+@pytest.mark.parametrize('nested', [False, True])
+def test_glass_takes_the_view_it_is_in_out_of_the_cache(stage, nested):
+    """The case above as stock draws it: the kept view is no texture while glass is in it, and
+    one again when the glass goes."""
+    active, node = kept_glass(stage, nested)
+    for active[0] in (True, False, True):
+        stage.again('chip')
+        assert bool(stage.cache.gpu.is_raster(node)) is not active[0]
 
 
 @pytest.mark.parametrize('body', ['/* fixed over time */ return color;', 'float unused = time; return color;',
-                                  'return colour * time;'])
+                                  'return colour * time;', 'float timeline = 0.5; return color * timeline;'])
 def test_only_active_uniforms_keep_drawing(stage, body):
     def paint(draw_list):
         with style(effect=body):
@@ -477,7 +566,7 @@ def test_failure_while_opening_an_effect_unwinds_its_block(stage):
         pass
 
     block = style(inside={leaf: style(effect=effect(GREEN, reach=1)(reach=bad))})
-    failed = []
+    failed, past = [], []
 
     def paint(draw_list):
         with block:
@@ -485,13 +574,17 @@ def test_failure_while_opening_an_effect_unwinds_its_block(stage):
                 leaf()
             except ValueError:
                 failed.append(True)
-                assert relative_style.OPEN[0] == 1
-                assert len(stage.cache.levels.stacks[stage.cache.current]) == 1
-            draw_list.add_rect_filled(5, 5, 20, 20, MID)
+            draw_list.add_rect_filled(5, 5, 20, 20, MID)        # in the block: nothing of the row is open
+        try:
+            leaf()                                              # past it: its table is over
+        except ValueError:
+            past.append(True)
+        draw_list.add_rect_filled(30, 5, 45, 20, MID)
 
-    stage.show(paint)
-    assert failed
-    assert relative_style.OPEN[0] == 0
+    image = stage.show(paint)
+    assert failed and not past
+    close(image[12, 12], light(0.5))
+    close(image[12, 37], light(0.5))
 
 
 def test_discarded_shaders_leave_the_cache(stage):
@@ -508,38 +601,52 @@ def test_discarded_shaders_leave_the_cache(stage):
         body[0] = f'return color; // edit {index}'
         stage.cache.invalidate_id(stage.nodes['root'])
         stage.frame()
+    close(stage.image()[12, 12], (0.0, 1.0, 0.0))     # the one still in use stays
+
+
+@pytest.mark.style_internal
+def test_the_programs_of_discarded_shaders_are_let_go(stage):
+    test_discarded_shaders_leave_the_cache(stage)
     assert len(stage.cache.levels.programs) < 96
-    close(stage.image()[12, 12], (0.0, 1.0, 0.0))
 
 
 def test_an_effect_under_a_margin_is_given_the_fill_as_it_is_drawn(stage):
     """A margin moves and sizes a fill after the body painted it (the binding's cascade). The
     fill under an effect is placed as any fill is, its round corners with it, and the effect is
-    given the rectangle it is drawn in: `p`, `size`, and what goes under it out to its reach."""
+    given the rectangle it is drawn in: `p`, `size`, and what goes under it out to its reach.
+    (Where the margin puts the fill is the layout's choice: it is read from the plain picture.)"""
     look = [None]
     chip = stage.view('chip', lambda draw_list: None, 30, 20, tint=MID)
 
     def paint(draw_list):
         with style(margin=3.0, radius=lambda: 6.0):
             with under(look[0]):
-                draw_list.add_rect_filled(8, 8, 112, 72, GREY)      # holds the chip: 3 px in at each side, 3 px down
+                draw_list.add_rect_filled(8, 8, 112, 72, GREY)      # holds the chip (stock: 3 px in at each side, 3 px down)
                 chip(left=40, top=30)
     stage.show(paint)
     plain = stage.again('chip')
-    close(plain[40, 12], light(0.2))                    # the fill begins at x 11
-    close(plain[40, 9], light(0.1))
+    (left, right), (top, bottom) = spanned(plain[40, :, 0]), spanned(plain[:, 60, 0])     # stock: x 11 to 109, y 11 to 75
+    width, height = right - left, bottom - top
     look[0] = KEEP
     numpy.testing.assert_allclose(stage.again('chip'), plain, atol=0.004)       # its corners too
     look[0] = [effect(GREEN, reach=6), PLACE]
     image = stage.again('chip')
-    assert image[40, 12, 0] == pytest.approx(1.5 / 98.0, abs=0.01)              # `p.x / size.x` across the fill as drawn
-    assert image[40, 107, 0] == pytest.approx(96.5 / 98.0, abs=0.01)
-    assert image[67, 60, 1] == pytest.approx(56.5 / 64.0, abs=0.01)             # (it is drawn from y 11 to 75)
-    close(image[40, 7], (0.0, 1.0, 0.0))                # 4 px left of it: under it, out to its reach
-    close(image[78, 60], (0.0, 1.0, 0.0))               # 4 px below it
-    close(image[40, 3], light(0.1))                     # 8 px left: past its reach
+    assert image[40, left + 1, 0] == pytest.approx(1.5 / width, abs=0.01)       # `p.x / size.x` across the fill as drawn
+    assert image[40, right - 2, 0] == pytest.approx((width - 1.5) / width, abs=0.01)
+    assert image[bottom - 8, 60, 1] == pytest.approx((height - 7.5) / height, abs=0.01)
+    close(image[40, left - 4], (0.0, 1.0, 0.0))         # 4 px left of it: under it, out to its reach
+    close(image[bottom + 3, 60], (0.0, 1.0, 0.0))       # 4 px below it
+    close(image[40, left - 8], light(0.1))              # 8 px left: past its reach
 
 
+def spanned(line):
+    """Where a GREY fill is drawn along a line of a picture: its first pixel and the one after its last."""
+    grey = numpy.flatnonzero(numpy.abs(line - light(0.2)[0]) < 0.01)
+    assert grey.size, 'expected a visible grey fill'
+    return grey[0], grey[-1] + 1
+
+
+@pytest.mark.style_internal
 def test_rules_that_hold_styles_which_give_the_same_are_one_rule():
     """A rule of a table that hands on a style made for it, written anew: the same code around a
     style that gives the same is the same rule, so the table around it is the one it was. A
@@ -561,7 +668,7 @@ from test_relative_style import typeface                # fixture
 from test_style_inside import leaves                    # fixture: the view that draws a Tag
 
 
-def test_a_closed_window_keeps_none_of_the_styles_its_views_were_drawn_under(typeface, freed):
+def test_a_closed_window_keeps_none_of_the_styles_its_views_were_drawn_under(typeface, uncollected):
     """An app as the cases draw one: a window and its surface, a collection, rows by type and by
     path, a row whose table is a rule, a swapped view, an effect. The window is closed and
     stays (the fixture's own closures hold its host, as an app's own objects may hold a
@@ -570,11 +677,13 @@ def test_a_closed_window_keeps_none_of_the_styles_its_views_were_drawn_under(typ
     rules_made = []
 
     def app():
-        lift = style(background=lambda parent, delta: parent + delta + 0.0078125, effect=effect(KEEP))
-        inner = style(inside=lambda parent: parent | {float: lift})
+        tone, bigger = lambda parent, delta: parent + delta + 0.0078125, lambda parent: parent + 3.0
+        lift = style(background=tone, effect=effect(KEEP))
+        rows = lambda parent: parent | {float: lift}
+        inner = style(inside=rows)
         table = {cases.Dog: inner, str: cases.SMALL, (cases.tabs, cases.tab): cases.swap(cases.fancy_tab),
-                 (cases.fancy_tab, cases.button): style(font_size=lambda parent: parent + 3.0)}
-        rules_made.extend(id(rule) for rule in (lift.background, inner.inside, table[cases.fancy_tab, cases.button].font_size))
+                 (cases.fancy_tab, cases.button): style(font_size=bigger)}
+        rules_made.extend([weakref.ref(rule) for rule in (tone, rows, bigger)])
 
         def body():
             with style(inside=table):
@@ -586,9 +695,9 @@ def test_a_closed_window_keeps_none_of_the_styles_its_views_were_drawn_under(typ
     host.settle()
     assert cases.DREW['tab one'] == 'fancy_tab' and cases.fonts()['rex.name'] == 13
     host.close()
-    assert freed == []                      # the app's view holds its styles, and the host holds the view
+    assert held(rules_made) == [True] * 3   # the app's view holds its styles, and the host holds the view
     host.view = host.arguments = host.result = None     # the app lets go of it: the host, its window and its surface stay
-    assert sorted(freed) == sorted(rules_made) and len(rules_made) == 3
+    assert held(rules_made) == [False] * 3
 
 
 def test_a_collection_keys_its_rows_by_the_string_it_always_did(typeface, leaves, monkeypatch):
@@ -596,8 +705,27 @@ def test_a_collection_keys_its_rows_by_the_string_it_always_did(typeface, leaves
     from the top as text, which saved row states are found by). What a table reads, the keys
     themselves, is carried by that string (keyed.py: `KeyPath`), so a row of a table reaches a
     value under any key: one with the separator in it, a number, a tuple."""
+    called = row_keys(typeface, monkeypatch)
+    assert all(isinstance(key, str) for key in called)
+    assert {str(key) for key in called} == set(KEYED)
+    assert {tag: base.SEEN.get(tag) for tag in cases.CRATE} == cases.at(22, cases.CRATE)
+
+
+@pytest.mark.style_internal
+def test_the_string_of_a_row_carries_its_keys(typeface, leaves, monkeypatch):
+    """What a table reads of that string (keyed.py: `KeyPath.parts`): the keys themselves."""
+    assert {str(key): key.parts for key in row_keys(typeface, monkeypatch)} == KEYED
+
+
+GAP, PAIR = '\x1f', ('x', 'y')
+# The key of each row of `cases.crate()` as text, and the keys it carries.
+KEYED = {f"{GAP}'a/b'": ('a/b',), f'{GAP}7': (7,), f'{GAP}{PAIR!r}{GAP}{hash(PAIR)}': (PAIR,), f"{GAP}'x'{GAP}'y'": ('x', 'y')}
+
+
+def row_keys(typeface, monkeypatch):
+    """The keys a collection under a (dict, Tag) row calls the views of its rows with."""
     from meltygui.view.common import dict_view
-    gap, pair, called, find = '\x1f', ('x', 'y'), [], dict_view.default_for
+    called, find = [], dict_view.default_for
 
     def found(value, key):
         view = find(value, key)
@@ -610,11 +738,7 @@ def test_a_collection_keys_its_rows_by_the_string_it_always_did(typeface, leaves
         return seen
     monkeypatch.setattr(dict_view, 'default_for', found)
     cases.settled(typeface, cases.collection({(dict, cases.Tag): cases.BIG}, cases.crate()))
-    keys = {str(key): key.parts for key in called}
-    assert all(isinstance(key, str) for key in called)
-    assert keys == {f"{gap}'a/b'": ('a/b',), f'{gap}7': (7,), f'{gap}{pair!r}{gap}{hash(pair)}': (pair,),
-                    f"{gap}'x'{gap}'y'": ('x', 'y')}
-    assert {tag: base.SEEN.get(tag) for tag in cases.CRATE} == cases.at(22, cases.CRATE)
+    return called
 
 
 def test_a_key_that_carries_its_keys_is_the_view_its_string_names(rules, monkeypatch):

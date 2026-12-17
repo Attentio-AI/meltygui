@@ -1,23 +1,17 @@
 """The public margin path, including actual ImGui hit positions and wrapped extent."""
+from itertools import pairwise
+
 import pytest
 from editor_host import Host
 
 from meltygui import gui, imgui, style
-from meltygui.core.styling import relative_style
 
 ROWS = (("a", "First"), ("b", "Second"), ("c", "Third"))
 
 
 @pytest.fixture(autouse=True)
-def styles():
-    saved = relative_style.STYLES.copy()
-    relative_style.STYLES["test:sheet"] = dict(relative_style.NOTHING)
-    try:
-        yield
-    finally:
-        relative_style.STYLES.clear()
-        relative_style.STYLES.update(saved)
-        relative_style.EDITS[0] += 1
+def styles(style_rules):
+    return style_rules
 
 
 def spacing():
@@ -62,6 +56,26 @@ def settle(host, **params):
 def scope_of(host, body):
     node, = [node for node, (_, _, fn) in host.cache.records.items() if fn is body]
     return node, host.cache.captures[node]
+
+
+def fills(capture, color):
+    """The rectangles a view painted in `color`, as (left, top, right, bottom) read from its vertices."""
+    import ctypes
+
+    found = []
+    for draw in capture.draw_lists:
+        count = draw.vtx_buffer_size
+        if not count:
+            continue
+        # ImDrawVert: x, y, u, v as floats, then the packed colour.
+        floats = (ctypes.c_float * (5 * count)).from_address(draw.vtx_buffer_data)
+        words = (ctypes.c_uint32 * (5 * count)).from_address(draw.vtx_buffer_data)
+        corners = [i for i in range(count) if words[5 * i + 4] == color]
+        for k in range(0, len(corners), 4):
+            xs = [floats[5 * i] for i in corners[k:k + 4]]
+            ys = [floats[5 * i + 1] for i in corners[k:k + 4]]
+            found.append((min(xs), min(ys), max(xs), max(ys)))
+    return found
 
 
 # This module owns its rows. None of the row data crosses the retained call.
@@ -156,10 +170,8 @@ while True:
 """
 
 
-@pytest.mark.parametrize("top, bottom, nested", [(5, 3, False), (-2, -1, False), (3, 2, True)])
-def test_guest_local_measurements_and_live_rows(tmp_path, top, bottom, nested):
-    import ctypes
-
+@pytest.fixture
+def guest_rows(tmp_path, top, bottom, nested):
     from meltygui import gui_module
 
     path = tmp_path / "guest.py"
@@ -172,58 +184,71 @@ def test_guest_local_measurements_and_live_rows(tmp_path, top, bottom, nested):
 
     host = Host(app, reverse=False)
     try:
-        node, capture = scope_of(host, guest.__gui_definition__[0])
-        module = next(iter(host.cache.bindings.values())).state.app
-        gap = top + bottom
-        for frame, reverse in enumerate((False, True, True, False), 1):
-            if frame > 1:
-                if reverse == host.arguments["reverse"]:
-                    host.cache.graph.invalidate_node(node)
-                host.frame(reverse=reverse)
-            assert module.error is None
-            ns = module.namespace
-            assert len(ns["runs"]) == frame
-            assert len(ns["events"]) == 4 * frame
-            groups = [[("a", 30), ("b", 27)], [("c", 33), ("d", 29)]]
-            y, hits, bounds = 0, [], [(0, 240)]
-            for group in reversed(groups) if reverse else groups:
-                y += 6
-                begin = y
-                for key, height in group:
-                    hits.append((key, y + top, y + top, y + top + height))
-                    y += height + gap
-                bounds.append((begin - 3, y + 3))
-                y += 6
-            assert ns["geometry"][:4] == hits
-            assert ns["scroll"][-2] == y
-            if frame > 1:
-                assert ns["scroll"][-1] == max(0, y - 124)
-            pitch = 28 if nested else 28 + gap
-            start = (190 - 3 * pitch) / 2 + (0 if nested else top)
-            assert [row[1] for row in ns["geometry"][4:]] == [start + i * pitch for i in range(3)]
-            assert all(type(val) is float for row in ns["geometry"] for val in row[1:])
-            vertices = capture.draw_lists[1].vtx_buffer_data
-            for mark, (a, b) in zip(ns["viewport"], bounds, strict=True):
-                assert ctypes.c_float.from_address(vertices + mark * 20 + 4).value == a
-                assert ctypes.c_float.from_address(vertices + (mark + 2) * 20 + 4).value == b
-            placed = capture.layout.applied
-            assert (placed.rows, placed.panels) == (7, 2)
-            assert placed.advance == (4 if nested else 7) * gap
-        before = len(ns["runs"])
-        host.frame()
-        assert len(ns["runs"]) == before
-        host.click(70, 36 + gap + top + 1)
-        assert ns["pressed"] == ["b"]
+        yield host, guest
     finally:
         host.close()
 
 
-@pytest.mark.parametrize("boxes", [False, True])
-def test_negative_margin_gives_the_overlapping_hit_to_the_next_row(tmp_path, boxes):
-    from meltygui import gui_module
+@pytest.mark.parametrize("top, bottom, nested", [(5, 3, False), (-2, -1, False), (3, 2, True)])
+def test_guest_local_measurements_and_live_rows(guest_rows, top, bottom, nested):
+    import ctypes
+    host, guest = guest_rows
+    node, capture = scope_of(host, guest.__gui_definition__[0])
+    module = next(iter(host.cache.bindings.values())).state.app
+    gap = top + bottom
+    for frame, reverse in enumerate((False, True, True, False), 1):
+        if frame > 1:
+            if reverse == host.arguments["reverse"]:
+                host.cache.graph.invalidate_node(node)
+            host.frame(reverse=reverse)
+        assert module.error is None
+        ns = module.namespace
+        assert len(ns["runs"]) == frame
+        assert len(ns["events"]) == 4 * frame
+        groups = [[("a", 30), ("b", 27)], [("c", 33), ("d", 29)]]
+        y, hits, bounds = 0, [], [(0, 240)]
+        for group in reversed(groups) if reverse else groups:
+            y += 6
+            begin = y
+            for key, height in group:
+                hits.append((key, y + top, y + top, y + top + height))
+                y += height + gap
+            bounds.append((begin - 3, y + 3))
+            y += 6
+        assert ns["geometry"][:4] == hits
+        assert ns["scroll"][-2] == y
+        if frame > 1:
+            assert ns["scroll"][-1] == max(0, y - 124)
+        pitch = 28 if nested else 28 + gap
+        start = (190 - 3 * pitch) / 2 + (0 if nested else top)
+        assert [row[1] for row in ns["geometry"][4:]] == [start + i * pitch for i in range(3)]
+        assert all(type(val) is float for row in ns["geometry"] for val in row[1:])
+        vertices = capture.draw_lists[1].vtx_buffer_data
+        for mark, (a, b) in zip(ns["viewport"], bounds, strict=True):
+            assert ctypes.c_float.from_address(vertices + mark * 20 + 4).value == a
+            assert ctypes.c_float.from_address(vertices + (mark + 2) * 20 + 4).value == b
+    before = len(ns["runs"])
+    host.frame()
+    assert len(ns["runs"]) == before
+    host.click(70, 36 + gap + top + 1)
+    assert ns["pressed"] == ["b"]
 
-    path = tmp_path / "hits.py"
-    path.write_text("""
+
+@pytest.mark.style_internal
+@pytest.mark.parametrize("top, bottom, nested", [(5, 3, False), (-2, -1, False), (3, 2, True)])
+def test_guest_layout_records_its_rows_panels_and_advance(guest_rows, top, bottom, nested):
+    host, guest = guest_rows
+    _, capture = scope_of(host, guest.__gui_definition__[0])
+    for reverse in (False, True):
+        if reverse:
+            host.frame(reverse=reverse)
+        placed = capture.layout.applied
+        assert (placed.rows, placed.panels) == (7, 2)
+        assert placed.advance == (4 if nested else 7) * (top + bottom)
+
+
+# Ten 48 px rows in a 184 px child. Hover, clicks and the extent are the app's own.
+HITS = """
 import glfw, imgui
 
 pressed = []
@@ -257,7 +282,15 @@ while True:
     paint()
     imgui.end_child()
     imgui.pop_style_var()
-""")
+"""
+
+
+@pytest.fixture
+def overlapping_rows(tmp_path, boxes):
+    from meltygui import gui_module
+
+    path = tmp_path / "hits.py"
+    path.write_text(HITS)
     guest = gui_module(path, background=False, live=False)
 
     def gap(kind):
@@ -269,26 +302,39 @@ while True:
 
     host = Host(app)
     try:
-        module = next(iter(host.cache.bindings.values())).state.app
-        assert module.error is None
-        state = module.namespace
-        _, capture = scope_of(host, guest.__gui_definition__[0])
-        assert capture.layout.applied.sites == ("paint",)
-        assert capture.layout.applied.rows == 10
-        assert capture.layout.applied.advance == -40
-        assert state["runs"] == [0]
-        for y, owner in ((91, 2), (87, 1), (88, 2)):
-            host.frame(position=(75, y))
-            host.click(75, y)
-            assert state["pressed"] == [owner]
-            assert state["hover"] == [owner]
-            state["pressed"].clear()
-        assert state["measured"][-1] == (440, 256)
+        yield host, guest
     finally:
         host.close()
 
 
-def test_internal_rows_in_ordinary_child_keep_native_values():
+@pytest.mark.parametrize("boxes", [False, True])
+def test_negative_margin_gives_the_overlapping_hit_to_the_next_row(overlapping_rows):
+    host, _ = overlapping_rows
+    module = next(iter(host.cache.bindings.values())).state.app
+    assert module.error is None
+    state = module.namespace
+    assert state["runs"] == [0]
+    for y, owner in ((91, 2), (87, 1), (88, 2)):
+        host.frame(position=(75, y))
+        host.click(75, y)
+        assert state["pressed"] == [owner]
+        assert state["hover"] == [owner]
+        state["pressed"].clear()
+    assert state["measured"][-1] == (440, 256)
+
+
+@pytest.mark.style_internal
+@pytest.mark.parametrize("boxes", [False, True])
+def test_negative_margin_records_the_paint_site(overlapping_rows):
+    host, guest = overlapping_rows
+    _, capture = scope_of(host, guest.__gui_definition__[0])
+    assert capture.layout.applied.sites == ("paint",)
+    assert capture.layout.applied.rows == 10
+    assert capture.layout.applied.advance == -40
+
+
+@pytest.fixture
+def child_rows():
     frames = []
 
     @gui(height=None)
@@ -313,17 +359,29 @@ def test_internal_rows_in_ordinary_child_keep_native_values():
 
     host = Host(app)
     try:
-        assert frames == [[(3, 3), (38, 38), (73, 73)]]
-        node, scope = scope_of(host, host_list.__gui_definition__[0])
-        assert scope.layout.applied.rows == 3
-        host.cache.graph.invalidate_node(node)
-        host.frame()
-        assert len(frames) == 2 and frames[1] == frames[0]
+        yield host, host_list, frames
     finally:
         host.close()
 
 
-def test_unknown_guest_expression_does_not_consume_a_scalar(tmp_path):
+def test_internal_rows_in_ordinary_child_keep_native_values(child_rows):
+    host, host_list, frames = child_rows
+    assert frames == [[(3, 3), (38, 38), (73, 73)]]
+    node, _ = scope_of(host, host_list.__gui_definition__[0])
+    host.cache.graph.invalidate_node(node)
+    host.frame()
+    assert len(frames) == 2 and frames[1] == frames[0]
+
+
+@pytest.mark.style_internal
+def test_internal_rows_in_ordinary_child_are_placed_by_the_layout(child_rows):
+    host, host_list, _ = child_rows
+    _, scope = scope_of(host, host_list.__gui_definition__[0])
+    assert scope.layout.applied.rows == 3
+
+
+@pytest.fixture
+def opaque_guest(tmp_path):
     from meltygui import gui_module
 
     path = tmp_path / "opaque.py"
@@ -336,16 +394,28 @@ def test_unknown_guest_expression_does_not_consume_a_scalar(tmp_path):
 
     host = Host(app)
     try:
-        module = next(iter(host.cache.bindings.values())).state.app
-        assert module.error is None
-        assert len(module.namespace["geometry"]) == 7
-        _, capture = scope_of(host, view.__gui_definition__[0])
-        assert capture.layout.applied.panels == 0
+        yield host, view
     finally:
         host.close()
 
 
-def test_relative_style_owns_the_whole_flow_and_reuses_the_recording():
+def test_unknown_guest_expression_does_not_consume_a_scalar(opaque_guest):
+    host, _ = opaque_guest
+    module = next(iter(host.cache.bindings.values())).state.app
+    assert module.error is None
+    assert len(module.namespace["geometry"]) == 7
+    assert all(type(val) is float for row in module.namespace["geometry"] for val in row[1:])
+
+
+@pytest.mark.style_internal
+def test_unknown_guest_expression_leaves_the_panel_unplaced(opaque_guest):
+    host, view = opaque_guest
+    _, capture = scope_of(host, view.__gui_definition__[0])
+    assert capture.layout.applied.panels == 0
+
+
+@pytest.fixture
+def signed_feed():
     view = gui(height=None)(feed)
 
     def app(delta, rows):
@@ -354,37 +424,51 @@ def test_relative_style_owns_the_whole_flow_and_reuses_the_recording():
 
     host = Host(app, rows=ROWS, delta=12)
     try:
-        assert not host.cache.executor.end_frame()  # Host draws once at construction.
-        settle(host)
-        node, scope = scope_of(host, feed)
-        assert host.cache.graph.rect(node)[3] == 8 + 3 * (48 + 12)
-        first = scope.layout.probe
-        assert first is not None and scope.layout.applied
-        assert scope.layout.applied.records[-1].values[-1] == 188
-        for delta in (4, -5, 0, 13):
-            settle(host, delta=delta)
-            assert host.cache.graph.rect(node)[3] == 8 + 3 * (48 + delta)
-            assert scope.layout.probe is first
-        settle(host, rows=ROWS[::-1])
-        assert scope.layout.probe is not first
-        assert host.cache.graph.rect(node)[3] == 191
-        settle(host, rows=())
-        assert host.cache.graph.rect(node)[3] == 8
+        yield host
     finally:
         host.close()
 
 
+def test_relative_style_owns_the_whole_flow_and_reuses_the_recording(signed_feed):
+    host = signed_feed
+    assert not host.cache.executor.end_frame()  # Host draws once at construction.
+    settle(host)
+    node, _ = scope_of(host, feed)
+    assert host.cache.graph.rect(node)[3] == 8 + 3 * (48 + 12)
+    for delta in (4, -5, 0, 13):
+        settle(host, delta=delta)
+        assert host.cache.graph.rect(node)[3] == 8 + 3 * (48 + delta)
+    settle(host, rows=ROWS[::-1])
+    assert host.cache.graph.rect(node)[3] == 191
+    settle(host, rows=())
+    assert host.cache.graph.rect(node)[3] == 8
+
+
+@pytest.mark.style_internal
+def test_relative_style_reuses_one_recording_across_signed_deltas(signed_feed):
+    host = signed_feed
+    settle(host)
+    _, scope = scope_of(host, feed)
+    first = scope.layout.probe
+    assert first is not None and scope.layout.applied
+    assert scope.layout.applied.records[-1].values[-1] == 188
+    for delta in (4, -5, 0, 13):
+        settle(host, delta=delta)
+        assert scope.layout.probe is first
+    settle(host, rows=ROWS[::-1])
+    assert scope.layout.probe is not first
+
+
 def test_box_rule_uses_real_hits_and_skips_the_view():
-    def gap(kind, depth):
-        return (0, 0, 0, 16 if depth else 0) if kind == "box" else None
+    def gap(kind):
+        return (0, 0, 0, 16) if kind == "box" else None
 
     view = style(margin=gap)(gui(height=None)(feed))
     host = Host(lambda: view(ROWS, name="rows", width=190, top=0, left=0))
     try:
         assert not host.cache.executor.end_frame()  # Host draws once at construction.
         settle(host)
-        node, scope = scope_of(host, feed)
-        assert scope.layout.applied is not None
+        node, _ = scope_of(host, feed)
         assert host.cache.graph.rect(node)[3] == 200
         assert not host.frame(position=(36, 54), down=True)[0]
         assert not host.frame(position=(36, 54), down=False)[0]
@@ -406,27 +490,28 @@ def test_leading_margin_is_inside_the_panel_and_precisely_once_between_rows(side
     try:
         assert not host.cache.executor.end_frame()
         settle(host)
-        node, scope = scope_of(host, feed)
+        node, capture = scope_of(host, feed)
         top, bottom = (sides, sides) if isinstance(sides, int) else (sides[1], sides[3])
         # First card is flush with the panel's top. That side already belongs to the panel.
         starts = [0, 48 + bottom + top, 96 + 2 * (bottom + top)]
-        placed = scope.layout.applied
-        assert placed is not None
-        assert [r.values[1] for r in placed.records if r.kind == "invisible"] == starts
+        assert [card[1] for card in fills(capture, 0xff554433)] == starts
         assert host.cache.graph.rect(node)[3] == starts[-1] + 48 + bottom + 8
-        assert placed.records[0].values[3] == host.cache.graph.rect(node)[3]
+        panel, = fills(capture, 0xff335588)
+        assert panel[3] == host.cache.graph.rect(node)[3]
     finally:
         host.close()
 
 
-def test_native_fallback_for_unsupported_controls_and_no_accidental_double_call():
-    runs = []
+@pytest.fixture
+def ordinary_controls():
+    gaps = []
 
     @gui(height=None)
     def ordinary(input_value: tuple):
-        runs.append(len(input_value))
         imgui.dummy(60, 20)
+        first = imgui.get_item_rect_max().y
         imgui.dummy(60, 20)
+        gaps.append(imgui.get_item_rect_min().y - first)
         return False, input_value
 
     def app():
@@ -435,13 +520,24 @@ def test_native_fallback_for_unsupported_controls_and_no_accidental_double_call(
 
     host = Host(app)
     try:
-        assert not host.cache.executor.end_frame()
-        settle(host)
-        _, scope = scope_of(host, ordinary.__gui_definition__[0])
-        assert not scope.layout.applied
-        assert runs == [3]
+        yield host, ordinary, gaps
     finally:
         host.close()
+
+
+def test_native_fallback_for_unsupported_controls_and_no_accidental_double_call(ordinary_controls):
+    host, _, gaps = ordinary_controls
+    assert not host.cache.executor.end_frame()
+    settle(host)
+    assert gaps == [imgui.get_style().item_spacing.y + 5]
+
+
+@pytest.mark.style_internal
+def test_unsupported_controls_keep_the_measured_layout_out(ordinary_controls):
+    host, ordinary, _ = ordinary_controls
+    settle(host)
+    _, scope = scope_of(host, ordinary.__gui_definition__[0])
+    assert not scope.layout.applied
 
 
 def inset_feed(input_value: tuple):
@@ -471,16 +567,14 @@ def test_distinct_leading_edge_moves_first_control_and_panel(sides):
     try:
         assert not host.cache.executor.end_frame()
         settle(host)
-        node, scope = scope_of(host, inset_feed)
+        node, capture = scope_of(host, inset_feed)
         top, bottom = (sides, sides) if isinstance(sides, int) else (sides[1], sides[3])
-        placed = scope.layout.applied
-        assert placed
         stride = 48 + top + bottom
-        assert [r.values[1] for r in placed.records if r.kind == "invisible"] == [
+        assert [card[1] for card in fills(capture, 0xff554433)] == [
             10 + top + i * stride for i in range(3)]
         assert host.cache.graph.rect(node)[3] == 18 + 3 * stride
-        panel = next(r for r in placed.records if r.kind == "fill")
-        assert panel.values[3] == 18 + 3 * stride
+        panel, = fills(capture, 0xff335588)
+        assert panel[3] == 18 + 3 * stride
     finally:
         host.close()
 
@@ -488,6 +582,9 @@ def test_distinct_leading_edge_moves_first_control_and_panel(sides):
 @pytest.mark.parametrize("margin", [6, [0, 6], [0, 0, (0, 4, 0, 12)]])
 def test_first_measurement_matches_warm_frame_even_on_reorder(margin):
     view = gui(height=None)(feed)
+    # The cards sit at the third stop. Its last entry holds there.
+    sides = margin[-1] if isinstance(margin, list) else margin
+    top, bottom = (sides, sides) if isinstance(sides, int) else (sides[1], sides[3])
 
     def app(rows):
         with style(margin=margin):
@@ -495,16 +592,18 @@ def test_first_measurement_matches_warm_frame_even_on_reorder(margin):
 
     host = Host(app, rows=ROWS)
     try:
-        node, scope = scope_of(host, feed)
+        node, capture = scope_of(host, feed)
         for rows in (ROWS, ROWS[::-1]):
             if rows is not ROWS:
                 host.frame(rows=rows)
             first = host.cache.graph.rect(node)[3]
-            assert scope.layout.applied is not None
+            cards = [card[1] for card in fills(capture, 0xff554433)]
+            assert [b - a for a, b in pairwise(cards)] == [48 + top + bottom] * 2
             assert not host.cache.executor.end_frame()
             host.cache.invalidate(feed)
             settle(host)
             assert host.cache.graph.rect(node)[3] == first
+            assert [card[1] for card in fills(capture, 0xff554433)] == cards
     finally:
         host.close()
 
@@ -541,13 +640,11 @@ def test_global_gap_guard_rechecks_the_same_rows(monkeypatch, first, second):
     monkeypatch.setitem(globals(), "_GAP", first)
     host = Host(app)
     try:
-        node, scope = scope_of(host, guarded)
+        node, _ = scope_of(host, guarded)
         assert host.cache.graph.rect(node)[3] == 192 + 4 * first
-        old = scope.layout.probe
         monkeypatch.setitem(globals(), "_GAP", second)
         host.cache.invalidate(guarded)
         host.frame()
-        assert scope.layout.probe is not old
         assert host.cache.graph.rect(node)[3] == 192 + 4 * second
         host.cache.invalidate(guarded)
         host.frame()
@@ -587,10 +684,8 @@ def test_first_run_returns_the_same_measured_values_as_direct_placement():
     host = Host(lambda: measured(ROWS, name="measured", width=190))
     try:
         first = host.result
-        node, scope = scope_of(host, measured.__gui_definition__[0])
-        assert scope.layout.applied
+        node, _ = scope_of(host, measured.__gui_definition__[0])
         assert first[1][0] == 180
-        assert first[1][1].y == scope.layout.applied.records[-1].values[1]
         host.cache.graph.invalidate_node(node)
         host.frame()
         assert host.result[1] == first[1]
@@ -614,8 +709,11 @@ def test_inline_row_loop_and_no_work_on_idle_frames():
     try:
         assert not host.cache.executor.end_frame()
         settle(host)
-        _, scope = scope_of(host, inline.__gui_definition__[0])
-        assert scope.layout.applied
+        _, capture = scope_of(host, inline.__gui_definition__[0])
+        # Each row is a 40 px button and an 8 px dummy, two item gaps and its 6 px bottom margin.
+        gap = imgui.get_style().item_spacing.y
+        tops = [fill[1] for fill in fills(capture, 0xff335588)]
+        assert [b - a for a, b in pairwise(tops)] == [48 + 2 * gap + 6] * 2
         start = host.cache.executor.runs
         host.frame()
         assert host.cache.executor.runs == start
@@ -702,12 +800,16 @@ def test_direct_and_indexed_rows_have_the_same_margin_at_every_depth(margin):
 
     host = Host(app, rows=ROWS)
     try:
+        # Every stop from the rows on is 6 on each side: 12 more than the native stride.
+        stride = 48 + imgui.get_style().item_spacing.y + 12
         for rows in (ROWS, ROWS[::-1]):
             if rows is not ROWS:
                 host.frame(rows=rows)
             scopes = [scope_of(host, v.__gui_definition__[0]) for v in (direct, indexed)]
             assert len({host.cache.graph.rect(node)[3] for node, _ in scopes}) == 1
-            assert all(scope.layout.applied for _, scope in scopes)
+            for _, capture in scopes:
+                tops = [fill[1] for fill in fills(capture, 0xff334455)]
+                assert [b - a for a, b in pairwise(tops)] == [stride] * 2
             assert not host.cache.later
             settle(host)
     finally:
@@ -729,18 +831,20 @@ def test_index_only_loop_does_not_need_a_second_frame():
 
     host = Host(lambda: fixed(ROWS, width=190))
     try:
+        _, capture = scope_of(host, fixed.__gui_definition__[0])
+        starts = [i * (48 + imgui.get_style().item_spacing.y + 4) for i in range(3)]
         assert host.result == (False, ROWS)
         assert not host.cache.later
+        assert [fill[1] for fill in fills(capture, 0xff334455)] == starts
         settle(host)
+        assert [fill[1] for fill in fills(capture, 0xff334455)] == starts
         assert not host.cache.graph.windows()
     finally:
         host.close()
 
 
-@pytest.mark.parametrize("top", [0, 6])
-def test_ordinary_style_moves_literal_advance_without_ast(monkeypatch, top):
-    import ast
-
+@pytest.fixture
+def literal_rows(top):
     @style(margin=[0, (0, top, 0, 7)])
     @gui(height=None)
     def simple(input_value: tuple):
@@ -750,6 +854,13 @@ def test_ordinary_style_moves_literal_advance_without_ast(monkeypatch, top):
             draw.add_rect_filled(x, y, x + 120, y + 40, 0xff443322)
             draw.add_text(x + 6, y + 6, 0xffffffff, row[1])
             imgui.dummy(120, 48)
+    return simple
+
+
+@pytest.mark.parametrize("top", [0, 6])
+def test_ordinary_style_moves_literal_advance_without_ast(monkeypatch, top, literal_rows):
+    import ast
+    simple = literal_rows
 
     calls = []
     original = ast.parse
@@ -762,24 +873,38 @@ def test_ordinary_style_moves_literal_advance_without_ast(monkeypatch, top):
     monkeypatch.setattr(ast, "parse", observed)
     host = Host(lambda: simple(ROWS, name="simple", width=190))
     try:
-        node, scope = scope_of(host, simple.__gui_definition__[0])
+        node, capture = scope_of(host, simple.__gui_definition__[0])
         assert not calls
-        assert scope.layout.applied
-        assert scope.layout.applied.changes == {"dummy.height": ((top, 7),)*3}
-        assert next(r.values[1] for r in scope.layout.applied.records if r.kind == "fill") == top
+        # Each 48 px advance grows by the row's top and bottom margin, after one item gap.
+        starts = [top + i * (48 + imgui.get_style().item_spacing.y + top + 7) for i in range(3)]
+        assert [fill[1] for fill in fills(capture, 0xff443322)] == starts
         height = host.cache.graph.rect(node)[3]
         assert not host.cache.later
         for _ in range(2):
             host.cache.graph.invalidate_node(node)
             host.frame()
             assert host.cache.graph.rect(node)[3] == height
+            assert [fill[1] for fill in fills(capture, 0xff443322)] == starts
         assert not calls
     finally:
         host.close()
 
 
-@pytest.mark.parametrize("margin", [(6, 0, 0, 0), (0, 0, 6, 0), 6])
-def test_inline_vertical_flow_is_stable_at_first_paint_and_reorder(margin):
+@pytest.mark.style_internal
+@pytest.mark.parametrize("top", [0, 6])
+def test_literal_advance_is_recorded_as_a_dummy_height_change(literal_rows, top):
+    simple = literal_rows
+
+    host = Host(lambda: simple(ROWS, name="simple", width=190))
+    try:
+        _, scope = scope_of(host, simple.__gui_definition__[0])
+        assert scope.layout.applied.changes == {"dummy.height": ((top, 7),)*3}
+    finally:
+        host.close()
+
+
+@pytest.fixture
+def inline_stack(margin):
     @gui(height=None)
     def stack(input_value: tuple):
         draw = imgui.get_window_draw_list()
@@ -796,17 +921,38 @@ def test_inline_vertical_flow_is_stable_at_first_paint_and_reorder(margin):
 
     host = Host(app, rows=ROWS)
     try:
-        node, scope = scope_of(host, stack.__gui_definition__[0])
-        for rows in (ROWS, ROWS[::-1]):
-            if rows is not ROWS:
-                host.frame(rows=rows)
-            assert not host.cache.later
-            assert bool(scope.layout.applied) == (margin == 6)
-            first = host.cache.graph.rect(node)
-            settle(host)
-            assert host.cache.graph.rect(node) == first
+        yield host, stack
     finally:
         host.close()
+
+
+@pytest.mark.parametrize("margin", [(6, 0, 0, 0), (0, 0, 6, 0), 6])
+def test_inline_vertical_flow_is_stable_at_first_paint_and_reorder(inline_stack, margin):
+    host, stack = inline_stack
+    node, capture = scope_of(host, stack.__gui_definition__[0])
+    # Side insets leave the vertical flow alone. Margin 6 adds its top and bottom to each row.
+    lead = 6 if margin == 6 else 0
+    starts = [lead + i * (48 + imgui.get_style().item_spacing.y + 2 * lead) for i in range(3)]
+    for rows in (ROWS, ROWS[::-1]):
+        if rows is not ROWS:
+            host.frame(rows=rows)
+        assert not host.cache.later
+        assert [fill[1] for fill in fills(capture, 0xff334455)] == starts
+        first = host.cache.graph.rect(node)
+        settle(host)
+        assert host.cache.graph.rect(node) == first
+        assert [fill[1] for fill in fills(capture, 0xff334455)] == starts
+
+
+@pytest.mark.style_internal
+@pytest.mark.parametrize("margin", [(6, 0, 0, 0), (0, 0, 6, 0), 6])
+def test_side_insets_keep_native_placement(inline_stack, margin):
+    host, stack = inline_stack
+    _, scope = scope_of(host, stack.__gui_definition__[0])
+    for rows in (ROWS, ROWS[::-1]):
+        if rows is not ROWS:
+            host.frame(rows=rows)
+        assert bool(scope.layout.applied) == (margin == 6)
 
 
 def test_cursor_pair_and_literal_horizontal_spacing():
@@ -837,12 +983,10 @@ def test_cursor_pair_and_literal_horizontal_spacing():
 
     host = Host(app)
     try:
-        for view, axis, step in ((stack, 1, 54), (strip, 0, 55)):
-            node, scope = scope_of(host, view.__gui_definition__[0])
+        for view, axis, step, color in ((stack, 1, 54, 0xff334455), (strip, 0, 55, 0xff335588)):
+            node, capture = scope_of(host, view.__gui_definition__[0])
             for _ in range(2):
-                placed = scope.layout.applied
-                assert placed
-                assert [r.values[axis] for r in placed.records if r.kind == "fill"] == [0, step, 2*step]
+                assert [fill[axis] for fill in fills(capture, color)] == [0, step, 2*step]
                 host.cache.graph.invalidate_node(node)
                 host.frame()
     finally:
@@ -869,12 +1013,11 @@ def test_literal_measurement_pass_grows_wrapping_panel():
 
     host = Host(lambda: simple(ROWS, name="simple", width=190))
     try:
-        node, scope = scope_of(host, simple.__gui_definition__[0])
+        node, capture = scope_of(host, simple.__gui_definition__[0])
         for _ in range(2):
-            assert scope.layout.applied
-            boxes = [r.values for r in scope.layout.applied.records if r.kind == "fill"]
-            assert boxes[0][3] == host.cache.graph.rect(node)[3] == 173
-            assert [b[1] for b in boxes[1:]] == [0, 55, 110]
+            panel, = fills(capture, 0xff335588)
+            assert panel[3] == host.cache.graph.rect(node)[3] == 173
+            assert [card[1] for card in fills(capture, 0xff443322)] == [0, 55, 110]
             host.cache.graph.invalidate_node(node)
             host.frame()
     finally:
@@ -897,9 +1040,7 @@ def test_horizontal_stops_and_nested_style():
     try:
         assert not host.cache.executor.end_frame()
         settle(host)
-        _, scope = scope_of(host, strip.__gui_definition__[0])
-        placed = scope.layout.applied
-        assert placed
-        assert [r.values[0] for r in placed.records if r.kind == "invisible"] == [0, 55, 110]
+        _, capture = scope_of(host, strip.__gui_definition__[0])
+        assert [box[0] for box in fills(capture, 0xff335588)] == [0, 55, 110]
     finally:
         host.close()

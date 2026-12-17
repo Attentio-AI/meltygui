@@ -20,7 +20,7 @@ import test_relative_style as base
 from test_relative_style import rules, typeface         # fixtures: `rules` is for every case here too
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.shaped import Shaped
-from meltygui.core.styling.relative_style import style
+from meltygui import style
 
 PLAIN = 18.0                                    # the UI font of the test host: what no row names is drawn at
 SMALL, BIG = style(font_size=lambda: 13.0), style(font_size=lambda: 22.0)
@@ -917,7 +917,8 @@ def test_a_row_that_comes_and_goes_with_a_setting_is_followed(typeface):
     assert fonts() == {} and host.step() == []
 
 
-@pytest.mark.parametrize('key, named', [(5, '5'), ((Dog, 5), '5'), (3.5, r'3\.5'), ((Dog, ()), r'Dog'), ((), r' \(\)')])
+@pytest.mark.parametrize('key, named', [(5, '5'), ((Dog, 5), '5'), (3.5, r'3\.5'), ((Dog, ()), r'Dog'), ((), r' \(\)'),
+                                        ('', "''")])
 def test_a_key_that_is_no_path_is_refused_where_the_style_is_written(key, named):
     with pytest.raises(TypeError, match=named):
         style(inside={key: SMALL})
@@ -988,9 +989,10 @@ def test_a_row_swaps_the_view_and_styles_it_in_one(typeface):
 
 def test_a_swapped_thing_is_the_view_that_draws_it(typeface):
     """Nothing keeps the view the code called: a row for the buttons of a `tab` names none in
-    the view it was swapped for, and a row for the buttons of that view does."""
+    the view it was swapped for, and a row for the buttons of that view does. The `tab` row is
+    written last: were the swapped thing a `tab` as well, that row would win."""
     def body():
-        with style(inside={(tabs, tab): swap(fancy_tab), (tab, button): SMALL, (fancy_tab, button): BIG}):
+        with style(inside={(tabs, tab): swap(fancy_tab), (fancy_tab, button): BIG, (tab, button): SMALL}):
             tabs(TITLES, name='tabs')
             tab('solo', name='solo')
     settled(typeface, bodied(body))
@@ -1306,19 +1308,32 @@ def test_an_error_in_a_replacement_is_that_error_and_the_function_is_as_written_
 
 
 def test_a_swap_with_no_end_is_a_recursion_error_like_a_function_that_calls_itself(typeface):
-    """Kept last: what an endless run leaves behind is the next case's to find. The error is the
-    replacement's own, raised from many runs of it, and a window opened after it draws its tabs."""
+    """Recursion is allowed: the replacement is swapped again each time it calls the view it
+    replaced, until Python's limit. The RecursionError shows in an error window in each tab, as an
+    error in any function. The tab after them draws as written, and so does a window opened after."""
     def body():
         with style(inside={(tabs, tab): swap(endless_tab)}):
             tabs(TITLES, name='tabs')
+            tab('solo', name='solo')                    # a tab, and in no `tabs`
+
+    def around(node):
+        """`node` and the views it is drawn in, nearest first."""
+        while node:
+            yield node
+            node = host.cache.graph.parent(node)
     limit = sys.getrecursionlimit()
     sys.setrecursionlimit(deep() + 320)                  # room for a frame of the app, and soon met
     try:
-        with pytest.raises(RecursionError):
-            typeface(bodied(body))
+        host = typeface(bodied(body))
     finally:
         sys.setrecursionlimit(limit)
     assert DEPTH[0] > 20
+    errors = host.cache.graph.windows()
+    assert all('RecursionError' in host.cache.invocations[error][0] for error in errors)
+    chains = [list(around(error)) for error in errors]
+    assert all(base.NODES['tabs'] in chain for chain in chains)
+    assert len({chain[chain.index(base.NODES['tabs']) - 1] for chain in chains}) == len(TITLES)  # in each tab
+    assert DREW['tab solo'] == 'tab'
     DREW.clear()
     settled(typeface, bodied(lambda: tabs(TITLES, name='tabs')))
     assert (DREW['tab one'], DREW['tab two']) == ('tab', 'tab')

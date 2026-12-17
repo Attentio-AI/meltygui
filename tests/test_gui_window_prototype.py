@@ -82,7 +82,7 @@ def test_two_windows_own_separate_injected_state_and_close_releases_it(monkeypat
 
 
 @pytest.mark.parametrize('cached', [True, False])
-def test_render_error_keeps_value_and_recovers(monkeypatch, gl_context, cached):
+def test_render_error_keeps_value_and_recovers(monkeypatch, gl_context, style_rules, cached):
     from conftest import begin_frame, end_frame
     from meltygui import style
     import meltygui_imgui as imgui
@@ -99,14 +99,23 @@ def test_render_error_keeps_value_and_recovers(monkeypatch, gl_context, cached):
 
     @gui(use_cache=cached)
     def child(input_value, margin=None):
-        with style(margin=margin, outline=float("inf") if margin == 1 else 2) as block:
+        # A bad property should leave the other edit visible.
+        with style(margin=margin, outline=float("inf") if margin == 1 else -1):
             if margin == 0:
                 raise ValueError('bad value')
-            continued.append((block.margin, block.outline))
             imgui.text('inside')
+            bottom = imgui.get_item_rect_max().y
+            imgui.dummy(20, 8)
+            gap = imgui.get_item_rect_min().y - bottom - imgui.get_style().item_spacing.y
+            draw = imgui.get_window_draw_list()
+            draw.add_rect_filled(10, 10, 80, 40, 0xff202020)
+            before = draw.vtx_buffer_size
+            draw.add_rect(10, 10, 80, 40, 0xffffffff)
+            continued.append((gap, draw.vtx_buffer_size > before))
         imgui.text('after')
         return margin == 3, input_value + (margin == 3)
 
+    @style(background=0)  # Start with paint active so even the first bad edit has a visible control.
     @gui
     def root(margin=None):
         results.append(child(7, margin=margin, width=240, height=None))
@@ -124,7 +133,7 @@ def test_render_error_keeps_value_and_recovers(monkeypatch, gl_context, cached):
             finally:
                 imgui.end()
                 end_frame()
-        assert continued == [(None, 2), ((1.,) * 4, None), ((3.,) * 4, 2)]
+        assert continued == [(0, False), (2, True), (6, False)]
         assert results == [(False, 7)] * 3 + [(True, 8)]
         assert len(messages) == 3
         assert 'TypeError' in messages[0] and 'style(margin=' in messages[0]

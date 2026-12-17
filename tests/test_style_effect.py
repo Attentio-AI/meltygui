@@ -19,7 +19,7 @@ from conftest import _ensure_gl_context
 from test_relative_style import light, pixels, rules      # `rules`: a fixture, for every case here too
 from meltygui.core.rendering.retained_gui_prototype import RetainedGui
 from meltygui.core.runtime.toggles import Toggles
-from meltygui.core.styling.relative_style import style
+from meltygui import gui, style
 
 DARK, GREY, MID, PALE, WHITE = ((grey, grey, grey, 1.0) for grey in (0.1, 0.2, 0.5, 0.8, 1.0))
 RED = 'return vec4(1.0, 0.0, 0.0, 1.0);'
@@ -156,12 +156,8 @@ class Stage:
         return self.cache.gui(width=width, height=height, listen=(), **({} if tint is None else {'tint': tint}))(body)
 
     def above(self, name, **properties):
-        """`@style(**properties)` above the view `name`. (The decorator reads a public view's
-        definition, which a surface's own view has not: it is handed the body in one.)"""
-        def view():
-            pass
-        view.__gui__, view.__gui_definition__ = True, (self.bodies[name], {})
-        style(**properties)(view)
+        """Decorate the same body that the surface bound in view()."""
+        style(**properties)(gui(self.bodies[name]))
 
     def show(self, paint, width=120, height=80, tint=DARK, frames=4):
         self.root = self.view('root', paint, width, height, tint)
@@ -315,16 +311,23 @@ def test_the_busy_layout_as_written_is_the_same_picture_each_time_it_is_drawn(st
     numpy.testing.assert_allclose(stage.again(), first, atol=0.004)
 
 
-def test_the_busy_layout_under_a_margin_is_moved_and_the_same_each_time_its_bodies_run(stage):
+def test_the_busy_layout_under_a_margin_is_moved(stage):
     """A margin moves and sizes the fills after the body painted them: the outer one begins 3 px
-    further in. (The picture to compare with is of a frame in which the view on it ran with the
-    root: under a margin the fill of that view is another colour in the first frame of all,
-    with or without an effect.)"""
+    further in."""
     look, paint = busy(stage, margin=3.0)
     stage.show(paint)
     first = stage.again('chip')
     close(first[9, 60], light(0.1))                     # where the fill is painted: the root's tint
     close(first[12, 60], light(0.25))                   # the fill, styled
+
+
+def test_the_busy_layout_under_a_margin_is_the_same_each_time_its_bodies_run(stage):
+    """The picture to compare with is of a frame in which the view on it ran with the root: under
+    a margin the fill of that view is another colour in the first frame of all, with or without
+    an effect."""
+    look, paint = busy(stage, margin=3.0)
+    stage.show(paint)
+    first = stage.again('chip')
     numpy.testing.assert_allclose(stage.again('chip'), first, atol=0.004)
     numpy.testing.assert_allclose(stage.again(), first, atol=0.004)
 
@@ -788,6 +791,8 @@ def test_behind_in_a_view_is_what_the_views_around_it_drew_there(stage):
     image = stage.show(paint)
     close(image[40, 30], light(0.2))
     close(image[40, 90], light(0.8))
+    close(image[40, 59], light(0.2))                    # either side of the seam: read where the view
+    close(image[40, 60], light(0.8))                    # stands in the pass, not at its own origin
 
 
 # --- Values ---------------------------------------------------------------------------------------
@@ -981,6 +986,7 @@ def test_a_rule_down_a_chain_follows_the_one_it_is_asked_with(stage):
 
 
 def test_a_new_reach_runs_the_view_since_it_sizes_what_is_drawn(stage):
+    """The halo expands and settles in at most one body run."""
     wide = [8.0]
     halo = effect(GREEN, reach=8)(reach=lambda: wide[0])
 
@@ -990,8 +996,9 @@ def test_a_new_reach_runs_the_view_since_it_sizes_what_is_drawn(stage):
     close(stage.show(paint)[40, 28], light(0.1))        # 12 px left: past 8
     wide[0] = 16.0
     ran = stage.frame() + stage.frame() + stage.frame()
-    assert ran.count('root') == 1
+    assert ran.count('root') <= 1
     close(stage.image()[40, 28], (0.0, 1.0, 0.0))
+    assert stage.frame() == [] and stage.asked == 0
 
 
 def test_a_new_reach_under_the_ground_of_a_view_is_drawn_and_no_body_runs_twice(stage):
@@ -1007,7 +1014,7 @@ def test_a_new_reach_under_the_ground_of_a_view_is_drawn_and_no_body_runs_twice(
     close(stage.show(paint)[40, 33], light(0.1))        # 12 px left of the view: past 8
     wide[0] = 16.0
     ran = stage.frame() + stage.frame() + stage.frame()
-    assert ran and ran.count('root') <= 1 and ran.count('chip') <= 1
+    assert ran.count('root') <= 1 and ran.count('chip') <= 1
     image = stage.image()
     close(image[40, 33], (0.0, 1.0, 0.0))
     close(image[40, 60], light(0.2))

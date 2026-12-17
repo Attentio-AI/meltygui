@@ -9,6 +9,8 @@ from conftest import begin_frame, end_frame
 from meltygui import imgui
 from meltygui.core.styling.layout_basis import trace
 
+pytestmark = pytest.mark.style_internal  # trace() and its records are this engine's source discovery
+
 WRAP = {"height": ((2, 1), (2, 3))}
 
 

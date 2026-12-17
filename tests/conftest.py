@@ -123,6 +123,27 @@ def _imgui_cleanup():
 
 
 @pytest.fixture
+def style_rules():
+    """Isolate decorators in the active style engine, including views with reused names."""
+    from unittest.mock import patch
+    from meltygui import gui, style
+
+    # Only engines with a shared decorator registry need it cleared between cases.
+    registry = vars(sys.modules[style.__module__]).get("STYLES")
+    if registry is None:
+        yield {}
+        return
+
+    with patch.dict(registry, clear=True):
+        @style()
+        @gui
+        def unrelated():
+            pass
+
+        yield registry
+
+
+@pytest.fixture
 def gl_context():
     """Fixture for tests that need a real GL context (integration tests)."""
     window, impl = _ensure_gl_context()

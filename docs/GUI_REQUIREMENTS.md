@@ -2487,6 +2487,12 @@ experiments. The placement algorithm remains open.
 
 <a id="local-style-decisions"></a>
 
+- **Testing relative styles** (2026-12-16). Prefer checks of what an
+  author can see, edit and reverse across implementations. Keep useful
+  engine-specific checks separate in [style comparisons](DEVELOPMENT.md#comparing-relative-styles).
+- **Order of scopes** (2026-12-16). A view's `@style` acts like a block
+  inside its caller's style. Under `style(radius=10)`, a decorated view
+  with `radius=lambda: 4` sets the radius to 4.
 - **Simple participation rules** (2026-12-16). Prefer a few consistent
   rules for which elements participate. Let authors use styles to decide
   what looks right, including when a result surprises them.

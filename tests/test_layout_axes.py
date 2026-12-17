@@ -3,7 +3,7 @@ import pytest
 import test_layout_inverse
 from editor_host import Host
 from meltygui_imgui.layout import Recorder
-from test_layout_styles import scope_of, styles  # noqa: F401
+from test_layout_styles import fills, scope_of, styles  # noqa: F401
 
 from meltygui import gui, imgui, style
 from meltygui.core.styling.layout_basis import prepare
@@ -81,6 +81,7 @@ def columns():
     return tuple({"id": name, "gap": gap} for name, gap in zip("abc", (10, 10, 0)))
 
 
+@pytest.mark.style_internal
 class TestInverse:
     @pytest.fixture
     def frame(self):
@@ -309,12 +310,10 @@ def test_ordinary_independent_summary(anchor, scale):
 
     host = Host(app)
     try:
-        _, scope = scope_of(host, summary)
-        assert scope.layout.applied
-        panel, *cards = boxes(scope.layout.applied.records)
+        _, capture = scope_of(host, summary)
         top = 180-168*anchor
-        assert panel == (0, top, 220, top+168*scale+90)
-        assert [r[1] for r in cards] == [top+8, top+64, top+120]
+        assert fills(capture, 0xff335577) == [(0, top, 220, top+168*scale+90)]
+        assert [r[1] for r in fills(capture, 0xff224466)] == [top+8, top+64, top+120]
     finally:
         host.close()
 
@@ -342,16 +341,15 @@ def test_ordinary_margin_and_available_height():
 
     host = Host(app, height=480)
     try:
-        node, scope = scope_of(host, available)
+        node, capture = scope_of(host, available)
         for _ in range(2):
-            assert scope.layout.applied
-            panel, first, middle, last = boxes(scope.layout.applied.records)
-            assert panel == (0, 0, 180, 480)
+            assert fills(capture, 0xff335577) == [(0, 0, 180, 480)]
+            first, middle, last = fills(capture, 0xff224466)
             assert (first[3], middle[1], middle[3], last[1], last[3]) == (200, 220, 260, 280, 480)
             host.cache.graph.invalidate_node(node)
             host.frame()
         host.frame(height=460)
-        assert boxes(scope.layout.applied.records)[-1] == (8, 270, 168, 460)
+        assert fills(capture, 0xff224466)[-1] == (8, 270, 168, 460)
     finally:
         host.close()
 
@@ -365,19 +363,20 @@ def test_relative_style_consumes_internal_edges_once_and_hits_follow():
 
     host = Host(app, delta=10)
     try:
-        node, scope = scope_of(host, partition)
+        node, capture = scope_of(host, partition)
         for delta in (10, -4, 10):
             if host.arguments["delta"] != delta:
                 host.frame(delta=delta)
             for _ in range(2):
-                move = scope.layout.applied
-                assert move
-                panel, *faces = boxes(move.records)
-                assert panel == (0, 0, 300, 88)
-                assert faces == boxes(move.records, "invisible") == [
+                assert fills(capture, 0xff123456) == [(0, 0, 300, 88)]
+                assert fills(capture, 0xff664455) == [
                     (0, 8, 120-delta, 80), (130, 8, 170, 80), (180+delta, 8, 300, 80)]
                 host.cache.graph.invalidate_node(node)
                 host.frame()
+            # Hits follow the paint: both gaps miss, 2 px inside each moved edge hits.
+            for x, hit in ((125-delta/2, False), (175+delta/2, False), (118-delta, True), (182+delta, True)):
+                host.click(x, 34)
+                assert host.result[0] == hit
         host.click(116, 34)
         assert not host.result[0]
         host.click(105, 34)
@@ -389,6 +388,7 @@ def test_relative_style_consumes_internal_edges_once_and_hits_follow():
 def paired(input_value: tuple, width=0.):
     draw = imgui.get_window_draw_list()
     imgui.push_style_var(imgui.STYLE_ITEM_SPACING, (0., 0.))
+    picked = False
     try:
         x = 0
         for lane in input_value:
@@ -400,14 +400,15 @@ def paired(input_value: tuple, width=0.):
             for row in lane["rows"]:
                 y = imgui.get_cursor_screen_pos().y
                 imgui.set_cursor_screen_pos((x+4, y))
-                imgui.invisible_button(row["id"], w-8, 40)
+                if imgui.invisible_button(row["id"], w-8, 40):
+                    picked = True
                 draw.add_rect_filled(x+4, y, x+w-4, y+40, 0xff668844)
                 draw.add_text(x+8, y+5, 0xffffffff, row["id"])
                 imgui.dummy(0, row["gap"])
             x += w + lane["gap"]
     finally:
         imgui.pop_style_var()
-    return False, input_value
+    return picked, input_value
 
 
 @pytest.mark.parametrize("lead", [0, 2])
@@ -418,16 +419,14 @@ def test_relative_nested_families_in_both_axes(lead):
 
     def app(items):
         with style(margin=[0, 0, (0, lead, 12, 6-lead), (0, lead, 0, 6-lead)]):
-            view(items, width=260)
+            return view(items, width=260, left=0, top=0)
 
     host = Host(app, items=data)
     try:
-        node, scope = scope_of(host, paired)
+        node, capture = scope_of(host, paired)
         for items in (data, data[::-1]):
             host.frame(items=items)
             for _ in range(2):
-                move = scope.layout.applied
-                assert move
                 expected = []
                 for i, lane in enumerate(items):
                     x = 122*i
@@ -435,15 +434,23 @@ def test_relative_nested_families_in_both_axes(lead):
                     top = 90-27*n
                     expected.append((x, top, x+100, top+54*n+12))
                     expected.extend((x+4, top+6+lead+54*j, x+96, top+46+lead+54*j) for j in range(n))
-                assert boxes(move.records) == expected
-                assert boxes(move.records, "invisible") == [b for b in expected if b[2]-b[0] == 92]
+                rows = [b for b in expected if b[2]-b[0] == 92]
+                assert fills(capture, 0xff342315) == [b for b in expected if b[2]-b[0] == 100]
+                assert fills(capture, 0xff668844) == rows
                 host.cache.graph.invalidate_node(node)
                 host.frame()
+            # Hits follow the second lane's paint: the gap below its first row misses, its corner hits.
+            first, second = [b for b in rows if b[0] > 100][:2]
+            host.click((first[0]+first[2])/2, (first[3]+second[1])/2)
+            assert not host.result[0]
+            host.click(first[2]-2, first[3]-2)
+            assert host.result[0]
     finally:
         host.close()
 
 
-@pytest.mark.parametrize("opaque", [False, True])
+# `//` is outside the traced arithmetic: True pins this engine's native fallback.
+@pytest.mark.parametrize("opaque", [False, pytest.param(True, marks=pytest.mark.style_internal)])
 def test_hosted_sequence_uses_the_measured_space_and_preserves_data(tmp_path, opaque):
     from meltygui import gui_module
 

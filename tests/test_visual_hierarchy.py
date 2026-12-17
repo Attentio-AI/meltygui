@@ -2,6 +2,10 @@
 from pathlib import Path
 from runpy import run_path
 
+import pytest
+
+pytestmark = pytest.mark.style_internal  # update() wraps the binding's private imgui.core._visual_groups
+
 update = run_path(str(Path(__file__).parents[1] / 'tools' / 'visual_hierarchy.py'))['update']
 
 

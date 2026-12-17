@@ -46,6 +46,9 @@ exclude = ["**/.melty"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "style_internal: exercises a specific style implementation, excluded from cross-engine comparisons",
+]
 
 [tool.melty.tasks."Run examples/tile_manager.py"]
 cmd = "python tile_manager.py"

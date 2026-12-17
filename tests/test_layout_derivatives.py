@@ -7,6 +7,8 @@ from conftest import begin_frame, end_frame
 
 from meltygui import imgui
 
+pytestmark = pytest.mark.style_internal  # Recorder tapes are this engine's differentiation
+
 example = run_path(str(Path(__file__).parents[1] / "examples/layout_derivatives.py"))
 
 

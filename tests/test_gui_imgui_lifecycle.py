@@ -95,10 +95,14 @@ def test_failed_child_restores_shared_style_and_window_stacks():
     imgui.new_frame()
     imgui.begin('error recovery host')
     padding = tuple(imgui.get_style().frame_padding)
+    colour = tuple(imgui.get_style_color_vec_4(imgui.COLOR_TEXT))
+    origin = tuple(imgui.get_window_position())
     try:
         with pytest.raises(ValueError, match='view failed'):
             failing()
         assert tuple(imgui.get_style().frame_padding) == padding
+        assert tuple(imgui.get_style_color_vec_4(imgui.COLOR_TEXT)) == colour
+        assert tuple(imgui.get_window_position()) == origin
         imgui.text('Host remains usable')
         assert imgui.is_frame_active()
     finally:

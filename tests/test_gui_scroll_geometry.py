@@ -336,6 +336,7 @@ class Cascade:
         return None if y < 7 else (x - 5, y - 7)
 
 
+@pytest.mark.style_internal
 def test_a_view_that_cascades_says_where_its_children_are_drawn():
     cache, state, calls, ids, _ = list_scene(10)
     try:
@@ -358,6 +359,7 @@ def test_a_view_that_cascades_says_where_its_children_are_drawn():
         cache.close()
 
 
+@pytest.mark.style_internal
 def test_cascaded_hit_stops_at_the_painted_right_edge():
     cache, _, _, ids, _ = list_scene(10)
     try:
@@ -382,6 +384,7 @@ class Overlap:
         return x, y + 7 if y >= 13 else y
 
 
+@pytest.mark.style_internal
 def test_signed_displacement_brings_a_row_into_view_from_below():
     cache, state, calls, ids, _ = list_scene(50)
     try:
@@ -401,6 +404,7 @@ def test_signed_displacement_brings_a_row_into_view_from_below():
         cache.close()
 
 
+@pytest.mark.style_internal
 def test_signed_horizontal_displacement_with_zero_net_growth():
     class Sideways:
         displacement = (-20, 0, 0, 0)
@@ -424,6 +428,7 @@ def test_signed_horizontal_displacement_with_zero_net_growth():
         cache.close()
 
 
+@pytest.mark.style_internal
 def test_overlapping_rows_use_paint_order_and_keep_the_drag_owner():
     cache, _, _, ids, _ = list_scene(10)
     try:
@@ -458,6 +463,7 @@ def test_explicit_scroll_stays_under_the_callers_control():
 
 
 @pytest.mark.parametrize('count,limit', [(4, 0), (5, 7), (6, 27)])
+@pytest.mark.style_internal
 def test_styled_growth_only_scrolls_past_the_viewport(count, limit):
     cache, state, _, ids, _ = list_scene(count)
     try:
@@ -468,6 +474,7 @@ def test_styled_growth_only_scrolls_past_the_viewport(count, limit):
         cache.close()
 
 
+@pytest.mark.style_internal
 def test_a_child_a_cascade_draws_in_the_viewport_is_in_sight():
     """Row 19 is laid out just above the viewport and pushed into it: it is run and kept like the
     rows laid out in it (composing a child that was culled raised 'missing retained reference')."""
@@ -484,11 +491,10 @@ def test_a_child_a_cascade_draws_in_the_viewport_is_in_sight():
         cache.close()
 
 
-def test_a_box_in_a_view_that_scrolls_keeps_its_child_when_scrolled(gl_context):
+def test_a_box_in_a_view_that_scrolls_keeps_its_child_when_scrolled(gl_context, style_rules):
     """The body paints a box where it is drawn and its child is laid out where it scrolls: under
     a margin the box holds the child at any scroll (meltygui-imgui: rescroll, child_dummy)."""
-    from meltygui import imgui
-    from meltygui.core.styling import relative_style
+    from meltygui import imgui, style
     cache = RetainedGui()
     ids = {}
 
@@ -506,11 +512,10 @@ def test_a_box_in_a_view_that_scrolls_keeps_its_child_when_scrolled(gl_context):
         row(None, key='end', left=0, top=300)
         return False, draw_state
 
-    name = relative_style._renderer_name(viewport)      # the row a `@style(margin=4)` above it writes
-    relative_style.STYLES[name] = dict(relative_style.NOTHING, margin=(4.0, 4.0, 4.0, 4.0))
     viewport = cache.gui(width=200, height=100, scroll=True)(viewport)
     try:
-        with cache.frame(): viewport(None)
+        with cache.frame(), style(margin=4):
+            viewport(None)
         viewport_id = ids['viewport']
         child = cache.graph.visible_children(viewport_id)[0][0]
         assert cache.graph.visible_children(viewport_id)[0] == (child, 20, 48, 100, 20)
@@ -519,5 +524,4 @@ def test_a_box_in_a_view_that_scrolls_keeps_its_child_when_scrolled(gl_context):
         cache.flush()
         assert cache.graph.visible_children(viewport_id)[0] == (child, 20, 10, 100, 20)
     finally:
-        del relative_style.STYLES[name]
         cache.close()
