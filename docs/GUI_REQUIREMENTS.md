@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  Prefer `options=` for the available values across [selection views](GUI_WIDGET_INTERFACES.md#picking-a-value). This supersedes the December 16 spelling `choices=`. The first argument remains the selection, with a list for multiple selections.
+
 2026-12-17 (Lukas)  Include `draw_text` and `draw_list` in the widget library plan. Compare [simple list calls and variants that accept a child item renderer](GUI_WIDGET_INTERFACES.md#list-interface-experiments) before settling the interface.
 
 2026-12-17 (Lukas)  Have the framework refresh the [reference radio group and tabs](GUI_WIDGET_INTERFACES.md#three-reference-designs) after edits so their bodies need no cache parameter or scheduled wake. Preserve continuous typing in `draw_editor`.
@@ -10,9 +12,9 @@
 
 2026-12-16 (Lukas)  Use the [shared parameter vocabulary](GUI_WIDGET_INTERFACES.md#parameter-vocabulary) when designing widget interfaces. The same name carries the same meaning across views.
 
-2026-12-16 (Lukas)  In [views that support multiple selection](GUI_WIDGET_INTERFACES.md#single-and-multiple-selection), passing a list as `input_value` selects that mode, even for an empty list. `choices=` holds the available values in either mode.
+2026-12-16 (Lukas)  In [views that support multiple selection](GUI_WIDGET_INTERFACES.md#single-and-multiple-selection), passing a list as `input_value` selects that mode, even for an empty list. The available values are independent of the selection mode.
 
-2026-12-16 (Lukas)  Use `choices=` for the available values in selection views. Design the [widget interfaces](GUI_WIDGET_INTERFACES.md) before comparing implementations. Build reusable views in layers so authors can compose them from memory and style their parts.
+2026-12-16 (Lukas)  Design the [widget interfaces](GUI_WIDGET_INTERFACES.md) before comparing implementations. Build reusable views in layers so authors can compose them from memory and style their parts.
 
 2026-12-16 (Lukas)  Separate relative styling, layout understanding and placement, differentiation and source discovery, and live editing in the [three implementation comparisons](GUI_STYLING_REIMPLEMENTATION.md). Put all additional framework usage in `~/Desktop/relative-styles` and point the same callers at each experimental worktree.
 

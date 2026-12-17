@@ -123,8 +123,10 @@ human preferences, retention over time or the benefit of renaming a method.
 Twelve more Opus sessions each answered three of four widget questions.
 On the question about mode, checkbox, gain and HDR,
 9/9 guessed `draw_dropdown` and `draw_color`, 9/9 tried `draw_checkbox`,
-8/9 wrote `options=`, and only 2/9 guessed `draw_float`. The correct names
-are `draw_bool`, `choices=` and `draw_float`. Eight of nine list prompts
+8/9 wrote `options=`, and only 2/9 guessed `draw_float`. The API at the time
+used `draw_bool`, `choices=` and `draw_float`. Lukas subsequently chose
+`options=` for the [planned selection views](GUI_WIDGET_INTERFACES.md#picking-a-value).
+Eight of nine list prompts
 elicited `draw_list`. Seven of those eight put items first. The
 [planned list](GUI_WIDGET_INTERFACES.md#list-interface-experiments)
 takes selection first. Include an example with two different types for

@@ -1,8 +1,9 @@
 # Widget interfaces you can write from memory
 
-**16 December 2026. Interface review before implementation.** Lukas chose
-`choices=` for available values and a list as the input for multiple
-selection. This page compares existing calls and proposals. The [public view guide](GUI_VIEW_GUIDE.md#12-public-views-publish-what-you-build-use-what-exists)
+**17 December 2026. Interface review before implementation.** Use `options=`
+for available values in the planned API. A list as the first argument
+selects multiple values. The current dropdown and runnable reference
+designs still use `choices=`. The [public view guide](GUI_VIEW_GUIDE.md#12-public-views-publish-what-you-build-use-what-exists)
 and [published names](../meltygui/rust.py) describe what runs today.
 
 See the [widget survey](GUI_WIDGET_SURVEY.md) for the current catalog and
@@ -91,14 +92,14 @@ checkout. The Implementation tile uses `Source` on the live definition.
 **Edits there write directly to the file in that checkout.**
 ## Parameter vocabulary
 
-Lukas approved these names on December 16. Use the ones that fit the view.
+Lukas approved these names on December 16 and revised `options` on December 17. Use the ones that fit the view.
 The examples below include proposed calls. Check the [public signatures](../meltygui/rust.pyi)
 for the arguments a view accepts today.
 
 | When the caller supplies… | Use |
 | --- | --- |
 | The value to display or edit | `input_value`, usually passed by position |
-| Available selections | `choices` |
+| Available selections | `options` |
 | A function that names a choice | `label` |
 | Whether the user can edit a value | `editable` |
 | Lower and upper numeric bounds | `min_value`, `max_value` |
@@ -114,29 +115,29 @@ for the arguments a view accepts today.
 
 ## Picking a value
 
-Try writing the next three lines after reading the first.
+Proposed calls. Try writing the next three lines after reading the first.
 
 ```python
-changed, mode = draw_dropdown(mode, choices=modes)
-changed, mode = draw_radio(mode, choices=modes)
-changed, mode = draw_tabs(mode, choices=modes)
-changed, mode = draw_list(mode, choices=modes)
+changed, mode = draw_dropdown(mode, options=modes)
+changed, mode = draw_radio(mode, options=modes)
+changed, mode = draw_tabs(mode, options=modes)
+changed, mode = draw_list(mode, options=modes)
 ```
 
-These are alternative presentations of the same value. The first exists.
-The proposed siblings have the same first three parameters as the
-[current dropdown](../meltygui/view/common/choice_view.py).
+These are alternative presentations of the same value. In code running
+against the [current dropdown](../meltygui/view/common/choice_view.py),
+write `draw_dropdown(mode, choices=modes)` until the keyword changes.
 
 | Parameter | What to pass |
 | --- | --- |
 | `input_value` | The current selection, usually passed by position. |
-| `choices=()` | A sequence of possible values or a dictionary mapping display names to values. |
+| `options=()` | A sequence of possible values or a dictionary mapping display names to values. |
 | `label=str` | How to display each sequence item. Dictionary keys already supply the names. |
 
 ```python
-changed, tab = draw_tabs(tab, choices=paths, label=os.path.basename)
-changed, scale = draw_radio(scale, choices={"Half": 0.5, "Full": 1.0})
-changed, panel = draw_list(panel, choices=panels, label=title)
+changed, tab = draw_tabs(tab, options=paths, label=os.path.basename)
+changed, scale = draw_radio(scale, options={"Half": 0.5, "Full": 1.0})
+changed, panel = draw_list(panel, options=panels, label=title)
 ```
 
 For single selection, return the selected object. Two different paths can
@@ -154,7 +155,7 @@ changing it. A button or a menu command can fire repeatedly.
 **Decided.** For a view that supports both modes, the type of `input_value`
 determines the mode. Pass one value for single selection or a list for
 multiple selection. Both `[]` and `["Code"]` are multiple selections.
-`choices=` can be a list in either mode.
+`options=` can be a list in either mode.
 
 ```python
 @save
@@ -164,9 +165,9 @@ class Workspace:
     selected_files = []
 
 
-changed, Workspace.tab = draw_tabs(Workspace.tab, choices=tabs, name="current")
-changed, Workspace.selected_tabs = draw_tabs(Workspace.selected_tabs, choices=tabs, name="compare")
-changed, Workspace.selected_files = draw_list(Workspace.selected_files, choices=files)
+changed, Workspace.tab = draw_tabs(Workspace.tab, options=tabs, name="current")
+changed, Workspace.selected_tabs = draw_tabs(Workspace.selected_tabs, options=tabs, name="compare")
+changed, Workspace.selected_files = draw_list(Workspace.selected_files, options=files)
 ```
 
 Edit the caller's list in place and return that same list. Clearing it keeps
@@ -191,10 +192,10 @@ a control within a row.
 
 ```python
 # Plain choices
-_, task = draw_list(task, choices=names)
+_, task = draw_list(task, options=names)
 
 # Same interaction, separate display names
-_, task_id = draw_list(task_id, choices=ids, label=title)
+_, task_id = draw_list(task_id, options=ids, label=title)
 
 # Candidate A. The list owns selection and draws the highlight.
 @gui(height=None)
@@ -203,7 +204,7 @@ def task_details(input_value: str):
     draw_text(status(input_value))
 
 
-_, task_id = draw_list(task_id, choices=ids, item=task_details)
+_, task_id = draw_list(task_id, options=ids, item=task_details)
 ```
 
 ```python
@@ -215,7 +216,7 @@ def task_button(input_value: str, selected=False):
     return pressed, input_value
 
 
-_, task_id = draw_list(task_id, choices=ids, item=task_button)
+_, task_id = draw_list(task_id, options=ids, item=task_button)
 ```
 
 Compare the simple calls and both renderer contracts with replacing a
@@ -242,7 +243,7 @@ The first exists. The second is a proposal from the [old collection view](../mel
 and Lukas's August 1 brief. Inner dictionaries supply the tabs. Other fields
 share a General tab. The view keeps track of the open tab and reports edits
 to settings. Switching tabs alone leaves `changed` false. This is why
-`draw_collection_as_tabs(settings)` and `draw_tabs(tab, choices=tabs)`
+`draw_collection_as_tabs(settings)` and `draw_tabs(tab, options=tabs)`
 take different inputs.
 
 ## Actions and text
@@ -345,7 +346,7 @@ def editor():
         with layout.cell("files"):
             _, Project.folder = project(Project.folder, on_open=show)
         with layout.cell("code"):
-            _, Project.tab = draw_tabs(Project.tab, choices=Project.tabs, label=os.path.basename)
+            _, Project.tab = draw_tabs(Project.tab, options=Project.tabs, label=os.path.basename)
             if Project.tab is not None:
                 draw_editor(Source(Project.tab), name="editor", key=Project.tab, on_open=show)
 ```

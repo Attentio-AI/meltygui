@@ -15,7 +15,7 @@ just loops over titles. Both sizes should have the same caller.
 
 ```python
 # Proposed
-_, Workspace.session = draw_list(Workspace.session, choices=SESSIONS)
+_, Workspace.session = draw_list(Workspace.session, options=SESSIONS)
 ```
 
 [Available today](#available-today) | [Build order](#build-order) |
@@ -63,7 +63,8 @@ in that demo.
 
 ## Build order
 
-Lukas approved `draw_text` and `draw_list` as priorities. The signatures
+Lukas approved `draw_text` and `draw_list` as priorities. The sketches use
+`options=` for available values. Other details of the signatures
 and build order are proposals. The levels describe reuse. A widget can
 move up or down as the implementations teach us what belongs together.
 Use the [agreed vocabulary](GUI_WIDGET_INTERFACES.md#parameter-vocabulary).
@@ -71,16 +72,16 @@ Use the [agreed vocabulary](GUI_WIDGET_INTERFACES.md#parameter-vocabulary).
 | Order | Caller to try | Reuse and intended result |
 | --- | --- | --- |
 | 1. Display | `draw_text(text)` | Show the actual string in a styleable, wrapping view. The fallback `draw_value` uses a bounded `repr`, which quotes and truncates it. |
-| 1. Measurement | `draw_str(s, width=None)`, `draw_dropdown(v, choices=items, width=None)` | Follow `draw_button`'s measured reservation. Cover bool, int, float and the color chip too. |
+| 1. Measurement | `draw_str(s, width=None)`, `draw_dropdown(v, options=items, width=None)` | Follow `draw_button`'s measured reservation. Cover bool, int, float and the color chip too. |
 | 1. Numeric edits | `draw_float(v, min_value=0, max_value=1, speed=0.01)` | Extend both drag fields together. Keep their present behavior when omitted. Then compare `draw_int_slider` and `draw_float_slider` sharing the same bounds. |
 | 1. Progress | `draw_progress(fraction)` | Display a value. The job owns updates. No idle animation needed. |
-| 2. Radio | `draw_radio(mode, choices=modes, horizontal=True)` | A group of buttons with a selected marker. Keep `draw_enum` as the typed adapter. |
-| 2. Tabs | `draw_tabs(path, choices=paths, label=basename)` | Preserve the actual path and expose a styleable tab. A list input edits the same list in place. |
-| 2. Selectable list | `draw_list(value, choices=items, label=title, search_text=query)` | Share choice semantics with tabs and rendering work across visible rows. Keep `draw_collection` for editing the collection itself. |
+| 2. Radio | `draw_radio(mode, options=modes, horizontal=True)` | A group of buttons with a selected marker. Keep `draw_enum` as the typed adapter. |
+| 2. Tabs | `draw_tabs(path, options=paths, label=basename)` | Preserve the actual path and expose a styleable tab. A list input edits the same list in place. |
+| 2. Selectable list | `draw_list(value, options=items, label=title, search_text=query)` | Share choice semantics with tabs and rendering work across visible rows. Keep `draw_collection` for editing the collection itself. |
 | 2. Menu bar | `draw_menu_bar({"File": {"Open": open_file}})` | Reuse dropdown options and popup focus. A command can run repeatedly. The caller keeps the menu dictionary. |
 | 2. Breadcrumbs | `draw_breadcrumbs(folder)` | Edit a path with buttons and on-demand choices for siblings. Keep the path type. |
 | 3. Browse and choose | `draw_files(folder, search_text=query, on_open=show)`, `draw_file_selector(folder, choose_folder=True)` | Combine the list, path and folder model. Browsing changes the folder. A selector reports a confirmed choice. |
-| 3. Result lists | `draw_list(hit, choices=hits, label=describe, on_open=jump)` | Try on search hits and a code outline. An app supplies its own results and navigation. |
+| 3. Result lists | `draw_list(hit, options=hits, label=describe, on_open=jump)` | Try on search hits and a code outline. An app supplies its own results and navigation. |
 | 3. Output | `draw_log(lines, on_open=show)` | Try a growing log after list scrolling works. Preserve the reader's place when they scroll back. Test variable-height conversation rows separately. |
 | 3. Settings | `draw_collection(settings, search_text=query, defaults=defaults)` | Try branch filtering and reset on a real inspector. Compare with today's domain-specific diff UI before extending the public signature. |
 
@@ -95,7 +96,7 @@ a style target.
 
 ## Decisions before comparing implementations
 
-These recommendations leave the agreed `choices=` and list-based multi-selection
+These recommendations leave the agreed `options=` and list-based multi-selection
 intact. I would settle the first three with callers before the second wave.
 
 1. **Selection and activation.** Re-selecting a value leaves `changed=False`.

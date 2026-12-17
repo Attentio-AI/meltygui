@@ -3,7 +3,8 @@
 [Widget survey and proposed build order](GUI_WIDGET_SURVEY.md)
 
 These are **design sketches**, written from the application side. They
-are not runnable examples. Each sketch names the missing calls. Model
+use the proposed `options=` keyword. The published dropdown still takes
+`choices=`. Each sketch names the missing calls. Model
 objects stand for the application's existing data and operations. The
 classes decorated with `@save` hold application values. Scroll positions,
 open popups and caret positions belong to the views.
@@ -13,9 +14,9 @@ implementation of a larger view. A useful test is whether a person can
 write the second call after seeing the first.
 
 ```python
-_, session = draw_list(session, choices=threads, label=title)
-_, hit = draw_list(hit, choices=results, label=describe, on_open=jump)
-_, tasks = draw_list(tasks, choices=task_names)
+_, session = draw_list(session, options=threads, label=title)
+_, hit = draw_list(hit, options=results, label=describe, on_open=jump)
+_, tasks = draw_list(tasks, options=task_names)
 ```
 
 The last input is a list. Editing it preserves its identity. The others
@@ -95,10 +96,10 @@ def editor():
     with columns(("results", "code")) as panes:
         with panes.cell("results"):
             _, Project.query = draw_str(Project.query)
-            _, Project.hit = draw_list(Project.hit, choices=index.matches(Project.query),
+            _, Project.hit = draw_list(Project.hit, options=index.matches(Project.query),
                                        label=index.describe, on_open=jump)
         with panes.cell("code"):
-            _, Project.tab = draw_tabs(Project.tab, choices=Project.tabs, label=index.short_path)
+            _, Project.tab = draw_tabs(Project.tab, options=Project.tabs, label=index.short_path)
             if Project.tab is not None:
                 draw_editor(Source(Project.tab), name="code", key=Project.tab, on_open=show)
 ```
@@ -151,7 +152,7 @@ def conversations():
     with columns(("sessions", "history")) as panes:
         with panes.cell("sessions"):
             _, Inbox.query = draw_str(Inbox.query)
-            _, Inbox.session = draw_list(Inbox.session, choices=sessions.ids,
+            _, Inbox.session = draw_list(Inbox.session, options=sessions.ids,
                                          label=sessions.title, search_text=Inbox.query)
         with panes.cell("history"):
             current = Inbox.session
@@ -193,7 +194,7 @@ SWATCH_NAMES = tuple(Material.colors)
 def material():
     with columns(("controls", "color")) as panes:
         with panes.cell("controls"):
-            _, Material.base = draw_dropdown(Material.base, choices=SWATCH_NAMES)
+            _, Material.base = draw_dropdown(Material.base, options=SWATCH_NAMES)
             _, Material.roughness = draw_float_slider(Material.roughness, min_value=0.0, max_value=1.0)
             _, Material.gain = draw_float(Material.gain, speed=0.01)
         with panes.cell("color"):
@@ -228,9 +229,9 @@ def tasks():
                 jobs.start(tuple(Runner.selected))
             for name in Runner.selected:
                 draw_progress(jobs.fraction(name), key=name)
-            draw_list(Runner.selected, choices=jobs.names)
+            draw_list(Runner.selected, options=jobs.names)
         with panes.cell("output"):
-            _, Runner.shown = draw_tabs(Runner.shown, choices=jobs.started)
+            _, Runner.shown = draw_tabs(Runner.shown, options=jobs.started)
             if Runner.shown is not None:
                 draw_log(jobs.lines(Runner.shown), key=Runner.shown, on_open=show)
 ```
