@@ -1,59 +1,15 @@
-"""Keep live definitions canonical when their source moves between modules."""
+"""Patch live definitions in place and keep them canonical when their source moves between modules.
+
+The module swap that uses these is `code/hotswap.py`."""
 import inspect
 import gc
 import sys
 import types
 
 from meltygui.core.melty import Melty
-
-
-def bind_class_namespace(cls, compiled_namespace, live_namespace):
-    """Class-only compilation isolates bindings, but methods use live globals.
-
-    A temporary exec dictionary is not a new module. Leaving methods attached
-    to it freezes global values and makes module_is_live(globals()) false.
-    Only fresh functions from that dictionary are rebound, including wrappers.
-    """
-    rebound = {}
-
-    def function(value):
-        if not isinstance(value, types.FunctionType):
-            return value
-        if id(value) in rebound:
-            return rebound[id(value)]
-        result = value
-        if value.__globals__ is compiled_namespace:
-            result = types.FunctionType(value.__code__, live_namespace, value.__name__,
-                                        value.__defaults__, value.__closure__)
-        rebound[id(value)] = result
-        if result is not value:
-            result.__dict__.update(value.__dict__)
-            result.__kwdefaults__ = value.__kwdefaults__
-            result.__annotations__ = value.__annotations__
-            result.__qualname__, result.__module__ = value.__qualname__, value.__module__
-            result.__doc__ = value.__doc__
-        for cell in result.__closure__ or ():
-            try:
-                held = cell.cell_contents
-            except ValueError:
-                continue
-            if isinstance(held, types.FunctionType):
-                cell.cell_contents = function(held)
-        if isinstance(result.__dict__.get('__wrapped__'), types.FunctionType):
-            result.__wrapped__ = function(result.__wrapped__)
-        return result
-
-    for name, value in tuple(vars(cls).items()):
-        if isinstance(value, types.FunctionType):
-            setattr(cls, name, function(value))
-        elif isinstance(value, (staticmethod, classmethod)):
-            setattr(cls, name, type(value)(function(value.__func__)))
-        elif isinstance(value, property):
-            setattr(cls, name, property(function(value.fget), function(value.fset),
-                                        function(value.fdel), value.__doc__))
-        elif (isinstance(value, type)
-              and value.__qualname__.startswith(cls.__qualname__ + '.')):
-            bind_class_namespace(value, compiled_namespace, live_namespace)
+# A function may run a dispatcher in place of its own code (core/runtime/dispatch.py): its code is
+# read and written through these, so an edit reaches the code the dispatcher runs.
+from meltygui.core.runtime.dispatch import code as code_of, recode, sync
 
 
 def _patch_nested_functions(previous, replacement, namespace):
@@ -77,7 +33,7 @@ def _patch_nested_functions(previous, replacement, namespace):
     for function in gc.get_objects():
         if type(function) is not types.FunctionType or function.__globals__ is not namespace:
             continue
-        old_code = function.__code__
+        old_code = code_of(function)
         new_code = fresh.get(old_code.co_qualname)
         if (new_code is None or new_code is old_code
                 or old_code.co_filename != previous.co_filename):
@@ -86,11 +42,11 @@ def _patch_nested_functions(previous, replacement, namespace):
             raise ValueError(f"cannot preserve live closure for {old_code.co_qualname}: free variables changed")
         edits.append((function, old_code, new_code))
     for function, _old_code, new_code in edits:
-        function.__code__ = new_code
+        recode(function, new_code)
 
     def restore():
         for function, old_code, _new_code in edits:
-            function.__code__ = old_code
+            recode(function, old_code)
     return restore
 
 
@@ -102,12 +58,12 @@ def patch_function(live, replacement, *, force=False):
     exposes the actual source implementation to inspection and later edits.
     Normal edits still patch code directly and pay no forwarding cost.
     """
-    previous = (live.__code__, live.__defaults__, live.__kwdefaults__,
+    previous = (code_of(live), live.__defaults__, live.__kwdefaults__,
                 dict(live.__annotations__), live.__doc__, live.__module__,
                 live.__qualname__, dict(live.__dict__))
     previous_target = Melty.relocated_functions.get(id(live))
     target = inspect.unwrap(live) if live.__dict__.get('__melty_relocated__') else live
-    target_previous = (target.__code__, target.__defaults__, target.__kwdefaults__,
+    target_previous = (code_of(target), target.__defaults__, target.__kwdefaults__,
                        dict(target.__annotations__), target.__doc__, target.__module__,
                        target.__qualname__)
 
@@ -119,20 +75,21 @@ def patch_function(live, replacement, *, force=False):
 
     restore_nested = None
     if target.__globals__ is replacement.__globals__:
-        restore_nested = _patch_nested_functions(target.__code__, replacement.__code__, target.__globals__)
-        target.__code__ = replacement.__code__
+        restore_nested = _patch_nested_functions(code_of(target), code_of(replacement), target.__globals__)
+        recode(target, code_of(replacement))
         target.__defaults__ = replacement.__defaults__
         target.__kwdefaults__ = replacement.__kwdefaults__
         target.__annotations__ = replacement.__annotations__
         target.__doc__ = replacement.__doc__
         target.__module__ = replacement.__module__
         target.__qualname__ = replacement.__qualname__
+        sync(target)
     else:
         # Keep existing lexical state when the free-variable contract survives.
         implementation = replacement
-        if target.__code__.co_freevars and target.__code__.co_freevars == replacement.__code__.co_freevars:
+        if code_of(target).co_freevars and code_of(target).co_freevars == code_of(replacement).co_freevars:
             implementation = types.FunctionType(
-                replacement.__code__, replacement.__globals__, replacement.__name__,
+                code_of(replacement), replacement.__globals__, replacement.__name__,
                 replacement.__defaults__, target.__closure__)
             implementation.__kwdefaults__ = replacement.__kwdefaults__
             implementation.__annotations__ = replacement.__annotations__
@@ -151,7 +108,7 @@ def patch_function(live, replacement, *, force=False):
         namespace = {}
         exec(compile(source, '<melty definition relocation>', 'exec'), namespace)
         entry = namespace['make_entry'](*([None] * len(captures)))
-        live.__code__ = entry.__code__
+        recode(live, entry.__code__)
         live.__defaults__ = None
         live.__kwdefaults__ = None
         live.__wrapped__ = implementation
@@ -164,15 +121,19 @@ def patch_function(live, replacement, *, force=False):
     def restore():
         if restore_nested is not None:
             restore_nested()
-        (live.__code__, live.__defaults__, live.__kwdefaults__, annotations,
+        (code, live.__defaults__, live.__kwdefaults__, annotations,
          live.__doc__, live.__module__, live.__qualname__, attributes) = previous
+        recode(live, code)
         live.__annotations__ = annotations
         live.__dict__.clear()
         live.__dict__.update(attributes)
+        sync(live)
         if target is not live:
-            (target.__code__, target.__defaults__, target.__kwdefaults__, annotations,
+            (code, target.__defaults__, target.__kwdefaults__, annotations,
              target.__doc__, target.__module__, target.__qualname__) = target_previous
+            recode(target, code)
             target.__annotations__ = annotations
+            sync(target)
         if previous_target is None:
             Melty.relocated_functions.pop(id(live), None)
         else:
@@ -185,8 +146,8 @@ def canonicalize_definitions(replacements):
 
     Only exact object identities are replaced, never names shared by unrelated
     modules. Runtime instances and arbitrary application object graphs are not
-    traversed. Closure metadata matters for render_func's injection plans and
-    for zero-argument super() in relocated methods.
+    traversed. Closure metadata matters for zero-argument super() in relocated
+    methods.
     """
     # Keep the original alive too: replaced tuples/signatures can otherwise
     # be freed mid-walk and their ids reused by later function metadata.

@@ -1,11 +1,9 @@
 """GL resource lifecycle for Melty views.
 
-GLState is the auto-injected per-view owner of GL objects (shader programs,
-FBOs, textures, buffers, VAOs). Declare `gl_state: GLState` in a @render_func
-signature and the injection machinery (set_default in core_render) creates one
-in draw_state.misc and hands the SAME instance back every frame — exactly like
-`code_state: CodeState`. The injector also stamps `_owner_ds`, which is what
-ties the instance to Melty's window lifecycle.
+GLState owns GL objects (shader programs, FBOs, textures, buffers, VAOs) for
+one owner: a view keeps one instance and passes it to every pass it draws
+(`shader_func`, `tensor_core.voxel_pass`). It records the GL context it was made
+in; its names are deleted in that context.
 
 Every resource goes through `get(key, create, delete, deps)`:
 
@@ -24,14 +22,11 @@ by `flush_deletes()` (called from Melty.end_frame on the render thread with
 the context current), because `release()` / `__del__` can fire from any
 thread and GL calls off the main thread are invalid.
 
-Lifecycle events (wired in meltygui.py):
-- window delete  → GLState.on_window_deleted(window_ds): every live state
-  whose owner draw_state sits under that window releases its resources. The
-  draw_state (and the GLState in its misc) persists, so a re-created window
-  lazily re-allocates on the next render.
-- app shutdown   → GLState.shutdown_all()
-- GC             → __del__ queues anything not yet released (safety net for
-  draw_states that get pruned without a window-delete event).
+Lifecycle events:
+- surface closes → GLState.release_context(context), then discard_context
+  (core/windowing/surface.py).
+- app shutdown   → GLState.shutdown_all() (Melty.cleanup)
+- GC             → __del__ queues anything not yet released.
 
 The registries below survive hotswap: recompile execs into the existing
 module dict, so re-running this module reuses the live containers instead of
@@ -43,7 +38,6 @@ import weakref
 
 import numpy as np
 from meltygui.core.graphics import desktop_gl as gl
-from meltygui.core.rendering.core_decoration import defaults
 
 
 def _persistent(name, factory):
@@ -300,11 +294,6 @@ class _Resource:
 
 class GLState:
 
-    # Stamped by core_render's set_default when the state is created into
-    # draw_state.misc - the owning draw_state, whose parent_window chain is
-    # how on_window_deleted decides when to release.
-    _owner_ds = None
-
     def __init__(self):
         self._resources = {}
         self._context = current_context()     # while its names are valid
@@ -343,7 +332,7 @@ class GLState:
 
     def release(self):
         """Queue every resource for deletion. The instance stays usable — a
-        later get() simply re-allocates (closed windows can re-open)."""
+        later get() simply re-allocates."""
         with _queue_lock:
             for key, rec in self._resources.items():
                 if rec.deleter is not None:
@@ -370,7 +359,7 @@ class GLState:
         with _queue_lock:
             _delete_queue.append((key, rec.value, rec.deleter, self._context))
 
-    # ── lifecycle callbacks (called from meltygui.py) ──────────────────────────
+    # ── lifecycle ───────────────────────────────────────────────────────
 
     @staticmethod
     def flush_deletes():
@@ -412,56 +401,6 @@ class GLState:
         another context they would delete THAT context's objects."""
         with _queue_lock:
             _delete_queue[:] = [e for e in _delete_queue if e[3] != context]
-
-    @classmethod
-    def on_window_deleted(cls, window_ds):
-        """Release every live state owned by a draw_state under the deleted
-        window (walking parent_window chains, which terminate at a top-level
-        window or self-loop)."""
-        if window_ds is None:
-            return
-        for state in list(_live_states):
-            node = state._owner_ds
-            hops = 0
-            while node is not None and hops < 64:
-                if node is window_ds:
-                    state.release()
-                    break
-                nxt = getattr(node, "parent_window", None)
-                if nxt is None or nxt is node:
-                    break
-                node = nxt
-                hops += 1
-
-    @classmethod
-    def states_under(cls, window_ds):
-        """Every live state owned by a draw_state under `window_ds` (the
-        on_window_deleted ownership walk, as a list)."""
-        out = []
-        if window_ds is None:
-            return out
-        for state in list(_live_states):
-            node = state._owner_ds
-            hops = 0
-            while node is not None and hops < 64:
-                if node is window_ds:
-                    out.append(state)
-                    break
-                nxt = getattr(node, "parent_window", None)
-                if nxt is None or nxt is node:
-                    break
-                node = nxt
-                hops += 1
-        return out
-
-    @classmethod
-    def drop_under(cls, window_ds, keys):
-        """Drop just `keys` from every live state owned under `window_ds` —
-        the selective sibling of on_window_deleted for releasing what PINS a
-        value while the window keeps its FBO / last image."""
-        for state in cls.states_under(window_ds):
-            for k in keys:
-                state.drop(k)
 
     @classmethod
     def shutdown_all(cls):

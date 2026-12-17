@@ -1,23 +1,11 @@
-"""Runtime metadata about view-function scopes, captured from live evaluation.
+"""Live type and member information for the native editor.
 
-Keyed by the function object itself, ``FuncsMetadata.metadata[func]`` maps each
-in-scope name (the function's parameters / eval locals) to a :class:`VarMeta`
-carrying the observed runtime type and member names. The studio's eval REPL holds
-the real call-time locals, so it records EXACT types here -- closing the gap left
-by un-annotated signatures (a ``draw_state`` param with no hint is still known to
-be a ``DrawState``). The eval tab's autocomplete reads this back for scope-aware,
-type-accurate suggestions; the code editors can tap the same cache later for
-better hints without re-deriving types statically.
-
-The cache key is the *wrapper* function (``draw_state._view_func``) so callers can
-look it up straight off a draw_state. Globals are resolved against the unwrapped
-body's ``__globals__`` (the wrapper lives in core_render, with the wrong globals),
-so :func:`scope_names` unwraps before reading them.
+Record values when instrumented code runs. Look up members by the function
+and local name so completion can use the observed type without holding the value.
 """
 
 import builtins as _builtins
 import inspect
-import keyword as _keyword
 
 # Numbers carry only object/number dunders that nobody worth completing, and a
 # full dir() per kwarg adds up, so we skip the member snapshot for them.
@@ -148,12 +136,6 @@ class FuncsMetadata:
         else:
             cls.metadata.pop(_meta_key(func), None)
 
-
-# ── Completion providers (read side) ─────────────────────────────────────────
-# Both return ordered ``[(name, kind)]`` lists, best-first. ``kind`` is the dim
-# tag the editor shows on the right of each row. The eval tab's payoff is that a
-# scope var's tag is its OBSERVED TYPE NAME -- so the popup reads
-# ``draw_state  DrawState`` even though the signature had no annotation.
 
 _MISSING = object()
 
@@ -340,32 +322,6 @@ def member_completions(func, receiver, globals_ns=None):
                                lambda n: _type_member_kind(cur, n))
 
 
-def scope_names(func):
-    """``[(name, kind)]`` for bare-identifier completion in ``func``'s scope: the
-    recorded scope vars first (kind = observed type name), then the function's
-    module globals (kind ``global``), then builtins and keywords. De-duplicated,
-    first occurrence wins -- so a scope var shadows a same-named global."""
-    out, seen = [], set()
-    for name, vm in FuncsMetadata.get(func).items():
-        if name not in seen:
-            seen.add(name)
-            out.append((name, _type_name(vm.type) or "local"))
-    g = getattr(_unwrap(func), "__globals__", None) or {}
-    for name in g:
-        if isinstance(name, str) and name not in seen and not name.startswith("__"):
-            seen.add(name)
-            out.append((name, "global"))
-    for name in dir(_builtins):
-        if not name.startswith("_") and name not in seen:
-            seen.add(name)
-            out.append((name, "builtin"))
-    for kw in _keyword.kwlist:
-        if kw not in seen:
-            seen.add(kw)
-            out.append((kw, "kw"))
-    return out
-
-
 def _receiver_before(text, anchor):
     """The dotted receiver expression ending at the '.' just left of ``anchor``
     (the index where the half-typed member begins). ``'draw_state.foo.|'`` ->
@@ -375,24 +331,3 @@ def _receiver_before(text, anchor):
     while i >= 0 and (text[i].isalnum() or text[i] in "_."):
         i -= 1
     return text[i + 1:dot]
-
-
-_eval_sources = {}
-
-
-def eval_completion_source(func):
-    """The callable draw_text's autocomplete invokes for the eval box. Memoized
-    per ``func`` so the SAME object is handed in every frame (a fresh closure each
-    frame would look like a changed kwarg and defeat the box's render cache). It
-    reads the cache live, so it always reflects the latest recorded scope.
-
-    Contract (matches draw_text): ``(text, anchor, prefix, dot_trigger) ->
-    [(name, kind)]``. The prefix filtering is draw_text's job, not ours."""
-    src = _eval_sources.get(func)
-    if src is None:
-        def src(text, anchor, prefix, dot_trigger, _f=func):
-            if dot_trigger:
-                return member_completions(_f, _receiver_before(text, anchor))
-            return scope_names(_f)
-        _eval_sources[func] = src
-    return src

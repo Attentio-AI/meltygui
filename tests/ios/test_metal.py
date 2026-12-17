@@ -55,6 +55,48 @@ class MetalPixels(unittest.TestCase):
             for x,pixel in enumerate(row):
                 self.assertEqual(pixel,(0.25,0.5,1,1) if 2<=x<5 and 5<=y<7 else (0,0,0,0))
 
+    def test_adjacent_draws_share_pass_and_preserve_blending_and_scissors(self):
+        r, native = self.renderer, self.native
+        native._test_flush()
+        target = r.create_texture(8, 8, "rgba32f")
+        native._test_flush()
+        native.clear_texture(target, (0, 0, 0, 0))
+        for _ in range(32):
+            r.quad(target, "solid_fragment", struct.pack("4f", 1, .5, .25, .5),
+                   rect=(0, 0, 8, 8), blend="over", clip=(2, 1, 3, 2))
+        # A clear and all 32 overlapping rectangles are one attachment pass.
+        self.assertEqual(native._test_flush(), 1)
+        image = self.pixels(target)
+        for y, row in enumerate(image):
+            for x, pixel in enumerate(row):
+                expected = (1, .5, .25, 1) if 2 <= x < 5 and 5 <= y < 7 else (0, 0, 0, 0)
+                for actual, value in zip(pixel, expected):
+                    self.assertAlmostEqual(actual, value, places=6)
+
+    def test_pass_batching_preserves_target_clear_upload_and_frame_boundaries(self):
+        r, native = self.renderer, self.native
+        native._test_flush()
+        a = r.create_texture(2, 2, "rgba32f")
+        b = r.create_texture(2, 2, "rgba32f")
+        native._test_flush()
+        native.clear_texture(a, (1, 0, 0, 1))
+        r.copy(a, b)
+        native.clear_texture(a, (0, 1, 0, 1))
+        r.copy(b, a, target_rect=(0, 0, 1, 2))
+        self.assertEqual(native._test_flush(), 3)
+        image = self.pixels(a)
+        self.assertEqual(image[0], [(1, 0, 0, 1), (0, 1, 0, 1)])
+        # An upload must finish the pass that sampled the old source first.
+        r.copy(a, b)
+        native.upload_texture(a, 2, 2, struct.pack("16f", *((0, 0, 1, 1) * 4)))
+        r.copy(a, b, target_rect=(1, 0, 1, 2))
+        self.assertEqual(native._test_flush(), 2)
+        self.assertEqual(self.pixels(b)[0], [(1, 0, 0, 1), (0, 0, 1, 1)])
+        # The same target on the next frame must get a fresh encoder.
+        r.clear_rect(b, (0, 0, 2, 2), (.5, .5, .5, 1))
+        self.assertEqual(native._test_flush(), 1)
+        self.assertEqual(self.pixels(b)[0], [(.5, .5, .5, 1)] * 2)
+
     def test_present_keeps_pixels_at_top_left_across_keyboard_and_drawable_resizes(self):
         # Distinct pixels expose stretching, Y flips and old exposed pixels.
         # Exercise both directions, including a drawable acquired before a
@@ -73,44 +115,6 @@ class MetalPixels(unittest.TestCase):
                         self.assertEqual(pixel,values[y*sw+x] if x<sw and y<sh else (0,0,0,1))
                 r.delete_texture(scene)
                 r.delete_texture(target)
-
-    def test_rank_mask_copy_excludes_other_views(self):
-        r=self.renderer
-        source=r.create_texture(8,8,"rgba32f")
-        r.native.clear_texture(source,(.2,.4,.8,.3))
-        top=r.create_texture(8,8,"r16")
-        sub=r.create_texture(8,8,"r16")
-        tile=r.create_texture(8,8,"rgba32f")
-        for target,rect,rank in ((top,(0,0,8,8),2/65535),(top,(0,0,4,8),1/65535),(sub,(0,0,4,8),1/65535)):
-            r.draw("mask",target,rect=rect,uRankNorm=rank)
-        r.draw("tile_copy",tile,uSrc=source,uTopMask=top,uSubMask=sub,
-               uFBSize=(8,8),uSrcRectPx=(0,0,8,8),uDebugScale=1,uCopyDebugMode=0,uTint=(1,1,1,1))
-        image=self.pixels(tile)
-        for row in image:
-            for x,pixel in enumerate(row):
-                if x<4:
-                    self.assertAlmostEqual(pixel[0],.2,places=5)
-                    self.assertEqual(pixel[3],1)
-                else:
-                    self.assertEqual(pixel,(0,0,0,0))
-
-    def test_resize_preserves_top_anchor_and_clears_new_bands(self):
-        from types import SimpleNamespace
-        from meltygui.core.graphics.metal_tiles import MetalTileBackend
-        backend=MetalTileBackend(self.renderer)
-        ds=SimpleNamespace(freeze_resize=False)
-        tile=backend.ensure_tile(None,10,10,1,ds,(1,1))
-        self.renderer.clear_rect(tile.tex,(0,22,10,10),(1,0,0,1))
-        same=backend.ensure_tile(tile,12,12,2,ds,(1,1))
-        self.assertIs(same,tile)
-        image=self.pixels(tile.tex)
-        self.assertEqual(image[0][0],(1,0,0,1))
-        self.assertEqual(image[11][11],(0,0,0,0))
-        grown=backend.ensure_tile(tile,34,34,3,ds,(1,1))
-        image=self.pixels(grown.tex)
-        self.assertEqual(image[0][0],(1,0,0,1))
-        self.assertEqual(image[33][33],(0,0,0,0))
-        backend.delete_tile(grown)
 
     def test_shadow_strip_and_glow_execute(self):
         r=self.renderer
@@ -165,7 +169,6 @@ class MetalPixels(unittest.TestCase):
         cache.cleanup()
 
     def test_real_imgui_buffers_text_and_scene_filters(self):
-        from meltygui.hdr_color import pack_color
         from meltygui.core.runtime.toggles import Toggles
         from meltygui.core.graphics.metal_tiles import MetalTileBackend
         from meltygui.core.cache.tile_cache import TileCacheMasked
@@ -173,7 +176,7 @@ class MetalPixels(unittest.TestCase):
         r.begin_scene(64,48,(.05,.05,.05,1))
         r.draw_backgrounds([], (.05,.05,.05,1))
         self.imgui.new_frame()
-        self.imgui.get_background_draw_list().add_text(2,2,pack_color(1,1,1,1),"Metal")
+        self.imgui.get_background_draw_list().add_text(2,2,(1, 1, 1, 1),"Metal")
         r.begin_frame_split()
         self.imgui.render()
         r.render_except_overlay(self.imgui.get_draw_data())
@@ -184,6 +187,85 @@ class MetalPixels(unittest.TestCase):
         image=self.pixels(r.scene_framebuffer)
         self.assertGreater(max(p[0] for row in image for p in row),.5)
         cache.cleanup()
+
+    def test_hdr_png_icon_retains_radiance_gamut_and_alpha_through_metal(self):
+        import tempfile
+        import numpy as np
+        from types import SimpleNamespace
+        from meltygui.image_load import PRIMARIES_TO_SRGB
+        from meltygui.model.folder_icon_model import FolderIconTexture, Probe, decode_icon, folder_icon_candidates
+        from meltygui.platforms.ios.app_icon import write_hdr_icon
+
+        nits = np.array([[[1000., 0, 0], [0, 1000, 0]],
+                         [[0, 0, 1000], [1000, 1000, 1000]]])
+        alpha = np.array([[65535, 32768], [65535, 65535]], dtype=np.uint16)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_hdr_icon(root/'hdr.png', nits, 2, bytes([9, 16, 0, 1]), alpha)
+            (root/'app.desktop').write_text('[Desktop Entry]\nType=Application\nIcon=./hdr.png\n')
+            icon = next(path for _, _, path in folder_icon_candidates(root, Probe()) if path is not None)
+            pixels = decode_icon(icon)
+        self.assertEqual(pixels.format, 'rgba16f')
+        r = self.renderer
+        state = SimpleNamespace(get=lambda key, create, delete: create())
+        handle = FolderIconTexture(pixels)._upload_native(state, r).texture_id
+        r.set_texture_sampling(handle, True, True)
+        r.begin_scene(64, 48, (0, 0, 0, 0))
+        r.draw_backgrounds([], (0, 0, 0, 0))
+        self.imgui.new_frame()
+        self.imgui.get_background_draw_list().add_image(handle, (8, 8), (24, 24))
+        r.begin_frame_split()
+        self.imgui.render()
+        r.render_except_overlay(self.imgui.get_draw_data())
+        image = self.pixels(r.scene_framebuffer)
+        expected = (nits @ PRIMARIES_TO_SRGB[9].T / 203) * (alpha[..., None] / 65535)
+        for y in range(2):
+            for x in range(2):
+                actual = image[12 + 8*y][12 + 8*x]
+                np.testing.assert_allclose(actual[:3], expected[y, x], rtol=.003, atol=.003)
+                self.assertAlmostEqual(actual[3], alpha[y, x]/65535, delta=.001)
+        self.assertGreater(image[12][12][0], 5)
+        self.assertLess(image[12][20][0], 0)
+        drawable = r.create_texture(64, 48, 'rgba16f')
+        self.native.set_scene(r.scene_framebuffer)
+        self.native._test_present(drawable)
+        presented = self.pixels(drawable)
+        for y, x in ((12, 12), (12, 20), (20, 12), (20, 20)):
+            self.assertEqual(presented[y][x], image[y][x])
+        r.delete_texture(drawable)
+        r.delete_texture(handle)
+
+    def test_cpu_icon_rows_and_srgb_colors_survive_native_upload(self):
+        from types import SimpleNamespace
+        from meltygui.model.folder_icon_model import FolderIconTexture, IconPixels
+        from meltygui.model.texture_model import ImageTexture
+        # Asymmetric rows expose a Y flip; midtones expose missing/double sRGB
+        # decoding. Use the two real CPU-image upload paths, not cached tiles.
+        pixels = bytes((255, 0, 0, 255, 128, 128, 128, 255,
+                        0, 0, 255, 255, 0, 255, 0, 128))
+        state = SimpleNamespace(get=lambda key, create, delete: create())
+        icons = (FolderIconTexture(IconPixels(Path('icon.png'), 2, 2, pixels)),
+                 ImageTexture('image', 2, 2, 0x1908, pixels))
+        r = self.renderer
+        for icon in icons:
+            with self.subTest(kind=type(icon).__name__):
+                handle = icon._upload_native(state, r).texture_id
+                r.set_texture_sampling(handle, True, True)
+                r.begin_scene(64, 48, (0, 0, 0, 0))
+                r.draw_backgrounds([], (0, 0, 0, 0))
+                self.imgui.new_frame()
+                self.imgui.get_background_draw_list().add_image(handle, (8, 8), (24, 24))
+                r.begin_frame_split()
+                self.imgui.render()
+                r.render_except_overlay(self.imgui.get_draw_data())
+                image = self.pixels(r.scene_framebuffer)
+                for actual, expected in ((image[12][12], (1, 0, 0, 1)),
+                                         (image[12][20], (.21586, .21586, .21586, 1)),
+                                         (image[20][12], (0, 0, 1, 1)),
+                                         (image[20][20], (0, 128/255, 0, 128/255))):
+                    for got, want in zip(actual, expected):
+                        self.assertAlmostEqual(got, want, delta=.002)
+                r.delete_texture(handle)
 
 
 if __name__=="__main__":

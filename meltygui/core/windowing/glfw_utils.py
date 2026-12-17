@@ -5,6 +5,7 @@ import io
 import shutil
 import pprint
 import inspect
+from collections import deque
 import threading
 import traceback
 import json
@@ -36,8 +37,9 @@ def apply_opengl_context_hints():
     Apple's OpenGL driver stops at 4.1 and requires a forward-compatible
     core profile. Other backends retain 4.3 for the compute-based tools.
     """
-    glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 4)
-    glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 1 if sys.platform == 'darwin' else 3)
+    major, minor = glfw.opengl_context_version()
+    glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, major)
+    glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, minor)
     glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
     if sys.platform == 'darwin':
         glfw.window_hint(glfw.OPENGL_FORWARD_COMPAT, True)
@@ -669,26 +671,6 @@ def print_stack_trace(size=None, skip=0, stack=None, frames=None, watch=None,
     if e is not None and exception is None:
         exception = e
 
-    # Every printed stack trace marks the session as crashed - the launcher
-    # reads this sentinel at backup time and logs the log entry. On sys
-    # (not a module global) because this module is recompiled per run while
-    # the launcher reads from its own import identity. First error remains
-    # (root cause); count keeps ticking. Stamped BEFORE the per-frame rate
-    # limit so suppressed traces still register.
-    try:
-        rec = getattr(sys, '_lsd_session_crash', None)
-        if rec is None:
-            rec = {"error": None, "count": 0}
-            sys._lsd_session_crash = rec
-        rec["count"] += 1
-        if rec["error"] is None:
-            if exception is not None:
-                rec["error"] = f"{type(exception).__name__}: {exception}"
-            else:
-                rec["error"] = f"trace from {sys._getframe(1).f_code.co_name}()"
-    except Exception:
-        pass
-
     if this_frame_number != Core.melty.frame_count:
         this_frame_number = Core.melty.frame_count
         stacks_printed_this_frame = 0
@@ -748,10 +730,8 @@ def print_stack_trace(size=None, skip=0, stack=None, frames=None, watch=None,
                 break
 
     # The full frame list (before the plumbing filter) goes into the saved
-    # report, so the Crash Reports window can open it as a stack trace view
-    # and with each user-code frame's locals as display strings, the values
-    # the view's live-value markers show (the same truncation as the watch
-    # table; live objects can't be saved).
+    # report, with each user-code frame's locals as display strings (the
+    # same truncation as the watch table; live objects can't be saved).
     # Gated like the Context menu's Code-tab capture: locals of any PROJECT
     # frame (tests included), never library code.
     from meltygui.code.fileref import is_editable_source
@@ -1004,13 +984,12 @@ def save_crash_report(text, exception=None, thread_name=None, frames=None, error
     """Write one printed trace as an ANSI-stripped text file under
     crash_reports_dir() and return its path (None when saving is off or
     the write failed — a crash report must never raise into the trace
-    that produced it). The first lines are a `key: value` header the
-    Crash Reports window reads without loading the whole file — `pid` the
-    printing process, `app` its app ID (`meltygui.boot(app_id=)`, what the
-    Crash Reports list filters by: every Melty process shares this folder), `commit`
-    the checkout's HEAD sha and branch (git_head_commit), `frames`
-    is the trace's (path, lineno, function) list as JSON, outermost first,
-    which the window hands to draw_stack_trace, and `locals` the matching
+    that produced it). The first lines are a `key: value` header a reader
+    takes without loading the whole file (model/trace_model.py) — `pid` the
+    printing process, `app` its app ID (every Melty process shares this
+    folder), `commit` the checkout's HEAD sha and branch (git_head_commit),
+    `frames` the trace's (path, lineno, function) list as JSON, outermost
+    first, and `locals` the matching
     list of per-frame {name: display string} snapshots (null for frames
     without one) the view shows as values; the printed trace follows after
     a blank line. `frames` entries may carry the snapshot as a 4th item.
@@ -1044,11 +1023,6 @@ def save_crash_report(text, exception=None, thread_name=None, frames=None, error
         path = directory / f"{_report_stem(exception)}.txt"
         path.write_text(header + _ANSI_RE.sub("", text), encoding="utf-8")
         _prune_crash_reports(directory)
-        try:
-            from meltygui.model.trace_report_model import reports_changed
-            reports_changed()
-        except Exception:
-            pass                                  # window's not loaded yet: nothing to repaint
         return path
     except Exception:
         return None
@@ -1380,6 +1354,112 @@ def take_surface_request(surface, drawn_generation):
     _requested_surfaces.discard(surface)
     generation = _all_surfaces_generation
     return requested or generation != drawn_generation, generation
+
+
+# --- wakes from threads without the interpreter ---------------------------------
+# A thread that never takes the interpreter lock (a Rust reading thread: the
+# `Source` of model/source_model.py) cannot call `cache.wake(node)`. It gets a
+# handle and a token instead (`waker`), and by C ABI queues the token in
+# `_gui_native.Wakes` and rouses the event wait (`window_api.poke`). The frame
+# loops drain the queue where they wake up (`drain_wakes`: app.run,
+# NativeApp.frame), and from there a wake is `cache.wake(node)` as ever.
+_wakes = None               # the process's `Wakes`, made with the first waker
+_wake_handle = None         # its capsule: what the other extension calls
+_wake_tokens = {}           # (id of the cache, node) -> token
+_wake_targets = {}          # token -> (weak cache, node)
+
+
+def waker(cache, node):
+    """(handle, token): how a thread without the interpreter has `cache` run
+    `node` again. Render thread; the pair is the same for the same view."""
+    global _wakes, _wake_handle
+    if _wakes is None:
+        import atexit
+        from meltygui.core.rendering._gui_native import Wakes
+        _wakes = Wakes()
+        _wake_handle = _wakes.handle()
+        # Before the window system goes: a wake after this only queues its token.
+        atexit.register(close_wakes)
+    key = (id(cache), node)
+    token = _wake_tokens.get(key)
+    if token is None:
+        import weakref
+        from meltygui.core.melty import Melty
+        token = _wake_tokens[key] = len(_wake_tokens) + 1
+        _wake_targets[token] = (weakref.ref(cache), node)
+        # A new view: rouse the event wait of the window system that is up now (none: a host that runs its own frames).
+        _wakes.poke(*(glfw.poke() if _open_surfaces or Melty.glfw_window is not None else (None, 0)))
+    return _wake_handle, token
+
+
+# --- questions for the render thread ----------------------------------------------
+# A view that may have nothing new to draw (`RetainedGui.wake_if`) does not ask for a
+# frame: it queues a check, which the frame loops call at their next turn, where they
+# drain the wakes. Only a check that finds a reason asks for the frame.
+_asked = deque()
+
+
+def ask(check):
+    """Thread safe: call `check()` on the render thread at the frame loop's
+    next turn. Rouses the event wait and requests no frame."""
+    _asked.append(check)
+    native_host = sys.modules.get('_melty_ios')
+    if native_host is not None:     # its loop turns with its frames only
+        native_host.request_frame()
+        return
+    from meltygui.core.melty import Melty
+    if not _open_surfaces and Melty.glfw_window is None:
+        return  # no window system yet: the host's next flush asks (RetainedGui.drain)
+    try:
+        glfw.post_empty_event()
+    except Exception:
+        pass  # torn down mid-call
+
+
+def drain_wakes():
+    """Render thread: call what was asked of it (`ask`), and hand the wakes
+    queued by threads without the interpreter to their caches. Each asks for
+    its window's frame."""
+    for _ in range(len(_asked)):        # this turn only: a check may ask again
+        _asked.popleft()()
+    if _wakes is None:
+        return
+    for token in _wakes.take():
+        cache, node = _wake_targets.get(token, (None, None))
+        cache = cache() if cache is not None else None
+        if cache is not None:
+            cache.wake(node)
+
+
+def close_wakes():
+    """The window system is about to go: wakes stop rousing its event wait."""
+    if _wakes is not None:
+        _wakes.poke()
+
+
+# Levers: seconds a parked worker sleeps between looks, the longest it parks in one call (frames back
+# to back must not stop it for good), and the age at which a frame stamp is one that never ended.
+PARK_SLICE, PARK_LIMIT, PARK_STALE = 0.002, 0.5, 2.
+
+
+def park():
+    """For a Python worker thread, between two short pieces of its work:
+    sleep while the render thread is inside a frame (`Melty._frame_draw_start`).
+    A frame lets the interpreter go at every GL call and waits a whole switch
+    interval to get it back from a thread that is computing, so one busy
+    worker turns a 3 ms frame into hundreds. Parked, the worker leaves the
+    frame alone and works between frames. Keep the pieces well under a
+    millisecond: a frame that starts inside one still waits for its end.
+    Returns the seconds spent parked, zero on the render thread or outside a frame loop."""
+    melty = sys.modules.get('meltygui.core.melty')
+    started = melty.Melty._frame_draw_start if melty is not None else 0.
+    if not started or threading.get_ident() == _render_thread_id:
+        return 0.
+    begin = now = time.monotonic()
+    while started and now - started < PARK_STALE and now - begin < PARK_LIMIT:
+        time.sleep(PARK_SLICE)
+        started, now = melty.Melty._frame_draw_start, time.monotonic()
+    return now - begin
 
 
 def _wake_render_loop():

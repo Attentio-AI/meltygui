@@ -1,18 +1,14 @@
 """Palette values own lazy texture IDs without a render-host service."""
+import copy
 import gc
-import inspect
 import operator
-from types import SimpleNamespace
-from unittest.mock import Mock
+import pickle
 
 import numpy as np
 import pytest
 
 from meltygui.core.graphics.gl_state import GLState, current_context
-from meltygui.core.graphics.lut_core import get_luts, inject_luts
-from meltygui.core.melty import Melty
-from meltygui.model.lut_model import Lut, LutPalette, LutTexture, make_luts
-from meltygui.view.lut_view import draw_lut
+from meltygui.model.lut_model import LutPalette, LutTexture, make_luts
 
 
 class Consumer:
@@ -31,46 +27,52 @@ def test_default_palettes_are_independent_python_values():
     assert all(len(colors) % 3 == 0 for colors in second.values())
 
 
-def test_picker_uses_supplied_names_and_returns_lut_type(monkeypatch):
-    choose = Mock(return_value=(True, 'edited'))
-    monkeypatch.setattr('meltygui.view.dropdown_view.draw_dropdown', choose)
-    changed, value = inspect.unwrap(draw_lut)(Lut('current'), luts={'current': [], 'edited': []})
-    assert choose.call_args.kwargs['collection'] == {'current': 'current', 'edited': 'edited'}
-    assert changed and value == 'edited' and type(value) is Lut
-
-
-def test_palette_and_proxies_are_lazy_and_create_no_host(monkeypatch):
-    monkeypatch.setattr(Melty, 'luts', None)
-    before = dict(Melty.render_hosts)
-    palette = get_luts()
+def test_palette_and_proxies_are_lazy():
+    palette = LutPalette()
     texture = palette.texture('jet')
     assert isinstance(palette, dict) and isinstance(palette['jet'], list)
     assert palette.texture('jet') is texture
     assert not texture._states
     assert repr(texture).startswith('LutTexture(')
     assert texture != None  # Unsupported comparisons must not require GL.
-    assert Melty.render_hosts == before
+    custom = palette.texture('custom')  # Unknown names show jet until they are added.
+    assert custom.colors is palette['jet']
+    palette['jet'][0] = 2.
+    palette['custom'] = [0.] * 6
+    assert custom.colors is palette['custom']
+    assert not texture._states and not custom._states  # Edits do no GL work.
 
 
-def test_injected_palette_edits_notify_consumers_and_honor_overrides(monkeypatch):
+def test_palette_edits_notify_watchers():
     palette = LutPalette({'jet': [1., 0., 0., 1., 0., 0.]})
-    supplied = LutPalette({'custom': [0., 1., 0., 0., 1., 0.]})
-    monkeypatch.setattr(Melty, 'luts', palette)
     consumer = Consumer()
-    kwargs = {}
-    inject_luts(consumer, kwargs)
-    inject_luts(consumer, kwargs)  # Repeated cached calls do not duplicate listeners.
-    assert kwargs['luts'] is palette
+    palette.watch(consumer.invalidate_up, max_depth=8, force=True)
+    palette.watch(consumer.invalidate_up, max_depth=8, force=True)  # Repeated calls do not duplicate listeners.
     palette['jet'][:] = [0., 0., 1., 0., 0., 1.]
     assert consumer.changes == [{'max_depth': 8, 'force': True}]
-    explicit = {'luts': supplied}
-    inject_luts(consumer, explicit)
-    supplied.update(custom=[1., 1., 0., 1., 1., 0.])
-    assert explicit['luts'] is supplied and len(consumer.changes) == 2
+    palette.update(custom=[1., 1., 0., 1., 1., 0.])
+    assert len(consumer.changes) == 2
     del consumer
     gc.collect()
     palette['jet'][0] = .5
     assert not palette._callbacks
+
+
+def test_unchanged_writes_and_copies_stay_quiet():
+    palette = LutPalette({'jet': [1., 0., 0., 1., 0., 0.]})
+    consumer = Consumer()
+    palette.watch(consumer.invalidate_up)
+    palette['jet'][0] = 1.
+    palette['jet'][:] = [1., 0., 0., 1., 0., 0.]
+    palette['jet'] = palette['jet']
+    assert consumer.changes == []
+    for twin in (copy.deepcopy(palette), pickle.loads(pickle.dumps(palette))):
+        assert type(twin) is LutPalette and twin == palette and not twin._callbacks
+        twin['jet'][0] = .5
+        assert palette['jet'][0] == 1. and consumer.changes == []
+    detached = copy.copy(palette['jet'])
+    detached[0] = .5
+    assert type(detached) is list and palette['jet'][0] == 1. and consumer.changes == []
 
 
 def test_proxy_binds_as_an_integer_and_refreshes_after_edits(gl_context):
@@ -95,19 +97,6 @@ def test_proxy_binds_as_an_integer_and_refreshes_after_edits(gl_context):
     finally:
         texture.release()
         GLState.flush_deletes()
-
-
-def test_palette_edit_forces_the_real_consumer_cache_dirty(monkeypatch):
-    from meltygui.state.new_core_model import DrawState
-    cache = Mock()
-    monkeypatch.setattr(Melty, 'cache', cache)
-    palette = LutPalette({'jet': [1., 0., 0., 1., 0., 0.]})
-    consumer = DrawState()
-    consumer._tile_id = 'graph'
-    inject_luts(consumer, {'luts': palette})
-    palette['jet'][0] = .5
-    cache.invalidate_up.assert_called_once_with(
-        'graph', frame_delta=0, max_depth=8, note=None, force=True)
 
 
 def test_existing_allocation_moves_to_proxy_without_upload_or_double_delete(gl_context):
@@ -138,29 +127,13 @@ def test_existing_allocation_moves_to_proxy_without_upload_or_double_delete(gl_c
         GLState.flush_deletes()
 
 
-def test_legacy_palette_host_retires_without_losing_edits_or_allocations(monkeypatch, gl_context):
-    from meltygui.core.conversion.render_host import RenderHost
-    monkeypatch.setattr(Melty, 'render_hosts', {})
-    monkeypatch.setattr(Melty, 'luts', None)
-    host = RenderHost(input_value={'jet': [.12345, 0., 0., 1., 0., 0.]}, name='LUTs')
-    colors = host.input_value['jet']
-    state = GLState()
-    allocation = state.texture1d('lut_jet', colors, version=hash(tuple(colors)))
-    cache = {'jet': allocation}
-    runtime = SimpleNamespace(host=host, resources=SimpleNamespace(
-        states={(current_context(), id(host.input_value)): state}, textures=cache))
-    monkeypatch.setattr(Melty, 'lut_runtime', runtime, raising=False)
-    palette = get_luts()
-    try:
-        assert palette['jet'] is colors
-        assert palette['jet'][0] == .12345
-        assert int(palette.texture('jet')) == allocation.texture_id
-        assert palette._textures is cache
-        assert id(host) not in Melty.render_hosts and not host._registered
-        assert Melty.lut_runtime is None
-    finally:
-        palette.texture('jet').release()
-        GLState.flush_deletes()
+def _device_values(buffer):
+    import meltygui_pycuda.driver as cuda
+    from meltygui.core.graphics.cuda_context_core import using_device
+    host = np.empty(buffer.shape, np.float32)
+    with using_device(buffer.device.index):
+        cuda.memcpy_dtoh(host, buffer.data_ptr())
+    return host.reshape(-1)
 
 
 def test_cuda_palette_uses_same_edited_values(gl_context):
@@ -175,7 +148,11 @@ def test_cuda_palette_uses_same_edited_values(gl_context):
         palette['jet'][:] = [0., 0., 1., 0., 0., 1.]
         second = texture.cuda('cuda:0')
         assert second is not first
-        np.testing.assert_allclose(second.cpu().numpy().reshape(-1), palette['jet'])
+        np.testing.assert_allclose(_device_values(second), palette['jet'])
+        palette['jet'] = [0., 1., 0., 0., 1., 0.]
+        third = texture.cuda(torch.device('cuda', 0))
+        assert third is not second
+        np.testing.assert_allclose(_device_values(third), palette['jet'])
         assert texture._state().peek('texture') is None
     finally:
         texture.release()
@@ -252,18 +229,3 @@ def test_coolwarm_hdr_keeps_sign_by_hue_and_magnitude_by_brightness():
     assert np.allclose(H[C > 0.05][: n // 4], blue, atol=0.5)
     assert np.allclose(H[C > 0.05][-n // 4:], red, atol=0.5)
     assert rows.max() > 2.0 and rows.min() < 0.0
-
-
-@pytest.mark.parametrize("view_module", ["meltygui.view.voxel_view",
-                                         "meltygui.view.graph_view"])
-def test_views_with_a_lut_parameter_register_the_picker(view_module):
-    """A fresh interpreter importing only the view must route Lut to draw_lut;
-    otherwise the lut= row falls back to the generic str input."""
-    import subprocess
-    import sys
-    code = (f"import {view_module}\n"
-            "from meltygui.core.melty import Melty\n"
-            "assert Melty.default_funcs_by_name['Lut'].__name__ == 'draw_lut'\n")
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                            text=True, close_fds=False)
-    assert result.returncode == 0, result.stderr

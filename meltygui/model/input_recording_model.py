@@ -72,7 +72,7 @@ def default_folder():
 # --- recording ---------------------------------------------------------------------
 
 class InputRecorder:
-    """Start / stop a recording; the value the recorder window renders.
+    """Start / stop a recording.
 
     `window_probe()` returns the OS window receiving input right now as
     `(title, content_width, content_height)`; core/automation/input_recording_core.py
@@ -123,7 +123,6 @@ class InputRecorder:
                                         name="input-recorder", daemon=True)
         self._writer.start()
         add_input_observer(self.observe_input)
-        self._changed()
         return path
 
     def stop(self, discard_last_press=False):
@@ -139,19 +138,7 @@ class InputRecorder:
         self._writer.join(timeout=2.0)
         self.last_path, self.path = self.path, None
         self._queue = self._writer = None
-        self._changed()
         return self.last_path
-
-    def _changed(self):
-        """Recording started or stopped: repaint the cached views of this
-        recorder (the trace_report_model.reports_changed pattern)."""
-        try:
-            from meltygui.core.melty import Melty
-            from meltygui.core.windowing.glfw_utils import request_render
-            Melty.cache.invalidate_up_by_obj(self, force=True)
-            request_render()
-        except Exception:
-            pass                                  # no app running (tests, the replay process)
 
     # --- the two listeners: they run inside input callbacks / a frame, so they only queue
 

@@ -38,13 +38,11 @@ import struct
 import sys
 import threading
 import time
-import weakref
 from collections import deque
 
 from meltygui.core.runtime.toggles import Toggles
 
-# The input_id a view subscribes to: `space_mouse_changed(event` on a
-# render_func signature. Buttons are `space_mouse_button_0_down` etc.
+# The input_id a view subscribes to: `space_mouse_changed`. Buttons are `space_mouse_button_0_down` etc.
 INPUT_ID = "space_mouse"
 BUTTON_ID = "space_mouse_button_{}"
 # Axis order on the wire and in event.axes.
@@ -230,7 +228,7 @@ def start():
 # Per-frame sampling state: the last pump time and the axes last fed, so a
 # release still delivers one final zero event (the view sees a gesture end).
 _PUMP = globals().get("_PUMP") or {"last": 0.0, "active": False, "buttons_down": set(),
-                                   "status": None, "frame_ms": 0.0}
+                                   "frame_ms": 0.0}
 # (pump time, reader.frames) samples for the report-rate estimate in stats().
 # Counted on the PUMP side, not in the reader thread: the reader is a
 # process-lifetime object bound to whatever class it was born with, so a
@@ -238,25 +236,6 @@ _PUMP = globals().get("_PUMP") or {"last": 0.0, "active": False, "buttons_down":
 # filled by _feed caused 0 Hz after a swap (Lukas 09-04). The frames counter is
 # the one thing every reader version has always kept.
 _RATE = globals().get("_RATE") or deque(maxlen=128)
-# Views that show the reading location (draw_space_mouse) without being the
-# hovered event target: their draw_states, invalidated in the pump on every
-# active frame, once more on release, and when the connection status flips.
-_WATCHERS: "weakref.WeakSet" = globals().get("_WATCHERS") or weakref.WeakSet()
-
-
-def watch(draw_state):
-    """Register a draw_state to be invalidated whenever the reading moves."""
-    _WATCHERS.add(draw_state)
-
-
-def _invalidate_watchers():
-    for draw_state in list(_WATCHERS):
-        try:
-            draw_state.invalidate()
-        except Exception:
-            pass
-
-
 def pump(handler, now: float = None):
     """Per frame: integrate the level state over the frame and feed the
     handler. `now` is injectable for the tests."""
@@ -280,12 +259,7 @@ def pump(handler, now: float = None):
     active = any(a != 0.0 for a in axes)
     if active or _PUMP["active"]:
         handler.feed_axes(INPUT_ID, tuple(a * dt for a in axes), now)
-        _invalidate_watchers()
     _PUMP["active"] = active
-    current_status = (r.connected, r.error)
-    if current_status != _PUMP["status"]:
-        _PUMP["status"] = current_status
-        _invalidate_watchers()
     if active:
         _wake()   # keep frames coming while the puck is pressed
     for index, pressed in buttons:

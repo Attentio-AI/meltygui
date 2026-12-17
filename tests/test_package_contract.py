@@ -4,11 +4,11 @@ from pathlib import Path
 import meltygui
 from meltygui.core.conversion.load_save_v2 import LSDUnpickler
 from meltygui.core.module_names import canonical_name
-from meltygui.models.orchestration import Orchestration
+from meltygui.core.runtime.app_session import AppSession
 
 
 def test_public_legacy_class_reference():
-    assert LSDUnpickler(io.BytesIO(b'csrc.lsd.gl_gui.model.app_model\nOrchestration\n.')).load() is Orchestration
+    assert LSDUnpickler(io.BytesIO(b'csrc.lsd.gl_gui.app_session\nAppSession\n.')).load() is AppSession
     assert canonical_name('numpy.ndarray') == 'numpy.ndarray'
 
 
@@ -33,15 +33,14 @@ def test_native_namespace():
     assert meltygui.imgui.__name__ == 'meltygui_imgui'
 
 
-def test_moved_view_and_widget_classes_restore_from_saved_names():
-    from meltygui.state.annotation_state import AnnotationOverride
-    from meltygui.model.import_graph_model import ImportGraph
+def test_moved_core_classes_restore_from_saved_names():
+    from meltygui.core.conversion.dict_conversion import DictConversion
 
     for module, name, expected in (
-        ('meltygui.views.core_meta', 'AnnotationOverride', AnnotationOverride),
-        ('meltygui.widgets.file_graph', 'ImportGraph', ImportGraph),
+        ('meltygui.core.dict_conversion', 'DictConversion', DictConversion),
+        ('lsd.gl_gui.model.dict_conversion', 'DictConversion', DictConversion),
     ):
         saved_global = f'c{module}\n{name}\n.'.encode()
         assert LSDUnpickler(io.BytesIO(saved_global)).load() is expected
-    historical = b'csrc.lsd.gl_gui.view.core_views.core_meta\nAnnotationOverride\n.'
-    assert LSDUnpickler(io.BytesIO(historical)).load() is AnnotationOverride
+    historical = b'csrc.lsd.gl_gui.model.dict_conversion\nDictConversion\n.'
+    assert LSDUnpickler(io.BytesIO(historical)).load() is DictConversion

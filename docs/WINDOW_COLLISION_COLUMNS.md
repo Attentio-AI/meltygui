@@ -31,13 +31,19 @@ This does not enable general window-to-window collision. The native containment 
 | Gesture | Meaning |
 | --- | --- |
 | Left-click drag on a movable window | Move the window. |
-| Right-click, hold and drag | Resize toward bottom/right. |
-| Double-right-click, hold the second press and drag | Resize toward top/left. |
+| Right-click, hold and drag | Resize by the corner of the cell nearest the press (the quadrant rule below); bottom/right from most of the cell. |
+| Double-right-click, hold the second press and drag | Resize toward top/left, from anywhere in the cell. |
 | Left-click drag on a column or row divider | Move that divider and propagate its layout constraints. |
 
 Left-dragging any unclaimed empty space in a native app window moves that window; the header is only one valid area. Nested layout bodies belonging to that native frame must pass background movement through. Interactive controls keep their own gestures, and fixed floating popovers must not accidentally start native window movement.
 
+Both window gestures are defaults of every Melty and OS window (clarified by Lukas on 2026-11-12). A view may override the left drag for a gesture of its own: text selection in an editor replaces window movement, over its text only: the empty space below the last line still moves the window. It does not override the right drag: right-drag resizing works over an editor, as over any other content. In the `@gui` host a view takes the left drag by asking its `event` about the left button (`core/input/event.py`, routed by `core/rendering/gui_imgui_input.py`); nothing a view asks takes the right drag.
+
 Left+right-button corner switching is dead. Ctrl+right is also historical, not the current gesture. Do not restore either based on old conversations or comments. Double-right means the second press is held for dragging, not that a completed double-click starts an unrelated later drag.
+
+**The quadrant rule** (decided by Lukas on 2026-11-25; the rule his Hyprland compositor uses). Each axis is decided on its own, once, at the right press, from where the press is inside the cell that axis resolves to. A press within the band of the cell's near edge (left on x, top on y) moves the near edge; any other press moves the far edge (right, bottom). The band is `min(400 px, 30% of the cell's span on that axis)`; 400 px is the compositor's `general:right_drag_resize_corner_band` default. The four quadrants are therefore the cell's four corners, and bottom/right is by far the largest. Where an axis has no layout cell under the pointer, its cell is the enclosing window (an internal Melty window, else the native frame) and the same band applies to that window's span. Double-right still takes the near edge on both axes from anywhere. Whichever edge is picked, the cell's other edge is the opposite edge for the solver, so minimum push, maximum pull, growth on the other side at a wall and sticky reversal are unchanged.
+
+Implemented for `@gui` (`grab` in `core/rendering/gui_layout_prototype.py`; levers `BAND` and `BAND_SHARE` at its top). The host's resize of the OS window from a place with no `@gui` row, column or Melty window under the pointer follows it too, with the window as the cell (`_corner` in `core/windowing/titlebar.py`, called by `poll_os_window_drag`); `@render_func` apps share that path, so a right drag on their OS window background has the rule as well. `@render_func`'s own columns, rows and Melty windows still have the earlier behavior: a plain right drag always takes the far edges, and only double-right takes the near ones.
 
 A right-drag over a column must affect the appropriate column edge, rather than always resizing only the outer native window. Bottom/right selects the rightward boundary; top/left selects the leftward boundary. The vertical component acts on the applicable row boundary or enclosing window edge. Rows have the same behavior with axes exchanged. In a simple columns-only layout, horizontal movement changes the selected column boundary and vertical movement changes the enclosing window's top or bottom.
 
@@ -60,7 +66,7 @@ For example, two windows may have vertical order `A.top < B.top < A.bottom < B.b
 
 A child can compress until its minimum size; contact then propagates to other edges and shifts the layout. Outside-facing edges meeting each other use contact without an invented outer margin. Historical requirements retain interior spacing/order for overlapping edges; exact spacing values are layout policy rather than a universal value specified here.
 
-If available space cannot satisfy all minimum sizes, do not silently invent a new overlap policy or violate the display/size constraints. The historical request is to propagate the constraint to movable outer geometry, including opposite-edge motion when packed. The precise fallback when the backend cannot supply enough space remains unresolved.
+First propagate the constraint to movable outer geometry, including opposite-edge motion when packed. If the containing frame still cannot accommodate all minimum sizes, favor a reversible approximation that keeps the gesture active. Overlap between contained windows or clipping at the frame are both reasonable options (Lukas, 16 December 2026). The choice remains open. Check that the author can still reach the control and drag back.
 
 ## Nested windows and coordinate relationships
 
@@ -226,6 +232,20 @@ A divider reaching an enclosing frame can push it outward; a capped chain can pu
 
 At a true immovable boundary, respect the available span and connected constraints. Do not produce negative sizes or solve an impossible min/max combination by silently changing the user's limits. Exact precedence for contradictory constraints remains unspecified and should be resolved explicitly if encountered.
 
+### Views placed in a window
+
+Clarified by Lukas on 2026-11-17. The guiding principle of the collision system: when the user asks for something to move, do what can be done to make that happen without violating any constraint the view layout specifies. Which other edges have to move is discovered by the solve, not written per case.
+
+A view with rows or columns that its caller places in a window (`draw_tiles(left=100, top=100, width=400, height=400)`) is constrained relative to that window: its `left` / `top` are a fixed gap to the window's near edge, and its `width` / `height` are a fixed span. There is no margin within which this applies. Dragging a divider right past the last tile's minimum asks the view's right edge to move. The span is fixed, so the view's left edge moves with it; the gap is fixed, so the window's left edge moves with that. For an OS window that is its left edge. The view keeps its size and its place in the window; the window is what changes.
+
+A view that ends on its window's far edge fills on that axis: the two far edges are tied instead of the span, so the divider resizes the window and a window resize takes the view along.
+
+A view that wraps on an axis (`draw_tiles(width=None, height=1e8)`) is as small on it as the collision solve can make its rows and columns: every cell across it at its minimum. That size is then a fixed span like a number's, so a divider there moves the view and the window's near edge. It is found from the constraints as the layout is declared and found again when a layout in the view changes (a tile split or joined, a minimum changed), never from what the view drew. The other axis keeps its own rule: in the example the height fills.
+
+A root that is a view fills its surface: its edges are tied to the OS window's (`NativeCollision.connect`, `hosted`). Under an immediate root (`@os_window(use_cache=False)`, where the body runs every frame and places the top-level views itself) a top-level view with rows or columns is tied to the window only along an axis it fills as placed (it starts on the near edge and ends on the far one): there a divider pushed against its edge moves the window's and a window resize takes it along. Along any other axis it keeps the place and size its caller gives it, and when the caller places a filling view anew it is let go first, so the call resizes the view and not the window (`NativeCollision.loose`, from `GuiGeometry.begin`; not during a drag). Before 2026-12-08 every such view was tied to both window edges whatever its place, so several side by side were each told to fill the window and never settled. Not built for an immediate root: the fixed gap and fixed span of a view that does not fill (a divider there stops at the view's edge instead of moving the window's near edge).
+
+Implementation: `GuiGeometry.anchor` in `core/rendering/gui_layout_prototype.py`. Known defect, not a rule: any push of an OS window's near edge can feed back through the pointer correction (`_update_surface_slide` in `core/graphics/overlay_renderer.py`) and oscillate with growing amplitude. Observed with agent-seat input on Hyprland, for a filling view pushed left as well as for a fixed one.
+
 ## Tile texture replay during resize
 
 Once tile geometry changes during a live resize gesture, `draw_tiles` may
@@ -315,7 +335,7 @@ These scenarios define useful verification coverage; this documentation pass did
 
 | Scenario | Required observation |
 | --- | --- |
-| Plain and double-right drag | Bottom/right and top/left respectively; no left+right corner-switch requirement. |
+| Plain and double-right drag | Plain: per axis, a press within `min(400 px, 30% of the span)` of the cell's left / top edge moves that edge, any other press the right / bottom one (2026-11-25; `@gui` and the OS window background, `@render_func` columns, rows and Melty windows are still bottom/right from anywhere). Double-right: top/left from anywhere. No left+right corner-switch requirement. |
 | Column at minimum, dragged in either direction | Opposite edge pushes; neighboring minimum constraints cascade. |
 | Column at maximum, dragged in either direction | Opposite edge pulls; slack is consumed before a pull propagates. |
 | Same cases for rows | Equivalent vertical behavior. |

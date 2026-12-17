@@ -4,7 +4,7 @@ arrows over column dividers / window edges / the corner handle, ...).
 Two ways a view says which shape the pointer should show:
 
 * **Subscription-level (preferred).** Pass ``cursor=`` to
-  ``draw_state.on_action(...)`` / ``InputHandler.register_hovered``. The
+  ``InputHandler.register_hovered``. The
   shape rides on the hover subscription, so it obeys exactly the z-order and
   blocker rules the events do — a closable window in front drops it, and a
   child's subscription beats its parent's. ``InputHandler.process_frame``
@@ -13,8 +13,7 @@ Two ways a view says which shape the pointer should show:
   strays from the grab rect, and hover shapes are suppressed meanwhile (no
   I-beam while a window is dragged across an editor). A cursor-only
   subscription is ``on_action([], view_id=..., rect=..., cursor=...)`` — no
-  events, just the shape over that rect. Views the wrapper registers for
-  events can declare a whole-content shape with ``@render_func(mouse_cursor=…)``.
+  events, just the shape over that rect.
   ``cursor_gate="left_mouse_dragged"`` ties the shape to a DRAG HANDLE: it
   shows only where this registration is the subscriber that would capture
   that event (the topmost ``left_mouse_dragged`` subscriber under the
@@ -23,8 +22,8 @@ Two ways a view says which shape the pointer should show:
   selection) — the shape tracks where the drag would actually land.
 * **Immediate.** ``imgui.set_mouse_cursor(shape)`` inside code that runs
   THIS frame (imgui resets it every ``new_frame``) — for gestures whose owner
-  is not a hover subscription: the right-drag corner resize block in
-  core_render, the OS-window edges in titlebar.py, imgui's own widgets. A
+  is not a hover subscription: the right-drag window resize, the OS-window
+  edges in titlebar.py, imgui's own widgets. A
   non-arrow imgui shape wins over the subscription shape.
 
 ``apply(window)`` runs once per frame at the render tail (``Melty.render``,
@@ -64,7 +63,7 @@ RESIZE_SE = 106     # bottom-right corner
 RESIZE_NE = 107     # top-right corner
 RESIZE_SW = 108     # bottom-left corner
 # The window-move shape: shown where a left drag would move a window - a
-# meltygui window's move handle (core_render's `window_move` on_action) and
+# meltygui window's move handle and
 # the OS window's drag strip / drag-anywhere background (titlebar.py) -
 # gated by `cursor_gate="left_mouse_dragged"` so it only appears where that
 # handle would actually CAPTURE the drag. It is on screen most of the time,

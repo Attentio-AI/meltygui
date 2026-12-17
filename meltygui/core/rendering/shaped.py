@@ -1,14 +1,12 @@
-"""Shape-refined default routing: `Shaped(of, shape, dtype)`.
+"""Shape-refined routing with meltygui.rust.is_default_for.
 
-`is_default_for` / `is_lens_for` route a value to a view by its TYPE or type
-NAME. A `Shaped` entry refines that by the value's SHAPE (and optionally its
-dtype), so "tuples of 3 floats" and "tensors with 3+ dims" are both one
-registration:
+    @is_default_for('tint', Shaped(tuple, ({3, 4},), float))
+    @gui
+    def swatch(input_value: tuple):
+        ...
 
-    @render_func(is_default_for=('tint', Shaped(tuple, (3,), float),
-                                         Shaped(tuple, (4,), float)))
-    @render_func(is_default_for=(Shaped("Tensor", (None, None)),))          # 2-D
-    @render_func(is_default_for=("GLTexture", Shaped("Tensor", (None, None, None, ...))))
+A pattern can use a class name such as Shaped("Tensor", (None, None))
+to match matrices without importing torch.
 
 The unifying idea: every value has a signature `(type, shape, dtype)` and a
 tuple is a tiny 1-D tensor — `(0.2, 0.5, 1.0)` is `(tuple, (3,), float)`,

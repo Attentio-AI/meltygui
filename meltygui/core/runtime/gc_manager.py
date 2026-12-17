@@ -234,295 +234,6 @@ def _fmt_bytes(n):
         n /= 1024.0
 
 
-def _thread_report():
-    """One line per thread: name + the innermost src.* frame's module, tagged
-    STALE when that module dict is no longer the one registered in
-    sys.modules — i.e. a thread left over from a previous in-process session,
-    pinning that session's whole graph (see lifecycle.module_is_live)."""
-    import sys
-    import threading
-    from meltygui.core.runtime.lifecycle import module_is_live
-    frames = sys._current_frames()
-    lines = ["--- THREADS (STALE = running in a purged prior-session module):"]
-    stale = 0
-    for th in threading.enumerate():
-        f = frames.get(th.ident)
-        where, tag = "?", ""
-        while f is not None:
-            g = f.f_globals
-            name = g.get("__name__", "")
-            if name.startswith("src."):
-                where = f"{name}:{f.f_code.co_name}:{f.f_lineno}"
-                if not module_is_live(g):
-                    tag = "  STALE"
-                    stale += 1
-                break
-            f = f.f_back
-        lines.append(f"  {th.name:<40} {where}{tag}")
-    lines.append(f"  ({stale} stale of {len(lines) - 1})")
-    return lines
-
-
-def _describe_root(o, world):
-    """Short label for a live object that points into the stale world: what it
-    is, and (for dicts / module dicts / frames) WHICH slot does the pointing."""
-    import sys
-    import types
-    t = type(o)
-    if t is dict:
-        name = o.get("__name__") if "__file__" in o or "__spec__" in o else None
-        keys = [k for k, v in list(o.items())[:4000] if id(v) in world][:4]
-        if isinstance(name, str):
-            return f"module dict {name} keys={keys}"
-        return f"dict keys={keys} (of {len(o)})"
-    if t is types.FrameType:
-        return f"frame {o.f_globals.get('__name__')}:{o.f_code.co_name}"
-    if t is types.FunctionType:
-        return f"function {o.__module__}.{o.__qualname__}"
-    if t is types.MethodType:
-        return f"method {type(o.__self__).__name__}.{o.__func__.__qualname__}"
-    if t is types.CellType:
-        return "cell"
-    if t in (list, tuple, set):
-        return f"{t.__name__}[{len(o)}]"
-    return _type_name(o)
-
-
-def _stale_world_report(live):
-    """Which purged src.* modules are still alive, how big the graph hanging
-    off them is, and — the actual answer — which LIVE objects point into it.
-    Seeds: module objects named src.* that sys.modules no longer maps to.
-    World: everything reachable from the seeds WITHOUT crossing into live
-    modules / live module dicts / the sys._* shared stores. Roots: objects
-    outside the world with a direct referent inside it."""
-    import sys
-    import types
-    from collections import Counter
-    # Seeds are module DICTS: the module object itself usually dies with the
-    # purge, but its module dict lives on in every function's __globals__.
-    live_mod_dicts = {id(vars(m)) for m in list(sys.modules.values())
-                      if hasattr(m, "__dict__")}
-
-    def _stale_mod_name(d):
-        if type(d) is not dict or id(d) in live_mod_dicts or "__spec__" not in d:
-            return None
-        n = d.get("__name__")
-        return n if isinstance(n, str) and n.startswith("src.") else None
-
-    def _stale_type(t):
-        """A class is stale when the module it names no longer binds it under
-        its qualname — the live class (even if reachable from old data via
-        shared stores) must NOT be crossed, or every live instance of it
-        reads as a root."""
-        modname = getattr(t, "__module__", None)
-        if not (isinstance(modname, str) and modname.startswith("src.")):
-            return False
-        obj = sys.modules.get(modname)
-        if obj is None:
-            return True
-        for part in t.__qualname__.split("."):
-            obj = getattr(obj, part, None)
-            if obj is None:
-                return True
-        return obj is not t
-
-    _NO_CROSS = (types.BuiltinFunctionType, types.MethodDescriptorType,
-                 types.WrapperDescriptorType, types.GetSetDescriptorType,
-                 types.MemberDescriptorType, types.ClassMethodDescriptorType)
-
-    def _crossable(r):
-        """Follow into session-owned data only — never into process-shared
-        singletons (builtin/foreign classes, foreign functions, descriptors,
-        atoms), which would make every live object look like a 'root'."""
-        if not gc.is_tracked(r):
-            return False
-        t = type(r)
-        if t is types.ModuleType:
-            n = getattr(r, "__name__", None)
-            return isinstance(n, str) and n.startswith("src.") and sys.modules.get(n) is not r
-        if t is dict:
-            if "__spec__" in r and isinstance(r.get("__name__"), str):
-                return _stale_mod_name(r) is not None
-            return True
-        if isinstance(r, type):
-            return _stale_type(r)
-        if t is types.FunctionType:
-            return _stale_mod_name(r.__globals__) is not None
-        if t in _NO_CROSS:
-            return False
-        if t.__module__ == "ast" and t.__name__ in ("Load", "Store", "Del"):
-            return False   # process-shared singletons: every live ast node points at them
-        return True
-
-    seeds = [o for o in live if _stale_mod_name(o)]
-    if not seeds:
-        return ["--- STALE MODULES: none alive"]
-    lines = [f"--- STALE MODULES (purged src.* module dicts still alive): {len(seeds)}"]
-    for name, n in Counter(d["__name__"] for d in seeds).most_common(12):
-        lines.append(f"  {n:>4}  {name}")
-    shared = set()
-    for k, v in list(vars(sys).items()):
-        if k.startswith("_"):
-            shared.add(id(v))
-            try:
-                shared.update(id(r) for r in gc.get_referents(v))
-            except Exception:
-                pass
-    skip = live_mod_dicts | shared | {id(live), id(seeds)}
-    world, stack = set(), list(seeds)
-    t0 = time.perf_counter()
-    while stack:
-        o = stack.pop()
-        if id(o) in world:
-            continue
-        world.add(id(o))
-        for r in gc.get_referents(o):
-            rid = id(r)
-            if rid in world or rid in skip or not _crossable(r):
-                continue
-            stack.append(r)
-    wc = Counter()
-    for o in live:
-        if id(o) in world:
-            wc[_type_name(o)] += 1
-    lines.append(f"--- STALE WORLD: {len(world)} objects reachable from them "
-                 f"({1000*(time.perf_counter()-t0):.0f}ms); top types:")
-    for tn, n in wc.most_common(15):
-        lines.append(f"  {n:>9}  {tn}")
-    t0 = time.perf_counter()
-    roots = Counter()
-    examples = {}
-    me = globals()
-    for o in live:
-        oid = id(o)
-        if oid in world or o is live or o is seeds:
-            continue
-        if type(o) is types.FrameType and o.f_globals is me:
-            continue
-        if type(o) in _NO_CROSS:
-            continue           # slot/getset descriptors of the old classes: not holders
-        try:
-            refs = gc.get_referents(o)
-        except Exception:
-            continue
-        if any(id(r) in world for r in refs):
-            try:
-                d = _describe_root(o, world)
-            except Exception as e:
-                d = f"{_type_name(o)} <describe failed {e!r}>"
-            roots[d] += 1
-            examples.setdefault(d, o)
-    lines.append(f"--- ROOTS (live objects pointing INTO the stale world): "
-                 f"{sum(roots.values())} ({1000*(time.perf_counter()-t0):.0f}ms)")
-    # Whose dict is it? One get_referrers per top dict root (each is a full
-    # heap scan, so capped): find instance/class whose __dict__ is that dict.
-    owners = {}
-    budget = 8
-    for d, n in roots.most_common(40):
-        ex = examples.get(d)
-        if budget <= 0 or type(ex) is not dict or d.startswith("module dict"):
-            continue
-        budget -= 1
-        try:
-            for r in gc.get_referrers(ex):
-                if r is live or r is seeds:
-                    continue
-                if getattr(r, "__dict__", None) is ex:
-                    owners[d] = f"{_type_name(r)}" if not isinstance(r, type) \
-                        else f"class {r.__module__}.{r.__qualname__}"
-                    break
-                if type(r) is dict:
-                    ks = [k for k, v in list(r.items())[:2000] if v is ex][:2]
-                    owners[d] = f"nested under dict keys={ks}"
-        except Exception:
-            pass
-    for d, n in roots.most_common(40):
-        own = owners.get(d)
-        lines.append(f"  {n:>6}  {d[:150]}" + (f"   <- {own}" if own else ""))
-    # Upward anchor chains for the top roots: who holds the holder, up to a
-    # named anchor (module global / sys attribute / class attribute / thread
-    # frame). Each hop is a full-heap get_referrers, so this is time-budgeted.
-    lines.append("--- ANCHOR CHAINS (top roots, upward; budgeted):")
-    deadline = time.perf_counter() + 10.0
-    sys_attrs = {id(v): k for k, v in list(vars(sys).items())}
-    mod_dict_names = {id(vars(m)): n for n, m in list(sys.modules.items())
-                      if hasattr(m, "__dict__")}
-    own_structs = {id(live), id(seeds), id(roots), id(examples), id(owners)}
-    chased = 0
-    for d, n in roots.most_common(12):
-        if chased >= 4 or time.perf_counter() > deadline:
-            break
-        ex = examples.get(d)
-        if ex is None or d.startswith("module dict"):
-            continue
-        chased += 1
-        chain = [f"{d[:90]} (x{n})"]
-        cur = ex
-        visited = {id(cur)}
-        for _hop in range(6):
-            if time.perf_counter() > deadline:
-                chain.append("… (time budget)")
-                break
-            if id(cur) in sys_attrs:
-                chain.append(f"sys.{sys_attrs[id(cur)]}")
-                break
-            if id(cur) in mod_dict_names:
-                chain.append(f"module {mod_dict_names[id(cur)]} globals")
-                break
-            try:
-                refs = [r for r in gc.get_referrers(cur)
-                        if id(r) not in own_structs and id(r) not in visited
-                        and id(r) not in world
-                        and not (type(r) is types.FrameType and r.f_globals is me)]
-            except Exception:
-                break
-            if not refs:
-                chain.append("(no live referrer — held only from inside the stale world)")
-                break
-            # Prefer the most "anchored" referrer: frames, module dicts, sys
-            # values, classes first, plain containers after.
-            def _rank(r):
-                if type(r) is types.FrameType: return 0
-                if id(r) in mod_dict_names or id(r) in sys_attrs: return 0
-                if isinstance(r, type): return 1
-                if type(r) is dict: return 2
-                return 3
-            refs.sort(key=_rank)
-            nxt = refs[0]
-            visited.add(id(nxt))
-            if type(nxt) is dict:
-                ks = [k for k, v in list(nxt.items())[:4000] if v is cur][:2]
-                if id(nxt) in mod_dict_names:
-                    chain.append(f"module {mod_dict_names[id(nxt)]} globals {ks}")
-                    break
-                chain.append(f"dict[{ks}] (of {len(nxt)})")
-            elif type(nxt) is types.FrameType:
-                chain.append(f"frame {nxt.f_globals.get('__name__')}:{nxt.f_code.co_name}:{nxt.f_lineno}")
-                break
-            elif isinstance(nxt, type):
-                slot = [k for k, v in vars(nxt).items() if v is cur][:2]
-                chain.append(f"class {nxt.__module__}.{nxt.__qualname__} attrs={slot}")
-                break
-            elif type(nxt) in (list, tuple, set, frozenset):
-                chain.append(f"{type(nxt).__name__}[{len(nxt)}]")
-            elif type(nxt) is types.CellType:
-                chain.append("cell")
-            elif type(nxt) is types.FunctionType:
-                chain.append(f"function {nxt.__module__}.{nxt.__qualname__}")
-            elif type(nxt) is types.MethodType:
-                chain.append(f"bound method {type(nxt.__self__).__name__}.{nxt.__func__.__qualname__}")
-            else:
-                slot = []
-                try:
-                    slot = [k for k, v in vars(nxt).items() if v is cur][:2]
-                except Exception:
-                    pass
-                chain.append(f"{_type_name(nxt)} attrs={slot}")
-            cur = nxt
-        lines.append("  " + "  ->  ".join(chain))
-    return lines
-
-
 def _collect(label, live_graph=False, reason=""):
     """gc.collect() plus a REPORT of what it reclaimed — written to one
     file per collect (`_write_report`, under Toggles.GC.report_dir) and
@@ -571,11 +282,6 @@ def _collect(label, live_graph=False, reason=""):
             for r in reprs:
                 lines.append(f"      e.g. {tn}: {r}")
         del samples
-        lines.extend(_thread_report())
-        try:
-            lines.extend(_stale_world_report(live))
-        except Exception as e:
-            lines.append(f"--- STALE WORLD report failed: {e!r}")
         del live
     gc.set_debug(gc.DEBUG_SAVEALL)
     t0 = time.perf_counter()
@@ -1080,7 +786,6 @@ def _report_vram_holders(top, device, depth, t0):
 
 
 def _oom_cleanup(where):
-    import threading
     _state["oom_timer"] = None
     before = _device_mem()
     if Toggles.GC.oom_holder_report:
@@ -1088,12 +793,6 @@ def _oom_cleanup(where):
             report_vram_holders()
         except Exception as e:
             print(f"[gc] oom: holder report failed: {e!r}")
-    dropped = 0
-    try:
-        from meltygui.code.live_view import release_all_live_stores
-        dropped = release_all_live_stores(discover=True)
-    except Exception as e:
-        print(f"[gc] oom: release_all_live_stores failed: {e!r}")
     for hook in list(OOM_RELEASE_HOOKS):
         try:
             hook()
@@ -1127,7 +826,7 @@ def _oom_cleanup(where):
         aa, ar = after.get(i, (0, 0))
         parts.append(f"cuda:{i} reserved {br/2**30:.1f}→{ar/2**30:.1f} GB "
                      f"(allocated {ba/2**30:.1f}→{aa/2**30:.1f})")
-    msg = (f"CUDA OOM in {where}: released {dropped} live keys, "
+    msg = (f"CUDA OOM in {where}: "
            f"gc {n} objs in {1000*(time.perf_counter()-t0):.0f}ms; "
            + "; ".join(parts))
     print(f"[gc] {msg}")

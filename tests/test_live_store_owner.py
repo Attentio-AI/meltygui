@@ -18,7 +18,7 @@ import types
 import pytest
 torch = pytest.importorskip("torch")
 
-import meltygui.code.chain_converters as cc
+from meltygui.code import locate
 from meltygui.code.live_instrument import run_instrumented
 from meltygui.code.live_view import adopt_live_store
 from meltygui.code.live_view import live_values_for
@@ -63,8 +63,7 @@ def _exec_twin(mod):
 
 
 def _purge_resolver(path):
-    for k in [k for k in cc._ENCLOSING_FN_CACHE if k[0] == str(path.resolve())]:
-        del cc._ENCLOSING_FN_CACHE[k]
+    locate.forget(path.resolve())
 
 
 def _store_owners(path):
@@ -103,7 +102,7 @@ def test_resolver_prefers_parked_exec_twin_on_tie(tmp_path):
     mod.__dict__["_fnrun_live_pass_fn"] = twin
     _purge_resolver(path)
     line = mod.pass_fn.__code__.co_firstlineno + 2
-    assert cc._enclosing_function(str(path), line) is twin
+    assert locate.enclosing_function(str(path), line) is twin
 
 
 def test_adopt_live_store_moves_once():

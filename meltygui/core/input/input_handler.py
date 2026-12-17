@@ -81,7 +81,7 @@ _DOUBLE_PROMOTE = {
 # ALSO sets how long a deferred single click waits before firing (only on inputs
 # with a double subscriber - see process_frame), so it's the single↔double
 # trade-off here: lower = snappier single click but flakier double detection.
-DOUBLE_CLICK_WINDOW = 0.25
+DOUBLE_CLICK_WINDOW = 0.30
 CLICK_MAX_DISTANCE = 5.0
 DRAG_THRESHOLD = 2.0  # Minimum distance before drag activates
 
@@ -153,11 +153,11 @@ def set_button_probe(fn):
 # Orchestrator record/replay funnel. Every REAL input reaches the handler
 # through the feed_* methods below (the GLFW backend's callbacks and its
 # per-frame cursor sample), so this one tap taps the whole stream: the
-# Orchestrator (view/playback/orchestrator.py) registers
+# Orchestrator (core/automation/orchestration_core.py) registers
 # `fn(kind, *args) -> bool` here - it records the event while a recording is
 # armed, and returns True to CONSUME the real event while a replay is
 # driving (the mute that keeps a stray real click from corrupting the replay).
-# The key/char callbacks in event_backends.py call the input tap for the
+# The key/char callbacks in pynput_backend.py call the input tap for the
 # events that bypass the handler (Melty.frame_key_events and imgui events).
 # Module-level and hotswap-surviving, same shape as _BUTTON_PROBE.
 _INPUT_TAP: dict = globals().get("_INPUT_TAP") or {"fn": None}
@@ -368,19 +368,26 @@ class InputHandler:
         # already alive when this definition is hotswapped in place.
         return self._states.get('touch')
 
-    def feed_touch(self, kind, x=0.0, y=0.0, t=None):
+    def feed_touch(self, kind, x=0.0, y=0.0, t=None, velocity=None):
         """Feed a primary contact in logical pixels; never emulate mouse first.
 
         Backends retain contact identity and call cancel on suspension/loss.
         Routing waits for process_frame's current cached-view hit test.
+        End velocity is logical pixels/second; None uses move-sample estimation.
         """
+        from meltygui.core.windowing.window_api import owns_touch_input
+        if not owns_touch_input():
+            if self._touch_input is not None:
+                self._touch_input.cancel(self)
+                self._states.pop('touch', None)
+            return
         from meltygui.core.input.touch_input import TouchInput
         if self._touch_input is None:
             self._states['touch'] = TouchInput()
         if kind == 'cancel':
             self._touch_input.cancel(self)
         elif kind in ('begin', 'move', 'end'):
-            self._touch_input.events.append((kind, x, y, time.perf_counter() if t is None else t))
+            self._touch_input.events.append((kind, x, y, time.perf_counter() if t is None else t, velocity))
         else:
             raise ValueError(f'Unknown touch phase: {kind}')
 
@@ -762,11 +769,13 @@ class InputHandler:
                 break
         return result
 
-    def process_frame(self, on_pointer_down=None):
+    def process_frame(self, on_pointer_down=None, *, animation_time=None):
         """Returns {view_id: {event_name: event}} for all matched subscriptions.
 
         on_pointer_down observes each left/right press before dispatch, even
         without subscribers. It must not consume events or change registrations.
+        animation_time is the target display time in the input clock's epoch.
+        Only animation uses it; input deadlines still use the current time.
         """
         self._hovered.sort(key=lambda x: x[1])
 
@@ -906,8 +915,17 @@ class InputHandler:
         from meltygui.core.windowing.glfw_utils import request_render
         get_latest_mouse = Melty.get_latest_mouse
 
-        if self._touch_input is not None:
-            if self._touch_input.dispatch(self, key_index, add_event, t, on_pointer_down):
+        touch = self._touch_input
+        if touch is not None:
+            was_coasting = not touch.active and bool(touch.velocity or touch.velocity_x)
+            coasting = touch.dispatch(self, key_index, add_event,
+                                      t if animation_time is None else animation_time,
+                                      on_pointer_down)
+            if was_coasting or coasting:
+                # The finger has lifted, but interaction continues. Keep idle
+                # parsing/refresh/GC deferred through the final momentum step.
+                Melty._last_input_time = Melty._last_presence_time = time.monotonic()
+            if coasting:
                 request_render()
         # Native contacts may have queued their release for this dispatch.
         # Consume it before the missed-mouse-release probe can synthesize one.
@@ -1193,6 +1211,18 @@ class InputHandler:
     def is_down(self, input_id: str) -> bool:
         s = self._states.get(input_id)
         return s.is_down if s else False
+
+    def press_travel(self, input_id: str) -> float:
+        """Pointer distance (px) from the held press; 0 while the input is up."""
+        s = self._states.get(input_id)
+        if s is None or not s.is_down:
+            return 0.0
+        return ((self._cursor_x - s.down_x) ** 2 + (self._cursor_y - s.down_y) ** 2) ** 0.5
+
+    def press_position(self, input_id: str):
+        """Where the held press went down (surface px); None while the input is up."""
+        s = self._states.get(input_id)
+        return (s.down_x, s.down_y) if s is not None and s.is_down else None
 
     def pointer_press_token(self):
         """Identity of the active pointer press, even across unrendered UP/DOWN.

@@ -14,8 +14,6 @@ turn to be reused comes. Inert unless the perf-trace toggle is on, and it
 permanently disables itself on the first GL error (headless contexts, old
 drivers, missing GL 3.3 timer support)."""
 
-import time
-
 
 class GpuFrameTimer:
     DEPTH = 4          # frames in flight before a result is read

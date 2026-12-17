@@ -17,8 +17,8 @@ def snap_int(v: float) -> int:
 
 def add_shadow(rect, offset=2.0, layer=None, depth=None, corner_radius=5.0,
                margin=0.0, clip=True, draw_state=None, group=None):
-    """Mark a screen-space (x, y, w, h) rect as a shadow caster from anywhere
-    — no @render_func, key, or draw_state required. `offset` is the signed
+    """Mark a screen-space (x, y, w, h) rect as a shadow caster.
+    The offset is the signed
     depth delta from the surrounding surface: positive (default +2) lifts the
     rect so it casts a shadow, negative carves a recess so the surroundings
     cast into it. A 4-tuple (top_left, top_right, bottom_left, bottom_right)

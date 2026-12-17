@@ -29,28 +29,7 @@ from meltygui.hdr_color import GLSL_TEXT_CLAMP as _GLSL_TEXT_CLAMP
 from meltygui.hdr_color import set_decode_uniforms
 
 
-class _FakeWindowRect:
-    """Synthetic stand-in for a window draw_state, used to feed a fixed test
-    rect through the real masking path (_setup_channel_stencil)."""
-    closed = False
-    def __init__(self, layer, x, y, w, h):
-        self.layer = layer
-        self.abs_left = x
-        self.abs_top = y
-        self.width = w
-        self.height = h
-
-
 class SplitOverlayRenderer(WindowRenderer):
-    debug_overlay_mask = False  # one-shot diagnostics of window-mask overlay
-    # ISOLATION TEST: when set, inject a synthetic high-layer "window" with this
-    # fixed-screen rect into window_channels, so it flows through the SAME
-    # _setup_channel_stencil path as real windows. If sub-top overlays get cut
-    # inside this rect, the per-window masking path itself is correct and the
-    # bug is in the real windows' channel/coord data.
-    debug_static_mask = False
-    debug_static_rect = (400, 400, 400, 400)  # screen-space (x, y, w, h)
-
     # LCD subpixel text. The font atlas is 3x oversampled horizontally
     # (fonts.py, FontSpec.oversample), so a glyph edge covers exactly three
     # atlas texels per screen pixel and the texel at -1/0/+1 IS the coverage
@@ -95,9 +74,12 @@ class SplitOverlayRenderer(WindowRenderer):
     uniform sampler2D Texture;
     uniform vec2 TexelSize;   // 1 / font atlas size
     uniform int Atlas;        // 1: this command samples the font atlas
-    uniform int Lcd;          // Toggles.Fonts.lcd_subpixel
-    uniform int Bgr;          // Toggles.Fonts.lcd_bgr
+    uniform int Lcd;          // window_api.text_subpixel: stripes or grayscale
+    uniform int Bgr;          // window_api.text_subpixel: mirrored stripes
     uniform float Gamma;      // Toggles.Fonts.text_gamma
+    // How far from one atlas row (and three texels across) a pixel a glyph counts as scaled, and is
+    // drawn grey: 0.01 is a half point at 50 px. The same in native/gui_prototype/src/texture.rs (FRAGMENT).
+    const float SCALED = 0.01;
     in vec2 Frag_UV;
     in vec4 Frag_Color;   // premultiplied (see VERTEX_SHADER_SRC)
     layout(location = 0, index = 0) out vec4 Out_Color;
@@ -115,10 +97,16 @@ class SplitOverlayRenderer(WindowRenderer):
                 // texel with a flat UV): cap HDR text at Toggles.HDR.text_max_stops.
                 color.rgb = melty_clamp_text(color.rgb);
                 if (DynamicStyles == 1) color.rgb = adjust_text_color(color.rgb);
-                if (Lcd == 1) {
+                // Scaled letters (a stand-in's, FontManager._stand_in, or under
+                // set_window_font_scale), or an atlas not three texels a pixel across (a bake that
+                // fell to a lower oversampling, FontManager._FIT): the stripes would miss their
+                // subpixels. Grey: the mean of the three.
+                bool scaled = abs(fw.y / TexelSize.y - 1.0) > SCALED || abs(fw.x / TexelSize.x - 3.0) > 3.0 * SCALED;
+                if (Lcd == 1 || scaled) {
                     float l = texture(Texture, Frag_UV.st - vec2(TexelSize.x, 0.0)).a;
                     float r = texture(Texture, Frag_UV.st + vec2(TexelSize.x, 0.0)).a;
-                    cov = (Bgr == 1) ? vec3(r, t.a, l) : vec3(l, t.a, r);
+                    cov = scaled ? vec3((l + t.a + r) / 3.0)
+                                 : (Bgr == 1) ? vec3(r, t.a, l) : vec3(l, t.a, r);
                 }
                 cov = pow(cov, vec3(1.0 / Gamma));
             }
@@ -141,7 +129,6 @@ class SplitOverlayRenderer(WindowRenderer):
         super().__init__(window, attach_callbacks=attach_callbacks)
         self._has_overlay = False
         self._scaled_this_frame = False
-        self._mask_debug_logged = False
 
     def process_inputs(self):
         super().process_inputs()
@@ -187,32 +174,15 @@ class SplitOverlayRenderer(WindowRenderer):
             for button in masked:
                 if 0 <= button < 3:
                     io.mouse_down[button] = False
-        # Orchestrator record/replay: inject the next slice of a replaying
-        # orchestration into the SAME handler the stock backend feeds - HERE,
-        # before imgui.new_frame, where stock input enters too (GLFW
-        # callbacks → handler, this poll → io). An injected event therefore
-        # lands in the handler and, through stamp_io right below, in imgui's
-        # io in the same frame, and process_frame dispatches it this frame at
-        # exactly a real press's moment. (It used to pump from
-        # Melty.begin_frame, inside the imgui frame: the handler saw a whole
-        # empty frame before imgui did, and on a behind press that
-        # handler-only frame raised the window and started the drag on a
-        # move handle before the widget under the press was active - the
-        # window dragged instead of the value, 09-01.) Then, while a replay
-        # or directed task drives, the VIRTUAL cursor / buttons / buttons /
-        # chars override the real ones for imgui (the handler side is handled
-        # through the input_tap funnel). No-ops otherwise.
-        from meltygui.core.automation.orchestration_core import Orchestrator
-        Orchestrator.pump()          # engine errors surface if never swallowed here
-        try:
-            Orchestrator.stamp_io(imgui.get_io())
-        except Exception:
-            pass
-
     def _create_device_objects(self):
         """Build the LCD program; if the driver can't link it (no dual-source
         blending), fall back to the stock shader + stock blending so text
         still renders, just grayscale."""
+        if not glfw.supports_dual_source_blending():
+            self._lcd_ok = False
+            self.FRAGMENT_SHADER_SRC = self._STOCK_FRAGMENT_SHADER_SRC
+            super()._create_device_objects()
+            return
         self._text_style_source = adjust_text_color()
         self.FRAGMENT_SHADER_SRC = type(self).FRAGMENT_SHADER_SRC.replace(
             "/* dynamic text policy */", self._text_style_source)
@@ -236,51 +206,100 @@ class SplitOverlayRenderer(WindowRenderer):
             self._lcd_ok = False
         if not self._lcd_ok:
             gl.glDeleteProgram(self._shader_handle)
-            gl.glDeleteVertexArrays(1, [self._vao_handle])
-            gl.glDeleteBuffers(2, [self._vbo_handle, self._elements_handle])
+            if self._vao_handle:
+                gl.glDeleteVertexArrays(1, [self._vao_handle])
+            buffers = [handle for handle in (self._vbo_handle, self._elements_handle) if handle]
+            if buffers:
+                gl.glDeleteBuffers(len(buffers), buffers)
             self.FRAGMENT_SHADER_SRC = self._STOCK_FRAGMENT_SHADER_SRC
             super()._create_device_objects()
 
-    def refresh_font_texture(self):
-        """Stock upload, with the atlas routed through FontManager.hint_atlas
-        (FreeType light-hinted LCD glyphs) when enabled. Same GL state
-        handling as the base: save/restore the bound texture, delete the
-        previous atlas texture, clear imgui's CPU copy after upload."""
-        last_texture = gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D)
-        width, height, pixels = self.io.fonts.get_tex_data_as_rgba32()
-        pixels = self._hinted_atlas(width, height, pixels) or pixels
+    # Most atlas bytes a frame uploads of a bake that ended beside the frames (stage_font_texture):
+    # a large atlas goes up over a few frames instead of stalling one.
+    FONT_UPLOAD_BYTES = 8 << 20
+    # The atlas texture before the current one (io.fonts.texture_id), deleted when the next
+    # arrives: retained views recorded with it are
+    # composed once more before they run again (RetainedGui), and bind it.
+    _retired_texture = 0
 
-        if self._font_texture is not None:
-            gl.glDeleteTextures([self._font_texture])
-        self._font_texture = gl.glGenTextures(1)
-        gl.glBindTexture(gl.GL_TEXTURE_2D, self._font_texture)
+    def refresh_font_texture(self):
+        """Upload the atlas as it is now, whole, and free its CPU copy. An atlas already up (a
+        surface's renderer after the owner's) is taken as it is."""
+        fonts = self.io.fonts
+        pixels = fonts.alpha()
+        if not len(pixels) and fonts.texture_id:
+            self._font_texture = fonts.texture_id
+            self._atlas_texel = (1.0 / max(1, fonts.texture_width), 1.0 / max(1, fonts.texture_height))
+            return
+        width, height = fonts.texture_width, fonts.texture_height
+        if not len(pixels):
+            width, height, pixels = fonts.get_tex_data_as_alpha8()
+        texture = self._coverage_texture(width, height)
+        self._upload_rows(texture, pixels, width, 0, height)
+        self._take(texture)
+
+    def stage_font_texture(self, job):
+        """Upload up to FONT_UPLOAD_BYTES more of the atlas `job` baked (FontManager.dispatch)
+        into a texture of its own, kept with the rows up so far in `job.upload`. True when all of
+        it is up: FontManager._adopt then takes it."""
+        atlas = job.atlas
+        width, height = atlas.texture_width, atlas.texture_height
+        if job.upload is None:
+            job.upload = [self._coverage_texture(width, height), 0]
+        texture, row = job.upload
+        rows = min(height - row, max(1, self.FONT_UPLOAD_BYTES // max(1, width)))
+        self._upload_rows(texture, atlas.alpha(), width, row, rows)
+        job.upload[1] = row + rows
+        return row + rows >= height
+
+    def take_font_texture(self, job):
+        self._take(job.upload[0])
+        job.upload = None
+
+    @staticmethod
+    def drop_font_texture(job):
+        """A bake that is not taken (a scale rebuild under it): what was uploaded of it goes."""
+        if job.upload is not None:
+            gl.glDeleteTextures([job.upload[0]])
+            job.upload = None
+
+    @staticmethod
+    def _coverage_texture(width, height):
+        """An empty atlas texture: one byte of coverage a texel, read as white with that alpha."""
+        last = gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D)
+        texture = gl.glGenTextures(1)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
         gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_LINEAR)
         gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_LINEAR)
-        gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA, width, height, 0,
-                        gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, pixels)
-        self.io.fonts.texture_id = self._font_texture
-        gl.glBindTexture(gl.GL_TEXTURE_2D, last_texture)
-        self.io.fonts.clear_tex_data()
-        self._atlas_texel = (1.0 / max(1, width), 1.0 / max(1, height))
+        gl.glTexParameteriv(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_SWIZZLE_RGBA,
+                            [gl.GL_ONE, gl.GL_ONE, gl.GL_ONE, gl.GL_RED])
+        gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_R8, width, height, 0, gl.GL_RED, gl.GL_UNSIGNED_BYTE, None)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, last)
+        return int(texture)
 
-    def _hinted_atlas(self, width, height, pixels):
-        """FreeType-hinted texels for the atlas imgui just built, or None to
-        upload stb's. Only a FontManager with live handles (it baked the
-        current atlas) may probe it. NB: pyimgui returns a fresh wrapper
-        from every get_io(), so io identity can't be compared."""
-        from meltygui.core.runtime.toggles import Toggles
-        if not Toggles.Fonts.freetype_hinting:
-            return None
-        from meltygui.core.melty import Melty
-        fm = getattr(Melty, "font_mgr", None)
-        if fm is None or not fm._handles:
-            return None
-        try:
-            return fm.hint_atlas(width, height, pixels)
-        except Exception as e:  # never let the atlas upload fail over hinting
-            print(f"SplitOverlayRenderer: FreeType hinting pass failed ({e!r}); "
-                  f"uploading stb atlas")
-            return None
+    @staticmethod
+    def _upload_rows(texture, pixels, width, row, rows):
+        import numpy as np
+        last = gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D)
+        alignment = gl.glGetIntegerv(gl.GL_UNPACK_ALIGNMENT)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
+        gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, 1)
+        texels = np.frombuffer(pixels, np.uint8)[row * width:(row + rows) * width]
+        gl.glTexSubImage2D(gl.GL_TEXTURE_2D, 0, 0, row, width, rows, gl.GL_RED, gl.GL_UNSIGNED_BYTE, texels)
+        gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, alignment)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, last)
+
+    def _take(self, texture):
+        """`texture` is the atlas's from now on, whichever surface's renderer uploaded the one
+        before it, which is retired; the atlas's CPU copy goes."""
+        cls, fonts = SplitOverlayRenderer, self.io.fonts
+        if cls._retired_texture:
+            gl.glDeleteTextures([cls._retired_texture])
+        cls._retired_texture = fonts.texture_id or 0
+        fonts.texture_id = texture
+        self._font_texture = texture
+        fonts.clear_tex_data()
+        self._atlas_texel = (1.0 / max(1, fonts.texture_width), 1.0 / max(1, fonts.texture_height))
 
     def _bind_text_mode(self) -> int:
         """Blend func + per-frame LCD uniforms for the bound program. Returns
@@ -294,7 +313,7 @@ class SplitOverlayRenderer(WindowRenderer):
         # handing out an ARGB buffer), the desktop showed through. Tiles
         # rendered offscreen start from alpha 0, but with the union rule
         # their alpha is the true coverage, so a blitted alpha lands solid.
-        set_decode_uniforms(self._shader_handle)   # Toggles.HLS curve, live
+        set_decode_uniforms(self._shader_handle)   # Toggles.HDR curve, live
         if not self._lcd_ok:
             gl.glBlendFuncSeparate(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA,
                                    gl.GL_ONE, gl.GL_ONE_MINUS_SRC_ALPHA)
@@ -311,8 +330,9 @@ class SplitOverlayRenderer(WindowRenderer):
         gl.glUniform1i(self._loc_dynamic_styles, int(Toggles.dynamic_styles))
         gl.glUniform1i(self._loc_style_context, 1)
         gl.glUniform1f(self._loc_text_contrast, Toggles.dynamic_text_contrast)
-        gl.glUniform1i(self._loc_lcd, 1 if Toggles.Fonts.lcd_subpixel else 0)
-        gl.glUniform1i(self._loc_bgr, 1 if Toggles.Fonts.lcd_bgr else 0)
+        stripes = glfw.text_subpixel(self.window)
+        gl.glUniform1i(self._loc_lcd, 1 if stripes else 0)
+        gl.glUniform1i(self._loc_bgr, 1 if stripes < 0 else 0)
         gamma = float(Toggles.Fonts.text_gamma)
         gl.glUniform1f(self._loc_gamma, gamma if gamma > 0.0 else 1.0)
         # Surfaces share an atlas: any renderer can replace its texture.
@@ -342,12 +362,12 @@ class SplitOverlayRenderer(WindowRenderer):
             self._has_overlay = False
             return
 
-        # If Melty channel-split the foreground list, render each channel
-        # with a per-layer stencil mask. Otherwise fall back to a regular draw.
+        # If Melty channel-split the foreground list, render it channel by
+        # channel. Otherwise fall back to a regular draw.
         from meltygui.core.melty import Melty
         ranges = getattr(Melty, "_overlay_channel_ranges", None)
         if ranges:
-            self._render_overlay_channels(draw_data, lists[-1], ranges, Melty)
+            self._render_overlay_channels(draw_data, lists[-1], ranges)
         else:
             self._render_command_lists(draw_data, lists[-1:])
         self._has_overlay = False
@@ -363,8 +383,23 @@ class SplitOverlayRenderer(WindowRenderer):
     _slide_screen_origin = None
     _slide_native_sample = None
     SLIDE_DEADBAND = 1.5
+    drag_mouse_pos = None
 
     def _cancel_surface_slide(self, io):
+        """Publish drag coordinates through release, while restoring hover IO."""
+        down = any(io.mouse_down[i] for i in range(3))
+        released = not down and (getattr(self, '_slide_base', None) is not None
+                                or self._slide_screen_origin is not None)
+        local = tuple(io.mouse_pos)
+        SplitOverlayRenderer._update_surface_slide(self, io, down=down or released)
+        self.drag_mouse_pos = tuple(io.mouse_pos)
+        if released:
+            # A release can carry the final movement. Keep it in the gesture's
+            # coordinate system even though hover returns to surface coordinates.
+            io.mouse_pos = local
+            SplitOverlayRenderer._update_surface_slide(self, io, down=False)
+
+    def _update_surface_slide(self, io, *, down):
         """While a mouse button is held, subtract the SURFACE's own motion
         from the pointer. The compositor slides the studio to keep it on
         screen when its surface grows past the workarea (the OS-edge push,
@@ -376,7 +411,6 @@ class SplitOverlayRenderer(WindowRenderer):
         SLIDE_DEADBAND it is rounding, not a slide. Resets on release, so
         hover after a gesture reads the true pointer again."""
         import meltygui.core.windowing.wayland_move as wayland_move
-        down = any(io.mouse_down[i] for i in range(3))
         from meltygui.core.input.input_handler import pointer_press_token
         press = pointer_press_token()
         if press is not None and getattr(self, '_slide_press', press) != press:
@@ -474,12 +508,10 @@ class SplitOverlayRenderer(WindowRenderer):
         ox, oy = getattr(Melty, "frame_origin", None) or (0, 0)
         return int(ox), int(oy)
 
-    def _render_overlay_channels(self, draw_data, overlay_list, ranges, Melty) -> None:
-        """Render the foreground draw list one channel at a time. Channel index
-        equals layer_channel(draw_state.layer); the top channel is the unmasked
-        global overlay. Each channel renders with stencil set to exclude any
-        window whose layer_channel is greater than this channel — so the overlay
-        appears 'underneath' higher windows."""
+    def _render_overlay_channels(self, draw_data, overlay_list, ranges) -> None:
+        """Render the foreground draw list one channel at a time, in channel
+        order (Melty._overlay_channel_ranges); the top channel is the global
+        overlay."""
         io = self.io
         display_width, display_height = io.display_size
         fb_scale_x, fb_scale_y = io.display_fb_scale
@@ -556,65 +588,13 @@ class SplitOverlayRenderer(WindowRenderer):
             cmd_spans.append((running, running + cmd.elem_count, cmd))
             running += cmd.elem_count
 
-        # (channel, draw_state) for every registered window with a laid-out
-        # rect - used to punch holes for windows below each channel. Channels
-        # go through Melty.overlay_window_channel - the SAME dense rank map the
-        # views routed their overlays with - so the "higher than" comparison
-        # below stays exact instead of collapsing at the max_layer clamp.
-        top_channel = Melty.max_layer - 1  # global overlay is above all windows
-        window_channels = []
-        for w in Melty.registered_windows.values():
-            ds = getattr(w, "draw_state", None)
-            if ds is None or ds.closed:
-                continue
-            if ds.abs_left is None or ds.abs_top is None or ds.width is None or ds.height is None:
-                continue
-            window_channels.append((Melty.overlay_channel_for(ds), ds))
-
-        for r in Melty.root_draw_states.values():
-            for ds in r:
-                if ds is None or ds.closed:
-                    continue
-                # A window hidden because its spawner scrolled out of view
-                # isn't dispatched (no pixels this frame), so its stale rect
-                # does not punch stencil holes in lower channels.
-                if getattr(ds, "_hidden_offscreen", False):
-                    continue
-                if ds.abs_left is None or ds.abs_top is None or ds.width is None or ds.height is None:
-                    continue
-                window_channels.append((Melty.overlay_channel_for(ds), ds))
-
-        if self.debug_static_mask:
-            sx, sy, sw, sh = self.debug_static_rect
-            # Inject at a non-TOP channel so it can mask the controlled debug
-            # content drawn on channel 10 (see Melty.end_frame() rect).
-            fake_channel = 20
-            fake = _FakeWindowRect(fake_channel, sx, sy, sw, sh)
-            window_channels.append((fake_channel, fake))
-
-        if self.debug_overlay_mask and not self._mask_debug_logged:
-            self._mask_debug_logged = False
-            fbo = gl.glGetIntegerv(gl.GL_DRAW_FRAMEBUFFER_BINDING)
-            # GL_STENCIL_BITS is removed in coreGL; query the bound
-            # framebuffer's stencil attachment size instead.
-            attachment = gl.GL_STENCIL if fbo == 0 else gl.GL_STENCIL_ATTACHMENT
-            try:
-                stencil_bits = gl.glGetFramebufferAttachmentParameteriv(
-                    gl.GL_DRAW_FRAMEBUFFER, attachment,
-                    gl.GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE)
-            except Exception as e:
-                stencil_bits = f"query-failed({e})"
-            non_empty = [(c, s, e) for (c, s, e) in ranges if e > s]
-
+        gl.glDisable(gl.GL_STENCIL_TEST)
         # Only remember state within this pass: filters/other renderers own it
-        # between passes. Stencil setup below can change the scissor box.
-        bound_texture = atlas_mode = None
-        for channel_idx, idx_lo, idx_hi in ranges:
+        # between passes.
+        bound_texture = atlas_mode = scissor_box = None
+        for _channel, idx_lo, idx_hi in ranges:
             if idx_hi <= idx_lo:
                 continue
-            self._setup_channel_stencil(channel_idx, top_channel, window_channels,
-                                        fb_height, fb_scale_x, fb_scale_y, ox, oy)
-            scissor_box = None
 
             for c_lo, c_hi, cmd in cmd_spans:
                 seg_lo = max(idx_lo, c_lo)
@@ -637,10 +617,6 @@ class SplitOverlayRenderer(WindowRenderer):
                     scissor_box = box
                 self._draw_style_elements(overlay_list, cmd.texture_id, seg_lo, seg_hi, gltype)
 
-        if self.debug_overlay_mask:
-            self._debug_draw_window_rects(window_channels, fb_height,
-                                          fb_scale_x, fb_scale_y)
-
         if last_stencil_test:
             gl.glEnable(gl.GL_STENCIL_TEST)
         else:
@@ -653,70 +629,6 @@ class SplitOverlayRenderer(WindowRenderer):
         gl.glBindVertexArray(last_vertex_array)
         gl.glBindBuffer(gl.GL_ARRAY_BUFFER, last_array_buffer)
         gl.glBindBuffer(gl.GL_ELEMENT_ARRAY_BUFFER, last_element_array_buffer)
-
-    def _debug_draw_window_rects(self, window_channels, fb_height,
-                                 fb_scale_x, fb_scale_y) -> None:
-        """Visual debug: draw a bright border around each window rect using the
-        EXACT transform _setup_channel_stencil uses to punch stencil holes. If
-        these borders line up with the on-screen windows, the stencil holes are
-        positioned correctly. Magenta border; thickness scales with channel."""
-        gl.glDisable(gl.GL_STENCIL_TEST)
-        gl.glEnable(gl.GL_SCISSOR_TEST)
-        t = 2
-        for win_channel, ds in window_channels:
-            x = int(ds.abs_left * fb_scale_x)
-            y = int(fb_height - (ds.abs_top + ds.height) * fb_scale_y)
-            sw = int(ds.width * fb_scale_x)
-            sh = int(ds.height * fb_scale_y)
-            if sw <= 0 or sh <= 0:
-                continue
-            # Color-code by channel so overlapping windows are distinguishable.
-            r = 0.2 + 0.8 * ((win_channel * 37) % 100) / 100.0
-            g = 0.2 + 0.8 * ((win_channel * 71) % 100) / 100.0
-            b = 0.2 + 0.8 * ((win_channel * 13) % 100) / 100.0
-            gl.glClearColor(r, g, b, 1.0)
-            for bx, by, bw, bh in (
-                (x, y + sh - t, sw, t),  # top
-                (x, y, sw, t),           # bottom
-                (x, y, t, sh),           # left
-                (x + sw - t, y, t, sh),  # right
-            ):
-                gl.glScissor(bx, by, bw, bh)
-                gl.glClear(gl.GL_COLOR_BUFFER_BIT)
-
-    def _setup_channel_stencil(self, channel_idx, top_channel, window_channels,
-                               fb_height, fb_scale_x, fb_scale_y, ox=0, oy=0) -> None:
-        """Top channel: no stencil (global overlay, never masked). Otherwise
-        stencil=1 everywhere, then punched to 0 inside the rect of every window
-        whose layer_channel is greater than this channel. The stencil test then
-        accepts only non-zero pixels, hiding the overlay where a higher window
-        covers it."""
-        higher = [(c, ds) for (c, ds) in window_channels if c > channel_idx]
-        if channel_idx >= top_channel or not higher:
-            gl.glDisable(gl.GL_STENCIL_TEST)
-            return
-
-        gl.glEnable(gl.GL_STENCIL_TEST)
-        gl.glStencilMask(0xFF)
-
-        gl.glDisable(gl.GL_SCISSOR_TEST)
-        gl.glClearStencil(1)
-        gl.glClear(gl.GL_STENCIL_BUFFER_BIT)
-
-        gl.glEnable(gl.GL_SCISSOR_TEST)
-        gl.glClearStencil(0)
-        for win_channel, ds in higher:
-            x = int(ds.abs_left * fb_scale_x) + ox
-            y = int(fb_height - (ds.abs_top + ds.height) * fb_scale_y) + oy
-            sw = int(ds.width * fb_scale_x)
-            sh = int(ds.height * fb_scale_y)
-            if sw <= 0 or sh <= 0:
-                continue
-            gl.glScissor(x, y, sw, sh)
-            gl.glClear(gl.GL_STENCIL_BUFFER_BIT)
-
-        gl.glStencilFunc(gl.GL_NOTEQUAL, 0, 0xFF)
-        gl.glStencilOp(gl.GL_KEEP, gl.GL_KEEP, gl.GL_KEEP)
 
     def render(self, draw_data) -> None:
         """Drop-in replacement matching the upstream signature; renders all

@@ -1,44 +1,31 @@
+"""Session pickling: the saved graph of DictConversion objects and native view states.
+
+A custom Pickler/Unpickler pair keeps sessions small and loadable across code edits:
+
+  1. EXCLUSION   _-prefixed and @no_save fields and the caller's `excluded` names are
+                 dropped; tensors, GL handles, weakrefs and other resources load as None.
+  2. DELTA       only fields that differ from the class's `default_instance` are written.
+  3. SEEDING     objects are rebuilt from a copy of `default_instance`, then the saved
+                 fields overlay it, so a field added since the save gets its default.
+  4. RESILIENCE  enums are saved by name, functions by module reference, old module
+                 names translate through core.module_names, and a deleted class loads
+                 as a placeholder that keeps its fields (missing_saved_class).
+
+After a load every restored object gets on_load(vis, root).
 """
-load_save_v2 — native-pickle load/save (Strategy B prototype).
-
-Goal: reproduce the object graph that DictConversion.to_dict/from_dict produce —
-including the SHARING TOPOLOGY (aliases + cycles) — but via pickle, in one C-driven
-pass, and general enough to also serialize plain (non-DictConversion) Python objects.
-
-It is NOT vanilla pickle. A custom Pickler/Unpickler pair re-hosts the four
-resilience layers the dict system provides, so that none of pickle's sharp edges
-(see module docstring of dict_conversion.py) bite:
-
-  1. EXCLUSION   — drop _-prefixed + @exclude/@no_save attrs (mirrors to_dict's
-                   selection); stub external resources (tensors/Module/GL/weakref)
-                   to None via persistent_id. The serialized scope therefore equals
-                   to_dict's scope: config/UI state, no GPU payload.
-  2. SEEDING     — reconstruct via cls.__new__ + a cheap default-seed (__post_init__,
-                   __field_defaults__) then OVERLAY saved state. Skips the slow cls()
-                   path while still giving newly-added fields their class defaults.
-  3. SCHEMA-SAFE — because state is overlaid onto a defaulted instance, adding /
-                   removing / renaming a field degrades exactly like the current
-                   system (new field -> default; removed field -> ignored).
-  4. RESILIENCE  — enums reduced BY NAME (values churn here), callables by registry/
-                   module reference, classes resolved through ClassUtility's fuzzy
-                   finder so a moved/nested class still loads.
-
-Post-load, load() walks the restored graph and fires on_load(vis, root), mirroring
-from_dict's final pass.
-"""
-import copy
+import importlib
 import io
 import logging
 import os
 import pickle
 import sys
+import threading
 import types
 import weakref
 from enum import Enum
 
-# These imports are heavy but already resolved whenever the app is running.
 from meltygui.core.conversion.dict_conversion import DictConversion
-from meltygui.core.conversion.dict_conversion_util import ClassUtility
+from meltygui.core.module_names import canonical_name
 from meltygui.state.core_enums import generate_id
 from meltygui.core.conversion.missing_saved_class import missing_saved_class
 from meltygui.core.conversion.missing_saved_class import restore_saved_class
@@ -49,9 +36,7 @@ log = logging.getLogger("load_save_v2")
 # ────────────────────────────────────────────────────────────────────────────
 # external-resource detection (stubbed to None via persistent_id)
 # ────────────────────────────────────────────────────────────────────────────
-# Names mirror the three existing exclude lists (compute_hash, deepcopy_exclude,
-# the lsd_studio save call). We detect by TYPE so a stray handle anywhere in the
-# graph is caught regardless of attribute name.
+# Detected by TYPE, so a stray handle anywhere in the graph is caught whatever its name.
 _EXTERNAL_TYPE_NAMES = {
     "Tensor", "Parameter",                       # torch
     "Module",                                    # nn.Module (matched via mro search)
@@ -72,16 +57,16 @@ _external_cache = weakref.WeakKeyDictionary()
 
 
 def _torch_types():
-    """Lazily resolve (Tensor, nn.Module) for a direct, alias-proof issubclass
-    check alongside the string match (L3). Cached; torch is already imported when
-    the app runs."""
+    """Resolve PyTorch types only after PyTorch has been loaded."""
     cached = getattr(_torch_types, "_cache", False)
     if cached is False:
+        torch = sys.modules.get('torch')
+        if torch is None:
+            return None
         try:
-            import torch
             cached = (torch.Tensor, torch.nn.Module)
-        except Exception:
-            cached = None
+        except AttributeError:
+            return None
         _torch_types._cache = cached
     return cached
 
@@ -152,56 +137,6 @@ def _is_external(obj):
     return v
 
 
-_DATA_PRIMITIVE = (int, float, bool, complex, str, bytes, bytearray, type(None))
-
-
-def _is_foreign(obj):
-    """Catch-all for objects that are neither our data nor picklable Python state:
-    C-extension handles (glfw windows, GL/imgui/pybind objects with a raw ``_ptr``),
-    etc. They're stubbed to None — mirroring to_dict's "unknown non-primitive -> None"
-    fallthrough, which is exactly why the current save survives a live root full of
-    live handles.
-
-    A plain Python object WITH a real instance ``__dict__`` is NOT foreign: the
-    general-purpose reduce path handles it (so v2 works on arbitrary classes, not
-    just DictConversion). Only handle-like objects with no picklable ``__dict__``
-    are dropped."""
-    if isinstance(obj, _DATA_PRIMITIVE):
-        return False
-    if isinstance(obj, (list, tuple, dict, set, frozenset)):
-        return False
-    if isinstance(obj, (Enum, type)):
-        return False
-    if isinstance(obj, DictConversion):
-        return False
-    if callable(obj):                       # functions/methods/handles -> reducer_override
-        return False
-    return not isinstance(getattr(obj, "__dict__", None), dict)
-
-
-_HEAPTYPE = 1 << 9                           # Py_TPFLAGS_HEAPTYPE
-
-
-def _unsafe_to_reconstruct(obj):
-    """Final safety net for the generic reduce path: instances of NON-HEAP
-    C-extension types can't be safely ``cls.__new__()``'d on load (weakref
-    proxies, datetime, pybind/cython objects, …). Everything we genuinely handle
-    is excluded here; the rest are dropped to None, mirroring to_dict dropping
-    unknown non-primitives. Prevents 'object.__new__(X) is not safe' load crashes
-    from any C object that slipped past the specific filters."""
-    t = type(obj)
-    if t.__module__ == "builtins":
-        return False                        # int/str/list/tuple/dict/fn/... native
-    if isinstance(obj, (Enum, type, DictConversion)):
-        return False
-    if isinstance(obj, (types.FunctionType, types.BuiltinFunctionType, types.MethodType)):
-        return False
-    try:
-        return not (t.__flags__ & _HEAPTYPE)
-    except Exception:
-        return False
-
-
 _unpicklable_class_cache = weakref.WeakKeyDictionary()
 
 
@@ -222,10 +157,8 @@ def _compute_unpicklable_class(obj):
 
 
 def _is_unpicklable_class(obj):
-    """A class object pickle can't reference by qualname — dynamically generated
-    (the bubbling converter classes: Bubbling_GeneralParse etc.) or `<locals>`.
-    Stub to None for now (the bubbling classes are runtime-built; long-term they
-    could be made pickleable). Mirrors pickle's own findability test."""
+    """A class pickle can't reference by qualname (built at runtime, or `<locals>`):
+    saved as None. Mirrors pickle's own findability test."""
     if not isinstance(obj, type):
         return False
     v = _unpicklable_class_cache.get(obj)
@@ -241,30 +174,9 @@ def _is_unpicklable_class(obj):
 # ────────────────────────────────────────────────────────────────────────────
 # schema-safe reconstruction
 # ────────────────────────────────────────────────────────────────────────────
-# Hardcoded suppression set, from from_dict's BASE_EXCLUDED (dict_conversion 72-75).
-# The non-underscore members matter (underscore'd are caught by the _-rule):
-#   class_names / hash / outliner_expanded_h / modules_imported.
-# NOTE (recon correction): @exclude / __excluded_attrs__ does NOT suppress
-# serialization - it only suppresses @live invalidation. The real serialization
-# suppressors are __no_save__ (@no_save) and the instance's `excluded` attr
-# (to_dict 232-249). So `id`/`tint`/`name` (which are only in the base @exclude)
-# ARE serialized today - and will be here too, which also keeps `id` STABLE across
-# the round-trip (resolving recon open-risk 6.5).
-_BASE_SUPPRESS = frozenset({
-    "class_names", "hash", "outliner_expanded_h", "modules_imported",
-    "_parent", "_parent_key", "_children",
-})
-
-# The runtime-only field names the studio drops at its to_dict call site
-# (lsd_studio.py:8567). The save call must pass this (or its own list) as
-# `excluded=` so v2 doesn't serialize live GPU/GL-adjacent state / caches.
-STUDIO_SAVE_EXCLUDED = frozenset({
-    "search_results", "previous_mouse_x", "previous_mouse_y", "last_mouse_x", "last_mouse_y",
-    "root", "ui_stack", "view_state", "tooltip_position", "tooltip_value", "state",
-    "start_render_time", "selected_index", "tooltip_height", "total_render_time",
-    "selected_box", "cuda_buffer", "buffer", "all_settings", "labels",
-    "layer_hashes", "sub_layer_hashes",
-})
+# Never saved besides _-prefixed and @no_save fields. @exclude only hides a field
+# from draw_any; `id` is saved so it stays stable across a round trip.
+_BASE_SUPPRESS = frozenset({"hash"})
 
 
 def _suppressed(obj, excluded=()):
@@ -274,7 +186,7 @@ def _suppressed(obj, excluded=()):
     ns = getattr(type(obj), "__no_save__", None)
     if ns:
         s |= set(ns)
-    inst_excl = getattr(obj, "excluded", None)        # to_dict reads self.excluded
+    inst_excl = getattr(obj, "excluded", None)        # an object's own drop list
     if inst_excl:
         try:
             s |= set(inst_excl)
@@ -287,9 +199,9 @@ _MISSING = object()
 
 
 def _equals_default(v, dv):
-    """to_dict's omit rules: scalar/enum/tuple/None equal to default; an EMPTY
-    container whose default is also empty; a DictConversion that IS the default
-    (identity). Non-empty containers are always kept."""
+    """Omitted on save: a scalar, enum, tuple or None equal to the default; an EMPTY
+    container whose default is also empty; a pristine DictConversion that IS the
+    default. Non-empty containers are always kept."""
     if isinstance(v, (int, float, str, bool, bytes, Enum, tuple, type(None))):
         try:
             return bool(v == dv)
@@ -302,8 +214,8 @@ def _equals_default(v, dv):
         # field was absent from the old pickle, _reconstruct fills it with the
         # default instance's OWN object (plain Python, shared identity) - and
         # runtime mutations then land inside that shared default. Omitting on
-        # identity alone silently discarded such state on every save (this ate
-        # GlobalSearchStore.counts). Omit only when the object is also
+        # identity alone silently discarded such state on every save. Omit only
+        # when the object is also
         # pristine, i.e. carries no diverged state of its own.
         if v is not dv:
             return False
@@ -315,18 +227,11 @@ def _equals_default(v, dv):
 
 
 def _save_state(obj, excluded=()):
-    """The attributes load/save owns, mirroring to_dict's selection AND its
-    DELTA-FROM-DEFAULT encoding: public (non-_) ∩ not (BASE_EXCLUDED ∪
-    caller-excluded ∪ __no_save__ ∪ self.excluded), with any field equal to the
-    class default OMITTED. cls() reconstruction seeds the omitted fields back to
-    their defaults on load, so the omission is lossless.
-
-    Two reasons this matters (a full snapshot ballooned the file ~20x vs the
-    legacy .ini and let runtime state accrete):
-      * smaller blob — only diverging fields are written;
-      * iterate the DEFAULT instance's public keys (like to_dict), so attributes
-        that exist on `obj` but not on a fresh default (runtime-injected) are NOT
-        serialized and can't accumulate across save/load cycles."""
+    """The fields saved for `obj`: public (non-_) and not suppressed (_BASE_SUPPRESS,
+    caller-excluded, __no_save__, self.excluded), with any field equal to the class
+    default OMITTED; restore seeds it back from the default, so this is lossless.
+    Keys come from the DEFAULT instance, so attributes injected at runtime are
+    never saved and can't accumulate across save/load cycles."""
     if getattr(type(obj), "__missing_saved_path__", None):
         # There is no schema/default to compare against. Every recovered field
         # belongs to the saved payload; delta filtering would erase it again.
@@ -340,123 +245,27 @@ def _save_state(obj, excluded=()):
             default = cls()
         except Exception:
             default = None
-    # Iterate the default's public keys (to_dict parity); fall back to obj's own.
+    # Iterate the default's public keys; fall back to obj's own.
     src = default if default is not None else obj
     out = {}
     for k in list(vars(src).keys()):
         if k.startswith("_") or k in sup:
             continue
         v = getattr(obj, k, None)
-        if isinstance(v, types.MethodType):          # @live-injected bound methods
+        if isinstance(v, types.MethodType):          # bound methods stored on the instance
             continue
         if default is not None:
             dv = getattr(default, k, _MISSING)
             if dv is not _MISSING and _equals_default(v, dv):
                 continue
         out[k] = v
-    # dlt_count prune countdown (to_dict's mechanism, dict_conversion:265-269).
-    # ALWAYS serialize it decremented - bypassing the delta-omission above - so an
-    # unused object counts down across saves to <= 0, at which point persistent_id
-    # drops it. Without this, draw_state_registry grows unbounded (dlt_count would
-    # remain at its default and never count down). Used objects are subject to
-    # save_draw_state_for (=1) each render, so they survive; unused ones don't.
+    # dlt_count prune countdown: ALWAYS saved decremented, bypassing the delta
+    # omission, so an unused object counts down across saves to <= 0 and
+    # persistent_id drops it. A used one is reset each render and survives.
     dc = getattr(obj, "dlt_count", None)
     if type(dc) is int:
         out["dlt_count"] = dc - 1
     return out
-
-
-# The @live new_init injection plan (which names to copy into __dict__) depends
-# only on the class - cache the dir(cls) walk ONCE per class, not per instance.
-# WeakKeyDictionary so hotswapped classes don't pin stale plans (M3).
-_live_inject_cache = weakref.WeakKeyDictionary()
-
-
-def _live_inject_plan(cls):
-    plan = _live_inject_cache.get(cls)
-    if plan is None:
-        plan = []
-        try:
-            from meltygui.core.rendering.core_decoration import auto_eval
-        except ImportError:
-            auto_eval = ()                       # module absent - empty plan (L1)
-        for name in dir(cls):
-            try:
-                attr = getattr(cls, name, None)
-                if callable(attr) and getattr(attr, "_add_to_dict", False):
-                    plan.append(("method", name))
-                elif auto_eval and isinstance(attr, auto_eval) and attr.fget is not None:
-                    plan.append(("auto_eval", name, attr))
-            except Exception:
-                continue                         # a single bad descriptor shouldn't nuke the rest
-        try:
-            _live_inject_cache[cls] = plan
-        except TypeError:
-            pass
-    return plan
-
-
-def _seed_defaults(obj):
-    """Cheaply bring a __new__'d instance up to 'freshly constructed' defaults,
-    WITHOUT the slow cls() path, so saved state can overlay and new fields default.
-
-    Replicates the construction side-effects pickle's __new__ skips (recon §2):
-      1. re-arm the @live init guard (so __post_init__'s setattrs don't invalidate)
-      2. @live new_init descriptor injection (_add_to_dict methods + auto_eval)
-      3. __post_init__ scaffolding (_parent/_children/id/hash/tint/_exclude_attrs)
-      4. __field_defaults__ backfill (FieldMeta class-body field defaults)
-      5. _instances registration
-    Class-body field defaults not backfilled still resolve via the class attribute,
-    so getattr(obj, new_field) returns the default regardless — schema-add safe.
-    """
-    cls = type(obj)
-    # Must match @live new_setattr's guard name exactly (invalidation_decoration.py:19)
-    # so __post_init__'s setattrs are suppressed. (M4's id(cls) rename would desync
-    # this from @live's naming scheme; the identically-named-nested-class collision is
-    # @live's documented behavior, not ours to change unilaterally.)
-    init_flag = f"__{cls.__name__}_initializing__"
-    object.__setattr__(obj, init_flag, True)
-    try:
-        # (2) @live new_init loop: inject _add_to_dict methods + auto_eval descrs
-        # (plan is cached per-class so this is a short list walk, not dir(cls))
-        for entry in _live_inject_plan(cls):
-            try:
-                if entry[0] == "method":
-                    obj.__dict__[entry[1]] = getattr(obj, entry[1])
-                else:
-                    obj.__dict__[entry[1]] = entry[2].fget.__get__(obj, cls)
-            except Exception:
-                pass
-        # (3) __post_init__
-        post = getattr(obj, "__post_init__", None)
-        if callable(post):
-            try:
-                post()
-            except Exception:
-                pass
-        # (4) field defaults. Deepcopy MUTABLE containers so seeded instances don't
-        # alias one shared class-default list/dict (H5 - FieldMeta.__call__ has the
-        # same original bug; fix it once default-diffing omits these on save).
-        for k, v in getattr(cls, "__field_defaults__", {}).items():
-            if k not in obj.__dict__:
-                if isinstance(v, (dict, list, set)):
-                    try:
-                        v = copy.deepcopy(v)
-                    except Exception:
-                        pass
-                try:
-                    object.__setattr__(obj, k, v)
-                except Exception:
-                    pass
-        # (5) instance registry
-        insts = getattr(cls, "_instances", None)
-        if insts is not None:
-            try:
-                insts.add(obj)
-            except Exception:
-                pass
-    finally:
-        object.__setattr__(obj, init_flag, False)
 
 
 def _default_for(cls):
@@ -480,7 +289,7 @@ _collect = None
 
 # Per-class copy plan: which default keys are plain (just assign), mutable
 # CONTAINERS (need a fresh per-instance .copy()), or SELF-REFERENCES (rebind to the
-# new instance - DrawState._parent = self). Computed ONCE per class from its default
+# new instance). Computed ONCE per class from its default
 # so _reconstruct doesn't isinstance() every attribute of every object (that was
 # ~3.6M isinstance calls per load). 'id'/'hash' are set explicitly, skipped here.
 _copy_plan_cache = weakref.WeakKeyDictionary()
@@ -504,7 +313,7 @@ def _copy_plan(cls, default):
     plain, containers, selfrefs = [], [], []
     for k, v in default.__dict__.items():
         if k in ("id", "hash") or isinstance(v, types.MethodType):
-            continue                         # set explicitly or @live-injection
+            continue                         # set explicitly, or a bound method
         if v is default:
             selfrefs.append(k)
         elif isinstance(v, (dict, list, set)):
@@ -516,7 +325,7 @@ def _copy_plan(cls, default):
         elif _shared_default(v):
             plain.append(k)
         else:
-            # Resource owners (e.g. FolderIcons), nested state and locks
+            # Resource owners, nested state and locks
             # must be constructed for each restored view, never borrowed
             # from the cached template or blindly deep-copied.
             plan = False
@@ -534,12 +343,11 @@ def _reconstruct(cls):
     """Copy simple defaults; construct fresh instances for resource-owning classes.
     The cached default already ran the full
     __init__/__post_init__/FieldMeta chain once, so it carries every attribute
-    (incl. underscore attrs set only in __init__, e.g. _snapshot_visible). Copying
-    it skips ~270 @live-wrapped setattrs PER object (DrawState.__init__ alone fired
-    ~1.7M -> ~1.4s on the live graph). Pickle then overlays the saved public state.
+    (incl. underscore attrs set only in __init__). Copying it skips running __init__
+    per object. Pickle then overlays the saved public state.
 
     Uses a cached per-class plan (no per-attribute isinstance), rebinds self-loops
-    (DrawState._parent = self) to this instance, gives each instance fresh mutable
+    to this instance, gives each instance fresh mutable
     containers via .copy() (defaultdict-safe), and a unique id (overlaid if saved).
     Uses full cls() for defaults owning resources or nested mutable state."""
     default = _default_for(cls)
@@ -618,27 +426,42 @@ def _resolve_enum(cls, name, value):
         return None
 
 
-def _callable_ref(fn):
-    """A function/handle pickle can't take by plain reference -> dict_conversion's
-    resolvable marker (handles render-func registry handles + module refs)."""
-    return (_resolve_callable, (DictConversion.serialize_callable(fn),))
+def serialize_callable(value):
+    """A function -> (qualname, module), or None when it has no importable name."""
+    module = getattr(value, "__module__", None)
+    qualname = getattr(value, "__qualname__", None)
+    if module and qualname and "<locals>" not in qualname:
+        return (qualname, module)
+    return None
 
 
 def _resolve_callable(ref):
+    """Inverse of serialize_callable: the live function now at that name, or None."""
     if ref is None:
         return None
-    return DictConversion.resolve_callable(ref)
+    name, module = ref[0], canonical_name(ref[1])
+    path = canonical_name(f"{module}.{name}")
+    if path != f"{module}.{name}":
+        module, name = path.rsplit(".", 1)
+    try:
+        obj = importlib.import_module(module)
+    except Exception as e:
+        log.warning("load_save_v2: cannot import %r: %s", module, e)
+        return None
+    for part in name.split("."):
+        obj = getattr(obj, part, None)
+        if obj is None:
+            log.warning("load_save_v2: %s.%s not found", module, name)
+            return None
+    return obj
 
 
 def _needs_callable_ref(fn):
     """True only when pickle's default save_global would FAIL for this function:
-    a lambda/<locals>, or — the hotswap case — the live object is no longer the
-    same object as module.qualname (a recompiled @render_func). A NORMAL function
-    whose module.qualname IS itself must return False, so it's saved by reference
-    (save_global), NOT via a serialize_callable reduce. (Routing every function
-    through serialize_callable is infinite recursion: the reduce's own callable
-    `_resolve_callable` is itself a function that would route through
-    serialize_callable, forever.)"""
+    a lambda/<locals>, or (hotswap) the live object is no longer module.qualname.
+    A normal function must return False and save by reference: routing every
+    function through serialize_callable recurses forever, since the reduce's own
+    `_resolve_callable` is a function too."""
     qn = getattr(fn, "__qualname__", "") or ""
     mod = getattr(fn, "__module__", None)
     if not mod or "<locals>" in qn or "<lambda>" in qn:
@@ -662,22 +485,24 @@ class _PicklerOverrides:
     # Shared by the C pickler (fast) and the pure-Python pickler (deep-chain safe).
     def __init__(self, *a, excluded=None, **k):
         super().__init__(*a, **k)
-        # caller-level field-level drops (the studio's read-only list) - C1
+        # the caller's field-name drops (app_session.EXCLUDED)
         self._excluded = frozenset(excluded) if excluded else ()
+        # Do not import the optional prototype on normal saves.
+        native = sys.modules.get('meltygui.core.rendering._gui_native')
+        self._native_state_type = native.NativeState if native is not None else None
 
     def persistent_id(self, obj):
-        # Positive rule mirroring to_dict: KEEP primitives, enums, enums,
-        # referenceable classes, callables, and our own DictConversion. DROP
-        # EVERYTHING ELSE to None. to_dict only ever deep-serializes
-        # DictConversion and lets all other object fall through to None... so a
-        # live root full of helper objects / C handles / weakref proxies / etc
-        # serializes cleanly without per-type whack-a-mole.
+        # KEEP primitives, containers, enums, referenceable classes, callables, native
+        # view states and DictConversion; DROP everything else to None, so a graph
+        # holding helpers, C handles or weakref proxies saves without per-type rules.
         if obj is None or isinstance(obj, (bool, int, float, complex, str, bytes, bytearray)):
             return None
         if isinstance(obj, (list, tuple, dict, set, frozenset)):
             return None
         if isinstance(obj, Enum):
             return None
+        if type(obj) is self._native_state_type:
+            return 'DROP' if obj.dlt_count <= 0 else None
         # External resources / weakrefs/proxies. Checked via type(obj) (proxy-safe:
         # a weakref proxy masquerades as its referent through __class__) BEFORE the
         # DictConversion check below, so a proxy-to-DictConversion is still dropped.
@@ -695,25 +520,19 @@ class _PicklerOverrides:
         if isinstance(obj, (types.FunctionType, types.BuiltinFunctionType,
                             types.MethodType)):
             return None
-        # ANY object whose class can't be referenced by qualname can't be
-        # reconstructed -> drop it. Crucially this is BEFORE the callable-keep below,
-        # because bubbling converter dicts are CALLABLE (they have __call__) yet
-        # their class is dynamic: without this check'd reach pickle's default NEWOBJ
-        # reduction, whose class arg then drops to None -> "NEWOBJ class argument
-        # must be a type, not NoneType" on load.
+        # An object whose class can't be referenced by qualname can't be rebuilt:
+        # drop it BEFORE the callable-keep below, or a callable of a dynamic class
+        # reaches NEWOBJ with a None class and the load fails.
         if getattr(type(obj), "__missing_saved_path__", None):
             return None
         if _is_unpicklable_class(type(obj)):
             return "DROP"
-        # Other callables whose class IS referenceable (e.g. _LazyRenderFunc) -> keep.
+        # Other callables whose class IS referenceable -> keep.
         if callable(obj):
             return None
         if isinstance(obj, DictConversion):
-            # dlt_count prune (to_dict parity): any object whose delete-countdown has
-            # reached <= 0 (an unused draw_state - used states are reset to
-            # save_draw_state_for each frame) is DROPPED, so draw_state_registry
-            # doesn't grow unbounded. Its registry slot becomes None on load and the
-            # studio's draw_state_registry cleanup removes it.
+            # An object whose delete countdown (dlt_count) ran out is DROPPED; its
+            # slot loads as None and app_session.prune removes it.
             dc = getattr(obj, "dlt_count", None)
             if type(dc) is int and dc <= 0:
                 return "DROP"
@@ -723,9 +542,11 @@ class _PicklerOverrides:
         ng = _numpy_generic()
         if ng is not None and isinstance(obj, ng):
             return None
-        return "DROP"                           # any other type -> stub to None (to_dict parity)
+        return "DROP"                           # any other type -> None
 
     def reducer_override(self, obj):
+        if type(obj) is self._native_state_type:
+            return (type(obj), (), obj.save_state(list(self._excluded)))
         if isinstance(obj, type) and getattr(obj, "__missing_saved_path__", None):
             return (restore_saved_class, (obj.__missing_saved_path__,))
         if (getattr(type(obj), "__missing_saved_path__", None)
@@ -734,28 +555,18 @@ class _PicklerOverrides:
         # enums BY NAME
         if isinstance(obj, Enum):
             return _enum_ref(obj)
-        # Functions/methods: ALWAYS reference by name (serialize_callable), never
-        # by pickle's default save_global. save_global does an IDENTITY check
-        # (the live object must equal module.qualname), which FAILS for any
-        # hotswapped @render_func - the live function in the graph is a stale
-        # object while the module attribute points to the recompiled one
-        # ("not the same object as ...text_editor.draw_text"). Name resolution
-        # via resolve_callable re-binds to the CURRENT object, surviving hotswap.
+        # Functions: by name when save_global's identity check would fail (a
+        # hotswapped function is no longer module.qualname); _resolve_callable
+        # binds the current object on load.
         if isinstance(obj, (types.FunctionType, types.BuiltinFunctionType,
                             types.MethodType)):
             if _needs_callable_ref(obj):                 # only when save_global fails
-                ref = DictConversion.serialize_callable(obj)
+                ref = serialize_callable(obj)
                 if ref is not None:
                     return (_resolve_callable, (ref,))
             return NotImplemented                        # normal fn -> save_global (no recursion)
-        # Container SUBCLASSES (RenderHost / _BubblingDict are dict subclasses) ->
-        # serialize as the PLAIN container plus CONTENTS, mirroring to_dict
-        # (which recurses any dict/list/set as a plain one, dropping the subclass
-        # type). pickle's DEFAULT for a container subclass is NEWOBJ(our_type),
-        # which crashes when the type is DYNAMIC - it gets dropped to None ->
-        # "NEWOBJ class argument must be a type, not NoneType". Items are pickled
-        # recursively, so nested DictConversions/primitives work. (DictConversion
-        # is skipped so its own reducer still runs.)
+        # Container subclasses save as the plain container plus contents: pickle's
+        # NEWOBJ(subclass) fails on load when the subclass is dynamic.
         if not isinstance(obj, DictConversion):
             t = type(obj)
             if t is not dict and isinstance(obj, dict):
@@ -766,26 +577,18 @@ class _PicklerOverrides:
                 return (set, (list(obj),))
             if t is not frozenset and isinstance(obj, frozenset):
                 return (frozenset, (list(obj),))
-        # Any OTHER callable that isn't a class (e.g. _LazyRenderFunc registry
-        # handles, render_func wrappers): decide by whether serialize_callable can
-        # produce a resolvable marker, not just a class-name substring (M1). If it
-        # can't be referenced, fall through (pickle will error loudly, which is
-        # correct - we don't silently drop any unknown callable).
+        # Any other callable that isn't a class saves by name when it has one; one
+        # that can't be referenced falls through and pickle errors loudly.
         if callable(obj) and not isinstance(obj, type) and type(obj).__module__ != "builtins":
-            if DictConversion.serialize_callable(obj) is not None:
-                return _callable_ref(obj)
-        # our domain objects -> cycles-safe reduce with filtered state (3-tuple
-        # form so pickle memoizes the instance before applying state -> cycles OK).
-        # Restricted to DictConversion (persistent_id has already dropped every
-        # other object to None), mirroring to_dict's "only DictConversion is
-        # deep-serialized" rule.
+            ref = serialize_callable(obj)
+            if ref is not None:
+                return (_resolve_callable, (ref,))
+        # DictConversion: cycle-safe 3-tuple reduce (pickle memoizes the instance
+        # before applying state) with the filtered state.
         if isinstance(obj, DictConversion):
             return (_reconstruct, (type(obj),), _save_state(obj, self._excluded))
-        # numpy scalars (np.float64 isinstance float, np.int64 isinstance int, ...)
-        # -> a PYTHON primitive, mirroring to_dict (its str/eval codec does the
-        # same). Their native pickle reduce is (scalar, (numpy.dtype, bytes)), and
-        # the catch-all drops the dtype to None -> "scalar() argument 1 must be
-        # numpy.dtype, not None" on load. obj.item() yields the Python value.
+        # numpy scalars -> a Python primitive: their own reduce carries a dtype the
+        # catch-all would drop to None.
         ng = _numpy_generic()
         if ng is not None and isinstance(obj, ng):
             try:
@@ -813,7 +616,6 @@ class _UnpicklerOverrides:
         raise pickle.UnpicklingError(f"unknown persistent id {pid!r}")
 
     def find_class(self, module, name):
-        from meltygui.core.module_names import canonical_name
         old_path = f"{module}.{name}"
         path = canonical_name(old_path)
         if path != old_path and path.endswith("." + name):
@@ -822,34 +624,16 @@ class _UnpicklerOverrides:
             module, name = path.rsplit(".", 1)
         else:
             module = canonical_name(module)
-        # Legacy-pickle recovery: a numpy scalar saved before the ng-conversion fix
-        # has a (numpy...scalar, (dtype, ...)) reduce that would crash. Hand it to a
-        # tolerant reconstructor (recovers as 0.0). New saves don't use numpy scalar.
+        # A numpy scalar pickled before primitives were enforced: recover as 0.0.
         if name == "scalar" and "numpy" in module:
             return _recover_numpy_scalar
-        # Try the normal path first (fast, correct when nothing moved).
         try:
             return super().find_class(module, name)
-        except Exception:
-            pass
-        # Fuzzy fallback via ClassUtility - handles moved / nested / re-rooted
-        # classes the same way instantiate_from_class_path does.
-        try:
-            ClassUtility().initialize_class_names("meltygui")
-        except Exception:
-            pass
-        try:
-            obj = DictConversion.instantiate_from_class_path(f"{module}.{name}")
         except Exception as error:
-            # Importing the current source can fail (including SyntaxErrors) even
-            # though the saved graph is intact. The fuzzy retry is optional too.
+            # A deleted class, or source that fails to import, must not make the
+            # session unreadable: keep its fields and identity, also on re-save.
             log.warning("Cannot resolve saved class %s.%s: %s", module, name, error)
-            obj = None
-        if obj is not None:
-            return type(obj)
-        # A deleted class must not make the entire session unreadable. Preserve
-        # its fields and graph identity, including when this session is re-saved.
-        return missing_saved_class(f"{module}.{name}")
+            return missing_saved_class(f"{module}.{name}")
 
 
 class LSDUnpickler(_UnpicklerOverrides, pickle.Unpickler):
@@ -863,13 +647,8 @@ class LSDUnpicklerPy(_UnpicklerOverrides, pickle._Unpickler):
 # ────────────────────────────────────────────────────────────────────────────
 # public API
 # ────────────────────────────────────────────────────────────────────────────
-import threading
-
-# The live graph is far deeper than Python's default 1000 recursion limit
-# (the studio's to_dict guards against up to 10000, and unlike to_dict - which
-# flattens DictConversions into a flat hash-table - pickle recurses the full
-# reference chain). Deep recursion needs BOTH a large Python limit and a large
-# thread stack, so run save/load on a worker thread with a big stack.
+# A deep reference chain needs BOTH a large Python recursion limit and a large
+# thread stack, so the pure-Python fallback runs on a worker thread with a big stack.
 _RECURSION_LIMIT = 1_000_000
 _STACK_SIZE = 256 * 1024 * 1024          # worker stack for the rare deep-graph
                                          # pure-Python fallback (only allocated then)
@@ -915,9 +694,7 @@ def _dump_with(PicklerCls, obj, excluded):
 
 
 def dumps(obj, excluded=None):
-    """Pickle `obj` to bytes. `excluded` is the caller-level field-name drop list
-    (pass the same list the studio gives to_dict, e.g. STUDIO_SAVE_EXCLUDED) so
-    runtime-only buffers/caches aren't serialized (C1).
+    """Pickle `obj` to bytes. `excluded` names fields never to save (app_session.EXCLUDED).
 
     Cycles are fine (pickle's memo handles them). Common case: the fast C pickler
     runs DIRECTLY on the calling thread — it self-limits at Python 3.12's
@@ -953,64 +730,6 @@ def loads(data, *, vis=None, root=None, run_on_load=True):
     return obj
 
 
-# ---------------------------------------------------------------------------
-# Session path selection (`py latent_descent.py --load_from X --save_to Y`)
-# ---------------------------------------------------------------------------
-
-LOAD_FROM_ENV = "LSD_LOAD_FROM"     # env fallbacks for hosts that call main()
-SAVE_TO_ENV = "LSD_SAVE_TO"         # ignore argv (the launcher)
-
-
-def pkl_path_for(path):
-    """The pickle a session file name denotes: `custom.ini` -> `custom.pkl`,
-    `x.pkl` -> itself, an extension-less backup name -> name + `.pkl`
-    (splitext would mangle the dotted backup names)."""
-    path = str(path)
-    if path.endswith(".pkl"):
-        return path
-    if path.endswith(".ini"):
-        return path[:-4] + ".pkl"
-    return path + ".pkl"
-
-
-def ini_sibling_for(path):
-    """The legacy `.ini` (custom_data) that rides beside a session pickle."""
-    path = str(path)
-    if path.endswith(".ini"):
-        return path
-    if path.endswith(".pkl"):
-        return path[:-4] + ".ini"
-    return path + ".ini"
-
-
-def resolve_session_paths(argv=None, environ=None, root=None):
-    """(load_from, save_to) absolute paths, or None where nothing was asked.
-
-    `--load_from FILE` / `--save_to FILE` on argv win; the `LSD_LOAD_FROM` /
-    `LSD_SAVE_TO` env vars are the fallback. Relative paths resolve against
-    `root` (the repo root, the cwd of a direct launch). Unknown argv entries
-    are left alone (the model flag is parsed elsewhere with parse_known_args).
-    """
-    import argparse
-    argv = list(sys.argv[1:] if argv is None else argv)
-    environ = os.environ if environ is None else environ
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--load_from", "--load-from", dest="load_from", default=None)
-    parser.add_argument("--save_to", "--save-to", dest="save_to", default=None)
-    args, _unknown = parser.parse_known_args(argv)
-    load_from = args.load_from or environ.get(LOAD_FROM_ENV) or None
-    save_to = args.save_to or environ.get(SAVE_TO_ENV) or None
-    root = os.getcwd() if root is None else str(root)
-
-    def _abs(value):
-        if not value:
-            return None
-        value = os.path.expanduser(str(value))
-        return value if os.path.isabs(value) else os.path.join(root, value)
-
-    return _abs(load_from), _abs(save_to)
-
-
 def save(obj, path, excluded=None):
     """Atomic save: serialize FULLY first (so a dump failure leaves the existing
     pkl untouched — never a truncated/empty file), then temp-write + rename so a
@@ -1030,15 +749,9 @@ def load(path, *, vis=None, run_on_load=True):
 
 
 def _post_load(graph_root, collected, *, vis=None, root=None):
-    """Replicate from_dict's final pass (which __setstate__ can't, lacking context):
-      1. collect every DictConversion into root._instantiated_objects (id->inst),
-      2. fire on_load(vis, root) on each (mirrors dict_conversion 207-221).
-
-    `collected` is every DictConversion reconstructed during the load (gathered in
-    _reconstruct), so we DON'T re-walk the graph — that walk pushed every primitive
-    __dict__ value onto a stack (millions of list.pop/id() calls). Studio-specific
-    fixups (_parent_tensor_frame rebind, save_config pruning, draw_state_registry
-    validation) belong in the studio swap, not here."""
+    """After a load: index every restored DictConversion by id in
+    root._instantiated_objects and call on_load(vis, root) on each. `collected`
+    comes from _reconstruct, so the graph is not walked again."""
     if collected is None:                        # e.g. plain-pickle path with no collect
         collected = [graph_root] if isinstance(graph_root, DictConversion) else []
     instantiated = {getattr(o, "id", id(o)): o for o in collected}

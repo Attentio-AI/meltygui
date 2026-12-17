@@ -3,7 +3,6 @@ import bisect
 import math
 import weakref
 
-from meltygui.core.conversion.bubbling import _BubblingDictMixin, install_bubbling
 from meltygui.model.texture_model import TextureId
 
 
@@ -59,6 +58,7 @@ def hdr_ramp(hue_at, peak=16.0, chroma=1.0, white_from=0.55, n=1024):
     from meltygui.hdr_color import linear_to_srgb
     from meltygui.hdr_color import oklab_max_chroma
     from meltygui.hdr_color import oklab_to_linear
+    from meltygui.hdr_color import SRGB_TO_P3
     peak_lightness = _cbrt(peak)
     out = []
     for i in range(n):
@@ -67,7 +67,7 @@ def hdr_ramp(hue_at, peak=16.0, chroma=1.0, white_from=0.55, n=1024):
         hue = hue_at(u)
         w = min(1.0, max(0.0, (u - white_from) / (1.0 - white_from)))
         envelope = 1.0 - w * w * (3.0 - 2.0 * w)
-        c = chroma * envelope * oklab_max_chroma(lightness, hue, peak) if chroma else 0.0
+        c = chroma * envelope * oklab_max_chroma(lightness, hue, peak, gamut=SRGB_TO_P3) if chroma else 0.0
         lin = oklab_to_linear((lightness, c * math.cos(hue), c * math.sin(hue)))
         out += [linear_to_srgb(v) for v in lin]
     return out
@@ -164,6 +164,7 @@ def hdr_diverging(hue_neg, hue_pos, peak=16.0, top=0.79, chroma=1.0,
     from meltygui.hdr_color import linear_to_srgb
     from meltygui.hdr_color import oklab_max_chroma
     from meltygui.hdr_color import oklab_to_linear
+    from meltygui.hdr_color import SRGB_TO_P3
     end = top * _cbrt(peak)
     out = []
     for i in range(n):
@@ -173,7 +174,7 @@ def hdr_diverging(hue_neg, hue_pos, peak=16.0, top=0.79, chroma=1.0,
         lightness = center + t * (end - center)
         w = min(1.0, t / pale)
         envelope = w * w * (3.0 - 2.0 * w)
-        c = chroma * envelope * oklab_max_chroma(lightness, hue, peak)
+        c = chroma * envelope * oklab_max_chroma(lightness, hue, peak, gamut=SRGB_TO_P3)
         lin = oklab_to_linear((lightness, c * math.cos(hue), c * math.sin(hue)))
         out += [linear_to_srgb(x) for x in lin]
     return out
@@ -313,64 +314,162 @@ def lut_values(luts, name):
 
 
 class LutTexture(TextureId):
-    """A flat RGB palette that behaves as its current OpenGL texture ID."""
+    """A flat RGB palette that behaves as its current OpenGL texture ID.
+
+    Assigning `colors` marks the GL texture and every CUDA copy stale; they
+    re-upload on their next use. A LutPalette does that for each edit.
+    """
 
     def __init__(self, colors):
         from OpenGL.GL import GL_TEXTURE_1D
         super().__init__(GL_TEXTURE_1D)
         self.colors = colors
 
+    @property
+    def colors(self):
+        return self._colors
+
+    @colors.setter
+    def colors(self, colors):
+        self._colors, self._content = colors, None
+
+    def _rows(self):
+        """(content hash, float32 (n, 3) rows), made once per edit."""
+        if self._content is None:
+            import numpy as np
+            self._content = (hash(tuple(self._colors)),
+                             np.asarray(self._colors, dtype=np.float32).reshape(-1, 3))
+        return self._content
+
     def _upload(self, state):
-        return state.texture1d('texture', self.colors, version=hash(tuple(self.colors)))
+        version, rows = self._rows()
+        return state.texture1d('texture', rows, version=version)
 
     def cuda(self, device):
         """The same palette on the tensor's device, refreshed when colours change."""
         from meltygui.model.cuda_buffer_model import parameter_buffer
-        import numpy as np
-        return self._state().get(
-            ('cuda_lut', str(device)),
-            lambda: parameter_buffer(np.asarray(self.colors, dtype=np.float32).reshape(-1, 3), device),
-            deps=tuple(self.colors))
+        version, rows = self._rows()
+        return self._state().get(('cuda_lut', str(device)),
+                                 lambda: parameter_buffer(rows, device), deps=version)
 
 
-class LutPalette(_BubblingDictMixin, dict):
+class _Colors(list):
+    """A palette's colour list. Every edit tells the palette; copies are plain lists."""
+
+    __slots__ = ('_palette',)
+
+    def __setitem__(self, index, value):
+        if isinstance(index, slice):
+            value = list(value)
+        if list.__getitem__(self, index) == value:  # views write back unchanged values every frame
+            return
+        list.__setitem__(self, index, value)
+        self._palette._edited(self)
+
+    def __reduce__(self):
+        return list, (list(self),)
+
+
+def _edit(method):
+    def edit(self, *args, **kwargs):
+        result = method(self, *args, **kwargs)
+        self._palette._edited(self)
+        return result
+    edit.__name__ = method.__name__
+    return edit
+
+
+for _name in ('__delitem__', '__iadd__', '__imul__', 'append', 'extend', 'insert',
+              'pop', 'remove', 'clear', 'sort', 'reverse'):
+    setattr(_Colors, _name, _edit(getattr(list, _name)))
+
+
+class LutPalette(dict):
     """An ordinary editable palette dictionary with stable texture proxies.
 
-    List/dictionary edits bubble through the existing mutation mechanism.
-    Subscribers are weak bound callbacks; no host, rendering loop or GL work
-    is needed to hold or edit the values.
+    An edit at any depth (`palette['jet'][0] = .5`, `palette.update(...)`)
+    marks the affected proxies stale and calls the watchers. Nothing uploads
+    until a proxy is used, and no host or GL work is needed to hold or edit
+    the values. Lists stored in the palette are its own copies.
     """
 
     def __init__(self, colors=None):
-        dict.__init__(self, make_luts() if colors is None else colors)
         self._textures = {}
         self._callbacks = {}
-        install_bubbling(self, self)
+        dict.__init__(self)
+        for name, values in (make_luts() if colors is None else colors).items():
+            dict.__setitem__(self, name, self._own(values))
+
+    def _own(self, colors):
+        if not isinstance(colors, list) or getattr(colors, '_palette', None) is self:
+            return colors
+        owned = _Colors(colors)
+        owned._palette = self
+        return owned
 
     def texture(self, name):
         name = str(name)
-        colors = lut_values(self, name)
         texture = self._textures.get(name)
         if texture is None:
-            texture = LutTexture(colors)
-            self._textures[name] = texture
-        else:
-            texture.colors = colors
+            texture = self._textures[name] = LutTexture(lut_values(self, name))
         return texture
 
     def watch(self, callback, **kwargs):
+        """Call the bound method `callback(**kwargs)` after each edit, while its object lives."""
         key = (id(callback.__self__), callback.__func__)
         self._callbacks[key] = (weakref.WeakMethod(callback), kwargs)
 
-    def _mark_changed(self):
-        for name in list(self._textures):
-            if name not in self:
-                del self._textures[name]
-            else:
-                self._textures[name].colors = self[name]
+    def _edited(self, colors=None):
+        for name, texture in self._textures.items():
+            current = lut_values(self, name)
+            if current is colors or current is not texture.colors:
+                texture.colors = current
         for key, (reference, kwargs) in list(self._callbacks.items()):
             callback = reference()
             if callback is None:
                 del self._callbacks[key]
             else:
                 callback(**kwargs)
+
+    def __setitem__(self, name, colors):
+        if name not in self or dict.__getitem__(self, name) is not colors:
+            dict.__setitem__(self, name, self._own(colors))
+            self._edited()
+
+    def __delitem__(self, name):
+        dict.__delitem__(self, name)
+        self._edited()
+
+    def update(self, *args, **kwargs):
+        for name, colors in dict(*args, **kwargs).items():
+            dict.__setitem__(self, name, self._own(colors))
+        self._edited()
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def setdefault(self, name, default=None):
+        if name not in self:
+            self[name] = default
+        return self[name]
+
+    def pop(self, name, *default):
+        had = name in self
+        result = dict.pop(self, name, *default)
+        if had:
+            self._edited()
+        return result
+
+    def popitem(self):
+        result = dict.popitem(self)
+        self._edited()
+        return result
+
+    def clear(self):
+        if self:
+            dict.clear(self)
+            self._edited()
+
+    def __reduce__(self):
+        return type(self), (dict(self),)

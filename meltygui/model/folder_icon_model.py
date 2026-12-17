@@ -1,31 +1,22 @@
-"""Desktop-entry artwork for filesystem paths: cached I/O, background decode, owned textures."""
+"""Desktop-entry artwork for a folder (the iOS app icon) and icon decoding into owned textures (titlebar buttons)."""
 import configparser
-from concurrent.futures import ThreadPoolExecutor
+import io
 from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import tempfile
 
 from PIL import Image
 from meltygui.core.graphics import desktop_gl as GL
-from meltygui.model.texture_model import TextureId
+from meltygui.model.texture_model import TextureId, upload_native_rgba
 from meltygui.core.graphics.gl_state import GLTexture, tight_unpack
 
 
 ICON_SIZE = 64  # Decode small previews; never upload full application artwork for an 18px row.
-
-
-@dataclass(frozen=True)
-class PathIcon:
-    """A path's icon presentation, independent of menu labels and row values."""
-    path: str
-    is_dir: bool = True
-    custom_icon: str | None = None
 
 
 def stamp(path):
@@ -162,12 +153,54 @@ class IconPixels:
     width: int
     height: int
     data: bytes
+    format: str = 'rgba8srgb'
+
+
+def hdr_icon_pixels(path, size, rgb, alpha, tag):
+    """Resize HDR or wide-gamut artwork in premultiplied linear light, retaining HDR and gamut.
+    `tag` is what the file says its colour is (image_load.tagged)."""
+    import numpy as np
+    from meltygui.image_load import to_linear
+
+    # PQ artwork uses the BT.2408 203-nit reference, like our image viewer.
+    linear, _ = to_linear(rgb, *tag, 203)
+    opacity = (np.ones(rgb.shape[:2], dtype=np.float32) if alpha is None else
+               alpha.astype(np.float32) / np.iinfo(alpha.dtype).max)
+    rgba = np.concatenate((linear * opacity[..., None], opacity[..., None]), axis=-1)
+    height, width = opacity.shape
+    scale = min(1, size / max(width, height))
+    target = max(1, round(width * scale)), max(1, round(height * scale))
+    if target != (width, height):
+        # Positive area weights preserve radiance and avoid Lanczos ringing
+        # exploding when unpremultiplying a nearly transparent HDR edge.
+        rgba = np.stack([np.asarray(Image.fromarray(rgba[..., channel]).resize(
+            target, Image.Resampling.BOX)) for channel in range(4)], axis=-1)
+    opacity = np.clip(rgba[..., 3:4], 0, 1)
+    # Mesh blending consumes straight alpha. Do not clamp signed scRGB or HDR.
+    rgba[..., :3] = np.divide(rgba[..., :3], opacity, out=np.zeros_like(rgba[..., :3]),
+                              where=opacity > 1e-6)
+    rgba[..., 3:4] = opacity
+    return IconPixels(path, *target, rgba.astype(np.float16).tobytes(), 'rgba16f')
 
 
 def decode_icon(path, size=ICON_SIZE):
     """CPU only. GdkPixbuf supplies SVG support without starting a GUI or shell."""
     def pixels(source):
-        with Image.open(source) as image:
+        from meltygui.image_load import plain, read_png16, tagged
+        data = source.read_bytes()
+        with Image.open(io.BytesIO(data)) as image:
+            # Anything but ordinary sRGB (PQ, HLG, Display P3, Rec. 2020) is kept as float light.
+            tag = tagged(data[:65536], image.info.get('icc_profile'))
+            if not plain(*tag):
+                import numpy as np
+                if data[:8] == b'\x89PNG\r\n\x1a\n' and data[24] == 16:
+                    try:
+                        rgb, alpha, _ = read_png16(None, data)
+                        return hdr_icon_pixels(path, size, rgb, alpha, tag)
+                    except ValueError:
+                        pass    # grey or interlaced: Pillow's 8 bits
+                rgba = np.asarray(image.convert('RGBA'))
+                return hdr_icon_pixels(path, size, rgba[..., :3], rgba[..., 3], tag)
             image.thumbnail((size, size), Image.Resampling.LANCZOS)
             image = image.convert('RGBA')
             return IconPixels(path, image.width, image.height, image.tobytes())
@@ -184,7 +217,7 @@ def decode_icon(path, size=ICON_SIZE):
         return pixels(output)
 
 
-def folder_icon_candidates(folder, probe, size=ICON_SIZE, *, prefer_hdr=False):
+def folder_icon_candidates(folder, probe, size=ICON_SIZE):
     """Share launcher selection with packaging without decoding through an 8-bit preview."""
     probe.exists(folder)
     try:
@@ -198,8 +231,6 @@ def folder_icon_candidates(folder, probe, size=ICON_SIZE, *, prefer_hdr=False):
         if config.get('Desktop Entry', 'Hidden', fallback='false').lower() == 'true':
             continue
         value = config.get('Desktop Entry', 'Icon', fallback='').strip()
-        if prefer_hdr:
-            value = config.get('Desktop Entry', 'X-HDR-Icon', fallback='').strip() or value
         if not value:
             continue
         path = resolve_icon(value, folder, probe, size)
@@ -218,19 +249,6 @@ def folder_icon_candidates(folder, probe, size=ICON_SIZE, *, prefer_hdr=False):
         yield desktop, value, path
 
 
-def load_folder_icon(folder, size=ICON_SIZE):
-    """Choose the first usable Application icon; prefer a matching desktop filename."""
-    probe = Probe()
-    for desktop, value, path in folder_icon_candidates(folder, probe, size):
-        if path is None:
-            continue
-        try:
-            return decode_icon(path, size), probe.dependencies
-        except (OSError, ValueError, subprocess.SubprocessError, Image.DecompressionBombError):
-            continue
-    return None, probe.dependencies
-
-
 class FolderIconTexture(TextureId):
     def __init__(self, pixels):
         super().__init__(0x0DE1)  # GL_TEXTURE_2D metadata; allocation waits for the active renderer
@@ -238,20 +256,23 @@ class FolderIconTexture(TextureId):
 
     def _upload(self, state):
         def create():
+            hdr = self.pixels.format == 'rgba16f'
+            internal = GL.GL_RGBA16F if hdr else GL.GL_SRGB8_ALPHA8
+            pixel_type = GL.GL_HALF_FLOAT if hdr else GL.GL_UNSIGNED_BYTE
             previous = int(GL.glGetIntegerv(GL.GL_TEXTURE_BINDING_2D))
             texture = int(GL.glGenTextures(1))
             try:
                 GL.glBindTexture(GL.GL_TEXTURE_2D, texture)
                 with tight_unpack():
-                    GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_SRGB8_ALPHA8,
+                    GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, internal,
                                     self.pixels.width, self.pixels.height, 0,
-                                    GL.GL_RGBA, GL.GL_UNSIGNED_BYTE, self.pixels.data)
+                                    GL.GL_RGBA, pixel_type, self.pixels.data)
                 GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MIN_FILTER, GL.GL_LINEAR)
                 GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_MAG_FILTER, GL.GL_LINEAR)
                 GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_S, GL.GL_CLAMP_TO_EDGE)
                 GL.glTexParameteri(GL.GL_TEXTURE_2D, GL.GL_TEXTURE_WRAP_T, GL.GL_CLAMP_TO_EDGE)
                 return GLTexture(texture, GL.GL_TEXTURE_2D,
-                                 (self.pixels.height, self.pixels.width), GL.GL_SRGB8_ALPHA8)
+                                 (self.pixels.height, self.pixels.width), internal)
             except Exception:
                 GL.glDeleteTextures([texture])
                 raise
@@ -263,128 +284,7 @@ class FolderIconTexture(TextureId):
         from types import SimpleNamespace
 
         def create():
-            return SimpleNamespace(texture_id=renderer.create_texture(
-                self.pixels.width, self.pixels.height, 'rgba8srgb', self.pixels.data))
+            return SimpleNamespace(texture_id=upload_native_rgba(
+                renderer, self.pixels.width, self.pixels.height, self.pixels.data, self.pixels.format))
 
         return state.get('icon', create, lambda texture: renderer.delete_texture(texture.texture_id))
-
-
-class FolderIcons:
-    """A view owns its CPU results and context-local texture proxies."""
-    def __init__(self):
-        self.entries = {}
-        self.pending = {}
-        self.requested = set()
-        self.executor = None
-        self.closed = False
-        self.dirty = set()
-        self._watch_directories = None
-
-    def _ensure_tracking(self):
-        # Preserve decoded textures/futures when these methods hotswap onto
-        # an already-running cache created before event-driven freshness.
-        if 'dirty' not in self.__dict__:
-            self.dirty = set()
-            self._watch_directories = None
-
-    def retain(self, folders):
-        self._ensure_tracking()
-        from meltygui.model.file_location_model import FileLocation
-        requested = {path for path in folders if FileLocation.parse(path).local_path is not None}
-        if requested != self.requested:
-            self._watch_directories = None
-        self.requested = requested
-        self.dirty.intersection_update(requested)
-        for folder in self.entries.keys() - self.requested:
-            texture, _dependencies = self.entries.pop(folder)
-            if texture is not None:
-                texture.release()
-
-    def consume(self, folders):
-        self.closed = False
-        self.retain(folders)
-        for folder, future in list(self.pending.items()):
-            if not future.done():
-                continue
-            del self.pending[folder]
-            try:
-                pixels, dependencies = future.result()
-            except Exception:
-                pixels, dependencies = None, {}
-            if folder not in self.requested:
-                continue
-            if dependencies is None:  # Worker verified the existing result is current.
-                continue
-            self._watch_directories = None
-            old = self.entries.get(folder)
-            if old and old[0] is not None:
-                old[0].release()
-            self.entries[folder] = (FolderIconTexture(pixels) if pixels is not None else None, dependencies)
-
-    def get(self, folder):
-        entry = self.entries.get(folder)
-        return entry[0] if entry else None
-
-    def watch_directories(self):
-        self._ensure_tracking()
-        if self._watch_directories is not None:
-            return self._watch_directories
-        # A new path is watched at its parent until its worker reports its type.
-        # All existence/type probes belong to the loader, never the paint loop.
-        directories = {path.parent for path in self.requested - self.entries.keys()}
-        for folder, (_texture, dependencies) in self.entries.items():
-            if not dependencies:
-                directories.add(folder.parent)
-            for path, value in dependencies.items():
-                directory = path if value and stat.S_ISDIR(value[2]) else path.parent
-                directories.add(directory)
-        self._watch_directories = {str(path) for path in directories}
-        return self._watch_directories
-
-    def mark_dirty(self):
-        self._ensure_tracking()
-        self.dirty.update(self.requested)
-
-    def dispatch(self, wake, submit=None, check_stale=True):
-        self._ensure_tracking()
-        for folder in self.requested - self.pending.keys():
-            entry = self.entries.get(folder)
-            if entry is not None:
-                if check_stale:
-                    if all(stamp(path) == version for path, version in entry[1].items()):
-                        continue
-                elif folder not in self.dirty:
-                    continue
-            if submit is None:
-                if self.executor is None:
-                    self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='folder-icons')
-                submit = self.executor.submit
-            self.dirty.discard(folder)
-            future = (submit(refresh_folder_icon, folder, entry[1]) if entry is not None
-                      else submit(load_folder_icon, folder))
-            self.pending[folder] = future
-            future.add_done_callback(lambda _future: None if self.closed else wake())
-
-    def close(self):
-        self._ensure_tracking()
-        self.closed = True
-        for future in self.pending.values():
-            future.cancel()
-        if self.executor is not None:
-            self.executor.shutdown(wait=False, cancel_futures=True)
-            self.executor = None
-        self.pending.clear()
-        for texture, _dependencies in self.entries.values():
-            if texture is not None:
-                texture.release()
-        self.entries.clear()
-        self.requested.clear()
-        self.dirty.clear()
-        self._watch_directories = None
-
-
-def refresh_folder_icon(folder, dependencies):
-    """Filesystem events trigger freshness checks on the worker, before decode."""
-    if all(stamp(path) == version for path, version in dependencies.items()):
-        return None, None
-    return load_folder_icon(folder)

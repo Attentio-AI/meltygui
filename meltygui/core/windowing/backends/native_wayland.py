@@ -3,13 +3,25 @@
 GLFW-compatible constants/callbacks let existing input/chrome code share this
 backend without loading GLFW. All protocol dispatch and graphics calls run on
 the render thread.
+
+Latency: the frame loop calls `pace` before it reads input (app.py). It waits
+there for the compositor's frame callback, so a frame is drawn from input read
+after the previous one was taken, and `eglSwapBuffers` no longer blocks with a
+finished frame in hand: input reaches the screen one refresh sooner. It then
+waits on, so the frame is handed over shortly before the refresh it is for
+instead of right after the callback (`LATE`, `GUARD`; the guard tunes itself, `tune`). Every swap also asks for
+presentation feedback (`presented`): when each frame was on screen. That gives
+the refresh times `pace` aims at, and `get_presentation_latency_ms` (input read
+to on screen), which the frame-rate overlay shows. Levers: the constants below.
 """
 import ctypes
 import errno
+import math
 import mmap
 import os
 import select
 import socket
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
@@ -21,6 +33,88 @@ from meltygui.core.windowing.backends.wayland_protocol import function
 from meltygui.core.windowing.backends.wayland_protocol import P
 from meltygui.core.windowing.backends.wayland_protocol import U
 from meltygui.core.windowing.backends.wayland_protocol import I
+
+
+# Float presentation (`Backend.float_ready`, `float_buffer`, `float_commit`): the frame is handed to
+# the compositor as a half-float dmabuf instead of through the 8 bit EGL window, so nothing is
+# quantised or clamped on the way (scene_target.present draws into it). This driver has no float
+# window config, but exports a GL texture as a dmabuf.
+# A window that presents this way has NO EGL window on its wl_surface, only a pbuffer for its
+# context: the driver's EGL window puts explicit sync on the surface (wp_linux_drm_syncobj), and
+# from then on a commit of any buffer of ours is a protocol error ("Missing acquire timeline").
+# So it is decided when the window is made (`wants_float`), and `float_abandon` gives a window its
+# EGL window after all, for good, when float presentation turns out not to work for it.
+FLOAT_FORMAT = 0x48344241       # 'AB4H': DRM_FORMAT_ABGR16161616F, what GL_RGBA16F exports as
+
+
+def wants_float():
+    """Whether new windows are to present float buffers: Toggles.HDR.output is "auto" or "linear"."""
+    from meltygui.core.runtime.toggles import Toggles
+    return Toggles.HDR.output in ('auto', 'linear')
+
+# Levers of frame pacing (`Backend.pace`).
+# True: start each frame late (step 2 of `pace`), so that it is handed to the compositor `GUARD`
+# seconds before the refresh it is meant for. Input is then that much fresher on screen.
+LATE = True
+# True: a frame that started late waits for the GPU to finish drawing it before it is handed over,
+# and that wait counts as drawing time (`cost`). Handed over with the GPU still on it, the frame
+# reaches the compositor as it starts its own draw on the same GPU: its draw measures slow, its
+# deadline moves ahead of ours, and every frame shows a refresh late (60 fps, 16 ms; measured
+# 2026-11-12 on the panel, set off by a window resize). Costs the GPU time in latency (about 1 ms
+# for a 4000 px wide editor). False hands over at once.
+FINISH = True
+# Seconds before a refresh by which the frame for it is handed over: what the compositor needs to
+# take a frame and put it up. Smaller is less latency and closer to a missed refresh (the frame
+# shows a whole period late: a stutter). The refreshes are the times the compositor reports frames
+# presented at (`presented`), not when its frame callbacks arrive: those shift with its own load.
+# The guard is a base plus a lift (`Backend.tune`, levers below). `GUARD` is where the base starts
+# and what it returns to (at most half a period); base and lift together never exceed `LONG` (a
+# share of the period: 5.5 ms at 120 Hz. Longer bought nothing when measured, 0.4 % misses at 6 ms
+# against 0.9 % at 5.5, and from about 6 ms on frames start aiming at every second refresh). Measured 2026-11-12 on a Hyprland desktop shown through a 120 Hz panel
+# with tools/pace_calibrate.py (small window): 4 ms before missed none of 480 frames, 3.5 ms 0.2 %
+# (the compositor's own), 3 ms 1.1 %, 2.5 ms 2.8 %. A 2130x1763 window there needs about 4.5 ms.
+# `ADAPT` False keeps the guard at `GUARD` (the calibration tool steps it by hand).
+GUARD = 0.0035
+LONG = 0.66
+ADAPT = True
+# Frames whose drawing time is remembered, for how many seconds, and which of them (sorted, as a
+# share) a frame is given: 0.9 leaves the slowest tenth to the guard. `FRESH` is what lets a few
+# slow frames go: without it they would count until `COSTS` more were drawn, long when frames are sparse.
+COSTS = 24
+FRESH = 0.5
+COST = 0.9
+# How the guard finds its length. A frame missed when it was handed over in time (no more than
+# `SLIP` after its guard began) and still came on screen later than the refresh it was for. Not
+# judged: a frame that took longer to draw than the ones before it (no guard helps it), and the
+# first frame after a pause or a slow frame (the compositor is not in step then).
+# - Lift, the answer to what happens now: `MISSES` misses within `RECENT` seconds make the guard
+#   `MISS` longer at once. The lift fades to nothing over `FADE` seconds, so a disturbance costs
+#   latency for about that long and no longer. Misses in the `SETTLE` seconds after a lift do not
+#   count (frames already on their way).
+# - Base, what the display needs: lifts that keep following each other (each within `AGAIN`
+#   seconds of the one before) for `LEARN` seconds say it is no disturbance, and the base gets
+#   `MISS` longer. After `REST` seconds without that it eases back towards `GUARD`, `STEP` every
+#   `CALM` seconds, never below `GUARD`: it does not search for the edge. Misses while easing
+#   put it back `MISS` (no higher than where the easing began); when that happens again at
+#   about the same length the rest doubles, up to `REST_MAX`.
+# Less latency for more stutters: raise `MISSES`, lower `GUARD`. Quicker return of a learned
+# base: lower `REST` / `REST_MAX` (each return that fails costs `MISSES` late frames).
+# A new refresh rate starts over; misses in the first `CALM` seconds after that (a window
+# opening) do not count.
+MISSES = 3
+RECENT = 0.5
+MISS = 0.0005
+FADE = 0.5
+AGAIN = 2.
+LEARN = 3.
+SLIP = 0.0003
+SETTLE = 0.25
+STEP = 0.0001
+CALM = 1.
+REST = 10.
+REST_MAX = 120.
+# Longest wait for the compositor to ask for a frame: a hidden or covered window is never asked.
+WAIT = 0.05
 
 
 class NativeWindow:
@@ -35,6 +129,8 @@ class NativeWindow:
         self.decoration = None
         self.decoration_mode = 0
         self.egl_window = self.egl_surface = self.context = None
+        self.float = False          # presents float buffers: no EGL window on its surface
+        self.float_pending = None   # the float buffer drawn for the frame being handed over (swap_buffers)
         self.configured = self.closed = self.destroyed = False
         self.visible = bool(hints.get(codes.VISIBLE, True))
         self.focused = self.hovered = self.maximized = self.iconified = False
@@ -42,6 +138,13 @@ class NativeWindow:
         self.outputs = set()
         self.cursor_pos = (0., 0.)
         self.keys, self.buttons, self.callbacks = {}, {}, {}
+        # Pacing (Backend.pace): the frame callback of the last swap still to come, when it was asked for,
+        # when the compositor last sent one, and the time the frames took to draw lately.
+        self.frame_due, self.frame_asked, self.frame_at = None, 0., 0.
+        self.costs = []
+        self.latency_ms = None     # input to screen of the last frame the compositor reported presented
+        self.refresh = 0.          # seconds between two refreshes of its output, as the compositor reports them
+        self.shown = 0.            # when its last frame was on screen: a refresh, on the compositor's clock
         self.saved_size = (width, height)
 
     @property
@@ -83,6 +186,25 @@ class Backend:
         self.wake_reader, self.wake_writer = socket.socketpair()
         self.wake_reader.setblocking(False)
         self.wake_writer.setblocking(False)
+        self.presentation = None
+        self.dmabuf = None         # zwp_linux_dmabuf_v1, where the compositor has it
+        self.dmabuf_formats = set()        # (format, modifier) pairs it takes
+        self.float_buffers = {}    # wl_buffer proxy -> its record (float_buffer)
+        self.clock = time.CLOCK_MONOTONIC
+        self.feedbacks = {}        # presentation feedback proxy -> (window, when its frame's input was read)
+        self.callbacks_due = {}    # frame callback proxy -> window
+        self.sampled = 0.          # when input was last read for a frame (pace)
+        self.late = False          # that frame started late: it is judged when it is presented
+        self.aim = None            # the refresh the frame being drawn started late for
+        self.due = 0.              # when that frame is to be handed over: the guard before `aim`
+        # The guard as it tunes itself (`tune`): base plus lift, the period it was found for, until
+        # when misses do not count, the lift as it was at `hit` (it fades from then), since when
+        # lifts follow each other, when frames lately missed, when the base may next ease, its rest
+        # after misses, the length easing last failed at and where the easing under way began
+        # (None: not easing).
+        self.guard, self.base, self.paced, self.deaf = GUARD, GUARD, 0., 0.
+        self.lift, self.hit, self.since, self.missed = 0., 0., 0., []
+        self.settled, self.rest, self.failed, self.held = 0., REST, 0., None
 
     def init(self):
         if self.display:
@@ -110,6 +232,18 @@ class Backend:
             self.listen(self.data_device, [([P], self.data_offer),
                 ([U, P, I, I, P], lambda *args: None), ([], lambda: None),
                 ([U, I, I], lambda *args: None), ([], lambda: None), ([P], self.select_offer)])
+        # A frame callback and a presentation feedback are made per frame: one listener table for each kind.
+        self.frame_table = native.shared([([U], self.frame_done)], self.fail)
+        self.feedback_table = native.shared([([P], lambda proxy, output: None), ([U] * 7, self.presented),
+                                             ([], self.discarded)], self.fail)
+        if 'wp_presentation' in self.globals:
+            self.presentation = self.bind('wp_presentation')
+            self.listen(self.presentation, [([U], self.clock_id)])
+        if 'zwp_linux_dmabuf_v1' in self.globals and self.globals['zwp_linux_dmabuf_v1'][1] >= 3:
+            # Version 3: the formats arrive as events at once (4 and up send a table to map instead).
+            self.dmabuf = self.bind('zwp_linux_dmabuf_v1', 3)
+            self.listen(self.dmabuf, [([U], lambda code: None),
+                                      ([U, U, U], lambda code, high, low: self.dmabuf_formats.add((code, (high << 32) | low)))])
         self.check(native.roundtrip(self.display))
         self.init_egl()
         return True
@@ -134,10 +268,11 @@ class Backend:
             output = self.native.request(self.registry, 0, U(name), ctypes.c_char_p(b'wl_output'),
                                          U(min(version, 2)), P(), interface='wl_output', version=min(version, 2))
             record = SimpleNamespace(proxy=output, name=name, x=0, y=0, width=1280, height=800,
-                                     scale=1, refresh=60000)
+                                     scale=1, refresh=60000, subpixel=0)
             self.outputs[output] = record
             def geometry(x, y, physical_width, physical_height, subpixel, make, model, transform):
                 record.x, record.y = x, y
+                record.subpixel = subpixel
             def mode(flags, width, height, refresh):
                 if flags & 1:
                     record.width, record.height, record.refresh = width, height, refresh
@@ -174,7 +309,9 @@ class Backend:
             'eglCreateWindowSurface': (P, P, P, P, P),
             'eglCreatePbufferSurface': (P, P, P, ctypes.POINTER(I)),
             'eglMakeCurrent': (U, P, P, P, P), 'eglSwapBuffers': (U, P, P), 'eglSwapInterval': (U, P, I),
-            'eglDestroySurface': (U, P, P), 'eglDestroyContext': (U, P, P), 'eglTerminate': (U, P)}
+            'eglDestroySurface': (U, P, P), 'eglDestroyContext': (U, P, P), 'eglTerminate': (U, P),
+            'eglGetProcAddress': (P, ctypes.c_char_p), 'eglQueryString': (ctypes.c_char_p, P, I),
+            'eglCreateImage': (P, P, P, U, P, P), 'eglDestroyImage': (U, P, P)}
         self.egl = SimpleNamespace(**{name: function(library, name, *signature)
                                       for name, signature in signatures.items()})
         self.egl_display = self.egl.eglGetPlatformDisplay(0x31D8, self.display, None)
@@ -190,7 +327,16 @@ class Backend:
                                                1, ctypes.byref(count)), 'eglChooseConfig')
         if not count.value:
             raise RuntimeError('No native EGL OpenGL RGBA8/stencil8 config')
+        # Exporting a texture as a dmabuf (float presentation): an extension, so by address.
+        self.export_query = self.export = None
+        if b'EGL_MESA_image_dma_buf_export' in (self.egl.eglQueryString(self.egl_display, 0x3055) or b''):
+            address = self.egl.eglGetProcAddress(b'eglExportDMABUFImageQueryMESA')
+            self.export_query = ctypes.CFUNCTYPE(U, P, P, ctypes.POINTER(I), ctypes.POINTER(I),
+                                                 ctypes.POINTER(ctypes.c_uint64))(address)
+            address = self.egl.eglGetProcAddress(b'eglExportDMABUFImageMESA')
+            self.export = ctypes.CFUNCTYPE(U, P, P, ctypes.POINTER(I), ctypes.POINTER(I), ctypes.POINTER(I))(address)
         library = ctypes.CDLL('libwayland-egl.so.1')
+        self.finish = function(ctypes.CDLL('libOpenGL.so.0'), 'glFinish', None)
         self.egl_window_create = function(library, 'wl_egl_window_create', P, P, I, I)
         self.egl_window_resize = function(library, 'wl_egl_window_resize', None, P, I, I, I, I)
         self.egl_window_destroy = function(library, 'wl_egl_window_destroy', None, P)
@@ -221,10 +367,13 @@ class Backend:
                 native.request(window.surface, 6)
                 while not window.configured:
                     self.check(native.dispatch(self.display))
-                window.egl_window = self.egl_window_create(window.surface, *self.get_framebuffer_size(window))
-                if not window.egl_window:
-                    raise RuntimeError('wl_egl_window_create failed')
-                window.egl_surface = self.egl.eglCreateWindowSurface(self.egl_display, self.config, window.egl_window, None)
+                window.float = self.float_ready() and 'wp_color_manager_v1' in self.globals and wants_float()
+                if window.float:
+                    # Its frames are buffers of its own (float_buffer): the context only needs a surface.
+                    attributes = (I * 5)(0x3057, 1, 0x3056, 1, 0x3038)
+                    window.egl_surface = self.egl.eglCreatePbufferSurface(self.egl_display, self.config, attributes)
+                else:
+                    self.egl_window_for(window)
             else:
                 attributes = (I * 5)(0x3057, width, 0x3056, height, 0x3038)
                 window.egl_surface = self.egl.eglCreatePbufferSurface(self.egl_display, self.config, attributes)
@@ -251,8 +400,20 @@ class Backend:
         window.configured = True
         if window.egl_window:
             self.egl_window_resize(window.egl_window, *self.get_framebuffer_size(window), 0, 0)
+        if window.egl_window or window.float:
+            # (A float window has no EGL window to resize: its next buffer is made at the new size.)
             window.emit('window_size', window.width, window.height)
             window.emit('framebuffer_size', *self.get_framebuffer_size(window))
+
+    def subpixel(self, window):
+        """Stripe order of the outputs `window` is on, for window_api.text_subpixel:
+        'rgb' / 'bgr', 'off' for vertical stripes or outputs that disagree, None
+        when no output says. wl_output.subpixel 0 (unknown) and 1 (none) both
+        count as silence: Hyprland sends 1 for every output, LCD or not."""
+        known = {self.outputs[o].subpixel for o in getattr(window, 'outputs', ()) if o in self.outputs} - {0, 1}
+        if not known:
+            return None
+        return {2: 'rgb', 3: 'bgr'}.get(known.pop(), 'off') if len(known) == 1 else 'off'
 
     def surface_output(self, window, output, entered):
         if entered:
@@ -268,7 +429,86 @@ class Backend:
             self.native.request(window.surface, 8, I(scale))
             if window.egl_window:
                 self.egl_window_resize(window.egl_window, *self.get_framebuffer_size(window), 0, 0)
+            if window.egl_window or window.float:
                 window.emit('framebuffer_size', *self.get_framebuffer_size(window))
+
+    def egl_window_for(self, window):
+        """The EGL window on `window`'s surface: where its frames go unless it presents float buffers."""
+        window.egl_window = self.egl_window_create(window.surface, *self.get_framebuffer_size(window))
+        if not window.egl_window:
+            raise RuntimeError('wl_egl_window_create failed')
+        window.egl_surface = self.egl.eglCreateWindowSurface(self.egl_display, self.config, window.egl_window, None)
+
+    # --- float presentation ---------------------------------------------------
+    def float_abandon(self, window):
+        """Float presentation does not work for this window after all (the compositor will not
+        have the buffers, or the output mode asks for another): give it an EGL window, for good."""
+        if not window.float:
+            return
+        window.float = False
+        window.float_pending = None
+        pbuffer = window.egl_surface
+        self.egl_window_for(window)
+        self.egl_check(window.egl_surface, 'create EGL surface')
+        if self.get_current_context() is window:
+            self.current.window = None
+            self.make_context_current(window)
+        self.egl.eglDestroySurface(self.egl_display, pbuffer)
+
+    def float_ready(self):
+        """Whether a frame can be handed over as a half-float dmabuf: the compositor takes them and
+        the driver exports them. (That the compositor takes this driver's modifier is seen when
+        the first buffer is made: `float_buffer` returns None otherwise.)"""
+        return self.dmabuf is not None and self.export is not None and \
+            any(code == FLOAT_FORMAT for code, modifier in self.dmabuf_formats)
+
+    def float_buffer(self, window, texture, width, height):
+        """A wl_buffer on the storage of the GL_RGBA16F `texture` (current context), or None when
+        the driver or the compositor will not have it. The record says whether the compositor
+        still reads it (`busy`): draw into it only when it does not. Free it with `float_free`."""
+        native = self.native
+        image = self.egl.eglCreateImage(self.egl_display, window.context, 0x30B1, P(int(texture)), None)
+        if not image:
+            return None
+        code, planes, modifier = I(), I(), ctypes.c_uint64()
+        descriptor, stride, offset = I(-1), I(), I()
+        exported = self.export_query(self.egl_display, image, ctypes.byref(code), ctypes.byref(planes),
+                                     ctypes.byref(modifier)) and planes.value == 1 and \
+            self.export(self.egl_display, image, ctypes.byref(descriptor), ctypes.byref(stride), ctypes.byref(offset))
+        if not exported or (code.value & 0xFFFFFFFF, modifier.value) not in self.dmabuf_formats:
+            if descriptor.value >= 0:
+                os.close(descriptor.value)
+            self.egl.eglDestroyImage(self.egl_display, image)
+            return None
+        params = native.request(self.dmabuf, 1, P(), interface='zwp_linux_buffer_params_v1')
+        native.request(params, 1, I(descriptor.value), U(0), U(offset.value), U(stride.value),
+                       U(modifier.value >> 32), U(modifier.value & 0xFFFFFFFF))
+        proxy = native.request(params, 3, P(), I(int(width)), I(int(height)), U(FLOAT_FORMAT), U(0),
+                               interface='wl_buffer')
+        native.request(params, 0, destroy=True)
+        os.close(descriptor.value)          # the compositor has its own reference now
+        record = SimpleNamespace(proxy=proxy, image=image, busy=False, dead=False)
+        self.float_buffers[proxy] = record
+
+        def released():
+            record.busy = False
+            if record.dead:
+                self.float_free(record)
+        self.listen(proxy, [([], released)])
+        return record
+
+    def float_commit(self, window, record):
+        """The frame drawn into `record` is the one `swap_buffers` hands over."""
+        window.float_pending = record
+
+    def float_free(self, record):
+        """Let go of a buffer; while the compositor still reads it, when it says it no longer does."""
+        if record.busy:
+            record.dead = True
+            return
+        if self.float_buffers.pop(record.proxy, None) is not None:
+            self.native.request(record.proxy, 0, destroy=True)
+            self.egl.eglDestroyImage(self.egl_display, record.image)
 
     def make_context_current(self, window):
         if self.get_current_context() is window:
@@ -281,7 +521,169 @@ class Backend:
         return getattr(self.current, 'window', None)
 
     def swap_buffers(self, window):
+        if window.surface:
+            native = self.native
+            if FINISH and self.late:
+                self.finish()
+            if self.presentation is not None:
+                # When this frame reaches the screen (`presented`): what `get_presentation_latency_ms` reports.
+                proxy = native.request(self.presentation, 1, P(window.surface), P(), interface='wp_presentation_feedback')
+                native.listen(proxy, self.feedback_table, None)
+                # A frame handed over after its guard began is not one to judge the guard by.
+                judged = self.aim if self.aim is None or time.clock_gettime(self.clock) <= self.due + SLIP else None
+                self.feedbacks[proxy] = window, self.sampled or time.clock_gettime(self.clock), judged
+            if window.frame_due is None:
+                # The compositor says when it wants the next frame: `pace` waits for that.
+                window.frame_due = native.request(window.surface, 3, P(), interface='wl_callback')
+                native.listen(window.frame_due, self.frame_table, None)
+                self.callbacks_due[window.frame_due] = window
+                window.frame_asked = time.monotonic()
+            if self.sampled:
+                now = time.clock_gettime(self.clock)
+                window.costs = (window.costs + [(now, now - self.sampled)])[-COSTS:]
+        record, window.float_pending = window.float_pending, None
+        if record is not None and window.surface:
+            # A float frame: attach its buffer and commit. Nothing waits for the GPU on a dmabuf (the
+            # EGL window's swap does), so the drawing is finished here before the compositor reads it.
+            self.finish()
+            native = self.native
+            record.busy = True
+            native.request(window.surface, 1, P(record.proxy), I(0), I(0))
+            native.request(window.surface, 9, I(0), I(0), I(0x7FFFFFFF), I(0x7FFFFFFF))
+            native.request(window.surface, 6)
+            native.flush(self.display)
+            return
+        if window.float:
+            return      # no frame was drawn for it (scene_target.present found no buffer free): keep the last
         self.egl_check(self.egl.eglSwapBuffers(self.egl_display, window.egl_surface), 'eglSwapBuffers')
+
+    def pace(self, drawing=lambda: True):
+        """Call before the input of a frame is read. The frame is then drawn from input that is as
+        fresh as it can be when the compositor takes it:
+
+        1. wait until the compositor has asked for the next frame of every window swapped since
+           (its frame callback), handling events meanwhile. This replaces the wait `eglSwapBuffers`
+           would do after the frame is drawn, with input already read;
+        2. when `drawing()` says a frame is wanted, and `LATE`, wait on so that the frame, drawn in
+           the time the last ones took, is handed over the guard before the first refresh it can
+           make. The refreshes are counted on from the last one a frame was presented at.
+
+        The price of 2 is a frame that takes much longer to draw than the ones before it: it
+        misses its refresh and shows one later. The guard tunes itself to how often frames miss (`tune`).
+        Levers: the constants at the top of this file."""
+        waiting = [window for window in self.windows if window.frame_due is not None]
+        if waiting:
+            until = min(window.frame_asked for window in waiting) + WAIT
+            while any(window.frame_due is not None for window in waiting):
+                left = until - time.monotonic()
+                if left <= 0:
+                    break
+                self.wait_events_timeout(left)
+        self.late, self.aim = False, None
+        if LATE and drawing():
+            now = time.clock_gettime(self.clock)
+            # Windows with a refresh known from lately: after a pause the compositor draws at once.
+            live = [window for window in self.windows if window.costs and 0 <= now - window.shown < 4 * self.period(window)]
+            if live:
+                period = max(self.period(window) for window in live)
+                cost = sum(self.cost(window, now) for window in live)
+                guard = self.tune(period, now) if ADAPT else GUARD
+                shown = max(window.shown for window in live)
+                # The first refresh the frame can make, counted on from the last one a frame
+                # was on screen at: drawn in `cost` and handed over `guard` before it. That
+                # may be the one after next (guard and cost together longer than a period, or
+                # a compositor that asks for a frame only as it draws for the next refresh):
+                # the frame then starts before the refresh in between, and still one frame
+                # goes out per refresh as long as drawing one takes less than a period.
+                # A frame slower than that starts at once, as without a late start.
+                if cost < period:
+                    aim = shown + math.ceil((now + guard + cost - shown) / period) * period
+                    start = aim - guard - cost
+                    self.late, self.aim, self.due = True, aim, aim - guard
+                    while True:
+                        left = start - time.clock_gettime(self.clock)
+                        if left <= 0:
+                            break
+                        self.wait_events_timeout(left)
+        self.sampled = time.clock_gettime(self.clock)
+
+    def cost(self, window, now):
+        """Seconds to allow for drawing the window's next frame: the `COST` share of its frames of
+        the last `FRESH` seconds (the newest one when none is that fresh)."""
+        costs = sorted(cost for at, cost in window.costs if now - at < FRESH) or [window.costs[-1][1]]
+        return costs[int((len(costs) - 1) * COST)]
+
+    def tune(self, period, now, missed=None):
+        """The guard for `period` (base plus what is left of the lift), moved when due (levers and
+        the rule: top of this file). `missed` is how a frame handed over in time did when it was
+        presented; None only reads the guard and eases the base when due."""
+        floor, longest = min(GUARD, period / 2), period * LONG
+        if abs(period - self.paced) > .05 * period:
+            self.base, self.paced, self.deaf = floor, period, now + CALM
+            self.lift, self.hit, self.since, self.missed = 0., 0., 0., []
+            self.settled, self.rest, self.failed, self.held = now + CALM, REST, 0., None
+        lift = self.lift * max(0., 1. - (now - self.hit) / FADE)
+        if missed and now >= self.deaf:
+            self.missed = [at for at in self.missed if now - at < RECENT] + [now]
+            if len(self.missed) >= MISSES:
+                if self.held is not None:      # easing found a length that misses: back, and rest longer when it is the same again
+                    self.rest = min(self.rest * 2, REST_MAX) if abs(self.base - self.failed) < MISS else REST
+                    self.failed, self.base, self.held = self.base, min(self.base + MISS, self.held), None
+                    self.settled, self.since = now + self.rest, now
+                elif now - self.hit >= AGAIN:
+                    self.since = now           # a first lift: a disturbance until it keeps coming back
+                elif now - self.since >= LEARN:
+                    self.base, self.since, self.settled = min(self.base + MISS, longest), now, now + self.rest
+                lift += MISS
+                self.lift, self.hit, self.missed, self.deaf = lift, now, [], now + SETTLE
+        elif now >= self.settled and self.base > floor:
+            if self.held is None:
+                self.held = self.base
+            self.base, self.settled = max(self.base - STEP, floor), now + CALM
+        self.guard = min(self.base + lift, longest)
+        return self.guard
+
+    def period(self, window):
+        """Seconds between two refreshes of the window's output: as the compositor reports it with
+        a presented frame, else from the mode of the output the window is on. Never measured from
+        the frames themselves: frames that miss a refresh, or aim at every second one, would
+        stretch it, and a period taken too long spaces the frames out further."""
+        if window.refresh:
+            return window.refresh
+        rates = [self.outputs[output].refresh for output in window.outputs if output in self.outputs]
+        return 1000 / max(rates) if rates and max(rates) > 0 else 1 / 120
+
+    def frame_done(self, proxy, stamp):
+        window = self.callbacks_due.pop(proxy, None)
+        self.native.destroy(proxy)
+        if window is not None and window.frame_due == proxy:
+            window.frame_due, window.frame_at = None, time.monotonic()
+
+    def clock_id(self, clock):
+        self.clock = clock
+
+    def presented(self, proxy, high, low, nanoseconds, refresh, sequence_high, sequence_low, flags):
+        window, sampled, aim = self.feedbacks.pop(proxy, (None, 0., None))
+        self.native.destroy(proxy)
+        if window is not None:
+            shown = (high << 32 | low) + nanoseconds * 1e-9
+            window.latency_ms = (shown - sampled) * 1000.
+            window.refresh = refresh * 1e-9
+            before, window.shown = window.shown, shown
+            period = self.period(window)
+            if aim is not None and ADAPT and aim - before < 1.5 * period:
+                # Handed over in time for `aim`, the refresh after the frame before it, and on
+                # screen a refresh or two later: a miss. (Later still: the compositor paused.)
+                self.tune(period, shown, .5 * period < shown - aim < 2.5 * period)
+
+    def discarded(self, proxy):
+        self.feedbacks.pop(proxy, None)
+        self.native.destroy(proxy)
+
+    def get_presentation_latency_ms(self):
+        """Input read to on screen, for the last presented frame of the window being drawn."""
+        window = self.get_current_context()
+        return window.latency_ms if window is not None else None
 
     def swap_interval(self, interval):
         self.egl_check(self.egl.eglSwapInterval(self.egl_display, interval), 'eglSwapInterval')
@@ -298,6 +700,11 @@ class Backend:
             self.egl.eglDestroyContext(self.egl_display, window.context)
         if window.egl_window:
             self.egl_window_destroy(window.egl_window)
+        for proxies in (self.callbacks_due, self.feedbacks):
+            for proxy in [proxy for proxy, held in proxies.items() if (held[0] if isinstance(held, tuple) else held) is window]:
+                del proxies[proxy]
+                self.native.destroy(proxy)
+        window.frame_due = None
         for proxy in (window.decoration, window.toplevel, window.xdg_surface, window.surface):
             if proxy:
                 self.native.request(proxy, 0, destroy=True)
@@ -542,6 +949,11 @@ class Backend:
                 pass
         self.repeat()
 
+    def poke(self):
+        """`post_empty_event` for a thread without the interpreter: a byte
+        written to this descriptor (`window_api.poke`)."""
+        return 'fd', self.wake_writer.fileno()
+
     def post_empty_event(self):
         try:
             self.wake_writer.send(b'1')
@@ -678,8 +1090,12 @@ class Backend:
             pixels[:, :, :3] = ((pixels[:, :, :3].astype(numpy.uint16) *
                                 pixels[:, :, 3:4].astype(numpy.uint16) + 127) // 255).astype(numpy.uint8)
             payload = pixels.tobytes()
-            descriptor = os.memfd_create('meltygui-cursor', os.MFD_CLOEXEC)
-            try:
+            # Some Linux Python builds omit memfd_create. Wayland only needs
+            # an mmap-able fd; TemporaryFile also cleans up its backing file.
+            backing = (os.fdopen(os.memfd_create('meltygui-cursor', os.MFD_CLOEXEC), 'w+b')
+                       if hasattr(os, 'memfd_create') else tempfile.TemporaryFile())
+            with backing:
+                descriptor = backing.fileno()
                 os.ftruncate(descriptor, len(payload))
                 with mmap.mmap(descriptor, len(payload)) as memory:
                     memory[:] = payload
@@ -690,8 +1106,6 @@ class Backend:
                 self.listen(cursor.buffer, [([], lambda: None)])
                 self.native.request(pool, 1, destroy=True)
                 self.custom_cursor_buffers.append(cursor.buffer)
-            finally:
-                os.close(descriptor)
         width, height = cursor.image.size
         self.native.request(self.pointer, 0, U(self.enter_serial), P(self.cursor_surface), I(cursor.xhot), I(cursor.yhot))
         self.native.request(self.cursor_surface, 1, P(cursor.buffer), I(0), I(0))
@@ -848,3 +1262,8 @@ class Backend:
                 return previous
             return setter
         raise AttributeError(f'Native Wayland has no window operation {name}')
+
+
+# TEMPORARY (pacing debug, remove): trace this process's pacing to /tmp/pacedbg/live-<pid>.log while the flag file exists.
+if os.path.exists('/tmp/pacedbg/on'):
+    exec(open('/tmp/pacedbg/hooks.py').read(), {'__name__': 'pacedbg'})

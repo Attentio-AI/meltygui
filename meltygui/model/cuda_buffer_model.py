@@ -109,7 +109,9 @@ def empty_image_buffer(shape, dtype, device):
     """Small renderer-owned outputs/workspaces; never used to convert the source."""
     import meltygui_pycuda.driver as cuda
     from meltygui.core.graphics.cuda_context_core import using_device
-    device = device if isinstance(device, CudaDevice) else CudaDevice(int(device.index or 0))
+    if isinstance(device, str):  # 'cuda:1'
+        device = int(device.partition(':')[2] or 0)
+    device = device if isinstance(device, CudaDevice) else CudaDevice(int(getattr(device, 'index', device) or 0))
     strides = [math.prod(shape[i + 1:]) for i in range(len(shape))]
     with using_device(device.index):
         allocation = cuda.mem_alloc(math.prod(shape) * ITEM_SIZES[dtype])

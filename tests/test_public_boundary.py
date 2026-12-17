@@ -3,16 +3,39 @@ import ast
 from pathlib import Path
 import subprocess
 import sys
+import unicodedata
 import meltygui
+
+
+def private_imports(source):
+    # Python normalizes identifiers to NFKC. Reject the same imports as the AST
+    # check, while avoiding parsing thousands of files with no private names.
+    prefixes = ('meltygui_pro', 'meltyprivate')
+    normalized = unicodedata.normalize('NFKC', source)
+    if not any(prefix in normalized for prefix in prefixes):
+        return []
+    names = []
+    for node in ast.walk(ast.parse(source)):
+        imports = ([node.module or ''] if isinstance(node, ast.ImportFrom) else
+                   [alias.name for alias in node.names] if isinstance(node, ast.Import) else [])
+        names.extend(name for name in imports if name.startswith(prefixes))
+    return names
 
 
 def test_public_sources_have_no_private_imports():
     for path in Path(meltygui.__file__).parent.rglob('*.py'):
-        tree = ast.parse(path.read_text())
-        for node in ast.walk(tree):
-            names = ([node.module or ''] if isinstance(node, ast.ImportFrom) else
-                     [a.name for a in node.names] if isinstance(node, ast.Import) else [])
-            assert not any(name.startswith(('meltygui_pro', 'meltyprivate')) for name in names), path
+        assert not private_imports(path.read_text()), path
+
+
+def test_private_import_prefilter_preserves_ast_checks():
+    for source in ('import meltygui_pro.editor', 'from meltyprivate import secret',
+                   'import public, meltygui_pro as hidden',
+                   'def f():\n    import meltyprivate.nested',
+                   'import ｍeltygui_pro'):
+        assert private_imports(source), source
+    for source in ('import meltygui', '# import meltygui_pro',
+                   'description = "meltyprivate"', 'from public import meltygui_pro'):
+        assert not private_imports(source), source
 
 
 def test_standalone_text_inspection_and_symbol_usage(tmp_path):
@@ -25,15 +48,13 @@ class NoPrivate(importlib.abc.MetaPathFinder):
             raise AssertionError('Public toolkit imported ' + fullname)
 sys.meta_path.insert(0, NoPrivate())
 import meltygui
-from meltygui import draw_text, draw_any, draw_folder_files
-from meltygui.code import symbol_roster
-from meltygui.editor import pending_save, usage_picker, source_preview
+from meltygui import Source, os_window, save
+from meltygui.rust import draw_any, draw_editor
+from meltygui.model.roster_model import Roster
+from meltygui.editor import editor, history
 from meltygui.code.source_context import analysis_project
 from meltygui.state.core_undo import UndoManager
-from meltygui.core.files import file_tree_core as file_tree
-from meltygui.core.automation import action_core as actions
-from meltygui.model import trace_report_model as crash_reports
-from meltygui.core.diagnostics import trace_core as stack_trace_view
+from meltygui.core.automation import input_recording_core
 assert not hasattr(meltygui, 'draw_code_editor')
 assert not hasattr(meltygui, 'global_search')
 assert not hasattr(meltygui, 'EditorProjectState')
@@ -43,13 +64,16 @@ context = analysis_project(path=__file__) if '__file__' in globals() else analys
 assert context.environment is None
 assert context.source_paths
 from pathlib import Path
-root = Path(sys.argv[1])
+import os
+root = Path(os.path.realpath(sys.argv[1]))
 (root / 'pyproject.toml').touch()
 source = root / 'source.py'
 source.write_text('def target():\\n    return 1\\n\\nanswer = target()\\n')
-entry = symbol_roster.table_for(source).by_name['target'][0]
-usages = symbol_roster.usages_of(entry, project=analysis_project(root))
-assert any(usage.path == str(source) and usage.line == 4 for usage in usages), usages
+roster = Roster(root, paths=[str(source)], roots=[str(root)])
+roster.settle()
+usages = roster.uses(str(source), 'target')
+roster.close()
+assert any(use[0] == str(source) and use[1] == 3 for use in usages or ()), usages   # lines count from 0
 '''
     subprocess.run([sys.executable, '-I', '-c', script, str(tmp_path)], check=True, close_fds=False)
 

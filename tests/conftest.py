@@ -104,6 +104,14 @@ def end_frame():
 
 
 @pytest.fixture(autouse=True)
+def _bake_at_once(monkeypatch):
+    """A font bake starts when the frame that asked for it ends: tests are about what bakes. The
+    pause before it (FontManager.BAKE_AFTER) has its own test in test_font_loading.py, which sets it."""
+    from meltygui.core.styling import fonts
+    monkeypatch.setattr(fonts.FontManager, 'BAKE_AFTER', 0.0)
+
+
+@pytest.fixture(autouse=True)
 def _imgui_cleanup():
     """Clean up imgui state after each test."""
     yield
@@ -115,7 +123,48 @@ def _imgui_cleanup():
 
 
 @pytest.fixture
+def style_rules():
+    """Isolate decorators in the active style engine, including views with reused names."""
+    from unittest.mock import patch
+    from meltygui import gui, style
+
+    # Only engines with a shared decorator registry need it cleared between cases.
+    registry = vars(sys.modules[style.__module__]).get("STYLES")
+    if registry is None:
+        yield {}
+        return
+
+    with patch.dict(registry, clear=True):
+        @style()
+        @gui
+        def unrelated():
+            pass
+
+        yield registry
+
+
+@pytest.fixture
 def gl_context():
     """Fixture for tests that need a real GL context (integration tests)."""
     window, impl = _ensure_gl_context()
     yield window, impl
+
+
+@pytest.fixture(autouse=True)
+def _melty_global(tmp_path_factory, monkeypatch):
+    """No test writes the real global tint store (a folder that cannot hold a `.melty`)."""
+    monkeypatch.setenv('MELTY_GLOBAL', str(tmp_path_factory.getbasetemp() / 'melty-global.json'))
+
+
+@pytest.fixture
+def tints(monkeypatch):
+    """tint_model with fresh state: no watcher thread, render-thread posts run at once.
+    `tints._check()` is one watcher pass; `tints.flush()` saves pending writes now."""
+    from meltygui.model import tint_model
+    for name, value in {'_tints': {}, '_files': {}, '_loaded': {}, '_shared': [False], '_pending': {},
+                        '_state': {'watch': None, 'timer': None, 'queued': False, 'refresh': False}}.items():
+        monkeypatch.setattr(tint_model, name, value)
+    monkeypatch.setattr(tint_model, '_watch', lambda: None)
+    monkeypatch.setattr(tint_model, '_post', lambda task: task())
+    yield tint_model
+    tint_model.flush()

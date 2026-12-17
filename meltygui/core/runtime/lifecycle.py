@@ -1,17 +1,10 @@
-"""Session-lifetime checks for long-running threads.
+"""Session-lifetime check for long-running threads.
 
-A studio "restart" is IN-PROCESS: model_server purges every `src.*` entry from
-sys.modules and re-imports, so a daemon poller started by the previous session
-keeps running against its OLD module globals — and pins that whole session
-(old Melty → draw_states → code hosts → parsed cst dicts) for the life of the
-process, while still doing its polling. Found via the gc boot profile: ~1M
-retained objects per restart after the atexit/gc.callbacks roots were fixed.
-
-`module_is_live(globals())` is the exit test for such loops: it is True while
-the caller's module dict is the one currently registered under its name.
-A hotswap re-execs INTO the same dict, so the check survives hotswap; a
-restart binds a new module object, so every old-session loop sees False on
-its next iteration and returns.
+`module_is_live(globals())` is the exit test for a daemon loop: it is True
+while the caller's module dict is the one registered under its name. A
+hotswap re-execs into the same dict, so the check survives it; a fresh import
+binds a new module object, so a loop started by the old one sees False on its
+next iteration and returns instead of pinning the old module's graph.
 """
 import sys
 

@@ -20,7 +20,7 @@ the program's own reflection table.
         gl.glBindVertexArray(gl_state.vao("fs_triangle"))
         gl.glDrawArrays(gl.GL_TRIANGLES, 0, 3)
 
-    # inside a @render_func, with gl_state auto-injected:
+    # on the render thread, with the caller's GLState:
     voxel_pass(gl_state, brightness=brightness, tilt=tilt)
 
 How it decides what to declare/set, per call:
@@ -360,8 +360,8 @@ class ShaderFunc:
         if gl_state is None or not (hasattr(gl_state, "get") and hasattr(gl_state, "peek")):
             raise TypeError(
                 f"shader_func {self.__name__!r} needs a GLState: declare "
-                f"`gl_state: GLState = None` on the enclosing @render_func and "
-                f"forward it — {self.__name__}(gl_state, ...)")
+                f"keep one GLState per owner and pass it - "
+                f"{self.__name__}(gl_state, ...)")
         if not is_gl_thread():
             return None   # Render mode / Background thread - no GL here
         from meltygui.core.melty import Melty

@@ -182,27 +182,17 @@ def test_os_decorated_window_keeps_only_its_settings_control(monkeypatch, platfo
     assert titlebar.top_inset() == 0
 
 
-def test_os_decorated_root_header_reserves_room_for_the_cog(monkeypatch):
+def test_os_decorated_root_places_the_cog_inside_the_window(monkeypatch):
     from meltygui import imgui
-    from meltygui.core.melty import Melty
     from meltygui.core.windowing import titlebar
     from meltygui.core.windowing.surface import Surface
-    from meltygui.core.windowing.surface_frame import root_view_kwargs
 
     surface = _Surface(object())
     surface.chrome, surface.title = False, 'Editor'
     monkeypatch.setattr(Surface, 'active', surface)
     monkeypatch.setattr(titlebar, 'titlebar_enabled', lambda: False)
     monkeypatch.setattr(titlebar, '_studio_window', lambda: None)
-    monkeypatch.setattr(Melty, 'root_fill', (800, 570, 30))
     imgui.new_frame()
-    kwargs = root_view_kwargs('Editor', with_header=lambda **kwargs: None)
-    assert kwargs['with_header_end'] is titlebar.draw_header_controls
-    assert kwargs['header_indent'] == 0
-    assert kwargs['window_pos'] == (0, 0)
-    assert kwargs['height'] == 600
-    left, right = titlebar.chrome_insets()
-    assert left == 0 and right > 0
     buttons = titlebar._button_layout(800, False)
     assert len(buttons) == 1 and buttons[0][0] == 'settings'
-    assert 800 - right <= buttons[0][2][0] < buttons[0][2][2] <= 800
+    assert 0 < buttons[0][2][0] < buttons[0][2][2] <= 800

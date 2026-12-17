@@ -1,14 +1,4 @@
-"""Shape-refined default routing (`src/lsd/gl_gui/shaped.py`).
-
-- the pattern grammar: ints / None / `...` / one-of sets
-- value signatures: tuples are 1-D arrays, tensors report .shape, dtype KIND
-  with torch-style promotion for sequences
-- best_match specificity: score, then MRO distance, then registration order
-- end to end through Melty.get_default_view_function: shape beats the
-  type-name tier, the attribute-name tier beats shape
-"""
-import os
-import sys
+"""Default routing by type, name and shape through the @gui registry."""
 
 
 import numpy as np
@@ -220,84 +210,46 @@ def test_best_match_real_type_override():
     assert best_match(reg.items(), (1, 2, 3), real_type=Fancy) is f
 
 
-# ------------------------------------------------------ through Melty --
-
 @pytest.fixture
-def meltygui():
-    from meltygui.core.melty import Melty
-    saved = (dict(Melty.default_funcs_by_shape), dict(Melty.default_lenses_by_shape),
-             dict(Melty.default_funcs_by_name), dict(Melty.default_funcs_by_type))
-    yield Melty
-    Melty.default_funcs_by_shape.clear(); Melty.default_funcs_by_shape.update(saved[0])
-    Melty.default_lenses_by_shape.clear(); Melty.default_lenses_by_shape.update(saved[1])
-    Melty.default_funcs_by_name.clear(); Melty.default_funcs_by_name.update(saved[2])
-    Melty.default_funcs_by_type.clear(); Melty.default_funcs_by_type.update(saved[3])
+def registry(monkeypatch):
+    from meltygui.core.rendering import gui_any
+    gui_any.route(tuple)
+    for table in ('NAMES', 'TYPES', 'SHAPES', 'ROUTES'):
+        monkeypatch.setattr(gui_any, table, {})
+    return gui_any
 
 
-def test_melty_precedence_name_over_shape_over_type(meltygui):
-    by_name = object(); by_shape = object(); by_type_name = object(); by_type = object()
-    meltygui.default_funcs_by_name["pos"] = by_name
-    meltygui.default_funcs_by_shape[Shaped(tuple, (3,), float)] = by_shape
-    meltygui.default_funcs_by_name["tuple"] = by_type_name
-    meltygui.default_funcs_by_type[tuple] = by_type
-    look = meltygui.get_default_view_function
-    v = (0.1, 0.2, 0.3)
-    assert look(real_type=tuple, attrib_key="pos", value=v) is by_name          # name wins
-    assert look(real_type=tuple, attrib_key="vec##x", value=v) is by_shape     # shape beats type tiers
-    assert look(real_type=tuple, attrib_key="vec##x", value=(1, 2, 3)) is by_type_name  # no shape match → type name
-    del meltygui.default_funcs_by_name["tuple"]
-    assert look(real_type=tuple, attrib_key="vec##x", value=(1, 2, 3)) is by_type
-    assert look(real_type=tuple, attrib_key="vec##x", value=None) is by_type   # None has no shape
+def test_precedence_name_over_shape_over_type(registry):
+    by_name, by_shape, by_type, by_type_name = object(), object(), object(), object()
+    registry.NAMES.update(pos=by_name, tuple=by_type_name)
+    registry.SHAPES[Shaped(tuple, (3,), float)] = by_shape
+    registry.TYPES[tuple] = by_type
+    look = registry.default_for
+    assert look((0.1, 0.2, 0.3), 'pos') is by_name
+    assert look((0.1, 0.2, 0.3), 'vec') is by_shape
+    assert look((1, 2, 3)) is by_type
+    del registry.TYPES[tuple]
+    registry.ROUTES.clear()
+    assert look((1, 2, 3)) is by_type_name
 
 
-def test_melty_tensor_rank_routing(meltygui):
-    lines = object(); voxels = object(); fallback = object()
-    meltygui.default_funcs_by_shape[LINES1] = lines
-    meltygui.default_funcs_by_shape[LINES2] = lines
-    meltygui.default_funcs_by_shape[VOXELS] = voxels
-    meltygui.default_funcs_by_name["Tensor"] = fallback
-    look = lambda t: meltygui.get_default_view_function(real_type=type(t), attrib_key="t", value=t)
-    assert look(torch.zeros(8)) is lines
-    assert look(torch.zeros(8, 8)) is lines
-    assert look(torch.zeros(8, 8, 8)) is voxels
-    assert look(torch.zeros(2, 8, 8, 8)) is voxels
-    assert look(torch.tensor(0.5)) is fallback
+def test_tensor_rank_routing(registry):
+    lines, voxels, fallback = object(), object(), object()
+    registry.NAMES['Tensor'] = fallback
+    registry.SHAPES.update({LINES1: lines, LINES2: lines, VOXELS: voxels})
+    for key in (LINES1, LINES2, VOXELS):
+        registry.SHAPES[Shaped(np.ndarray, key.shape)] = registry.SHAPES[key]
+    for zeros in (torch.zeros, np.zeros):
+        assert registry.default_for(zeros((8,))) is lines
+        assert registry.default_for(zeros((8, 8))) is lines
+        assert registry.default_for(zeros((8, 8, 8))) is voxels
+        assert registry.default_for(zeros((2, 8, 8, 8))) is voxels
+    assert registry.default_for(torch.tensor(0.5)) is fallback
 
 
-def test_melty_lens_resolution(meltygui):
-    by_type = object(); by_shape = object()
-    meltygui.default_lenses_by_type[tuple] = by_type
-    try:
-        meltygui.default_lenses_by_shape[Shaped(tuple, (3,), float)] = by_shape
-        assert meltygui.get_default_lens_function((0.1, 0.2, 0.3)) is by_shape
-        assert meltygui.get_default_lens_function((1, 2)) is by_type
-        assert meltygui.get_default_lens_function("x") is None
-    finally:
-        meltygui.default_lenses_by_type.pop(tuple, None)
+def test_default_color_registration():
+    from meltygui.core.rendering.gui_any import default_for
+    from meltygui.rust import draw_color, draw_collection
 
-
-def test_registered_app_defaults_route_the_two_use_cases():
-    """The real registrations: draw_tuple for float 3/4-tuples, draw_line_graph
-    for 1-D/2-D tensors, draw_voxels for 3-D+ (importing the views registers
-    them)."""
-    from meltygui.core.melty import Melty
-    from meltygui.view.collection_view import draw_tuple
-    from meltygui.view.graph_view import draw_line_graph
-    from meltygui.view.voxel_view import draw_voxels
-
-    look = lambda v, key="value": Melty.get_default_view_function(real_type=type(v), attrib_key=key, value=v)
-    assert look((0.2, 0.5, 1.0)) is draw_tuple
-    assert look((0, 0, 0, 0.1)) is draw_tuple
-    assert look((1, 2, 3)) is not draw_tuple            # int triple → collection
-    assert look((0, 0, 0), key="tint") is draw_tuple    # name still wins
-    assert look(torch.zeros(16)) is draw_line_graph
-    assert look(torch.zeros(16, 4)) is draw_line_graph
-    assert look(torch.zeros(4, 4, 4)) is draw_voxels
-    assert look(torch.zeros(2, 4, 4, 4)) is draw_voxels
-    assert look(torch.tensor(1.0)) is draw_voxels      # "Tensor" fallback
-    # Project-process captures arrive as NumPy arrays, including 3-D volumes.
-    import numpy as np
-    assert look(np.zeros(16)) is draw_line_graph
-    assert look(np.zeros((16, 4))) is draw_line_graph
-    assert look(np.zeros((4, 4, 4))) is draw_voxels
-    assert look(np.zeros((2, 4, 4, 4))) is draw_voxels
+    assert default_for((0.2, 0.5, 1.0)) is draw_color
+    assert default_for((1, 2, 3)) is draw_collection

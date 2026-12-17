@@ -1,17 +1,14 @@
-"""Native roots restore their size before a layout can clamp saved dividers."""
+"""Native roots restore their saved size before their first frame."""
 from types import SimpleNamespace
 
 import pytest
 
 from meltygui.core.conversion.load_save_v2 import dumps, loads
-from meltygui.core.layout.column_core import _clamp_interior
 from meltygui.core.runtime.app_session import AppSession
 from meltygui.core.windowing import surface as S
-from meltygui.model.tile_model import Split, Tile
-from meltygui.state.new_core_model import DrawState
 
 
-def native_creation_size(monkeypatch, state):
+def native_creation_size(monkeypatch, state, name='Editor'):
     """Stop at the backend boundary, before allocating an OS window or GL context."""
     class Created(Exception):
         pass
@@ -31,38 +28,41 @@ def native_creation_size(monkeypatch, state):
         monkeypatch.setattr(S.glfw, name, lambda *args: None)
     monkeypatch.setattr(S.glfw, 'create_window', create)
     with pytest.raises(Created):
-        S.Surface('Editor', lambda surface: None, width=1280, height=800, state=state)
+        S.Surface(name, lambda surface: None, width=1280, height=800, state=state)
     return sizes[0]
 
 
-@pytest.mark.parametrize('legacy', [False, True])
-def test_restart_preserves_dividers_before_first_layout(monkeypatch, legacy):
+def test_restart_restores_the_saved_size():
     session = AppSession()
-    session.app_state['tiles'] = Split('y', [Tile(), Tile(), Tile()],
-                                     [{'y': 470.5078125}, {'y': 1124.62109375}])
-    if legacy:
-        root = DrawState()
-        root.name = 'Editor'
-        root.width, root.height = 1410, 1177
-        root.window_pos = (0, 30)  # body below the native chrome
-        session.draw_state_registry[42] = root
-    else:
-        state = S.root_surface_state(session, 'app.editor', 'Editor')
-        state.size = (1410, 1207)
-    restored = loads(dumps(session, excluded=['surface_states'] if legacy else None),
-                     run_on_load=False)
-    state = S.root_surface_state(restored, 'app.editor', 'Editor')
-    width, height = native_creation_size(monkeypatch, state)
-    assert (width, height) == (1410, 1207)
-    tree = restored.app_state['tiles']
-    _clamp_interior([{'y': 60}, *tree.edges, {'y': height}], axis='y')
-    assert tree.edges == [{'y': 470.5078125}, {'y': 1124.62109375}]
-    # A changed title must not create a new native geometry owner.
-    assert S.root_surface_state(restored, 'app.editor', 'file.py') is state
+    S.root_surface_state(session, 'app.editor').size = (1410, 1207)
+    restored = loads(dumps(session), run_on_load=False)
+    state = S.root_surface_state(restored, 'app.editor')
+    assert state.size == (1410, 1207)
+    # The root function is the geometry owner: asking again is the same state.
+    assert S.root_surface_state(restored, 'app.editor') is state
+
+
+def test_restored_size_creates_the_native_window(monkeypatch):
+    session = AppSession()
+    S.root_surface_state(session, 'app.editor').size = (1410, 1207)
+    restored = loads(dumps(session), run_on_load=False)
+    state = S.root_surface_state(restored, 'app.editor')
+    assert native_creation_size(monkeypatch, state) == (1410, 1207)
+
+
+def test_title_change_keeps_the_native_geometry_owner(monkeypatch):
+    # The OS title is the decorator's name; the saved geometry is keyed by the root function.
+    session = AppSession()
+    state = S.root_surface_state(session, 'app.editor')
+    state.size = (1410, 1207)
+    assert native_creation_size(monkeypatch, state) == (1410, 1207)
+    renamed = S.root_surface_state(session, 'app.editor')
+    assert renamed is state
+    assert native_creation_size(monkeypatch, renamed, name='file.py') == (1410, 1207)
 
 
 def test_new_window_uses_decorator_size(monkeypatch):
-    state = S.root_surface_state(AppSession(), 'app.editor', 'Editor')
+    state = S.root_surface_state(AppSession(), 'app.editor')
     assert native_creation_size(monkeypatch, state) == (1280, 800)
 
 
@@ -83,6 +83,6 @@ def test_observed_size_persists_without_retina_pixels_or_shadow_growth(monkeypat
     assert state.size == (1410, 1207)
 
 
-def test_child_surface_does_not_own_root_size():
-    # Children already persist geometry in their own DrawState.
+def test_surface_without_saved_state_remembers_nothing():
+    # A surface opened before this code was hotswapped may have no SurfaceState.
     S.Surface.remember_size(SimpleNamespace(state=None))

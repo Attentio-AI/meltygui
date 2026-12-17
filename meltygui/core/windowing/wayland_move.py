@@ -1,4 +1,4 @@
-"""Compositor-driven move / resize for the studio's native-Wayland window.
+"""Compositor-driven move / resize for a GLFW native-Wayland window.
 
 Wayland forbids a client to position itself, and GLFW exposes no route to
 xdg_toplevel.move() — but that request IS the interface: it is what GLFW's
@@ -24,8 +24,7 @@ protocol through libwayland-client's public marshal API:
     GLFW's Wayland state can't be poked), so begin_* arms a mask that
     button_masked() reports until GLFW itself sees the next real event on
     that button (attach chains a mouse-button callback for that); the
-    imgui poll (SplitOverlayRenderer.process_inputs) and the legacy poll
-    (LSDStudio.on_mouse) read the mask, titlebar.py feeds the handler its
+    input polls read the mask, titlebar.py feeds the handler its
     synthetic release.
 
 Everything runs on the render thread — the thread that dispatches GLFW's
@@ -902,8 +901,8 @@ def set_input_rect(rect):
 
 def button_masked(button):
     """True while GLFW's level state for `button` is a stale PRESS: the
-    compositor's grab took the release. Polls (imgui, LSDStudio.on_mouse)
-    read the button as up while this holds."""
+    compositor's grab took the release. Input polls read the button as up
+    while this holds."""
     return button in _CONN["masked"]
 
 

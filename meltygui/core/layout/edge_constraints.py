@@ -6,6 +6,47 @@ chooses which contacts belong to an interaction; overlapping coordinates alone
 do not create a collision.
 """
 
+# Flat minimum span between consecutive edges per axis (the OS-level solve's
+# margin between windows). Change here to widen or tighten every default cell.
+MIN_SPAN = {"x": 60.0, "y": 40.0}
+
+
+def axis_min(axis):
+    return MIN_SPAN[axis]
+
+
+def cells(edge_lists, axis="x", specs=()):
+    """The cells of every edge list: consecutive pairs (near, far, floor, cap).
+    ``specs`` runs parallel to ``edge_lists``, each ``(floors, caps)`` per cell:
+    a None floor is the axis minimum (0.0 is a gap cell), a None cap unbounded
+    (0.0 is a rigid cell). Without a spec the far edge's "min" / "max" keys
+    apply. A pair listed twice merges to the strictest floor and cap; a cell is
+    the only thing that links two edges."""
+    found = {}
+    specs = list(specs) + [None] * (len(edge_lists) - len(specs))
+    for edges, spec in zip(edge_lists, specs):
+        for m in range(1, len(edges)):
+            near, far = edges[m - 1], edges[m]
+            if near is far:
+                continue
+            if spec is not None:
+                floors, caps = spec
+                floor = floors[m - 1] if m - 1 < len(floors) else None
+                floor = axis_min(axis) if floor is None else float(floor)
+                cap = caps[m - 1] if m - 1 < len(caps) else None
+                cap = None if cap is None else max(float(cap), floor)
+            else:
+                floor = float(far.get("min") or axis_min(axis))
+                cap = float(far["max"]) if far.get("max") else None
+            key = (id(near), id(far))
+            if key in found:
+                _near, _far, floor0, cap0 = found[key]
+                floor = max(floor, floor0)
+                cap = cap0 if cap is None else cap if cap0 is None else min(cap, cap0)
+            found[key] = (near, far, floor, cap)
+    return list(found.values())
+
+
 class EdgeGraph:
     """Adjacency over cells: ``ahead[id(near)]`` → ``[(far, floor, cap)]``,
     ``behind[id(far)]`` → ``[(near, floor, cap)]``, ``nodes`` id → edge."""
@@ -65,9 +106,9 @@ def solve_edge(graph, edge, target, walls=frozenset(), axis="x"):
     one it already carried) makes CONTACT through a cell — two kinds, one
     per side of the moving edge:
 
-      PUSH, ahead: the cell in front closes to its floor (_edge_min) and
+      PUSH, ahead: the cell in front closes to its floor and
       its far edge is shoved on ahead.
-      PULL, behind: the cell it leaves behind opens to its cap (_edge_max)
+      PULL, behind: the cell it leaves behind opens to its cap
       and its far edge is dragged along behind.
 
     Either chain runs cell by cell — a pushed edge closes the next cell, a

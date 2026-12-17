@@ -45,11 +45,11 @@ def _release_volume(volume, context):
 
 
 def tensor_to_texture(gl_state, key, tensor, version):
-    """Return a versioned 3-D float16/32 GLTexture, or None for CPU fallback.
+    """Upload a contiguous 3-D float16/32 tensor on the display GPU.
 
-    Noncontiguous tensors are packed only on version misses. Tensors on another
-    GPU are staged by Torch onto the GL device, never copied across devices with
-    a raw CUDA pointer copy. Calls require the owner's GL context and a compatible
+    Use the in-place CUDA raymarcher for other devices or strides. A return
+    of None means GL interop was unavailable. Keep the tensor on its GPU.
+    Calls require the owner's GL context and a compatible
     recorded CUDA context. Core activates it locally and restores the caller's
     native context, or lazily establishes the display context when none exists.
     An incompatible caller-owned PyCUDA context is left untouched.
@@ -71,6 +71,11 @@ def tensor_to_texture(gl_state, key, tensor, version):
 def _upload_tensor(gl_state, key, tensor, version, context):
     import torch
     device = current_device_index()
+    # Check even on cache hits, before allocating anything proportional to the volume.
+    if (device is None or not tensor.is_contiguous()
+            or torch.cuda.get_device_properties(tensor.device).uuid != torch.cuda.get_device_properties(device).uuid):
+        raise ValueError("A GL volume needs contiguous data on the display GPU. "
+                         "Use the CUDA raymarcher. The tensor was not copied.")
     depth, height, width = (int(size) for size in tensor.shape)
     half = tensor.dtype == torch.float16
     internal = gl.GL_R16F if half else gl.GL_R32F
@@ -121,11 +126,6 @@ def _upload_tensor(gl_state, key, tensor, version, context):
         volume = gl_state.get(key, create, delete,
             deps=((depth, height, width), "f16" if half else "f32", context))
         if volume.last_version != version:
-            if tensor.device.index != device:
-                # Finish the source producer before Torch stages across devices.
-                torch.cuda.synchronize(tensor.device)
-                tensor = tensor.to(f"cuda:{device}")
-            tensor = tensor.contiguous()
             # The producer can be on a nondefault stream. Waiting AFTER the
             # driver copy is too late, and synchronize() without a device can
             # wait on a completely different GPU.
@@ -145,7 +145,7 @@ def _upload_tensor(gl_state, key, tensor, version, context):
             volume.last_version = version
         return volume.texture
     except Exception as error:
-        log_once(f"interop upload failed ({error}); falling back to cpu path")
+        log_once(f"GL volume upload failed ({error}). The tensor stayed on its GPU.")
         return None
 
 

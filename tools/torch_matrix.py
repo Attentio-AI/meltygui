@@ -1,7 +1,8 @@
 """Install MeltyGUI next to a range of PyTorch releases and run the CUDA checks.
 
 Each matrix entry gets a fresh venv outside the checkout, with a noneditable
-MeltyGUI wheel built from this checkout, the `tensor` extra and that entry's
+MeltyGUI wheel built from this checkout for that entry's Python (the `@gui` host
+extension is CPython specific), the `tensor` extra and that entry's
 pinned torch. The checks are the CUDA/tensor test files, run against the
 installed wheel. `--window-smoke` also runs the README example to its first
 frame; it opens windows, so use it from a reserved agent desktop.
@@ -40,7 +41,7 @@ MATRIX = [
 CHECK_TESTS = [
     "test_cuda_context_core.py", "test_cuda_kernel_core.py", "test_cuda_interop_core.py",
     "test_cuda_interop.py", "test_cuda_march.py", "test_cuda_direct_lines.py",
-    "test_voxel_backends.py", "test_tensor_model.py", "test_tensor_slices.py",
+    "test_cuda_image_interop.py", "test_voxel_roll_gl.py", "test_voxel_ownership.py", "test_tensor_model.py",
 ]
 VERSIONS_SNIPPET = """
 import json, sys, numpy, torch, meltygui, meltygui_pycuda.driver as driver
@@ -149,19 +150,21 @@ def main():
     if unknown:
         parser.error(f"unknown matrix entries: {', '.join(sorted(unknown))}")
     args.work.mkdir(parents=True, exist_ok=True)
+    entries = [entry for entry in MATRIX if not args.only or entry[0] in args.only]
     wheels = args.work / "wheel"
     if wheels.exists():
         shutil.rmtree(wheels)
-    subprocess.run([shutil.which("uv"), "build", "--wheel", "--out-dir", str(wheels), str(ROOT)],
-                   check=True, close_fds=False, capture_output=True)
-    wheel = next(wheels.glob("meltygui-*.whl"))
+    # One wheel per Python: each folder holds only that interpreter's `_gui_native`.
+    wheel = {}
+    for python in sorted({entry[1] for entry in entries}):
+        subprocess.run([shutil.which("uv"), "build", "--wheel", "--python", python, "--out-dir",
+                        str(wheels / python), str(ROOT)], check=True, close_fds=False, capture_output=True)
+        wheel[python], = (wheels / python).glob("meltygui-*.whl")
 
     reports = []
-    for entry in MATRIX:
-        if args.only and entry[0] not in args.only:
-            continue
+    for entry in entries:
         print(f"{entry[0]} ...", flush=True)
-        report = check_entry(entry, wheel, args.work, [d.resolve() for d in args.find_links], args.window_smoke)
+        report = check_entry(entry, wheel[entry[1]], args.work, [d.resolve() for d in args.find_links], args.window_smoke)
         reports.append(report)
         print("   " + ", ".join(f"{key}={report[key]}" for key in
                                 ("install", "imports", "tests", "window_smoke", "torch", "numpy", "compiled_from_source")

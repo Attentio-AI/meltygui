@@ -19,6 +19,8 @@ for name in (
     'meltygui.files.file_selector',
     'meltygui.files.folder_files',
     'meltygui.debug.jump_to',
+    'meltygui.core.core_render',
+    'meltygui.view.header_view',
 ):
     try:
         importlib.import_module(name)
@@ -28,9 +30,7 @@ for name in (
         raise AssertionError(f"Obsolete import is still available: {name}")
 
 from meltygui.core.input.input_handler import InputHandler
-from meltygui.core.core_render import render_func
-from meltygui.view.header_view import draw_header
 from meltygui.core.windowing.backends.native_wayland import Backend
-assert callable(render_func) and callable(draw_header)
+assert callable(InputHandler) and callable(Backend)
 '''], close_fds=False, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr

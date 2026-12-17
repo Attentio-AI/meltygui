@@ -2,8 +2,7 @@
 
 Record what a user did in a MeltyGUI app; replay it against a fresh instance from
 outside, through the `hyprland-desktop` MCP server. Recording needs only
-MeltyGUI. Replay needs the MCP server and is run by melty-admin. This replaces new work on the Orchestrator, which
-stays in place and untouched.
+MeltyGUI. Replay needs the MCP server and is run by melty-admin.
 
 ## Record
 
@@ -11,8 +10,8 @@ stays in place and untouched.
 |---|---|
 | `MELTY_RECORD_INPUT=1` (or `=/path/file.input.jsonl`) | one launch, from the first frame |
 | `Toggles.InputRecording.record_on_launch = True` | every launch: crash reproduction, analytics |
-| the **Input Recorder** window's Record / Stop | a span inside a session; the Stop click is left out |
-| `draw_input_recorder(Melty.input_recorder)` | the same view inside your own app |
+
+The app has no Record or Stop control. A launch recording runs until the app exits.
 
 Files land in `~/.cache/meltygui/input_recordings/` (newest
 `Toggles.InputRecording.keep_recordings` kept). A file is JSON lines, flushed as
@@ -47,9 +46,10 @@ launch both on the same document with empty `XDG_STATE_HOME`, `XDG_CACHE_HOME`,
 
 How a step is made reliable: each OS window is found by its title and resized to
 the recorded content size; a click on a control that published its text
-(`Melty.effect_hook("button", ..., text=label)`: `flat_button`, `draw_button`)
+(`Melty.effect_hook("button", ..., text=label)`)
 is placed by OCR within 120 px of the recorded point, and falls back to the
 recorded point when OCR cannot read it. Everything else replays by coordinate.
+No `@gui` control publishes its text yet, so every click replays by coordinate.
 
 ## Where the code lives
 
@@ -58,8 +58,7 @@ recorded point when OCR cannot read it. Everything else replays by coordinate.
 | `core/input/input_handler.py` | `add_input_observer`: passive listeners on the one input funnel |
 | `core/melty.py` | `Melty.input_recorder`; `Melty.effect_hook` fans out to `effect_listeners` |
 | `model/input_recording_model.py` | `InputRecorder` (queue + writer thread), `InputRecording`, `compile_steps` (pure) |
-| `view/input_recording_view.py` | `draw_input_recorder(input_value: InputRecorder)` |
-| `core/automation/input_recording_core.py` | wiring: window probe, Toggles, record on launch, window registration |
+| `core/automation/input_recording_core.py` | wiring: window probe, Toggles, record on launch and stop on exit (called by `core/runtime/app.py`) |
 | `core/automation/input_replay.py` | recording -> MCP `batch` steps, sent over any transport; never imported by the app |
 
 ## Frame cost

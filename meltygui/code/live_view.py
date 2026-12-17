@@ -1,38 +1,21 @@
-"""live_view() — capture a running local and key it by its CST-dict address.
+"""live_view() — capture a running local and key it by its line.
 
 User code drops a bare `live_view()` after an assignment (or `live_view(expr)`
-anywhere) in a function body. At runtime the call resolves its own site to the
-SAME key the libcst→dict conversion gives that statement — `("if##0",
-"live_view()")`, not a line number — reads the preceding local for the bare
-form, and stores the value RAW on the OWNING FUNCTION object under
-`__live_values__`. The editor reads the store off the object it is editing
-(`live_values_for`) and renders each value as a nested window anchored to the
-call's inline token, so the value and the code that produced it stay linked.
-
-Why CST keys, not line numbers: the keys (`x`, `x#1`, `live_view()#N`,
-`if##0`) are structural — they survive the line drift between code that is
-RUNNING (an old frame in a training loop) and source that is being edited.
-Keys are relative to the STORE OBJECT's scope (the segments after the owning
-def's own "locals"), so a nested def's sites stay distinct on the outer
-function they attach to, and the editor's span parse sees the same paths.
-Statements the dict conversion doesn't surface (while/with/match bodies,
-nested defs) fall back to a `line:N`-qualified key — still distinct per site,
-just line-stable instead of edit-stable.
+anywhere) in a function body; `live_instrument.run_instrumented` publishes
+every assignment of a function run the same way with no call in the file. A
+value is stored RAW on the OWNING FUNCTION object under `__live_values__`,
+keyed `line:N#name`. The editor reads the store off the object it is editing
+(`live_values_for`; `editor/marks.py` `values`) and shows each value after
+its line.
 
 Why the function object: hotswap mutates `func.__code__` in place
-(file_converters._recompile) and never rebinds the module var, so the function
-object — and this store — keeps its identity across recompiles. The capture
-side and the editor side converge on the same object through the same
-resolver (`_enclosing_function`). Class-body and module-level sites attach to
+(code/hotswap.py) and never rebinds the module var, so the function object —
+and this store — keeps its identity across recompiles. The capture side and
+the editor side converge on the same object through the same resolver
+(`locate.enclosing_function`). Class-body and module-level sites attach to
 the module instead (a class-body frame is not CO_OPTIMIZED — see
-_resolve_site).
-
-Two parses, both bounded: a C-speed `ast` parse of the file finds the
-enclosing top-level statement and the bare form's preceding assignment (ast
-sees aug-assigns, tuple unpacks, while/with bodies — everything the display
-dict elides), then the libcst→dict pass runs on JUST that statement's span, so
-a save of a large file costs O(function), not the whole-file position pass
-that chain_converters measured at ~1s of GIL stall.
+_resolve_site). Lines are those of the file's text as the editor has it
+(`locate.current`).
 
 Capture must be hot-loop cheap: everything line-dependent is resolved ONCE per
 (code object, line) and cached BY CODE OBJECT IDENTITY — the steady-state path
@@ -67,6 +50,12 @@ import weakref
 from contextlib import contextmanager
 from pathlib import Path
 
+from meltygui.code.locate import current
+from meltygui.code.locate import enclosing_function
+from meltygui.code.locate import forget
+from meltygui.code.locate import module_for_file
+from meltygui.code.locate import modules_for_file
+
 _MISSING = object()
 
 # Guards _sites entry creation only. Parses run OUTSIDE any lock - two threads
@@ -91,21 +80,9 @@ _store_owners = globals().get("_store_owners")
 if _store_owners is None:
     _store_owners = weakref.WeakSet()
 
-# str(path) -> (mtime, ast.Module, source text). One C-speed parse per file
-# version, shared by span lookup and previous-assignment resolution.
+# str(path) -> (version, ast.Module, source text). One C-speed parse per file
+# version (`locate.current`), shared by site resolution and the run markers.
 _asts = {}
-
-# (str(path), span start line) -> (mtime, LineMap). One libcst→dict pass per
-# top-level statement (def/class) version - function-size, latest mtime wins.
-_linemaps = {}
-
-# (str(path), lineno) -> (sig, (store_obj, key_path)). site_for_line memo -
-# the editor overlay resolves every visible live_view token per repaint, and
-# the chain under it (enclosing-def walk, file parse, linemap) is
-# once-per-edit slow. Keyed on _ast_for's (mtime, pending_edit) sig; negative
-# results cached too (a token with no surfaced site would otherwise re-walk
-# per repaint).
-_site_for_line_cache = {}
 
 
 class _Site:
@@ -167,11 +144,8 @@ def twin_snap(value, name=None, dims=None):
     """The instrumented twin's injected snapshot hook (`__lv_view__`) — the
     FAST publish path. Synthesizes the same ``line:N#name`` keys the
     frame-snapshot publisher uses (the overlay anchors line keys by line and
-    boxes by label), so a twin run does NO site resolution: the classic path
-    pays a libcst linemap per enclosing span (~240ms for a big function,
-    the whole CLASS for a method) on every fresh twin code object — i.e.
-    after every edit. Store resolution is the cached _enclosing_function
-    walk. Sharing the frame-snapshot key scheme also means a twin run and a
+    boxes by label), so a twin run does NO site resolution. Store
+    resolution is the cached enclosing_function walk. Sharing the frame-snapshot key scheme also means a twin run and a
     context-menu snapshot UPDATE THE SAME MARKERS instead of doubling them.
     Manual live_view() calls in the body keep the structural-key path (their
     markers anchor to the call token). Falls back to the classic resolved
@@ -201,8 +175,7 @@ def twin_snap(value, name=None, dims=None):
         except Exception:
             same_file = False
         if not same_file:
-            from meltygui.code.chain_converters import _enclosing_function
-            fn = _enclosing_function(code.co_filename, lineno)
+            fn = enclosing_function(code.co_filename, lineno)
         if (isinstance(fn, types.FunctionType)
                 and isinstance(name, str) and name.isidentifier()):
             site = _Site((f"line:{lineno}#{name}",), None, None, fn, lineno)
@@ -221,8 +194,8 @@ def twin_ret(value=None):
     in the twin compiles as `return __lv_ret__(X)` (bare `return` passes
     None), so the calling frame's f_lineno IS the return statement's
     original file line. Stamps `__live_return_line__` ((absolute 1-indexed
-    file line, run-time line text)) on the resolved store function and wakes the store-level
-    watchers, so the editor's snapshot overlay can wash that line green —
+    file line, run-time line text)) on the resolved store function, so the
+    editor can wash that line green —
     the success twin of the red error-line wash — the moment the run comes
     out. run_instrumented clears the stamp at run start, so a raise (or an
     edit that removes the return) never leaves a stale green line. Returns
@@ -233,8 +206,7 @@ def twin_ret(value=None):
     finally:
         del frame
     try:
-        from meltygui.code.chain_converters import _enclosing_function
-        fn = _enclosing_function(code.co_filename, lineno)
+        fn = enclosing_function(code.co_filename, lineno)
         if isinstance(fn, types.FunctionType):
             stamp_run_marker(fn, "__live_return_line__",
                              (lineno, _line_text_at(fn, lineno)))
@@ -245,15 +217,15 @@ def twin_ret(value=None):
 
 def _line_text_at(fn, lineno):
     """The run-time text of absolute file line `lineno` in fn's file — read
-    from the same cached in-memory build the twin compiles against (disk +
-    pending splices, via _ast_for), so it costs a dict hit per run. Stamped
+    from the same cached text the twin compiles against (_ast_for), so it
+    costs a dict hit per run. Stamped
     alongside the exit-line numbers so the overlay can re-find the line by
     CONTENT after later edits shift it — the wash follows its statement the
     way line-keyed markers follow their symbols. Never raises; None when
     unresolvable."""
     try:
         path = Path(inspect.unwrap(fn).__code__.co_filename).resolve()
-        _tree, text, _sig = _ast_for(path, path.stat().st_mtime)
+        _tree, text, _sig = _ast_for(path)
         lines = text.split("\n")
         if 1 <= lineno <= len(lines):
             return lines[lineno - 1]
@@ -264,32 +236,10 @@ def _line_text_at(fn, lineno):
 
 def stamp_run_marker(fn, attr, value):
     """Stamp a per-run marker attribute (`__live_return_line__`,
-    `__live_error_line__`) on a store function and wake its store-level
-    watchers (the snapshot editors) with the same throttled render wake the
-    publish path uses, so the editor washes appear without an unrelated
-    repaint. Safe from any thread; swallows everything — markers are
-    decoration, never worth breaking a run over."""
+    `__live_error_line__`) on a store function. The run's end wakes the
+    render loop (`settle_store`). Never raises: markers are decoration."""
     try:
         vars(fn)[attr] = value
-        notified = False
-        try:
-            targets = tuple(
-                getattr(fn, "__live_store_watchers__", None) or ())
-        except RuntimeError:
-            targets = ()
-        for ds in targets:
-            try:
-                ds.invalidate()
-                notified = True
-            except Exception:
-                pass
-        if notified:
-            global _last_wake
-            now = time.time()
-            if now - _last_wake > 0.033:
-                _last_wake = now
-                from meltygui.core.windowing.glfw_utils import request_render
-                request_render()
     except Exception:
         pass
 
@@ -419,72 +369,13 @@ def label_for(obj, key_path):
     """The display label published for a key (the explicit name= kwarg, else
     the variable the bare form read, else the argument's source text), or
     None. Labels ride the store object beside the values (the same
-    attach-to-object pattern as the watcher sets)."""
+    attach-to-object pattern)."""
     try:
         obj = inspect.unwrap(obj)
     except Exception:
         pass
     labels = getattr(obj, "__live_labels__", None)
     return labels.get(key_path) if labels else None
-
-
-def site_for_line(filename, lineno):
-    """(store_obj, key_path) of the live_view call at a 1-indexed absolute
-    file line — the EDITOR-side mirror of capture resolution. Same caches,
-    same span parse, same relativization, so the widget anchoring a value and
-    the publisher writing it converge on one key by construction. (None, None)
-    when no live_view call is surfaced at that line — e.g. while/with bodies,
-    whose line-keyed fallback sites have no token node to anchor anyway.
-
-    Memoized per (path, line) against _ast_for's (mtime, pending-gen)
-    signature: the editor overlay calls this for every visible live_view
-    token on every repaint, and the resolver chain behind it (realpath,
-    enclosing-def walk, span parse, linemap) is once-per-edit work, not
-    per-frame work."""
-    from meltygui.code.chain_converters import _enclosing_function
-    from meltygui.code.chain_converters import _module_for_file
-    try:
-        path = Path(filename).resolve()
-        mtime = path.stat().st_mtime
-        tree, text, sig = _ast_for(path, mtime)
-        _sck = (str(path), lineno)
-        _sch = _site_for_line_cache.get(_sck)
-        if _sch is not None and _sch[0] == sig:
-            return _sch[1]
-        # Same stamp to line bridge as _resolve_site, anchored at the
-        # enclosing def's disk start when one resolves (module-level stamps
-        # anchor at the stamp - no own-span growth to mis-count there).
-        _fn = _enclosing_function(str(path), lineno)
-        _fc = getattr(_fn, "__code__", None)
-        line_p = lineno + _stamp_delta(
-            path, _fc.co_firstlineno if _fc is not None else lineno)
-        span = _top_level_span(tree, line_p)
-        lm = _linemap_for(path, sig, span, text)
-        ref = _live_view_ref(lm, line_p)
-        if ref is None:
-            _site_for_line_cache[_sck] = (sig, (None, None))
-            return None, None
-        # Function-frame detection, editor flavor: capture reads CO_OPTIMIZED
-        # off the frame; here the parse path crossing a `<name>, "def"`
-        # segment says the call sits in a def body.
-        store_obj = None
-        store_is_module = True
-        if _owning_def_name(ref.path) is not None:
-            store_obj = _fn          # resolved above for the line bridge
-            store_is_module = store_obj is None
-        if store_obj is None:
-            store_obj = _module_for_file(path)
-        if store_obj is None:
-            _site_for_line_cache[_sck] = (sig, (None, None))
-            return None, None
-        key_path = _store_relative(ref.path, store_obj, store_is_module)
-        _res = (store_obj, (key_path or (f"line:{lineno}",)))
-        _site_for_line_cache[_sck] = (sig, _res)
-        return _res
-    except Exception as e:
-        print(f"live_view: site_for_line failed for {filename}:{lineno}: "
-              f"{e!r}", file=sys.stderr)
-        return None, None
 
 
 def install_builtin(name="live_view"):
@@ -502,34 +393,6 @@ def install_builtin(name="live_view"):
     checks = sys.modules.get("meltygui.code.code_checks")
     if checks is not None and hasattr(checks, "_BUILTIN_NAMES"):
         checks._BUILTIN_NAMES = frozenset(checks._BUILTIN_NAMES) | {name}
-
-
-def watch(store_obj, key_path, draw_state, first_only=False):
-    """Register a draw_state to invalidate when `key_path` publishes on
-    `store_obj`. Watchers ride the store object (attach-to-object, like the
-    values) in a per-key WeakSet — a closed window's draw_state just drops
-    out. Re-registering every render is the idempotent norm.
-
-    first_only=True fires ONLY on a key's FIRST value: the
-    marker dot registers this way, so a freshly-typed live_view() flips green
-    and auto-opens the moment its code first runs — one editor re-render per
-    new key — without paying a full editor recomposite on every publish.
-
-    key_path=None registers a STORE-LEVEL watcher, fired when ANY brand-new
-    key appears on the object. The snapshot overlay registers the editor this
-    way: before a function's first instrumented run there are no keys, hence
-    no markers, hence no per-key watchers — without this the first run's
-    values would sit invisible until an unrelated editor repaint."""
-    try:
-        if key_path is None:
-            vars(store_obj).setdefault(
-                "__live_store_watchers__", weakref.WeakSet()).add(draw_state)
-            return
-        attr = "__live_first_watchers__" if first_only else "__live_watchers__"
-        watchers = vars(store_obj).setdefault(attr, {})
-        watchers.setdefault(key_path, weakref.WeakSet()).add(draw_state)
-    except (AttributeError, TypeError):
-        pass
 
 
 _PUBLISH_GEN = itertools.count(1)
@@ -585,8 +448,8 @@ def _adopt_rekeyed(store_obj, key_path, store):
     """If `key_path` is new to the store while an UNTOUCHED (this run)
     same-label `line:N#name` key sits within REKEY_MAX_SHIFT lines, that
     key is this site's previous generation: move its entry — value,
-    accumulator, label, dim names, both watcher sets, frame-snapshot
-    membership — under `key_path`. Nearest line wins; only during an active
+    accumulator, label, dim names, frame-snapshot membership — under
+    `key_path`. Nearest line wins; only during an active
     run (a touched set exists) so a second same-named site is never
     mistaken for a re-key outside the publish sequence."""
     if key_path in store:
@@ -617,23 +480,14 @@ def _adopt_rekeyed(store_obj, key_path, store):
         return
     old = best[1]
     for attr in ("__live_values__", "__live_accum__", "__live_labels__",
-                 "__live_dim_names__", "__live_watchers__",
-                 "__live_first_watchers__"):
+                 "__live_dim_names__"):
         m = d.get(attr)
         if not m or old not in m:
             continue
         try:
-            ent = m.pop(old)
+            m[key_path] = m.pop(old)
         except (KeyError, RuntimeError):
             continue
-        if key_path in m and attr in ("__live_watchers__",
-                                      "__live_first_watchers__"):
-            try:
-                m[key_path].update(ent)
-            except Exception:
-                m[key_path] = ent
-        else:
-            m[key_path] = ent
     snaps = d.get("__frame_snapshot_keys__")
     if snaps and old in snaps:
         snaps.discard(old)
@@ -651,88 +505,22 @@ def _key_line(key_path):
 
 
 class RerunHint(str):
-    """The 'Rerun to visualize …' placeholder a released site holds. A str
-    subclass so every existing consumer (the value window's str view, tests)
-    keeps working, while views that treat plain strings specially can tell
-    it apart: the marker's INLINE label refuses it (it's an affordance, not
-    a captured value) and keeps the click/caret popover for it."""
+    """The 'Rerun to visualize …' placeholder a loop site holds while it does
+    not accumulate. A str, so any consumer can show it; `editor/marks.py`
+    tells it apart and shows no inline label for it."""
 
 
 def rerun_hint(store_obj, key_path):
-    """The placeholder a loop site holds while nothing shows it."""
+    """The placeholder a loop site holds while it does not accumulate."""
     label = (vars(store_obj).get("__live_labels__") or {}).get(key_path)
     return RerunHint(f"Rerun to visualize {label or key_path[-1]}")
 
 
-def park_rerun_hint(store_obj, key_path):
-    """A value window just stopped showing: forget its accumulated stack and
-    swap the store value for the rerun hint, then sever every watcher pin
-    (marker + window draw_states, GL texture) so the tensor has no referrer
-    left — the VRAM comes back now, not at the next run. The key STAYS (the
-    marker keeps reading captured); the next run with the window open
-    accumulates again. Any thread; never raises."""
-    try:
-        d = vars(store_obj)
-        accums = d.get("__live_accum__")
-        if accums:
-            accums.pop(key_path, None)
-        store = d.get("__live_values__")
-        if store is not None and key_path in store:
-            store[key_path] = rerun_hint(store_obj, key_path)
-    except (AttributeError, TypeError):
-        return
-    _release_key_watchers(store_obj, key_path)
-
-
-# Headless override for the accumulate-only-when-watched gate below: tests
-# (and any widgetless driver) flip this on so loop sites stack without a
-# window watching them. Patch via unittest.mock / direct assignment.
+# Loop sites stack their values (a tensor per iteration, along a new leading
+# dim) only when this is on: a 32-layer stack of hidden states is gigabytes
+# per key. Off, a loop site holds a RerunHint. `examples/gui_editor.py` turns
+# it on before its Run.
 ACCUMULATE_UNWATCHED = False
-
-
-def has_visible_widget(store_obj, key_path):
-    """True when some live widget for `key_path` currently SHOWS its value
-    window. The full per-publish watcher (`__live_watchers__`) is registered
-    only while a marker's window exists, but draw_states persist past an
-    X-close, so also require the watcher's window ds to be open. Any
-    thread; never raises."""
-    if ACCUMULATE_UNWATCHED:
-        return True
-    try:
-        watchers = vars(store_obj).get("__live_watchers__")
-        if not watchers:
-            return False
-        try:
-            targets = tuple(watchers.get(key_path) or ())
-        except RuntimeError:  # concurrent registration resized the set
-            return True       # benign, err on the side of accumulating
-        for ds in targets:
-            win = getattr(ds, "_lv_window_ds", None)
-            if win is not None and not getattr(win, "closed", False):
-                return True
-        # Re-keyed site: an edit above the line moved `line:N#name` to
-        # `line:M#name`, and the run publishes the new key before its
-        # (name-keyed, still open) marker has re-rendered and re-watched
-        # it. Nothing is registered under the new key yet, but the window
-        # is right there: treat an open window under any same-named key
-        # as watching (two same-named sites may over-accumulate for one
-        # run; the data loss the other way was the real cost).
-        label = _key_label(key_path)
-        if label is not None:
-            for k, targets in tuple(watchers.items()):
-                if k is key_path or _key_label(k) != label:
-                    continue
-                try:
-                    targets = tuple(targets or ())
-                except RuntimeError:
-                    return True
-                for ds in targets:
-                    win = getattr(ds, "_lv_window_ds", None)
-                    if win is not None and not getattr(win, "closed", False):
-                        return True
-    except (AttributeError, TypeError):
-        pass
-    return False
 
 
 def _key_label(key_path):
@@ -746,62 +534,6 @@ def _key_label(key_path):
 
 
 _last_wake = 0.0
-
-
-def _notify_watchers(store_obj, key_path, first):
-    """Invalidate every draw_state watching this key (the terminal-reader
-    pattern: invalidate from the publishing thread, render loop repaints) and
-    wake the render loop at most ~30/s so a hot training loop can't spin it.
-    First publishes additionally fire the first-only watcher set."""
-    attrs = ("__live_watchers__", "__live_first_watchers__") if first else (
-        "__live_watchers__",)
-    notified = False
-    for attr in attrs:
-        watchers = getattr(store_obj, attr, None)
-        if not watchers:
-            continue
-        try:
-            targets = tuple(watchers.get(key_path) or ())
-        except RuntimeError:  # concurrent registration resized the set
-            continue
-        for ds in targets:
-            try:
-                ds.invalidate()
-                notified = True
-            except Exception:
-                pass
-            # The open value WINDOW is a nested root - the marker's
-            # invalidate stops at its own tile + ancestors and never
-            # reaches the window tile, - a rerun's publish leaves the
-            # window blitting the stale value. Invalidate FORCE-down its
-            # subtree via the marker's window handle (the draw_function
-            # completion pattern - safe from the publishing thread).
-            win = getattr(ds, "_lv_window_ds", None)
-            if win is not None and not getattr(win, "closed", False):
-                try:
-                    from meltygui.core.melty import Melty
-                    Melty.cache.invalidate_up(win._tile_id, force=True,
-                                              max_depth=8)
-                    notified = True
-                except Exception:
-                    pass
-    if first:
-        # A brand-new key: wake the store-level watchers (usually editors)
-        # so the overlay re-runs and materializes this key's marker.
-        try:
-            store_targets = tuple(
-                getattr(store_obj, "__live_store_watchers__", None) or ())
-        except RuntimeError:
-            store_targets = ()
-        for ds in store_targets:
-            try:
-                ds.invalidate()
-                notified = True
-            except Exception:
-                pass
-    if not notified:
-        return
-    _wake_render(throttle=True)
 
 
 _wake_timer = None
@@ -833,14 +565,8 @@ def _wake_render(throttle):
 
 
 def settle_store(store_obj, keys):
-    """Run-end pass: re-invalidate every watcher of `keys` and wake the loop
-    UNTHROTTLED, so the state rendered after a run is the run's FINAL state —
-    intermediate frames during a long run are fine, landing on one is not."""
-    for key in tuple(keys or ()):
-        try:
-            _notify_watchers(store_obj, key, first=False)
-        except Exception:
-            pass
+    """Run-end pass: wake the loop UNTHROTTLED, so the state rendered after a
+    run is the run's FINAL state."""
     _wake_render(throttle=False)
 
 
@@ -890,7 +616,7 @@ def _publish(site, value, name, bare, dims=None, idx=None):
     # Re-keyed site (an edit above it moved `line:N#name` to `line:M#name`):
     # rename the OLD key's entry in place before this first publish, so the
     # two generations never coexist - the marker/window names (ordinal
-    # among same-label keys), the watcher sets, the accumulator and the
+    # among same-label keys), the accumulator and the
     # value all carry over, the end-of-run pass sees nothing removed, and
     # nothing needs invalidating beyond this key's own publish.
     _adopt_rekeyed(site.store_obj, site.key_path, store)
@@ -899,12 +625,9 @@ def _publish(site, value, name, bare, dims=None, idx=None):
     # BEFORE the touched.add - "key not yet touched this run" is how the
     # accumulator detects a fresh run and resets.
     display = value
-    if dims and not has_visible_widget(site.store_obj, site.key_path):
-        # Loop site nobody is LOOKING at: don't stack (a 32-layer stack of
-        # hidden states is gigabytes PER key, repeated for every hidden
-        # widget). Drop any existing stack and park a hint in its place -
-        # opening the widget shows it, and the next run, with the window
-        # now watching, accumulates for real.
+    if dims and not ACCUMULATE_UNWATCHED:
+        # Loop site that does not stack (see ACCUMULATE_UNWATCHED): drop any
+        # existing stack and park a hint in its place.
         try:
             vars(site.store_obj).get("__live_accum__", {}).pop(
                 site.key_path, None)
@@ -926,17 +649,6 @@ def _publish(site, value, name, bare, dims=None, idx=None):
                   file=sys.stderr)
             display = value
     touched = vars(site.store_obj).get("__live_touched__")
-    if touched is not None and site.key_path not in touched and not first:
-        # FIRST publish of this key in a fresh run: the store is about to
-        # drop the previous generation of value - make sure it actually
-        # dies. The window's marker / draw_states pin the value they just
-        # rendered (and the window's GL volume / cuda_view cache pins it
-        # too) until they re-render, which doesn't happen until the run is
-        # done publishing - so without this every visible view kept the OLD
-        # generation alive for the whole run and peak VRAM was 2× (views
-        # hidden → 1×, the tell). Release now; the window refills from the
-        # store on its next frame (the publish below notifies it).
-        _release_key_watchers(site.store_obj, site.key_path)
     # The value is stored RAW - a single object assignment, atomic under the
     # GIL, so the rendering thread always reads either the old or new value.
     _stamp_publish_gen(display)
@@ -952,7 +664,7 @@ def _publish(site, value, name, bare, dims=None, idx=None):
         _sv.setdefault("__live_pub_seq__", {})[
             site.key_path] = next(_PUBLISH_GEN)
         # Store-level publish generation: the usage marker memoizes each
-        # occurrence's governing key against it (live_view_views).
+        # occurrence's governing key against it.
         _sv["__live_pub_gen__"] = _sv.get("__live_pub_gen__", 0) + 1
     except (AttributeError, TypeError):
         pass
@@ -962,7 +674,6 @@ def _publish(site, value, name, bare, dims=None, idx=None):
     if touched is not None:
         touched.add(site.key_path)
     _record_scope_type(site, value, name, bare)
-    _notify_watchers(site.store_obj, site.key_path, first=first)
 
 
 # Sliding-window cap for a loop-site publishing outside any run_capture
@@ -1240,12 +951,9 @@ def _discover_store_owners():
 
 def release_all_live_stores(discover=False):
     """Drop EVERY live-view store: values, loop accumulators (the per-run
-    stacks — gigabytes), labels, watchers; close/release every marker and
-    value window that watched them (GL textures included, via
-    release_live_value). The CUDA-OOM response: after an out-of-memory the
-    live set IS the VRAM, and a partial run's stacks + every window's pinned
-    generation must go before anything can run again. Markers re-publish
-    and windows re-fill on the next run; nothing is lost that a run doesn't
+    stacks — gigabytes), labels. The CUDA-OOM response: after an
+    out-of-memory the live set IS the VRAM, and a partial run's stacks must
+    go before anything can run again. Nothing is lost that a run doesn't
     recreate. Returns the number of keys dropped. Safe from any thread.
 
     Owners come from the `_store_owners` registry, which is complete for
@@ -1287,6 +995,22 @@ def release_all_live_stores(discover=False):
     return dropped
 
 
+def release_on_oom():
+    """The CUDA-OOM response (`gc_manager.respond_to_cuda_oom` runs its `OOM_RELEASE_HOOKS`):
+    after an out-of-memory the live set is the VRAM."""
+    release_all_live_stores(discover=True)
+
+
+def _register_oom_release():
+    # By name: a hotswap re-runs this module and must not register twice.
+    from meltygui.core.runtime import gc_manager
+    if not any(getattr(hook, '__name__', None) == 'release_on_oom' for hook in gc_manager.OOM_RELEASE_HOOKS):
+        gc_manager.OOM_RELEASE_HOOKS.append(release_on_oom)
+
+
+_register_oom_release()
+
+
 @contextmanager
 def run_capture(store_obj):
     """Scope one instrumented run over `store_obj` (pass the UNWRAPPED
@@ -1304,7 +1028,7 @@ def run_capture(store_obj):
         return
     _register_store_owner(store_obj)
     # The previous generation goes BEFORE the run allocates the next generation -
-    # every big value in the store (and the watchers' pins to it), not just
+    # every big value in the store, not just
     # the keys this run fails to republish: an edit that removes a line
     # re-keys every `line:N#...` site below it, so the per-key release in
     # _publish never fires for them: the old stacks would live until the
@@ -1351,8 +1075,7 @@ def _release_store_generation(store_obj, min_bytes=_RELEASE_MIN_BYTES):
     """Drop every big tensor/ndarray value in `store_obj`'s store (the entry
     stays, value None — the marker still reads as captured and its window
     holds its last frame), clear the matching accumulator buffers (keeping
-    the row count as the next run's pre-size hint), and release the
-    watchers' pins. Returns the number of values released. Any thread."""
+    the row count as the next run's pre-size hint). Returns the number of values released. Any thread."""
     try:
         store = vars(store_obj).get("__live_values__")
         accums = vars(store_obj).get("__live_accum__") or {}
@@ -1373,93 +1096,8 @@ def _release_store_generation(store_obj, min_bytes=_RELEASE_MIN_BYTES):
             ent["seq"] = None
             ent["slots"] = {}
             ent["n"] = 0
-        _release_key_watchers(store_obj, key)
         n += 1
     return n
-
-
-def _release_key_watchers(store_obj, key_path):
-    """Drop the captured-value refs (+ GL resources) held by every marker and
-    value window watching `key_path` — WITHOUT closing them or touching the
-    store. The per-run peak-VRAM guard (see _publish); same release as a
-    prune, minus the prune. Any thread."""
-    try:
-        from meltygui.editor.live_view_views import release_live_value
-    except Exception:
-        return
-    for attr in ("__live_watchers__", "__live_first_watchers__"):
-        watchers = getattr(store_obj, attr, None)
-        if not watchers:
-            continue
-        try:
-            targets = tuple(watchers.get(key_path) or ())
-        except RuntimeError:
-            targets = ()
-        for ds in targets:
-            try:
-                release_live_value(ds, gl=False)
-                win = getattr(ds, "_lv_window_ds", None)
-                if win is not None:
-                    # keep the FBO's last image: the window shows its last
-                    # frame until the fresh value lands (no error flash)
-                    release_live_value(win, keep_image=True)
-            except Exception:
-                pass
-
-
-def _retained_markers(store_obj, store, removed):
-    """ids of watcher draw_states (markers) of `removed` keys that must keep
-    their window: the marker still serves a SURVIVING key. Two tests, either
-    suffices:
-      - identity: the same ds is registered under a surviving key (the
-        marker rendered since the re-key and re-watched);
-      - stable name: the removed key's line-free name (label + ordinal
-        among same-label keys, the convention marker/window names already
-        use — live_view_views._stable_key_names) is also the name of a
-        surviving key. Old-generation names rank over removed ∪ survivors
-        that already have watchers (keys published before this run);
-        new-generation names over the survivors — so an in-def shift of
-        every `hidden` site keeps every `hidden` window.
-    Markers are name-keyed (`lvs::fn::hidden#1`), so a site that moved
-    lines comes back as the SAME draw_state — nothing to hand over."""
-    keep = set()
-    removed_set = set(removed)
-    survivors = [k for k in store if k not in removed_set]
-    if not survivors:
-        return keep
-    watcher_maps = []
-    for attr in ("__live_watchers__", "__live_first_watchers__"):
-        w = getattr(store_obj, attr, None)
-        if w:
-            watcher_maps.append(w)
-
-    def _targets(k):
-        out = []
-        for w in watcher_maps:
-            try:
-                out.extend(tuple(w.get(k) or ()))
-            except RuntimeError:
-                pass
-        return out
-
-    surviving_ds = set()
-    old_gen = list(removed_set)
-    for k in survivors:
-        t = _targets(k)
-        if t:
-            surviving_ds.update(id(d) for d in t)
-            old_gen.append(k)
-    try:
-        from meltygui.editor.live_view_views import _stable_key_names
-        old_names = _stable_key_names(old_gen)
-        new_names = set(_stable_key_names(survivors).values())
-    except Exception:
-        old_names, new_names = {}, set()
-    for k in removed:
-        for d in _targets(k):
-            if id(d) in surviving_ds or old_names.get(k) in new_names:
-                keep.add(id(d))
-    return keep
 
 
 def _prune_untouched(store_obj, touched):
@@ -1473,90 +1111,21 @@ def _prune_untouched(store_obj, touched):
 
 
 def _prune_keys(store_obj, removed):
-    """Remove the given store keys: value, label, per-key watcher sets, and
-    any open value window (win.closed = True — the next root_draw_states
-    dispatch discards it; if the key ever republishes, the marker re-registers
-    its window with closed= driven fresh). Store-level watchers (the snapshot
-    editors) are invalidated so the overlay re-runs without the removed
-    markers. Safe from any thread — dict pops/copies are GIL-atomic and
-    ds.invalidate() is the established cross-thread completion pattern."""
+    """Remove the given store keys: value, label, accumulator, dim names.
+    Safe from any thread (dict pops are GIL-atomic)."""
     store = getattr(store_obj, "__live_values__", None)
     if not store or not removed:
         return
     labels = getattr(store_obj, "__live_labels__", None)
-    # Line shifts: keys are line-anchored (`line:N#name`), so an edit that
-    # inserts/removes a line above a site re-keys it - the old key lands
-    # here as "removed" while the SAME assignment republished under
-    # `line:M#name`, served by the SAME name-keyed marker. Its window must
-    # survive (see _retained_markers); only markers whose site is really
-    # gone are closed.
-    keep = _retained_markers(store_obj, store, removed)
-    # One-time cleanup of the (temporary) parking lot: windows parked
-    # under __live_window_handoff__ were never adopted and sat orphaned.
-    try:
-        for _w in (vars(store_obj).pop("__live_window_handoff__", None)
-                   or {}).values():
-            _w.closed = True
-    except Exception:
-        pass
     for key in removed:
         store.pop(key, None)
         if labels:
             labels.pop(key, None)
-        for _attr in ("__live_accum__", "__live_dim_names__"):
-            _d = getattr(store_obj, _attr, None)
-            if _d:
-                _d.pop(key, None)
-        for attr in ("__live_watchers__", "__live_first_watchers__"):
-            watchers = getattr(store_obj, attr, None)
-            if not watchers:
-                continue
-            try:
-                targets = tuple(watchers.pop(key, None) or ())
-            except RuntimeError:
-                targets = ()
-            for ds in targets:
-                if id(ds) in keep:
-                    # The same marker (name-stable: line stripped, ordinal
-                    # among same-label keys) still serves a surviving key -
-                    # the site moved lines, it didn't go away. Its window
-                    # stays open and pinned; the marker re-watches the new
-                    # key on its next render (an open window keeps it out
-                    # of _marker_idle_skip).
-                    continue
-                win = getattr(ds, "_lv_window_ds", None)
-                if win is not None:
-                    try:
-                        win.closed = True
-                    except Exception:
-                        pass
-                try:
-                    ds._lv_open = False
-                    ds.invalidate()
-                except Exception:
-                    pass
-                # The marker and its window stop rendering for good (the key
-                # is gone) but their draw_states persist: drop the captured
-                # value they hold (and the window's GPU texture), or every
-                # pruned key leaves a generation of tensors for the session.
-                try:
-                    from meltygui.editor.live_view_views import release_live_value
-                    release_live_value(ds, gl=False)
-                    if win is not None:
-                        release_live_value(win)
-                except Exception:
-                    pass
-    bump_keys_gen(store_obj)        # key set shrank - view names re-rank
-    try:
-        store_targets = tuple(
-            getattr(store_obj, "__live_store_watchers__", None) or ())
-    except RuntimeError:
-        store_targets = ()
-    for ds in store_targets:
-        try:
-            ds.invalidate()
-        except Exception:
-            pass
+        for attr in ("__live_accum__", "__live_dim_names__"):
+            d = getattr(store_obj, attr, None)
+            if d:
+                d.pop(key, None)
+    bump_keys_gen(store_obj)
     try:
         from meltygui.core.windowing.glfw_utils import request_render
         request_render()
@@ -1565,9 +1134,7 @@ def _prune_keys(store_obj, removed):
 
 
 _STORE_ATTRS = ("__live_values__", "__live_accum__", "__live_labels__",
-                "__live_dim_names__", "__live_watchers__",
-                "__live_first_watchers__", "__live_store_watchers__",
-                "__frame_snapshot_keys__",
+                "__live_dim_names__", "__frame_snapshot_keys__",
                 "__live_return_line__", "__live_error_line__")
 # (__live_touched__ stays put: it is an in-flight run_capture's marker on the
 # OLD function - moving it would just make that run prune an empty store.)
@@ -1575,13 +1142,12 @@ _STORE_ATTRS = ("__live_values__", "__live_accum__", "__live_labels__",
 
 def adopt_live_store(old, new):
     """Move the live-view store from one function object to its SUCCESSOR —
-    the def-run path (text_editor._fnrun_resolve) exec-compiles a FRESH
+    a run from another process (`publish_external_values`) exec-compiles a FRESH
     function per body edit, and the old one — unreachable from any module
     var once re-parked — still owned its whole `__live_values__` /
     `__live_accum__` (the per-layer stacks: gigabytes per run). One owner
-    per def: `new` takes over the dicts BY IDENTITY (watchers, markers and
-    open value windows keep working unchanged — publishes to `new` land in
-    the same dicts), and `old` drops them, so a superseded function pins
+    per def: `new` takes over the dicts BY IDENTITY (publishes to `new` land
+    in the same dicts), and `old` drops them, so a superseded function pins
     nothing. If `new` already has a store (the real module function that ran
     before its exec twin did) its own wins and the old one is just dropped —
     the memory, not the continuity, is what matters."""
@@ -1604,16 +1170,14 @@ def clear_file_stores(filename):
     """Drop EVERY captured live_view value riding this file's stores: the
     module object plus each function/method whose code lives in the file
     (unwrapped — capture attaches to the inner function). Goes through
-    _prune_keys, so open value windows close, marker dots flip back to gray
-    and store-level watchers repaint; per-run markers (return/error line
-    washes) are dropped too. The editor's live-badge × calls this. Returns
+    _prune_keys; per-run markers (return/error line washes) are dropped
+    too. Returns
     the number of values dropped."""
-    from meltygui.code.chain_converters import _module_for_file
     try:
         path = Path(filename).resolve()
     except Exception:
         return 0
-    mod = _module_for_file(path)
+    mod = module_for_file(path)
     if mod is None:
         return 0
     fname = str(path)
@@ -1656,8 +1220,8 @@ def clear_file_stores(filename):
 # ── frame snapshots (context-menu capture -> live-value stores) ──────────────
 # The context menu's stack entry holds every called frame's fscope for one
 # snapshot. Publishing them through the SAME site/key pipeline the instrumented
-# twin uses makes them first-class live values: markers, live value windows,
-# watchers, voxel, and FuncsMetadata typing all come along for free, in
+# twin uses makes them first-class live values: the editor's value marks
+# and FuncsMetadata typing come along for free, in
 # ANY editor that shows the function - no new rendering machinery.
 
 def publish_frame_snapshot(fn, scope, upto_lineno=None):
@@ -1673,11 +1237,7 @@ def publish_frame_snapshot(fn, scope, upto_lineno=None):
     inspect it.
 
     Deliberately NO site resolution: keys are synthesized ``line:N#name``
-    tails, which the overlay anchors by line and boxes by label. The
-    structural key `_resolve_site` derives costs a libcst parse of the whole
-    enclosing span (~240ms for draw_collection, the whole CLASS for a
-    method) and produces a prefix the overlay ignores for line-keyed
-    entries. Total cost here: one cached whole-file ast + one walk of the
+    tails, which the overlay anchors by line and boxes by label. Total cost here: one cached whole-file ast + one walk of the
     def + N dict writes.
 
     Keys this publisher created in a PREVIOUS snapshot that this one didn't
@@ -1685,9 +1245,8 @@ def publish_frame_snapshot(fn, scope, upto_lineno=None):
     between menu-opens can't leave ghost markers; keys owned by other
     writers (manual live_view calls, twin runs) are never touched.
 
-    Accepts a render_func WRAPPER too — unwrapped here, since anchors and
-    the store must live on the real body function (the wrapper's __code__
-    points at core_render)."""
+    Accepts a decorated WRAPPER (`@gui`) too — unwrapped here, since anchors
+    and the store must live on the real body function."""
     fn, items, _def_line = _frame_snapshot_items(fn, scope)
     if fn is None:
         return
@@ -1717,7 +1276,7 @@ def _frame_snapshot_items(fn, scope, tree=None):
     A caller that already parsed the file passes `tree` — the stack view
     hands its project_code ast: no second whole-file parse (the tab-open
     cost), and the anchor lines come out in THAT text's own coordinates
-    (no pending delta — the caller renders the very same text)."""
+    (the caller renders the very same text)."""
     try:
         fn = inspect.unwrap(fn)
     except Exception:
@@ -1725,16 +1284,13 @@ def _frame_snapshot_items(fn, scope, tree=None):
     code = getattr(fn, "__code__", None)
     if code is None or not isinstance(fn, types.FunctionType) or not scope:
         return None, [], None
-    if tree is not None:
-        delta = 0
-    else:
+    if tree is None:
         path = Path(code.co_filename).resolve()
         try:
-            tree, _text, _sig = _ast_for(path, path.stat().st_mtime)
+            tree, _text, _sig = _ast_for(path)
         except (OSError, SyntaxError, ValueError):
             return None, [], None
-        delta = _stamp_delta(path, code.co_firstlineno)  # pending = disk + Δ
-    fdef = _def_node_for(tree, fn, code.co_firstlineno + delta)
+    fdef = _def_node_for(tree, fn, code.co_firstlineno)
     if fdef is None:
         return None, [], None
     anchors = _occurrence_lines(fdef)
@@ -1754,16 +1310,16 @@ def _frame_snapshot_items(fn, scope, tree=None):
         else:
             continue
         for ln in lns:
-            items.append((ln - delta, n, val))
-    return fn, items, fdef.lineno - delta
+            items.append((ln, n, val))
+    return fn, items, fdef.lineno
 
 
 class LocalValueStore:
     """A live-value store computed locally and PASSED IN (draw_text's
     ``live_store=``) instead of published onto the live function. Same
     attach-to-object shape the whole live-view stack reads — values, labels
-    and watchers all ride this object (live_values_for, label_for, watch) —
-    so the overlay/marker/window machinery works unchanged, but nothing
+    ride this object (live_values_for, label_for) — so the editor reads it
+    unchanged, but nothing
     global ever sees it: two views of two different captures of the same
     function coexist, and dropping the store releases everything it pinned.
     `__def_line__` (disk line of the owning def) is how the snapshot overlay
@@ -1789,8 +1345,7 @@ def frame_value_store(fn, scope, tree=None):
     if fn is None or not items:
         return None
     # def_line is the ast def statement's line - co_firstlineno points at
-    # the first DECORATOR for a decorated function (every _render_func
-    # view), and the overlay's def-match gate compares against the span
+    # the first DECORATOR for a decorated function (every `@gui` view), and the overlay's def-match gate compares against the span
     # parse tree which starts at the def itself: stamping the decorator line
     # made the gate reject the store and no marker ever drew (08-31).
     store = LocalValueStore(qualname=getattr(fn, "__qualname__", fn.__name__),
@@ -1936,12 +1491,10 @@ def publish_stack_locals(frames, extra_snapshots=None):
     upto_lineno) publishes to run in the same batch (the capture site adds
     the TARGET view function's entry scope).
 
-    Runs on a short-lived daemon worker: a first publish's site resolution
-    parses the enclosing span through libcst (one linemap per function,
-    cached per file-gen; a METHOD's span is its whole class) — far too heavy
-    for the render thread at menu-open. The store/watcher machinery is
-    worker-safe by design (the instrumented twin publishes from workers);
-    markers appear a beat after the menu via the normal watcher wake."""
+    Runs on a short-lived daemon worker: a first publish parses the file
+    (once per version) — too heavy for the render thread at menu-open. The
+    store is worker-safe by design (the instrumented twin publishes from
+    workers)."""
     threading.Thread(target=_publish_stack_locals_sync,
                      args=(frames, extra_snapshots),
                      name="lv-frame-snapshot", daemon=True).start()
@@ -1956,8 +1509,6 @@ def _publish_stack_locals_sync(frames, extra_snapshots=None):
     publishes only cover source-bound names), so the capture site pays for
     nothing but the stack grab itself. Best-effort per item — a resolution
     hiccup must never break the batch."""
-    from meltygui.code.chain_converters import _is_dispatch_frame
-    from meltygui.code.chain_converters import _enclosing_function
     from meltygui.code.fileref import is_editable_source
     from meltygui.core.rendering.func_metadata import FuncsMetadata
     with _snapshot_lock:
@@ -1966,10 +1517,9 @@ def _publish_stack_locals_sync(frames, extra_snapshots=None):
                 continue
             filename, lineno, func_name = entry[0], entry[1], entry[2]
             try:
-                if (_is_dispatch_frame(filename, func_name)
-                        or not is_editable_source(filename)):
+                if not is_editable_source(filename):
                     continue
-                fn = _enclosing_function(filename, lineno)
+                fn = enclosing_function(filename, lineno)
                 if fn is None or getattr(fn, "__name__", None) != func_name:
                     continue
                 FuncsMetadata.record(fn, entry[4])
@@ -1984,100 +1534,31 @@ def _publish_stack_locals_sync(frames, extra_snapshots=None):
                 continue
 
 
-def _stamp_delta(path, anchor_line):
-    """Stamp→pending line bridge. Line stamps (twin snapshot calls, editor
-    overlay lookups) are DISK-anchored — enclosing span's disk start +
-    pending-relative offset, the co_firstlineno invariant — while _ast_for's
-    tree is the PENDING text. The difference is the net shift of queued
-    edits fully above the enclosing def, so callers anchor at the DEF start
-    (co_firstlineno / the resolved function), never at the stamp itself: a
-    grown function's stamps can sit past its own span's disk end, which
-    would wrongly count the span's own edit into the delta."""
-    from meltygui.code.live_instrument import _delta_above
-    from meltygui.code.live_instrument import _pending_gen
-    if not _pending_gen(str(path)):
-        return 0
-    return _delta_above(str(path), anchor_line)
-
-
 def _resolve_site(code, lineno):
-    """The slow once-per-(code, line) path: locate the enclosing top-level
-    statement via ast, run the dict conversion on just that span, and derive
-    this call's key, the preceding assignment's name, and the store object.
-    Tree/LineMap lookups use pending coords (line_p); the store resolution
-    and the published line:N keys keep the raw DISK-anchored stamp — live
-    co_firstlineno values and the editor overlay both speak that
-    convention."""
-    from meltygui.code.chain_converters import _enclosing_function
-    from meltygui.code.chain_converters import _module_for_file
-
+    """The slow once-per-(code, line) path: the store object (the enclosing
+    function for a function frame, else the module), the preceding
+    assignment's name, the explicit argument's source and the loop dims of
+    a live_view call at `lineno`. The key is the line's, `line:N#name`, the
+    same form the instrumented twin publishes under."""
     path = Path(code.co_filename).resolve()
-    mtime = path.stat().st_mtime
-    tree, text, sig = _ast_for(path, mtime)
-    line_p = lineno + _stamp_delta(
-        path, code.co_firstlineno
-        if code.co_flags & inspect.CO_OPTIMIZED else lineno)
-    var_name = _previous_assign_name(tree, line_p)
+    tree, text, sig = _ast_for(path)
+    var_name = _previous_assign_name(tree, lineno)
 
-    # A class body or method frame is not CO_OPTIMIZED; _enclosing_function
-    # would wrongly pick the nearest def ABOVE such a line (it has the end
-    # check), so only function frames attach to a function.
+    # A class body or method frame is not CO_OPTIMIZED; enclosing_function
+    # would pick the nearest def ABOVE such a line, so only function frames
+    # attach to a function.
     store_obj = None
-    store_is_module = True
     if code.co_flags & inspect.CO_OPTIMIZED:
-        store_obj = _enclosing_function(code.co_filename, lineno)
-        store_is_module = store_obj is None
+        store_obj = enclosing_function(code.co_filename, lineno)
     if store_obj is None:
-        store_obj = _module_for_file(path)
-
+        store_obj = module_for_file(path)
     try:
-        loop_dims = _loop_dims_at(tree, line_p)
+        loop_dims = _loop_dims_at(tree, lineno)
     except Exception:
         loop_dims = ()   # never let loop context kill site resolution
-
-    span = _top_level_span(tree, line_p)
-    lm = _linemap_for(path, sig, span, text)
-    arg_label = None
-
-    ref = _live_view_ref(lm, line_p)
-    if ref is not None:
-        key_path = _store_relative(ref.path, store_obj, store_is_module)
-        arg_label = _arg_source(ref.value)
-    else:
-        # The line isn't surfaced by a bare call: either it's an
-        # assignment form (y = live_view(x)`, keyed by its target - a real
-        # statement key, keep it) or it sits in a body the dict conversion
-        # doesn't extract (while/try/catch, nested def). The latter resolves
-        # to a CONTAINER, which would conflict across sites - qualify by line.
-        fallback = lm.node_at_line(line_p, absolute=True)
-        if fallback is not None:
-            full_path, call_node = _truncate_into_call(lm.root, fallback.path)
-            key_path = _store_relative(full_path, store_obj, store_is_module)
-            # arg_label means "the explicit live_view(expr) argument" - only a
-            # live_view call may supply it. The truncation cuts at ANY CallParse
-            # the path hits, so a snapshot stamp on `x = obj.method("lit")`
-            # lands here on the RHS call - reading ITS first arg produced a
-            # bogus label ('"lit"'), which also blocked _record_scope_type's
-            # trust-the-injected-name rule (arg_label must be None for stamps).
-            arg_label = (_arg_source(call_node)
-                         if _is_live_view_callparse(call_node) else None)
-            if (call_node is None and isinstance(fallback.value, dict)
-                    and fallback.span.start_line != line_p - lm.line_offset):
-                # The line landed in an enclosing CONTAINER (a while/with
-                # body the dict conversion doesn't surface) - that key would
-                # collide across every site in the block, so qualify by
-                # line. A hit whose statement STARTS at this line is the
-                # statement's bare entry - including a dict-VALUED assignment
-                # (`x = {...}`: value is a dict instance, but it's a call) -
-                # and keeps its clean statement key.
-                key_path = key_path + (f"line:{lineno}",)
-        else:
-            key_path = (f"line:{lineno}",)
-    if not key_path:
-        key_path = (f"line:{lineno}",)
-    if arg_label is None:
-        # No CallParse to read the arg from (un-surfaced body) - use the ast.
-        arg_label = _arg_source_ast(tree, line_p)
+    arg_label = _arg_source_ast(tree, lineno)
+    label = var_name or arg_label
+    key_path = (f"line:{lineno}#{label}",) if label else (f"line:{lineno}",)
     return _Site(key_path, var_name, arg_label, store_obj, lineno, loop_dims)
 
 
@@ -2138,188 +1619,20 @@ def _loop_name(stmt):
     return "iter"
 
 
-def _ast_for(path, mtime):
-    """(tree, text, sig) of the file's IN-MEMORY source — disk with every
-    queued (unsaved) span edit spliced in (PendingSave.current_file_text:
-    the same text the twin and Ctrl+Enter's hotswap compile). live_view must
-    never parse raw disk text: deferred saves leave disk stale mid-session,
-    and resolving keys against the pre-edit layout is exactly the
-    adjacent-line key jumbling / bare line:N fallback bug. Cache signature =
-    (mtime, pending gen) — both cheap; the O(file) splice runs on miss
-    only."""
-    from meltygui.code.live_instrument import _pending_gen
+def _ast_for(path):
+    """(tree, text, version) of the file's text as the editor has it
+    (`locate.current`: an open `File`, else the disk). One parse per version."""
     key = str(path)
-    gen = _pending_gen(key)
-    sig = (mtime, gen)
+    text, sig = current(key)
     cached = _asts.get(key)
     if cached is not None and cached[0] == sig:
         return cached[1], cached[2], sig
-    text = None
-    if gen:
-        from meltygui.editor.pending_save import PendingSave
-        text = PendingSave.current_file_text(path)
     if text is None:
         text = path.read_text()
-    _t0 = time.perf_counter()
     tree = ast.parse(text)
-    try:  # TEMP perf: how often the full-file reparse actually fires
-        from meltygui.core.diagnostics.perf_trace import trace as _pt
-        _pt("live_view ast reparse", path=path.name, gen=gen,
-            ms=round((time.perf_counter() - _t0) * 1000.0, 1))
-    except Exception:
-        pass
     _asts[key] = (sig, tree, text)
     return tree, text, sig
 
-
-def _top_level_span(tree, lineno):
-    """(start, end) 1-indexed file lines of the top-level statement containing
-    `lineno` — the def/class (decorators included) whose span the dict
-    conversion runs on. None when no statement contains the line."""
-    for stmt in tree.body:
-        end = getattr(stmt, "end_lineno", stmt.lineno)
-        start = min([stmt.lineno] + [d.lineno for d in
-                                     getattr(stmt, "decorator_list", [])])
-        if start <= lineno <= end:
-            return start, end
-    return None
-
-
-def _linemap_for(path, sig, span, text):
-    """The LineMap of one top-level statement's span (whole file when span is
-    None), rebuilt when `sig` — _ast_for's (mtime, pending gen) — changes,
-    so queued edits that never touch disk still invalidate. Span-bounded so
-    a save re-parses one function, not the file — the whole-file position
-    pass holds the GIL for ~1s on big modules (see chain_converters'
-    measurement) and this runs on the calling thread."""
-    import libcst as cst
-    from meltygui.code.libcst_conversion import LineMap
-    from meltygui.code.libcst_conversion import cst_module_to_dict
-
-    start = span[0] if span else 1
-    key = (str(path), start)
-    cached = _linemaps.get(key)
-    if cached is not None and cached[0] == sig:
-        return cached[1]
-    if span is None:
-        snippet = text
-    else:
-        lines = text.splitlines(keepends=True)
-        snippet = "".join(lines[span[0] - 1:span[1]])
-    from meltygui.core.runtime.toggles import Toggles
-    if Toggles.TextEditor.melty_syntax:
-        parse = cst_module_to_dict(snippet)                 # core_syntax (raw input)
-    else:
-        parse = cst_module_to_dict(cst.parse_module(snippet))
-    lm = LineMap(parse, line_offset=start - 1)
-    _linemaps[key] = (sig, lm)
-    return lm
-
-
-def _live_view_ref(lm, lineno):
-    """The NodeRef of the live_view CALL whose span contains `lineno` — matched
-    by key, not node_at_line, because the deepest node at the line is usually
-    an ARG inside the CallParse. Deepest match wins. (Reads LineMap's _entries
-    index directly — in-package machinery, same data node_at_line scans.)"""
-    rel_line = lineno - lm.line_offset
-    best = None
-    for span, depth, ref in lm._entries:
-        if not (span.start_line <= rel_line <= span.end_line):
-            continue
-        if not isinstance(ref.key, str):
-            continue
-        if ref.key.split("#", 1)[0] != "live_view()":
-            continue
-        if best is None or depth > best[0]:
-            best = (depth, ref)
-    return best[1] if best else None
-
-
-def _truncate_into_call(root, path):
-    """Cut `path` segments that descend INSIDE a call's argument dict — the
-    statement key is the site's address; which argument the line landed on is
-    not. Returns (path, call_parse) where call_parse is the CallParse the path
-    was cut at (None if the path never enters one)."""
-    from meltygui.code.libcst_conversion import CallParse
-    node = root
-    for i, seg in enumerate(path):
-        node = node.get(seg) if isinstance(node, dict) else None
-        if isinstance(node, CallParse):
-            return tuple(path[:i + 1]), node
-        if node is None:
-            break
-    return tuple(path), None
-
-
-def _owning_def_name(path):
-    """The name of the innermost def a key path crosses (`..., <name>,
-    "locals", ...`), or None for module/class-level paths."""
-    for i in range(len(path) - 1, 0, -1):
-        if path[i] == "locals":
-            return path[i - 1]
-    return None
-
-
-def _store_relative(path, store_obj, store_is_module):
-    """Key path relative to the STORE OBJECT's scope. For a function store,
-    cut at the first `<func name>, "locals"` pair — nested-def segments stay,
-    so two closures' sites on the same outer function can't collide, and the
-    editor parsing that function's span sees the same paths. Module stores
-    keep the full path."""
-    if store_is_module:
-        return tuple(path)
-    fn_name = getattr(store_obj, "__name__", None)
-    for i in range(len(path) - 1):
-        if path[i] == fn_name and path[i + 1] == "locals":
-            return tuple(path[i + 2:])
-    # Renamed wrapper / span mismatch: fall back to the innermost scope cut.
-    for i in range(len(path) - 1, -1, -1):
-        if path[i] == "locals":
-            return tuple(path[i + 1:])
-    return tuple(path)
-
-
-def _is_live_view_callparse(call_parse):
-    """True when a CallParse is a `live_view(...)` call. Guards arg_label
-    resolution: the statement-path truncation cuts at whatever CallParse it
-    enters first, which for a snapshot-stamped assignment is the RHS's own
-    call — whose arguments have nothing to do with live_view's."""
-    if not isinstance(call_parse, dict):
-        return False
-    func_name = getattr(call_parse, "func_name", None)    # CallParse, either form
-    if isinstance(func_name, str):
-        return func_name.rsplit(".", 1)[-1] == "live_view"
-    try:
-        func = call_parse.get("__cst__").func
-    except Exception:
-        return False
-    name = getattr(func, "value", None)          # cst.Name
-    if not isinstance(name, str):
-        name = getattr(getattr(func, "attr", None), "value", None)  # cst.Attribute
-    return name == "live_view"
-
-
-def _arg_source(call_parse):
-    """The source text of an explicit `live_view(expr)` argument, for display.
-    The positional arg binds to live_view's `value` parameter when the
-    signature resolves, else surfaces under a synthetic `arg0` key — take the
-    first real entry either way."""
-    if not isinstance(call_parse, dict):
-        return None
-    arg = call_parse.get("value")
-    if arg is None:
-        for k, v in call_parse.items():
-            if isinstance(k, str) and not k.startswith("__"):
-                arg = v
-                break
-    return str(arg) if arg is not None else None
-
-
-# ── previous-assignment resolution (ast) ──────────────────────────────────────
-# The display dict drops statements it can't surface (aug-assigns, tuple
-# unpacks, while/with/match bodies), so walking its keys silently skips them
-# and captures an OLDER variable. The ast sees every statement; resolve the
-# bare form against it instead.
 
 def _previous_assign_name(tree, lineno):
     """The variable assigned by the statement preceding the live_view call at
@@ -2454,17 +1767,12 @@ def publish_external_values(filename, source, name, values):
     accumulated and only its auto dimension names need stamping here.
     """
     import hashlib
-    from meltygui.code import chain_converters as cc
-    from meltygui.code.live_instrument import _delta_above
 
     path = Path(filename).resolve()
     node = next(n for n in ast.parse(source).body
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name)
-    start = min([node.lineno] + [d.lineno for d in node.decorator_list])
-    delta = _delta_above(str(path), start)
-    delta = _delta_above(str(path), max(1, start - delta))
-    disk_start = max(1, node.lineno - delta)
-    modules = cc._modules_for_file(path)
+    disk_start = node.lineno
+    modules = modules_for_file(path)
     if modules:
         module = modules[0]
     else:
@@ -2481,12 +1789,10 @@ def publish_external_values(filename, source, name, values):
     owner.__fnrun_exec__ = True
     adopt_live_store(previous, owner)
     vars(module)[slot] = owner
-    for key in list(cc._ENCLOSING_FN_CACHE):
-        if key[0] == str(path):
-            del cc._ENCLOSING_FN_CACHE[key]
+    forget(path)
     with run_capture(owner):
         for line, label, value, *dim_names in values:
-            disk_line = line - delta
+            disk_line = line
             site = _Site((f'line:{disk_line}#{label}',), None, None, owner, disk_line)
             _publish(site, value, label, bare=False)
             stamped = vars(owner).setdefault("__live_dim_names__", {})

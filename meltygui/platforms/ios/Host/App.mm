@@ -1,5 +1,8 @@
 #import <UIKit/UIKit.h>
 #import "MeltyHost.h"
+#if __has_include("Launcher/HubLauncher.h")
+#import "Launcher/HubLauncher.h"
+#endif
 
 @interface MeltyView : UIView <UIKeyInput>
 @property(nonatomic, strong) MeltyHost *host;
@@ -9,6 +12,10 @@
 @implementation MeltyView {
     NSMapTable<UITouch *, NSNumber *> *_touchIDs;
     uint64_t _nextTouchID;
+    UIPanGestureRecognizer *_velocityPan;
+    __weak UITouch *_velocityTouch;
+    CGPoint _releaseVelocity;
+    BOOL _hasReleaseVelocity;
     CAMetalLayer *_metalLayer;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -23,6 +30,13 @@
         _metalLayer.anchorPoint = CGPointZero;
         [self.layer addSublayer:_metalLayer];
         _touchIDs = [NSMapTable weakToStrongObjectsMapTable];
+        // Observe UIKit's filtered velocity without taking over touch delivery.
+        _velocityPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(captureReleaseVelocity:)];
+        _velocityPan.maximumNumberOfTouches = 1;
+        _velocityPan.cancelsTouchesInView = NO;
+        _velocityPan.delaysTouchesBegan = NO;
+        _velocityPan.delaysTouchesEnded = NO;
+        [self addGestureRecognizer:_velocityPan];
     }
     return self;
 }
@@ -68,8 +82,19 @@
     CGPoint windowPoint = [self convertPoint:point toView:self.window];
     return CGRectContainsPoint(visible.bounds, [self visiblePointFromWindow:windowPoint]);
 }
+- (void)captureReleaseVelocity:(UIPanGestureRecognizer *)recognizer {
+    if (recognizer.state == UIGestureRecognizerStateEnded) {
+        _releaseVelocity = [recognizer velocityInView:self];
+        _hasReleaseVelocity = YES;
+    }
+}
 - (void)sendTouches:(NSSet<UITouch *> *)touches event:(UIEvent *)event kind:(melty::InputKind)kind {
+    std::vector<melty::InputEvent> batch;
     for (UITouch *touch in touches) {
+        if (kind == melty::InputKind::Begin && _touchIDs.count == 0) {
+            _velocityTouch = touch;
+            _hasReleaseVelocity = NO;
+        }
         NSNumber *identity = [_touchIDs objectForKey:touch];
         if (!identity) {
             identity = @(++_nextTouchID);
@@ -88,10 +113,27 @@
             input.y = point.y;
             input.pressure = sample.maximumPossibleForce > 0 ? sample.force / sample.maximumPossibleForce : 0;
             input.pencil = sample.type == UITouchTypePencil;
-            [self.host enqueue:std::move(input)];
+            if (kind == melty::InputKind::End && touch == _velocityTouch) {
+                CGPoint velocity = CGPointZero;
+                if (_hasReleaseVelocity) velocity = _releaseVelocity;
+                else if (_velocityPan.state == UIGestureRecognizerStateBegan ||
+                         _velocityPan.state == UIGestureRecognizerStateChanged ||
+                         _velocityPan.state == UIGestureRecognizerStateEnded)
+                    velocity = [_velocityPan velocityInView:self];
+                input.velocityX = velocity.x;
+                input.velocityY = velocity.y;
+            }
+            batch.push_back(std::move(input));
         }
-        if (kind == melty::InputKind::End || kind == melty::InputKind::Cancel) [_touchIDs removeObjectForKey:touch];
+        if (kind == melty::InputKind::End || kind == melty::InputKind::Cancel) {
+            [_touchIDs removeObjectForKey:touch];
+            if (touch == _velocityTouch) {
+                _velocityTouch = nil;
+                _hasReleaseVelocity = NO;
+            }
+        }
     }
+    [self.host enqueueBatch:std::move(batch)];
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [self sendTouches:touches event:event kind:melty::InputKind::Begin];
@@ -107,10 +149,24 @@
 }
 @end
 
-@interface MeltyController : UIViewController
+@interface MeltyController : UIViewController <UITabBarDelegate>
 @property(nonatomic, strong) MeltyHost *host;
+@property(nonatomic, strong) NSLayoutConstraint *automaticBottom;
+@property(nonatomic) BOOL runtimeFullscreen;
 @end
 @implementation MeltyController
+- (void)tabBar:(UITabBar *)tabBar didSelectItem:(UITabBarItem *)item {
+    [self.host selectWindowTab:item.tag];
+}
+- (BOOL)prefersStatusBarHidden { return self.runtimeFullscreen; }
+- (void)viewSafeAreaInsetsDidChange {
+    [super viewSafeAreaInsetsDidChange];
+    [self updateBottomInset];
+}
+- (void)updateBottomInset {
+    // Draw behind the home indicator; only explicit app reserves inset the bottom.
+    self.automaticBottom.constant = -MAX(0, self.additionalSafeAreaInsets.bottom);
+}
 - (void)loadView {
     // UIKit owns the unobscured native viewport. Resizing this child feeds the
     // real bounds through MeltyView.layoutSubviews into Python's normal native
@@ -118,8 +174,8 @@
     UIView *root = [[UIView alloc] initWithFrame:UIScreen.mainScreen.bounds];
     root.backgroundColor = UIColor.blackColor;
     self.view = root;
-    // The configurable top and bottom strips belong to UIKit, outside the Metal canvas.
-    // Keyboard geometry and touches then use the same local content coordinates.
+    // UIKit owns the top/side edges; content extends behind the home indicator.
+    // Manual top/bottom reserves remain available; automatic layout is the default.
     UIView *container = [[UIView alloc] initWithFrame:CGRectZero];
     container.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:container];
@@ -127,20 +183,40 @@
     safeZoneTop.priority = UILayoutPriorityRequired - 1;
     NSLayoutConstraint *safeZoneBottom = [container.bottomAnchor constraintEqualToAnchor:root.bottomAnchor];
     safeZoneBottom.priority = UILayoutPriorityRequired - 1;
+    NSLayoutConstraint *automaticTop = [container.topAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.topAnchor];
+    NSLayoutConstraint *automaticBottom = [container.bottomAnchor constraintEqualToAnchor:root.bottomAnchor];
+    self.automaticBottom = automaticBottom;
+    [self updateBottomInset];
+    automaticTop.priority = automaticBottom.priority = UILayoutPriorityRequired - 1;
+    NSArray *safeSides = @[
+        [container.leadingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.leadingAnchor],
+        [container.trailingAnchor constraintEqualToAnchor:root.safeAreaLayoutGuide.trailingAnchor],
+    ];
+    [NSLayoutConstraint activateConstraints:safeSides];
+    __block CGFloat requestedTop = -1, requestedBottom = -1;
+    __weak MeltyController *weakController = self;
+    void (^applyViewport)(void) = ^{
+        [NSLayoutConstraint deactivateConstraints:@[automaticTop, automaticBottom, safeZoneTop, safeZoneBottom]];
+        safeZoneTop.constant = MAX(0, requestedTop);
+        safeZoneBottom.constant = -MAX(0, requestedBottom);
+        [NSLayoutConstraint activateConstraints:@[
+            requestedTop == -1 ? automaticTop : safeZoneTop,
+            requestedBottom == -1 ? automaticBottom : safeZoneBottom,
+        ]];
+        [weakController.view setNeedsLayout];
+    };
     [NSLayoutConstraint activateConstraints:@[
-        safeZoneTop,
+        automaticTop,
         [container.topAnchor constraintGreaterThanOrEqualToAnchor:root.topAnchor],
         [container.heightAnchor constraintGreaterThanOrEqualToConstant:1],
-        [container.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-        [container.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-        safeZoneBottom,
+        automaticBottom,
         [container.bottomAnchor constraintLessThanOrEqualToAnchor:root.bottomAnchor],
     ]];
     MeltyView *view = [[MeltyView alloc] initWithFrame:CGRectZero];
     view.translatesAutoresizingMaskIntoConstraints = NO;
     [container addSubview:view];
     UIKeyboardLayoutGuide *keyboard = container.keyboardLayoutGuide;
-    keyboard.usesBottomSafeArea = NO; // Use the configured bottom inset when hidden.
+    keyboard.usesBottomSafeArea = NO; // The container already owns the bottom reserve.
     keyboard.followsUndockedKeyboard = YES;
     [NSLayoutConstraint activateConstraints:@[
         [view.leadingAnchor constraintEqualToAnchor:container.leadingAnchor],
@@ -160,34 +236,84 @@
     ] activeWhenNearEdge:NSDirectionalRectEdgeTop];
     // Touch coordinates remain local to the Metal view via locationInView:;
     // no keyboard offset is added to the native input or Python geometry.
-    UILabel *status = [[UILabel alloc] initWithFrame:CGRectZero];
+    UITextView *status = [[UITextView alloc] initWithFrame:CGRectZero];
     status.text = @"Starting embedded Python…";
     status.textColor = UIColor.whiteColor;
     status.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular];
-    status.numberOfLines = 0;
+    status.backgroundColor = UIColor.blackColor;
+    status.editable = NO;
+    status.selectable = YES;
+    status.alwaysBounceVertical = YES;
+    status.textContainerInset = UIEdgeInsetsZero;
+    status.textContainer.lineFragmentPadding = 0;
     status.translatesAutoresizingMaskIntoConstraints = NO;
-    status.userInteractionEnabled = NO;
     [view addSubview:status];
     [NSLayoutConstraint activateConstraints:@[
         [status.leadingAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.leadingAnchor constant:20],
         [status.trailingAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.trailingAnchor constant:-20],
         [status.topAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.topAnchor constant:20],
-        [status.bottomAnchor constraintLessThanOrEqualToAnchor:view.safeAreaLayoutGuide.bottomAnchor constant:-20],
+        [status.bottomAnchor constraintEqualToAnchor:view.safeAreaLayoutGuide.bottomAnchor constant:-20],
     ]];
     __weak MeltyView *weakView = view;
-    __weak UIView *weakRoot = root;
     self.host = [[MeltyHost alloc] initWithLayer:view.metalLayer viewport:view.layer status:^(NSString *message) {
         status.text = message;
         status.hidden = message.length == 0;
+        [status setContentOffset:CGPointZero animated:NO];
     } keyboard:^(BOOL visible) {
         if (visible) [weakView becomeFirstResponder]; else [weakView resignFirstResponder];
     } safeZone:^(CGFloat top, CGFloat bottom) {
-        safeZoneTop.constant = top;
-        safeZoneBottom.constant = -bottom;
-        [weakRoot setNeedsLayout];
+        requestedTop = top; requestedBottom = bottom;
+        applyViewport();
     }];
+    self.host.windowTabsChanged = ^(NSArray<NSString *> *titles) {
+        MeltyController *controller = weakController;
+        if (!controller || titles.count < 2) return;
+        UIView *root = controller.view;
+        UIView *container = weakView.superview;
+        UITabBar *tabs = [[UITabBar alloc] initWithFrame:CGRectZero];
+        tabs.translatesAutoresizingMaskIntoConstraints = NO;
+        tabs.delegate = controller;
+        tabs.translucent = NO;
+        // The viewport prefers the full screen at priority 999. Preserve the
+        // native bar's height so that preference cannot collapse it to zero.
+        [tabs setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                             forAxis:UILayoutConstraintAxisVertical];
+        NSMutableArray<UITabBarItem *> *items = [NSMutableArray array];
+        for (NSUInteger i = 0; i < titles.count; ++i) {
+            UITabBarItem *item = [[UITabBarItem alloc] initWithTitle:titles[i]
+                image:[UIImage systemImageNamed:@"macwindow"] tag:i];
+            [items addObject:item];
+        }
+        tabs.items = items;
+        tabs.selectedItem = items.firstObject;
+        [root addSubview:tabs];
+        // Required containment wins over either automatic or manual reserves.
+        // UIKit supplies the bar's intrinsic height and bottom safe-area padding.
+        [NSLayoutConstraint activateConstraints:@[
+            [tabs.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+            [tabs.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+            [tabs.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
+            [container.bottomAnchor constraintLessThanOrEqualToAnchor:tabs.topAnchor],
+        ]];
+        [root setNeedsLayout];
+    };
     view.host = self.host;
+#if __has_include("Launcher/HubLauncher.h")
+    __weak MeltyHost *weakHost = self.host;
+    HubConfigureFullscreenSetting(^(BOOL full) {
+        weakController.runtimeFullscreen = full;
+        [weakController setNeedsStatusBarAppearanceUpdate];
+        applyViewport();
+    });
+    HubConfigureFPSSetting(^(BOOL visible) { [weakHost setFPSVisible:visible]; });
+    status.text = @"";
+    HubLaunchStart(self, ^{
+        status.text = @"Starting app…";
+        [self.host start];
+    });
+#else
     [self.host start];
+#endif
 }
 @end
 
@@ -200,13 +326,24 @@ static MeltyController *gController;
 @end
 @implementation MeltySceneDelegate
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+#if __has_include("Launcher/HubLauncher.h")
+    HubLaunchReceiveURLs(options.URLContexts);
+#endif
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     if (!gController) gController = [MeltyController new];
     self.controller = gController;
     self.window.rootViewController = self.controller;
     [self.window makeKeyAndVisible];
 }
-- (void)sceneDidBecomeActive:(UIScene *)scene { [self.controller.host setActive:YES]; }
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    [self.controller.host setActive:YES];
+#if __has_include("Launcher/HubLauncher.h")
+    HubLaunchBecameActive();
+#endif
+}
+#if __has_include("Launcher/HubLauncher.h")
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)contexts { HubLaunchReceiveURLs(contexts); }
+#endif
 - (void)sceneWillResignActive:(UIScene *)scene { [self.controller.host setActive:NO]; }
 - (void)sceneDidDisconnect:(UIScene *)scene { [self.controller.host setActive:NO]; }
 @end

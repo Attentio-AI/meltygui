@@ -18,11 +18,10 @@ import subprocess
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent
+# Metal program name -> GLSL constant in core/cache/tile_cache.py (what metal_tiles.py draws).
 PROGRAMS = {
     "mask": "_MASK_FS", "mask_rounded": "_MASK_ROUNDED_FS",
-    "mask_textured": "_MASK_TEXTURED_FS", "mask_textured_rounded": "_MASK_TEXTURED_ROUNDED_FS",
-    "mask_offset": "_MASK_TEXTURED_OFFSET_FS", "mask_offset_rounded": "_MASK_TEXTURED_OFFSET_ROUNDED_FS",
-    "tile_copy": "_COPY_FS", "shadow_gradient": "_SHADOW_GRAD_FS", "glow": "_GLOW_FS",
+    "shadow_gradient": "_SHADOW_GRAD_FS", "glow": "_GLOW_FS",
 }
 TYPES = {"vec2":"float2", "vec3":"float3", "vec4":"float4", "ivec2":"int2", "ivec3":"int3", "ivec4":"int4", "mat3":"float3x3", "mat4":"float4x4"}
 
@@ -133,7 +132,7 @@ def generate(toolkit, output):
         msl,metadata=port(name,values[variable]); source+=msl; manifest[name]=metadata
     classes = ast.parse((package / "graphics/shaders.py").read_text())
     for node in classes.body:
-        if not isinstance(node,ast.ClassDef) or node.name not in ("ShadowCast","ShadowComposite","BrightnessContrast"):
+        if not isinstance(node,ast.ClassDef) or node.name not in ("ShadowCast","ShadowComposite","BrightnessContrast","HueSaturation","Jet","Multiply"):
             continue
         fields={n.targets[0].id:n.value for n in node.body if isinstance(n,ast.Assign) and len(n.targets)==1 and isinstance(n.targets[0],ast.Name)}
         env={"__builtins__":{},"GLType":SimpleNamespace(**{name:value for name,value in (

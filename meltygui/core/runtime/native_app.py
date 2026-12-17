@@ -1,8 +1,13 @@
 """Melty's shared application lifecycle driven by a UIKit display callback.
 
 UIKit owns the view, input delivery, suspension and presentation. This owner
-runs the same view, conversion, persistence and tile-cache lifecycles as a
-desktop surface without creating an OpenGL context or entering an event loop.
+runs the same session, persistence and tile-cache lifecycles as a desktop
+surface without creating an OpenGL context or entering an event loop.
+
+It hosts plain ImGui `@glfw_window` roots. A `@gui` root (`@os_window`) needs the
+retained raster, which draws with OpenGL (native/gui_prototype texture.rs) through
+a desktop `surface.impl`, and the iOS build compiles no `_gui_native`: that path
+has never run here (GUI_REQUIREMENTS.md, iOS: no Metal path yet).
 """
 from __future__ import annotations
 
@@ -10,6 +15,7 @@ import threading
 import time
 import math
 from types import SimpleNamespace
+from meltygui.core.diagnostics.fps_counter import PresentationFpsCounter
 
 
 class NativeApplication:
@@ -21,13 +27,17 @@ class NativeApplication:
         self.window = self.ctx = self.input = self.cache = None
         self.window_backend = None
         self.root_windows = {}
+        self._tabs = []
+        self._selected_tab = 0
         self.closed = self.started = self.suspended = False
         self.frames = 0
+        self.fps_counter = PresentationFpsCounter()
         self.name = self.title = config.get('app_id', config.get('entry_module', 'Melty'))
         self.settings = None
         self.tint = None
         self._thread = threading.get_ident()
         self._safe_zone = None
+        self.hdr_tagged = False  # Wayland tagging is independent of native Metal EDR.
 
     def _check_thread(self):
         if threading.get_ident() != self._thread:
@@ -58,6 +68,8 @@ class NativeApplication:
         Melty.graphics_backend = self.renderer
         Melty.native_surface = self
         Melty.is_touch = True
+        from meltygui.core.windowing.surface import Surface
+        Surface.active = self
 
     def start(self):
         """Complete setup after the app has registered its root and model types."""
@@ -65,8 +77,8 @@ class NativeApplication:
         if self.started:
             return
         from meltygui.core.runtime import app
-        if len(app._ROOTS) != 1:
-            raise RuntimeError('An iOS app must register exactly one root window')
+        if not app._ROOTS:
+            raise RuntimeError('An iOS app must register at least one root window')
         self.boot()
         import meltygui_imgui as imgui
         from meltygui.core.melty import Melty
@@ -86,17 +98,49 @@ class NativeApplication:
         Melty.backend = self.input
         self.cache = Melty.cache = self.renderer.create_tile_cache()
         TileCacheMasked.window_caches[self.cache] = self.request_frame
-        # Match desktop warm-up: collect two frames of geometry, then cache.
-        self.cache.enabled = False
-        fn, config = app._ROOTS[0]
-        self.name = self.title = config['name']
-        self.root_config = config
-        self.settings = config.get('settings')
-        self.body = app._searchable_body(app._root_body(fn, self.name, config=config), config)
+        for fn, config in app._ROOTS:
+            name = config['name']
+            self._tabs.append(dict(
+                name=name, title=name, root_config=config, settings=config.get('settings'),
+                body=app._searchable_body(app._root_body(fn, name, config=config), config),
+                root_windows={}, cache=None, frames=0))
+        self._tabs[0]['cache'] = self.cache
+        self.__dict__.update(self._tabs[0])
+        if len(self._tabs) > 1:
+            self.host.set_window_tabs([tab['title'] for tab in self._tabs])
         glfw_utils.register_surface(self)
         self.started = True
         self._sync_mobile_settings()
         app.mark('native Melty runtime configured')
+        self.request_frame()
+
+    def select_tab(self, index):
+        """Switch registered OS roots on the render thread, keeping their caches."""
+        self._check_thread()
+        if index == self._selected_tab or not 0 <= index < len(self._tabs):
+            return
+        from meltygui.core.melty import Melty
+        from meltygui.core.cache.tile_cache import TileCacheMasked
+        previous = self._tabs[self._selected_tab]
+        for key in previous:
+            previous[key] = getattr(self, key)
+        self.input.suspend(discard_text=True)
+        Melty.clear_focus()
+        # A tab switch also ends focus granted during the last drawn frame;
+        # clear_focus normally protects such grants from that frame's click.
+        for slot in ('focused_ds', 'text_focused_ds', 'popover_focused_ds'):
+            focused = getattr(Melty, slot)
+            if focused is not None:
+                focused.invalidate_up()
+                setattr(Melty, slot, None)
+        tab = self._tabs[index]
+        if tab['cache'] is None:
+            tab['cache'] = self.renderer.create_tile_cache()
+            TileCacheMasked.window_caches[tab['cache']] = self.request_frame
+        self.__dict__.update(tab)
+        self._selected_tab = index
+        Melty.cache = self.cache
+        self.input.resume()
         self.request_frame()
 
     def _sync_mobile_settings(self):
@@ -108,6 +152,9 @@ class NativeApplication:
         if not math.isfinite(top) or not math.isfinite(bottom):
             raise ValueError('Mobile safe zones must be finite numbers of UIKit points')
         insets = (max(0.0, top), max(0.0, bottom))
+        if Melty.is_touch and Toggles.Mobile.automatic_safe_area:
+            # -1 delegates that edge to UIKit; no per-frame geometry polling.
+            insets = (-1.0, -1.0)
         if insets != self._safe_zone:
             self.host.set_safe_zone(*insets)
             self._safe_zone = insets
@@ -128,9 +175,23 @@ class NativeApplication:
         from meltygui.core.runtime import app
         from meltygui.core.melty import Melty
         from meltygui.core.windowing import glfw_utils
+        from meltygui.core.runtime.toggles import Toggles
 
+        selected = info.get('selected_tab', self._selected_tab)
+        if selected != self._selected_tab:
+            self.select_tab(selected)
+            events = []  # Pending touches belonged to the previous root.
+        frame_started = self.fps_counter.frame_started()
+        if 'show_fps' in info:
+            if bool(info['show_fps']) != Toggles.show_fps:
+                self.fps_counter.reset_presentation()
+            Toggles.show_fps = bool(info['show_fps'])
+        if 'presentation' in info:
+            self.fps_counter.record_presentation(info['presentation'])
         imgui.set_current_context(self.ctx)
         previous_scope, glfw_utils.render_scope = glfw_utils.render_scope, self
+        # What threads without the interpreter queued becomes their caches' wakes: run in this frame.
+        glfw_utils.drain_wakes()
         glfw_utils._needs_render.clear()
         _, generation = glfw_utils.take_surface_request(self, -1)
         Melty.app_tick += 1
@@ -161,9 +222,8 @@ class NativeApplication:
             Melty.apply_ui_scale(self.renderer)
             self._draw_frame()
             self.input.update_keyboard()
+            self.fps_counter.frame_finished(frame_started)
             self.frames += 1
-            if self.frames == 2:
-                self.cache.set_enabled(True)
             requested, _ = glfw_utils.take_surface_request(self, generation)
             return (self.frames < 3 or requested or glfw_utils._needs_render.is_set()
                     or self.input.has_pending_events or glfw_utils.frames_left > 0)
@@ -178,7 +238,7 @@ class NativeApplication:
         from meltygui.core.melty import Melty
         from meltygui.core.windowing.surface_frame import draw_surface_frame
         self.tint = (self.root_config.get('view_kwargs') or {}).get('tint')
-        draw_surface_frame(self)
+        draw_surface_frame(self, fps_counter=self.fps_counter, fps_only=True)
         Melty.post_frame(self.renderer, self.window)
 
     def presented(self):
@@ -234,19 +294,29 @@ class NativeApplication:
 
         if self.started:
             release(FileWatch.stop)
+            # The editor's first completion starts an iOS Jedi thread. Stopping
+            # the file observer alone leaves its idle worker alive across reloads.
+            from meltygui.code.completion import shutdown_jedi_pool
+            release(shutdown_jedi_pool)
             release(save)
         self.closed = True
         if self.input is not None:
             release(self.input.close)
+        caches = {tab['cache'] for tab in self._tabs if tab['cache'] is not None}
         if self.cache is not None:
-            TileCacheMasked.window_caches.pop(self.cache, None)
-            release(self.cache.cleanup)
+            caches.add(self.cache)
+        for cache in caches:
+            TileCacheMasked.window_caches.pop(cache, None)
+            release(cache.cleanup)
         if self.renderer is not None:
             release(self.renderer.shutdown)
         glfw_utils.forget_surface(self)
         if self.ctx is not None:
             release(lambda: imgui.destroy_context(self.ctx))
             self.ctx = None
+        from meltygui.core.windowing.surface import Surface
+        if Surface.active is self:
+            Surface.active = None
         Melty.native_surface = Melty.graphics_backend = Melty.glfw_window = None
         Melty.is_touch = False
         if self.window_backend is not None:
@@ -258,8 +328,12 @@ class NativeApplication:
             raise ExceptionGroup('The native application could not close cleanly', errors)
 
 
-def start_native_application(config, host, renderer_factory=None):
-    """Launch an ordinary app module after installing its native host."""
+def start_native_application(config, host, renderer_factory=None, *, entry_runner=None):
+    """Install the native host before importing a module or invoking a task runner.
+
+    Embedders can supply a zero-argument runner to preserve ordinary Python
+    script, module and console-script semantics without changing the app.
+    """
     import importlib
     from meltygui.core.runtime import app
     if renderer_factory is None:
@@ -267,10 +341,13 @@ def start_native_application(config, host, renderer_factory=None):
         from meltygui.core.graphics.metal_renderer import MetalRenderer
         renderer_factory = lambda: MetalRenderer(_melty_metal)
     entry = config['entry_module']
-    if not isinstance(entry, str) or not all(part.isidentifier() for part in entry.split('.')):
+    if entry_runner is None and (not isinstance(entry, str) or not all(part.isidentifier() for part in entry.split('.'))):
         raise ValueError('entry_module must be a Python module name')
     application = NativeApplication(config, host, renderer_factory)
     app.install_native_host(application)
-    importlib.import_module(entry)
+    if entry_runner is None:
+        importlib.import_module(entry)
+    else:
+        entry_runner()
     app.run()
     return application

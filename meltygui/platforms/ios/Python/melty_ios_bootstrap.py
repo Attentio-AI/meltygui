@@ -12,11 +12,21 @@ _app = None
 _host = None
 
 
+def get_host():
+    """Return the native owner, also when an ordinary entry boots Melty first."""
+    global _host
+    if _host is None:
+        import _melty_ios
+        _host = Host(_melty_ios)
+    return _host
+
+
 class Host:
     """The only native services the Python application needs during bootstrap."""
 
     def __init__(self, native):
         self._native = native
+        self.presentation_latency_ms = None
 
     def request_frame(self):
         """Wake display pacing; safe to call from a Python worker thread."""
@@ -25,8 +35,11 @@ class Host:
     def set_keyboard_visible(self, visible):
         self._native.set_keyboard_visible(bool(visible))
 
+    def set_window_tabs(self, titles):
+        self._native.set_window_tabs(titles)
+
     def set_safe_zone(self, top, bottom):
-        """Update native edge insets; subsequent frames report the real bounds."""
+        """Set edge reserves (-1 uses automatic layout); frames report real bounds."""
         self._native.set_safe_zone(float(top), float(bottom))
 
     def get_clipboard_text(self):
@@ -40,6 +53,8 @@ class Host:
 class _Log(io.TextIOBase):
     def __init__(self, native):
         self._native = native
+        self.presentation_latency_ms = None
+        self.tail = ""
 
     @property
     def encoding(self):
@@ -50,11 +65,30 @@ class _Log(io.TextIOBase):
 
     def write(self, text):
         if text:
+            self.tail = (self.tail + text)[-16000:]
             self._native.write_log(text)
         return len(text)
 
     def flush(self):
         pass
+
+
+def describe_failure(error):
+    """Keep the reason visible first, including usage printed before sys.exit."""
+    import traceback
+
+    if isinstance(error, SystemExit):
+        code = error.code
+        if code is None or code == 0:
+            message = "Program finished."
+        elif isinstance(code, int):
+            message = f"Program exited with code {code}."
+        else:
+            message = f"Program exited: {code}"
+        output = sys.stderr.tail.strip() if isinstance(sys.stderr, _Log) else ""
+        return message + (f"\n\nConsole output:\n{output}" if output else "")
+    summary = "".join(traceback.format_exception_only(error)).strip()
+    return summary + "\n\n" + "".join(traceback.format_exception(error))
 
 
 def _source_files(root):
@@ -144,11 +178,24 @@ def _application_source(bundle, support):
             if (payload.is_dir() and payload.name != token and len(payload.name) == 32
                     and all(c in '0123456789abcdef' for c in payload.name)):
                 shutil.rmtree(payload)
-    index = next(i for i, path in enumerate(sys.path)
-                 if Path(path).resolve() == bundle / 'app')
-    sys.path[index] = str(source)
+    # The first launch replaces the signed bundle path. In-process restart
+    # and rollback already have the writable source path instead.
+    source_paths = {bundle / 'app', source}
+    indices = [i for i, path in enumerate(sys.path) if Path(path).resolve() in source_paths]
+    index = indices[0] if indices else 0
+    for i in reversed(indices):
+        del sys.path[i]
+    sys.path.insert(index, str(source))
     importlib.invalidate_caches()
     return source
+
+
+def configure_pixel_density(config):
+    """Publish Retina density before any application imports or atlas builds."""
+    density = float(config.get('pixel_density', 1.0))
+    if not 1.0 <= density <= 8.0:
+        raise ValueError('The native host supplied an invalid display pixel density')
+    os.environ['HUB_IMGUI_PIXEL_DENSITY'] = str(density)
 
 
 def initialize(config):
@@ -160,11 +207,12 @@ def initialize(config):
     global _app, _host
     if _app is not None:
         raise RuntimeError("The iOS application is already initialized")
+    configure_pixel_density(config)
     import _melty_ios
 
     sys.stdout = sys.stderr = _Log(_melty_ios)
     started = time.perf_counter()
-    _host = Host(_melty_ios)
+    _host = get_host()
     for key in ("documents", "workspace", "application_support", "cache"):
         Path(config[key]).mkdir(parents=True, exist_ok=True)
     os.chdir(config["workspace"])
@@ -187,7 +235,19 @@ def initialize(config):
     from meltygui.core.runtime.native_app import start_native_application
     imports_ready = time.perf_counter()
     print(f"[startup] Melty runtime imports: {(imports_ready - source_ready) * 1000:.1f} ms")
-    _app = start_native_application(dict(config), _host)
+    # Runner-provided entry adapters live in the signed host resources. They
+    # receive the managed source directory, never a path to the build machine.
+    import plistlib
+    settings = plistlib.loads((bundle / 'HostSettings.plist').read_bytes())
+    entry_runner = None
+    if not settings.get('entry_runner') and 'HUB_RUNNER_LAUNCH' in os.environ:
+        from hub_launch import arguments
+        sys.argv = [config['entry_module'], *arguments([])]
+    if settings.get('entry_runner'):
+        module, name = settings['entry_runner'].split(':', 1)
+        runner = getattr(importlib.import_module(module), name)
+        entry_runner = lambda: runner(settings['entry_settings'], source)
+    _app = start_native_application(dict(config), _host, entry_runner=entry_runner)
     print(f"[startup] application launch: {(time.perf_counter() - imports_ready) * 1000:.1f} ms")
     print(f"{_app.config['app_id']}: embedded CPython {sys.version.split()[0]} initialized")
 
@@ -196,6 +256,7 @@ def frame(info, events):
     """True requests another frame; False puts the display link to sleep."""
     if _app is None:
         raise RuntimeError("The iOS application has not initialized")
+    get_host().presentation_latency_ms = info.get("presentation_latency_ms")
     return bool(_app.frame(info, events))
 
 

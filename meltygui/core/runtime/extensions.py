@@ -23,11 +23,6 @@ def source_folders():
     return call('source_folders') or ()
 
 
-def framework_folders():
-    """Folders of component packages whose call sites count as framework code."""
-    return call('framework_folders') or ()
-
-
 def source_window(instance=0):
     return call('source_window', instance)
 
@@ -37,17 +32,5 @@ def source_views():
 
 
 def open_source(path, line_number=None, **kwargs):
-    callback = get('source_open')
-    if callback is not None:
-        return callback(path, line_number=line_number, **kwargs)
-    from meltygui.editor.source_preview import open_source_preview
-    return open_source_preview(path, line_number, kwargs.get('token'))
-
-
-def jump_to_symbol(obj, path):
-    import inspect
-    try:
-        line = inspect.getsourcelines(inspect.unwrap(obj))[1] if obj is not None else None
-    except (TypeError, OSError):
-        line = None
-    return open_source(path, line_number=line, token=getattr(obj, '__name__', None))
+    """Open `path` in the app's registered 'source_open' editor; None when no app registered one."""
+    return call('source_open', path, line_number=line_number, **kwargs)

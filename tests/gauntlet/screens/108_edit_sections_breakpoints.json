@@ -1,0 +1,1 @@
+{"size": [610, 483], "source": "/usr/lib/libreoffice/share/config/soffice.cfg/modules/swriter/ui/editsectiondialog.ui", "family": "libreoffice", "technique": "breakpoints", "key": "s1006-r4", "items": [], "groups": [], "base": "64_edit_sections", "breaks": {"width": [445.5, 564.0, 624.0, 643.5, 663.0, 683.0, 703.0, 723.0, 742.5, 762.0, 782.0, 802.0]}}

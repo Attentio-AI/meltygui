@@ -83,31 +83,17 @@ def test_app_id_cannot_escape_its_storage_root(sandbox, app_id):
 
 @pytest.fixture
 def file_consumers(monkeypatch):
-    from meltygui.files import fast_file_explorer
-    from meltygui.model import chat_folder_model, import_graph_model
     from meltygui.models import file_meta
-    modules = (file_meta, import_graph_model, chat_folder_model, fast_file_explorer)
+    modules = (file_meta,)
     for module in modules:
         monkeypatch.setattr(module, 'sys', SimpleNamespace(platform='ios'))
-    monkeypatch.setattr(chat_folder_model, '_settings', None)
     monkeypatch.delenv('MELTY_FILE_META', raising=False)
     return modules
 
 
 def test_editor_data_and_cache_consumers_use_native_ios_locations(sandbox, file_consumers, monkeypatch):
-    file_meta, imports, chat, _explorer = file_consumers
+    file_meta, = file_consumers
     assert file_meta.default_store_path() == paths.data_root() / 'file_meta.pkl'
-    assert imports.cache_path() == paths.cache_root() / 'import_graph_cache.pkl'
-    assert chat.settings_path() == paths.cache_root('melty-claude') / 'folders.json'
-    # Exercise their real writers/readers, keeping cache payloads outside Files.
-    cached = {'demo.py': (123, 42, ())}
-    imports.save_cache(cached)
-    assert imports.load_cache() == cached
-    chat.folder_settings()['show_all_folders'] = True
-    chat.save_folder_settings()
-    monkeypatch.setattr(chat, '_settings', None)
-    assert chat.folder_settings()['show_all_folders']
-    assert not (sandbox / 'Documents').exists()
 
 
 def test_file_metadata_allows_in_container_override_and_rejects_escape(sandbox, file_consumers,
@@ -130,37 +116,13 @@ def test_file_metadata_allows_in_container_override_and_rejects_escape(sandbox, 
         file_meta.default_store_path()
 
 
-def test_ios_shortcuts_are_the_same_real_projects_documents_paths(sandbox, file_consumers):
-    explorer = file_consumers[3]
-    paths.workspace_root().mkdir(parents=True)
-    assert explorer.shortcut_directories() == [
-        ('Projects', paths.workspace_root()), ('Documents', paths.documents_root())]
-    assert explorer.shortcut_directories(sandbox) == explorer.shortcut_directories()
-    assert all(path.is_dir() for _label, path in explorer.shortcut_directories())
-
-
-def test_legacy_desktop_data_locations_and_shortcuts_do_not_move(tmp_path, monkeypatch, file_consumers):
-    file_meta, imports, chat, explorer = file_consumers
+def test_legacy_desktop_data_locations_do_not_move(tmp_path, monkeypatch, file_consumers):
+    file_meta, = file_consumers
     monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
     for module in file_consumers:
         monkeypatch.setattr(module, 'sys', SimpleNamespace(platform='darwin'))
     monkeypatch.setenv('XDG_CACHE_HOME', str(tmp_path / 'other-cache'))
     monkeypatch.setenv('XDG_DATA_HOME', str(tmp_path / 'other-data'))
     assert file_meta.default_store_path() == tmp_path / '.melty' / 'file_meta.pkl'
-    assert imports.cache_path() == tmp_path / '.lsd' / 'import_graph_cache.pkl'
-    assert chat.settings_path() == tmp_path / '.cache' / 'melty-claude' / 'folders.json'
     monkeypatch.setenv('MELTY_FILE_META', 'relative-meta.pkl')
     assert file_meta.default_store_path() == Path('relative-meta.pkl')
-    (tmp_path / '.config').mkdir()
-    (tmp_path / 'My Documents').mkdir()
-    (tmp_path / '.config' / 'user-dirs.dirs').write_text('XDG_DOCUMENTS_DIR="$HOME/My Documents"\n')
-    assert explorer.shortcut_directories() == [
-        ('Home', tmp_path), ('My Documents', tmp_path / 'My Documents'), ('Computer', Path('/'))]
-
-
-def test_chat_path_is_not_cached_at_import(sandbox, file_consumers, tmp_path, monkeypatch):
-    chat = file_consumers[2]
-    old_path = chat.settings_path()
-    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path / 'Container-B'))
-    assert chat.settings_path() != old_path
-    assert chat.settings_path() == paths.cache_root('melty-claude') / 'folders.json'

@@ -1,10 +1,10 @@
-"""cuda_march: the in-place CUDA raymarcher behind draw_voxels_cuda.
+"""cuda_march: the in-place CUDA raymarcher (core/graphics/cuda_march_core.py).
 Kernel equivalence (strided view vs materialized volume, neural flow,
 normalize, any dtype) and a real-GL check that the CUDA image blitted into
 the FBO matches the GL voxel_pass on the same volume."""
-from meltygui.state.voxel_state import VoxelState
 import os
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,7 +12,7 @@ torch = pytest.importorskip("torch")
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 
-import meltygui.view.voxel_cuda_view as cm
+from meltygui.core.graphics import cuda_march_core as cm
 from meltygui.model.tensor_model import TensorDim
 from meltygui.model.tensor_model import slice_volume
 from meltygui.model.tensor_model import slice_volume_view
@@ -119,9 +119,7 @@ def test_cuda_image_matches_gl_voxel_pass(st):
     from meltygui.model.tensor_model import CudaVolumeView
     from meltygui.model.lut_model import make_luts
     LUTS = make_luts()
-    from meltygui.view.voxel_view import _cuda_render
-    from meltygui.view.texture_view import image_blit_pass
-    from meltygui.view.voxel_view import voxel_pass
+    from meltygui.core.graphics.tensor_core import _cuda_render, image_blit_pass, voxel_pass
     torch.manual_seed(2)
     vol = (torch.rand(24, 32, 40, device=DEV) > 0.93).float() * 0.9
     W, H = 128, 96
@@ -153,7 +151,7 @@ def test_cuda_image_matches_gl_voxel_pass(st):
     assert voxel_pass.last_error is None, voxel_pass.last_error
     # CUDA path
     cv = CudaVolumeView(vol, vol.shape, (-1, -1, 0), (0.0, 1.0, 0), (0, 1, 2), vol.shape)
-    img = _cuda_render(st, cv, W, H, VoxelState(), lut="jet", **cam)
+    img = _cuda_render(st, cv, W, H, SimpleNamespace(cuda_error=None), lut="jet", **cam)
     assert img is not None
     with fb:
         gl.glDisable(gl.GL_DEPTH_TEST); gl.glDisable(gl.GL_BLEND)
@@ -413,7 +411,7 @@ def test_gl_voxel_pass_hdr_lut_reaches_fp16_target(st):
     import OpenGL.GL as gl
     from meltygui.model.lut_model import make_luts
     LUTS = make_luts()
-    from meltygui.view.voxel_view import voxel_pass
+    from meltygui.core.graphics.tensor_core import voxel_pass
     z, y, x = torch.meshgrid(torch.linspace(-1, 1, 24), torch.linspace(-1, 1, 32),
                              torch.linspace(-1, 1, 40), indexing="ij")
     vol = torch.exp(-(x * x + y * y + z * z) * 3.0)

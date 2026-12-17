@@ -72,6 +72,7 @@ _CONN = globals().get("_CONN") or {
 for _key, _default in (("feedback", None), ("preferred_reference", None), ("preferred_luminances", None),
                        ("preferred_dirty", False),
                        ("preferred_query_failed", None), ("info_luminances", None), ("info_done", False),
+                       ("info_primaries", None), ("preferred_primaries", None),
                        ("synced_reference", None)):
     _STATE.setdefault(_key, _default)
 
@@ -238,6 +239,11 @@ def _on_info_luminances(data, proxy, min_lum, max_lum, reference):
     _STATE["info_luminances"] = (int(min_lum) / 10000.0, float(max_lum), float(reference))
 
 
+def _on_info_primaries(data, proxy, *xy):
+    # red, green, blue and white as CIE xy, each times a million
+    _STATE["info_primaries"] = tuple(int(value) / 1000000.0 for value in xy)
+
+
 def _on_info_done(data, proxy):
     _STATE["info_done"] = True
 
@@ -272,7 +278,7 @@ def _build_listeners():
                                          (_UINT2_CB, _on_preferred_changed)])
     # wp_image_description_info_v1 events, in table order (see _build_interfaces)
     _CONN["info_listener"] = _table([
-        (_VOID_CB, _on_info_done), (_ICC_CB, _on_info_icc), (_INT8_CB, _on_info_ignore),
+        (_VOID_CB, _on_info_done), (_ICC_CB, _on_info_icc), (_INT8_CB, _on_info_primaries),
         (_UINT_CB, _on_info_ignore), (_UINT_CB, _on_info_ignore), (_UINT_CB, _on_info_ignore),
         (_UINT3_CB, _on_info_luminances), (_INT8_CB, _on_info_ignore), (_UINT2_CB, _on_info_ignore),
         (_UINT_CB, _on_info_ignore), (_UINT_CB, _on_info_ignore),
@@ -499,7 +505,7 @@ def query_preferred() -> float | None:
         return None
     ver, display = _CONN["manager_version"], _STATE["display"]
     ifaces = _CONN["ifaces"]
-    _STATE.update(ready=None, failed=None, identity=None, info_luminances=None, info_done=False)
+    _STATE.update(ready=None, failed=None, identity=None, info_luminances=None, info_primaries=None, info_done=False)
     desc = wl.wl_proxy_marshal_flags(_STATE["feedback"], 2, ctypes.addressof(ifaces["desc"]), ver, 0,
                                      ctypes.c_void_p(None))
     if not desc:
@@ -531,6 +537,7 @@ def query_preferred() -> float | None:
             return None
         _STATE["preferred_reference"] = float(lums[2])
         _STATE["preferred_luminances"] = (float(lums[0]), float(lums[1]), float(lums[2]))
+        _STATE["preferred_primaries"] = _STATE["info_primaries"]
         _STATE["preferred_query_failed"] = None
         return _STATE["preferred_reference"]
     finally:
@@ -544,6 +551,12 @@ def query_preferred() -> float | None:
 def preferred_reference():
     """The compositor's reference white for this surface in nits, or None."""
     return _STATE["preferred_reference"]
+
+
+def preferred_primaries():
+    """The output's primaries as the compositor describes them for this surface: (red x, y,
+    green x, y, blue x, y, white x, y), or None when it gave none."""
+    return _STATE["preferred_primaries"]
 
 
 def preferred_query_failed():
@@ -596,7 +609,17 @@ def sync(window=None) -> str | None:
     _STATE["wanted"] = wanted
     _STATE["synced_reference"] = lums
     try:
-        if wanted == "pq":
+        if wanted == "linear":
+            # Extended linear on sRGB primaries, what Melty's scene is: 1.0 is the desktop's SDR
+            # white by the compositor's own rule, so no luminances are declared and none clamp.
+            if create_description(PRIMARIES_SRGB, TF_EXT_LINEAR) and set_surface_description():
+                _STATE["applied"] = "linear"
+            else:
+                print(f"wayland_color: extended linear tag not applied: {last_error()}")
+                import meltygui.core.graphics.scene_target as scene_target
+                scene_target.float_fail()       # this surface presents PQ from the next frame on
+                _STATE["wanted"] = None
+        elif wanted == "pq":
             if create_description(PRIMARIES_BT2020, TF_ST2084_PQ, reference_nits=lums[2],
                                   max_nits=lums[1], min_nits=lums[0]) \
                     and set_surface_description():
@@ -618,9 +641,20 @@ def resolved_output() -> str:
     colour management, sRGB otherwise."""
     from meltygui.core.runtime.toggles import Toggles
     mode = Toggles.HDR.output
+    if mode in ("auto", "linear") and available() and linear_possible():
+        return "linear"
     if mode == "auto":
         return "pq" if available() else "srgb"
-    return "pq" if mode == "pq" else "srgb"
+    return "pq" if mode in ("pq", "linear") else "srgb"
+
+
+def linear_possible() -> bool:
+    """Whether a surface can be extended linear here: the compositor knows the transfer function
+    and sRGB primaries, and the frame can be handed over as a half-float buffer (scene_target)."""
+    if TF_EXT_LINEAR not in _CONN["supported_tf"] or PRIMARIES_SRGB not in _CONN["supported_primaries"]:
+        return False
+    import meltygui.core.graphics.scene_target as scene_target
+    return scene_target.float_possible()
 
 
 def attach_window(window) -> bool:

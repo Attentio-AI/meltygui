@@ -1,5 +1,8 @@
 #import "MeltyHost.h"
 #import "MeltyRenderer.h"
+#if __has_include("RemoteFiles/RuntimeLatency.h")
+#import "RemoteFiles/RuntimeLatency.h"
+#endif
 #import <UIKit/UIKit.h>
 #include <Python/Python.h>
 #include <atomic>
@@ -7,12 +10,50 @@
 #include <mutex>
 #include "LocalNetworkAccess.h"
 #include "SSHAuthentication.h"
+#if __has_include("RemoteFiles/ScreenCapture.h")
+#import "RemoteFiles/ScreenCapture.h"
+#endif
+
+#if __has_include("RemoteFiles/Console.h")
+#import "RemoteFiles/Console.h"
+#endif
+
+// A purgeable, private cache. Absolute source paths and CPython cache tags
+// separate installed code; retire old bundle trees after a full reinstall.
+static NSString *pythonBytecodeCache(NSString *bundle) {
+    NSString *base = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *cache = [[base stringByAppendingPathComponent:@"PythonBytecode-v1"]
+        stringByAppendingPathComponent:[NSString stringWithFormat:@"cpython-%d.%d", PY_MAJOR_VERSION, PY_MINOR_VERSION]];
+    NSString *marker = [cache stringByAppendingPathComponent:@"bundle-path"];
+    NSString *previous = [NSString stringWithContentsOfFile:marker encoding:NSUTF8StringEncoding error:nil];
+    if (![previous isEqualToString:bundle]) {
+        [NSFileManager.defaultManager removeItemAtPath:cache error:nil];
+        [NSFileManager.defaultManager createDirectoryAtPath:cache withIntermediateDirectories:YES attributes:nil error:nil];
+        [bundle writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+    // Cache failures are nonfatal: CPython can still import directly from source.
+    return cache;
+}
 
 static __weak MeltyHost *gHost;
 PyMODINIT_FUNC PyInit__melty_metal(void);
 
 static PyObject *requestFrame(PyObject *, PyObject *) {
     [gHost requestFrame];
+    Py_RETURN_NONE;
+}
+
+static PyObject *setWindowTabs(PyObject *, PyObject *value) {
+    PyObject *titles = PySequence_Fast(value, "window titles must be a sequence");
+    if (!titles) return nullptr;
+    NSMutableArray<NSString *> *items = [NSMutableArray array];
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(titles); ++i) {
+        const char *title = PyUnicode_AsUTF8(PySequence_Fast_GET_ITEM(titles, i));
+        if (!title) { Py_DECREF(titles); return nullptr; }
+        [items addObject:[NSString stringWithUTF8String:title]];
+    }
+    Py_DECREF(titles);
+    [gHost setWindowTabs:items];
     Py_RETURN_NONE;
 }
 
@@ -33,8 +74,9 @@ static PyObject *setKeyboardVisible(PyObject *, PyObject *args) {
 static PyObject *setSafeZone(PyObject *, PyObject *args) {
     double top, bottom;
     if (!PyArg_ParseTuple(args, "dd", &top, &bottom)) return nullptr;
-    if (!std::isfinite(top) || top < 0 || !std::isfinite(bottom) || bottom < 0) {
-        PyErr_SetString(PyExc_ValueError, "safe zone must be a finite nonnegative number");
+    if (!std::isfinite(top) || (top < 0 && top != -1) ||
+        !std::isfinite(bottom) || (bottom < 0 && bottom != -1)) {
+        PyErr_SetString(PyExc_ValueError, "safe zone must be nonnegative or -1 for automatic layout");
         return nullptr;
     }
     [gHost setSafeZone:top bottom:bottom];
@@ -60,6 +102,7 @@ static PyObject *setClipboardText(PyObject *, PyObject *args) {
 }
 
 static PyMethodDef nativeMethods[] = {
+    {"set_window_tabs", setWindowTabs, METH_O, "Present OS roots as native tabs."},
     {"configure_ssh", configureSSH, METH_VARARGS, "Configure SSH using secure native inputs and Keychain."},
     {"ssh_configuration_status", sshConfigurationStatus, METH_O, "Read non-secret SSH configuration status."},
     {"ssh_credentials", sshCredentials, METH_VARARGS, "Read SSH credentials from this device's Keychain."},
@@ -69,7 +112,7 @@ static PyMethodDef nativeMethods[] = {
     {"request_frame", requestFrame, METH_NOARGS, "Wake display pacing."},
     {"write_log", writeLog, METH_VARARGS, "Write to the on-device host log."},
     {"set_keyboard_visible", setKeyboardVisible, METH_VARARGS, "Show or hide text input."},
-    {"set_safe_zone", setSafeZone, METH_VARARGS, "Inset the native content from the screen top and bottom, in UIKit points."},
+    {"set_safe_zone", setSafeZone, METH_VARARGS, "Reserve top/bottom UIKit points, or -1 for automatic top safety and edge-to-edge bottom layout."},
     {"get_clipboard_text", getClipboardText, METH_NOARGS, "Read the latest UIKit clipboard snapshot."},
     {"set_clipboard_text", setClipboardText, METH_VARARGS, "Copy text through UIKit asynchronously."},
     {nullptr, nullptr, 0, nullptr},
@@ -93,6 +136,21 @@ static NSString *pythonError() {
     Py_XDECREF(savedTraceback);
 #endif
     if (!exception) return @"Unknown Python failure";
+    // Once Python is running, its host can distinguish an ordinary CLI exit
+    // (and its usage output) from a traceback. Keep the fallback for failures
+    // that prevent importing the bootstrap itself.
+    PyObject *bootstrap = PyDict_GetItemString(PyImport_GetModuleDict(), "melty_ios_bootstrap");
+    PyObject *formatted = bootstrap ? PyObject_CallMethod(bootstrap, "describe_failure", "O", exception) : nullptr;
+    const char *formattedUTF8 = formatted ? PyUnicode_AsUTF8(formatted) : nullptr;
+    if (formattedUTF8) {
+        NSString *message = [NSString stringWithUTF8String:formattedUTF8];
+        Py_DECREF(formatted);
+        Py_DECREF(exception);
+        PyErr_Clear();
+        return message;
+    }
+    Py_XDECREF(formatted);
+    PyErr_Clear();
     PyObject *traceback = PyImport_ImportModule("traceback");
     PyObject *parts = traceback ? PyObject_CallMethod(traceback, "format_exception", "O", exception) : nullptr;
     PyObject *separator = PyUnicode_FromString("");
@@ -146,6 +204,12 @@ static const char *kindName(melty::InputKind kind) {
     BOOL _frameDiagnostics;
     NSInteger _maximumFramesPerSecond;
     uint64_t _displayCallbacks, _gpuWaits;
+    std::mutex _presentationMutex;
+    uint64_t _displayedFrames;
+    double _lastPresentationTime;
+    uint64_t _presentationRun, _presentedRun;
+    std::atomic<bool> _showFPS;
+    std::atomic<long> _selectedTab;
     std::atomic<double> _gpuDuration;
     double _nativeDuration, _gpuWaitDuration;
     PyObject *_bootstrap;
@@ -181,11 +245,25 @@ static const char *kindName(melty::InputKind kind) {
         _layer.framebufferOnly = YES;
         // Leave a drawable available while scanout/presentation owns the
         // others. The GPU semaphore still limits actual rendering to one
-        // frame in flight, and the display link requests one-frame latency.
+        // frame in flight; CPU preparation can overlap the preceding GPU frame.
         _layer.maximumDrawableCount = 3;
         _commands = [_device newCommandQueue];
+#if __has_include("RemoteFiles/ScreenCapture.h")
+        __weak MeltyHost *weakHost = self;
+        HubScreenCaptureRegister(_layer, ^(HubScreenImageCompletion completion) {
+            MeltyHost *host = weakHost;
+            if (!host || !host->_thread || !host->_active.load()) {
+                completion(nil, @"The renderer is not active.");
+                return;
+            }
+            // The render run loop also services this selector while display
+            // ticks are paused. No frame-loop polling or drawable retention.
+            [host performSelector:@selector(captureScreenOnRenderThread:) onThread:host->_thread
+                withObject:[completion copy] waitUntilDone:NO];
+        });
+#endif
         _gpuAvailable = dispatch_semaphore_create(1);
-        _scale = 1;
+        _scale = UIScreen.mainScreen.scale;
         _width = 0;
         _height = 0;
         _active = false;
@@ -195,6 +273,9 @@ static const char *kindName(melty::InputKind kind) {
         _clipboardChangeCount = -1;
         _maximumFramesPerSecond = UIScreen.mainScreen.maximumFramesPerSecond;
         _gpuDuration = 0;
+        _showFPS = false;
+        _selectedTab = 0;
+        _selectedTab = 0;
     }
     return self;
 }
@@ -244,13 +325,14 @@ static const char *kindName(melty::InputKind kind) {
         [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"unknown"]];
     NSDictionary *settings = [NSDictionary dictionaryWithContentsOfURL:
         [NSBundle.mainBundle URLForResource:@"HostSettings" withExtension:@"plist"]];
-    _frameDiagnostics = [settings[@"frame_diagnostics"] boolValue];
+    _frameDiagnostics = [settings[@"frame_diagnostics"] boolValue] || getenv("HUB_RUNTIME_BENCHMARK") != nullptr;
     return @{
         @"documents": documents.path,
         @"workspace": [[documents URLByAppendingPathComponent:@"Projects"] path],
         @"application_support": support.path,
         @"cache": cache.path,
         @"renderer_available": @(_renderer != nil),
+        @"pixel_density": @(_scale.load()),
         @"entry_module": settings[@"entry_module"] ?: @"main",
     };
 }
@@ -272,10 +354,11 @@ static const char *kindName(melty::InputKind kind) {
     }
 
     NSString *bundle = NSBundle.mainBundle.resourcePath;
+    NSString *bytecodeCache = pythonBytecodeCache(bundle);
     PyConfig config;
     PyConfig_InitIsolatedConfig(&config);
     config.buffered_stdio = 0;
-    config.write_bytecode = 0;
+    config.write_bytecode = 1;
     config.install_signal_handlers = 1;
     config.parse_argv = 0;
     config.site_import = 0;  // No ambient .pth/sitecustomize code during bootstrap.
@@ -297,6 +380,8 @@ static const char *kindName(melty::InputKind kind) {
         status = PyWideStringList_Append(&config.module_search_paths, path);
         PyMem_RawFree(path);
     }
+    if (!PyStatus_Exception(status))
+        status = PyConfig_SetBytesString(&config, &config.pycache_prefix, bytecodeCache.fileSystemRepresentation);
     if (!PyStatus_Exception(status)) status = Py_InitializeFromConfig(&config);
     NSString *failure = PyStatus_Exception(status)
         ? [NSString stringWithUTF8String:status.err_msg ?: "Python initialization failed"] : nil;
@@ -308,6 +393,12 @@ static const char *kindName(melty::InputKind kind) {
     const double interpreterReady = CACurrentMediaTime();
     [self writeLog:[NSString stringWithFormat:@"[startup] CPython initialization: %.1f ms\n",
         (interpreterReady - started) * 1000]];
+
+    PyObject *cachePolicy = PyImport_ImportModule("ios_bytecode_cache");
+    PyObject *cacheReady = cachePolicy ? PyObject_CallMethod(cachePolicy, "install", nullptr) : nullptr;
+    Py_XDECREF(cachePolicy);
+    if (!cacheReady) { [self fail:pythonError()]; PyEval_SaveThread(); return NO; }
+    Py_DECREF(cacheReady);
 
     _bootstrap = PyImport_ImportModule("melty_ios_bootstrap");
     if (!_bootstrap) {
@@ -361,8 +452,15 @@ static const char *kindName(melty::InputKind kind) {
             }
             _displayLink = [[CAMetalDisplayLink alloc] initWithMetalLayer:_layer];
             _displayLink.delegate = self;
-            _displayLink.preferredFrameLatency = 1;
-            _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(30, 120, 120);
+            // CPU preparation and GPU execution may each fit an 8.3 ms frame
+            // without their sum fitting it. Give the display link two frames
+            // of scheduling time so it does not lower the callback rate when
+            // those stages can sustain 120 Hz by overlapping.
+            _displayLink.preferredFrameLatency = 2;
+            // A lower minimum permits ProMotion to settle at 80 Hz even when
+            // rendering keeps up. Request the native rate while frames are active.
+            float maximumFPS = (float)_maximumFramesPerSecond;
+            _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(maximumFPS, maximumFPS, maximumFPS);
             _displayLink.paused = YES;
             [_displayLink addToRunLoop:runLoop forMode:NSRunLoopCommonModes];
         }
@@ -378,7 +476,11 @@ static const char *kindName(melty::InputKind kind) {
 
 - (void)wake {
     _wakeScheduled = false;
-    if (_active.load() && !_failed && _initialized) _displayLink.paused = NO;
+    if (_active.load() && !_failed && _initialized) {
+        // A fresh run excludes the demand-driven idle gap from displayed FPS.
+        if (_displayLink.paused) ++_presentationRun;
+        _displayLink.paused = NO;
+    }
 }
 
 - (void)requestFrame {
@@ -394,6 +496,21 @@ static const char *kindName(melty::InputKind kind) {
 
 - (void)setSafeZone:(CGFloat)top bottom:(CGFloat)bottom {
     dispatch_async(dispatch_get_main_queue(), ^{ self->_safeZone(top, bottom); });
+}
+
+- (void)setWindowTabs:(NSArray<NSString *> *)titles {
+    NSArray *snapshot = [titles copy];
+    dispatch_async(dispatch_get_main_queue(), ^{ if (self.windowTabsChanged) self.windowTabsChanged(snapshot); });
+}
+
+- (void)selectWindowTab:(NSInteger)index {
+    if (_selectedTab.exchange(index) != index) [self requestFrame];
+}
+
+- (void)setFPSVisible:(BOOL)visible {
+    // UIKit owns the setting; Python consumes it on its render thread.
+    // Wake once so toggling also works while the application is idle.
+    if (_showFPS.exchange(visible) != bool(visible)) [self requestFrame];
 }
 
 - (void)refreshClipboard {
@@ -441,6 +558,12 @@ static const char *kindName(melty::InputKind kind) {
     [self requestFrame];
 }
 
+- (void)enqueueBatch:(std::vector<melty::InputEvent>)events {
+    if (events.empty()) return;
+    _input.pushBatch(std::move(events));
+    [self requestFrame];
+}
+
 - (void)resizeTo:(CGSize)size scale:(CGFloat)scale {
     _width = size.width;
     _height = size.height;
@@ -459,6 +582,9 @@ static const char *kindName(melty::InputKind kind) {
 - (void)setActive:(BOOL)active {
     NSAssert([NSThread isMainThread], @"Scene lifecycle belongs to UIKit");
     _active = active;
+    // UIKit can activate/background the scene while the runner is still
+    // collecting arguments. Preserve activity, but there is no render thread yet.
+    if (!_thread) return;
     if (active) [self refreshClipboard];
     if (!active) _input.push({melty::InputKind::CancelAll, 0, CACurrentMediaTime()});
     // This is a finite request to finish saving, not background execution of
@@ -499,10 +625,37 @@ static const char *kindName(melty::InputKind kind) {
 
 - (void)close {
     _active = false;
+    if (!_thread) return;
     [self performSelector:@selector(applyClose) onThread:_thread withObject:nil waitUntilDone:NO];
 }
 
+#if __has_include("RemoteFiles/ScreenCapture.h")
+- (void)captureScreenOnRenderThread:(HubScreenImageCompletion)completion {
+    if (!_initialized || !_active.load() || _failed) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, @"The renderer is not ready."); });
+        return;
+    }
+    CGSize size = _layer.drawableSize;
+    MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_layer.pixelFormat
+        width:MAX(1, (NSUInteger)size.width) height:MAX(1, (NSUInteger)size.height) mipmapped:NO];
+    descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+    id<MTLTexture> target = [_device newTextureWithDescriptor:descriptor];
+    id<MTLCommandBuffer> commands = [_commands commandBuffer];
+    NSError *error = nil;
+    if (!target || !commands || ![_renderer encodeFrame:commands target:target error:&error]) {
+        NSString *message = error.localizedDescription ?: @"Could not render a screenshot.";
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, message); });
+        return;
+    }
+    [commands commit];
+    HubScreenCaptureTexture(target, commands, _layer.colorspace, completion);
+}
+#endif
+
 - (void)applyClose {
+#if __has_include("RemoteFiles/ScreenCapture.h")
+    HubScreenCaptureForget(_layer);
+#endif
     [_displayLink invalidate];
     if (_initialized) {
         PyGILState_STATE state = PyGILState_Ensure();
@@ -554,23 +707,44 @@ static const char *kindName(melty::InputKind kind) {
     PyObject *inputs = PyList_New((Py_ssize_t)events.size());
     for (size_t i = 0; inputs && i < events.size(); ++i) {
         const auto &event = events[i];
-        PyObject *item = Py_BuildValue("{s:s,s:K,s:d,s:d,s:d,s:d,s:O,s:s}",
+        PyObject *item = Py_BuildValue("{s:s,s:K,s:d,s:d,s:d,s:d,s:O,s:s,s:(dd)}",
             "kind", kindName(event.kind), "touch_id", (unsigned long long)event.touch,
             "timestamp", event.timestamp, "x", event.x, "y", event.y,
             "pressure", event.pressure, "pencil", event.pencil ? Py_True : Py_False,
-            "text", event.text.c_str());
+            "text", event.text.c_str(), "velocity", event.velocityX, event.velocityY);
         if (!item) { Py_CLEAR(inputs); break; }
         PyList_SET_ITEM(inputs, (Py_ssize_t)i, item);
     }
-    PyObject *info = Py_BuildValue("{s:d,s:d,s:d,s:d,s:d,s:d}",
+    PyObject *info = Py_BuildValue("{s:d,s:d,s:d,s:d,s:d,s:d,s:O,s:l}",
         "deadline", update.targetTimestamp, "presentation_time", update.targetPresentationTimestamp,
-        "now", CACurrentMediaTime(), "width", width, "height", height, "scale", scale);
+        "now", CACurrentMediaTime(), "width", width, "height", height, "scale", scale,
+        "show_fps", _showFPS.load() ? Py_True : Py_False,
+        "selected_tab", _selectedTab.load());
+#if __has_include("RemoteFiles/RuntimeLatency.h")
+    if (info) {
+        PyObject *latency = PyFloat_FromDouble(HubPresentationLatencyMilliseconds());
+        if (!latency || PyDict_SetItemString(info, "presentation_latency_ms", latency) < 0) Py_CLEAR(info);
+        Py_XDECREF(latency);
+    }
+#endif
+    if (info && _showFPS.load()) {
+        std::lock_guard<std::mutex> lock(_presentationMutex);
+        // Raw presentation facts only. Python measures cadence and draws FPS.
+        PyObject *presentation = Py_BuildValue("(KKd)",
+            (unsigned long long)_presentedRun,
+            (unsigned long long)_displayedFrames, _lastPresentationTime);
+        if (!presentation || PyDict_SetItemString(info, "presentation", presentation) < 0) Py_CLEAR(info);
+        Py_XDECREF(presentation);
+    }
     if (info && _frameDiagnostics) {
+        std::lock_guard<std::mutex> lock(_presentationMutex);
         CALayer *presentation = _layer.presentationLayer ?: _layer;
         CGSize canvas = _layer.bounds.size, presented = presentation.bounds.size;
-        PyObject *diagnostics = Py_BuildValue("{s:K,s:K,s:d,s:d,s:d,s:l,s:O,s:l,s:(dddddd),s:(dddd)}",
+        PyObject *diagnostics = Py_BuildValue("{s:K,s:K,s:K,s:d,s:d,s:d,s:d,s:l,s:O,s:l,s:(dddddd),s:(dddd)}",
             "display_callbacks", (unsigned long long)_displayCallbacks,
             "gpu_waits", (unsigned long long)_gpuWaits,
+            "displayed_frames", (unsigned long long)_displayedFrames,
+            "last_presentation_time", _lastPresentationTime,
             "gpu_seconds", _gpuDuration.load(), "native_seconds", _nativeDuration,
             "gpu_wait_seconds", _gpuWaitDuration,
             "maximum_fps", (long)_maximumFramesPerSecond,
@@ -623,6 +797,24 @@ static const char *kindName(melty::InputKind kind) {
             [self performSelector:@selector(fail:) onThread:self->_thread withObject:message waitUntilDone:NO];
         }
     }];
+    {
+        const double submittedTime = CACurrentMediaTime();
+        __weak MeltyHost *weakSelf = self;
+        const uint64_t run = _presentationRun;
+        [update.drawable addPresentedHandler:^(id<MTLDrawable> drawable) {
+#if __has_include("RemoteFiles/RuntimeLatency.h")
+            HubRecordPresentationLatency(submittedTime, drawable.presentedTime);
+#endif
+            MeltyHost *host = weakSelf;
+            if (!host) return;
+            std::lock_guard<std::mutex> lock(host->_presentationMutex);
+            if (drawable.presentedTime > host->_lastPresentationTime) {
+                host->_lastPresentationTime = drawable.presentedTime;
+                ++host->_displayedFrames;
+                host->_presentedRun = run;
+            }
+        }];
+    }
     MeltyPresentFrame(commands, update.drawable);
     // Resource release/after-frame work belongs after encoding and submission,
     // while the persistent render thread still owns Python application state.
@@ -661,6 +853,9 @@ static const char *kindName(melty::InputKind kind) {
 }
 
 - (void)writeLog:(NSString *)text {
+#if __has_include("RemoteFiles/Console.h")
+    HubConsoleAppend(text);
+#endif
     NSLog(@"%@", text);
     @synchronized(self) {
         if (!_logPath) return;

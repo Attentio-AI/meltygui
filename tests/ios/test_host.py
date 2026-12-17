@@ -63,60 +63,22 @@ class PackagingTests(unittest.TestCase):
                            packages_dir=str(self.packages), bootstrap_dir=str(ROOT / "Python"),
                            bundle_id="local.melty.counter", entry_module="main")
 
-    def test_precompiled_libraries_load_after_install_without_reading_source(self):
-        (self.packages / 'cached.py').write_text('def value():\n    return __debug__\n')
-        # Build-machine cache settings must not send bytecode outside the app.
-        with mock.patch.object(sys, 'pycache_prefix', str(self.root / 'outside-cache')):
-            bundle.prepare(self.config, self.target, signing_allowed=False)
-        self.assertFalse((self.root / 'outside-cache').exists())
-        self.assertTrue(list((self.target / 'host').rglob('*.pyc')))
-        self.assertTrue(list((self.target / f'python/lib/python{PYTHON_VERSION}').rglob('*.pyc')))
-        self.assertFalse(list((self.target / 'app').rglob('*.pyc')))
-
-        installed = self.root / 'installed.app'
-        shutil.move(self.target, installed)
-        source = installed / 'app_packages/cached.py'
-        os.utime(source, (1000, 1000))  # Installation can change source metadata.
-        spec = importlib.util.spec_from_file_location('cached', source)
-        module = importlib.util.module_from_spec(spec)
-        get_data = spec.loader.get_data
-
-        def read_bytecode_only(path):
-            self.assertTrue(path.endswith('.pyc'), f'Unexpected source read: {path}')
-            return get_data(path)
-
-        with mock.patch.object(spec.loader, 'get_data', side_effect=read_bytecode_only), \
-             mock.patch.object(sys, 'dont_write_bytecode', True):
-            spec.loader.exec_module(module)
-        self.assertIs(module.value(), True)  # -O on the build host must not strip assertions.
-        self.assertEqual(module.__file__, str(source))
-        self.assertEqual(module.value.__code__.co_filename, str(source))
-        self.assertIn('def value', source.read_text())
-
-    def test_rebuild_replaces_bytecode_and_leaves_app_edits_uncached(self):
+    def test_packaging_ships_source_without_build_machine_bytecode(self):
         source = self.packages / 'cached.py'
         source.write_text('value = 1\n')
+        (self.packages / '__pycache__').mkdir()
+        (self.packages / '__pycache__/cached.cpython-999.pyc').write_bytes(b'old cache')
+        (self.packages / 'invalid.py').write_text('def broken(\n')
+        original = (self.app / 'main.py').read_bytes()
         bundle.prepare(self.config, self.target, signing_allowed=False)
+        self.assertFalse(list(self.target.rglob('*.pyc')))
+        self.assertEqual((self.target / 'app/main.py').read_bytes(), original)
+        self.assertTrue((self.target / 'host/ios_bytecode_cache.py').is_file())
+        self.assertEqual((self.target / 'app_packages/invalid.py').read_text(), 'def broken(\n')
         source.write_text('value = 2\n')
         bundle.prepare(self.config, self.target, signing_allowed=False)
-        with mock.patch.object(sys, 'dont_write_bytecode', True):
-            library = load('cached', self.target / 'app_packages/cached.py')
-            self.assertEqual(library.value, 2)
-            app_source = self.target / 'app/main.py'
-            for value in (1, 2):
-                app_source.write_text(f'value = {value}\n')
-                os.utime(app_source, (1000, 1000))
-                self.assertEqual(load('main', app_source).value, value)
-        self.assertFalse(list((self.target / 'app').rglob('*.pyc')))
-
-    def test_invalid_test_fixtures_remain_source_only(self):
-        (self.packages / 'invalid.py').write_text('def broken(\n')
-        (self.packages / 'valid.py').write_text('value = 1\n')
-        with contextlib.redirect_stdout(io.StringIO()):
-            bundle.prepare(self.config, self.target, signing_allowed=False)
-        self.assertEqual((self.target / 'app_packages/invalid.py').read_text(), 'def broken(\n')
-        self.assertFalse(list((self.target / 'app_packages').rglob('invalid.*.pyc')))
-        self.assertTrue(list((self.target / 'app_packages').rglob('valid.*.pyc')))
+        self.assertEqual((self.target / 'app_packages/cached.py').read_text(), 'value = 2\n')
+        self.assertFalse(list(self.target.rglob('*.pyc')))
 
     def test_mismatched_runtime_fails_before_modifying_bundle(self):
         sentinel = self.target / 'host/keep.txt'
@@ -127,23 +89,7 @@ class PackagingTests(unittest.TestCase):
             bundle.prepare(self.config, self.target, signing_allowed=False)
         self.assertEqual(sentinel.read_text(), 'previous build')
 
-    def test_optimized_build_python_produces_unoptimized_device_bytecode(self):
-        (self.packages / 'cached.py').write_text('value = __debug__\n')
-        program = ('import json, sys; from meltygui.platforms.ios.prepare_bundle import prepare; '
-                   'prepare(json.loads(sys.argv[1]), sys.argv[2], signing_allowed=False)')
-        result = subprocess.run([sys.executable, '-I', '-O', '-c', program,
-                                 json.dumps(self.config), str(self.target)],
-                                close_fds=False, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        source = self.target / 'app_packages/cached.py'
-        spec = importlib.util.spec_from_file_location('cached', source)
-        module = importlib.util.module_from_spec(spec)
-        with mock.patch.object(spec.loader, 'source_to_code', side_effect=AssertionError('cache miss')), \
-             mock.patch.object(sys, 'dont_write_bytecode', True):
-            spec.loader.exec_module(module)
-        self.assertIs(module.value, True)
-
-    def test_compiles_with_project_venv_when_build_python_differs(self):
+    def test_packages_other_project_python_without_compiling_on_build_machine(self):
         from meltygui.platforms.ios.runtime import python_info
         other_version = '3.13' if PYTHON_VERSION != '3.13' else '3.12'
         other_python = shutil.which(f'python{other_version}')
@@ -161,21 +107,9 @@ class PackagingTests(unittest.TestCase):
         self.config['project_python'] = str(compiler)
         (self.packages / 'cached.py').write_text('value = 42\n')
         bundle.prepare(self.config, self.target, signing_allowed=False)
-        caches = list((self.target / 'app_packages').rglob('*.pyc'))
-        self.assertEqual(len(caches), 1)
-        self.assertEqual(caches[0].read_bytes()[:4].hex(), info['magic'])
-        self.assertIn(info['cache_tag'], caches[0].name)
-        program = '''import importlib.util, sys
-spec = importlib.util.spec_from_file_location('cached', sys.argv[1])
-def no_compile(*args, **kwargs):
-    raise AssertionError('device should use precompiled bytecode')
-spec.loader.source_to_code = no_compile
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-assert module.value == 42
-'''
-        subprocess.run([str(compiler), '-I', '-B', '-c', program,
-                        str(self.target / 'app_packages/cached.py')], check=True, close_fds=False)
+        self.assertFalse(list(self.target.rglob('*.pyc')))
+        self.assertTrue((self.target / f'python/lib/python{other_version}').is_dir())
+        self.assertEqual((self.target / 'app_packages/cached.py').read_text(), 'value = 42\n')
 
     def test_rejects_native_modules_from_another_python(self):
         (self.packages / '_wrong.cpython-399-iphoneos.so').write_bytes(binary())
@@ -293,6 +227,47 @@ assert module.value == 42
             self.assertEqual((self.target / "app_packages" / name / "__init__.py").read_text(), f"# package {name}\n")
         self.assertEqual((self.target / "app/resources/build/template.py").read_text(), "# application resource\n")
 
+    def test_host_runtime_survives_project_generation_and_bundle_packaging(self):
+        runtime = self.root / 'host runtime'
+        (runtime / 'Resources/host').mkdir(parents=True)
+        (runtime / 'Sources').mkdir()
+        (runtime / 'Sources/Settings.mm').write_text('// native overlay\n')
+        (runtime / 'Sources/hooks.c').write_text('// C hooks\n')
+        (runtime / 'libssh.a').write_bytes(b'fixture archive')
+        (runtime / 'Resources/host/runner.py').write_text('def run(settings, source): pass\n')
+        (runtime / 'Resources/LaunchProfile.json').write_text('{"name": "Fixture"}')
+        additions = dict(sources=['Sources/Settings.mm', 'Sources/hooks.c'], includes=['Sources'],
+                         libraries=['libssh.a'], info={'HubLaunchParentBundle': 'org.test.fixture'},
+                         settings=dict(entry_runner='runner:run', entry_settings={'module': 'main'}))
+        (runtime / 'runtime.json').write_text(json.dumps(additions))
+        output = self.root / 'output'
+        generator.generate(python_framework=self.runtime, python_lib=self.library, app_dir=self.app,
+                           packages_dir=self.packages, output=output, host_runtime=runtime)
+        config = json.loads((output / 'host-build.json').read_text())
+        self.assertEqual(config['generator']['host_runtime'], str(runtime))
+        self.assertEqual(config['generation_inputs'], generator.generation_inputs(runtime))
+        objects = plistlib.loads((output / 'MeltyIOS.xcodeproj/project.pbxproj').read_bytes())['objects']
+        refs = {item.get('path'): item for item in objects.values() if item['isa'] == 'PBXFileReference'}
+        self.assertEqual(refs[str(runtime / 'Sources/hooks.c')]['lastKnownFileType'], 'sourcecode.c.c')
+        self.assertEqual(refs[str(runtime / 'libssh.a')]['lastKnownFileType'], 'archive.ar')
+        settings = next(item['buildSettings'] for item in objects.values()
+                        if item['isa'] == 'XCBuildConfiguration' and item['buildSettings'])
+        self.assertIn(str(runtime / 'Sources'), settings['HEADER_SEARCH_PATHS'])
+        self.assertEqual(plistlib.loads(Path(settings['INFOPLIST_FILE']).read_bytes())['HubLaunchParentBundle'],
+                         'org.test.fixture')
+        # Use the fixture's shader inputs and Python runtime while packaging
+        # the generated addition through the real resource staging path.
+        bundle.prepare(self.config | {'host_runtime': str(runtime)}, self.target, signing_allowed=False)
+        self.assertTrue((self.target / 'host/runner.py').is_file())
+        self.assertTrue((self.target / 'LaunchProfile.json').is_file())
+        host_settings = plistlib.loads((self.target / 'HostSettings.plist').read_bytes())
+        self.assertEqual(host_settings['entry_runner'], 'runner:run')
+        self.assertEqual(host_settings['entry_settings'], {'module': 'main'})
+        old = generator.generation_inputs(runtime)
+        additions['info']['HubLaunchParentBundle'] = 'org.test.changed'
+        (runtime / 'runtime.json').write_text(json.dumps(additions))
+        self.assertNotEqual(old, generator.generation_inputs(runtime))
+
     def test_generator_is_repeatable_device_only_and_shares_documents(self):
         arguments = dict(python_framework=self.runtime, python_lib=self.library, app_dir=self.app,
                          output=self.root / "output", team="EXAMPLETEAM")
@@ -351,6 +326,7 @@ class BootstrapTests(unittest.TestCase):
         self.output = []
         self.native = types.SimpleNamespace(write_log=self.output.append, request_frame=mock.Mock(),
                                             set_keyboard_visible=mock.Mock(), set_safe_zone=mock.Mock(),
+                                            set_window_tabs=mock.Mock(),
                                             get_clipboard_text=mock.Mock(return_value="cached paste \N{SNOWMAN}"),
                                             set_clipboard_text=mock.Mock())
         self.config = {name: str(self.root / name) for name in ("documents", "workspace", "application_support", "cache")}
@@ -369,6 +345,44 @@ class BootstrapTests(unittest.TestCase):
              mock.patch.dict(os.environ), \
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             yield
+
+    def test_automatic_backend_host_is_reused_by_native_initialization(self):
+        with self.environment():
+            host = self.bootstrap.get_host()
+            self.assertIs(self.bootstrap.get_host(), host)
+            host.request_frame()
+            self.native.request_frame.assert_called_once_with()
+            self.bootstrap.initialize(self.config)
+            self.assertIs(self.launch.call_args.args[1], host)
+
+    def test_in_process_restarts_reuse_the_writable_source_path(self):
+        with self.environment():
+            self.bootstrap.initialize(self.config)
+            source = Path(importlib.util.find_spec('test_ios_application').origin)
+            index = sys.path.index(str(source.parent))
+            self.assertNotIn(str(self.bundle / 'app'), sys.path)
+            for value in (2, 3):
+                source.write_text(f'value = {value}\n')
+                self.bootstrap.close()
+                self.bootstrap.initialize(self.config)
+                self.assertEqual(sys.path[index], str(source.parent))
+                self.assertEqual(sys.path.count(str(source.parent)), 1)
+                self.assertEqual(source.read_text(), f'value = {value}\n')
+            self.assertEqual(self.launch.call_count, 3)
+
+    def test_restart_failure_can_initialize_previous_code_on_the_same_path(self):
+        with self.environment():
+            self.bootstrap.initialize(self.config)
+            source = Path(importlib.util.find_spec('test_ios_application').origin)
+            self.bootstrap.close()
+            self.launch.side_effect = [RuntimeError('updated app failed'), self.app]
+            source.write_text('value = 2\n')
+            with self.assertRaisesRegex(RuntimeError, 'updated app failed'):
+                self.bootstrap.initialize(self.config)
+            source.write_text('value = 1\n')  # Update runner restores prior code.
+            self.bootstrap.initialize(self.config)
+            self.assertEqual(sys.path.count(str(source.parent)), 1)
+            self.assertEqual(source.read_text(), 'value = 1\n')
 
     def test_native_library_and_certificate_paths_follow_the_installed_container(self):
         installed = self.root / "new-container/Melty.app"
@@ -533,8 +547,12 @@ class BootstrapTests(unittest.TestCase):
             self.native.request_frame.assert_called_once()
             self.bootstrap._host.set_keyboard_visible(True)
             self.native.set_keyboard_visible.assert_called_once_with(True)
+            self.bootstrap._host.set_window_tabs(['Files', 'Preview'])
+            self.native.set_window_tabs.assert_called_once_with(['Files', 'Preview'])
             self.bootstrap._host.set_safe_zone(64, 24)
             self.native.set_safe_zone.assert_called_once_with(64.0, 24.0)
+            self.bootstrap._host.set_safe_zone(-1, -1)
+            self.native.set_safe_zone.assert_called_with(-1.0, -1.0)
             self.bootstrap.suspend()
             self.bootstrap.close()
         self.app.suspend.assert_called_once()
@@ -579,9 +597,25 @@ class BootstrapTests(unittest.TestCase):
         self.config['app_id'] = 'another-melty-app'
         with self.environment():
             self.bootstrap.initialize(self.config)
-            self.launch.assert_called_once_with(self.config, self.bootstrap._host)
+            self.launch.assert_called_once_with(self.config, self.bootstrap._host, entry_runner=None)
             with self.assertRaisesRegex(RuntimeError, 'already initialized'):
                 self.bootstrap.initialize(self.config)
+
+    def test_runner_adapter_starts_the_app_with_managed_source(self):
+        settings_path = self.bundle / 'HostSettings.plist'
+        settings = plistlib.loads(settings_path.read_bytes())
+        settings.update(entry_runner='fixture_runner:run', entry_settings={'module': 'test_ios_application'})
+        settings_path.write_bytes(plistlib.dumps(settings))
+        runner = types.ModuleType('fixture_runner')
+        runner.run = mock.Mock()
+        with self.environment(), mock.patch.dict(sys.modules, {'fixture_runner': runner}):
+            self.bootstrap.initialize(self.config)
+            self.launch.call_args.kwargs['entry_runner']()
+        runner.run.assert_called_once()
+        self.assertEqual(runner.run.call_args.args[0], settings['entry_settings'])
+        source = runner.run.call_args.args[1]
+        self.assertTrue((source / 'test_ios_application.py').is_file())
+        self.assertNotEqual(source, self.bundle / 'app')
 
 
 class NativeInputTests(unittest.TestCase):

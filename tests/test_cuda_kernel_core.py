@@ -25,7 +25,7 @@ import sys
 from meltygui.core.melty import Melty
 from meltygui.core.graphics import cuda_kernel_core
 from meltygui.model import cuda_tensor_model
-from meltygui.view import voxel_cuda_view, graph_cuda_view
+from meltygui.core.graphics import cuda_march_core, cuda_line_core
 assert Melty.cuda_interop is None
 assert 'torch' not in sys.modules
 assert 'meltygui_pycuda.driver' not in sys.modules
@@ -72,45 +72,19 @@ def test_recompile_changes_output_and_failure_preserves_last_module(cuda):
 
 
 def test_hotswap_preserves_compiler_runtime_and_features(cuda):
-    from test_render_func_integration import _init_melty
-    from meltygui.code.file_converters import _recompile_module, stamp_module_baseline
-    from meltygui.view import voxel_cuda_view, graph_cuda_view
-    _init_melty()
+    from meltygui.code.hotswap import _recompile_module, stamp_module_baseline
+    from meltygui.core.graphics import cuda_march_core, cuda_line_core
     state = cuda_context_core.runtime()
-    voxel = voxel_cuda_view._kernel_for(0)
-    lines = graph_cuda_view._functions(0)
+    voxel = cuda_march_core._kernel_for(0)
+    lines = cuda_line_core._functions(0)
     function = cuda_kernel_core.kernel_functions
     kernel_class = cuda_kernel_core.CudaKernel
-    for module in (cuda_kernel_core, voxel_cuda_view, graph_cuda_view):
+    for module in (cuda_kernel_core, cuda_march_core, cuda_line_core):
         source = Path(module.__file__).read_text()
         stamp_module_baseline(module, source)
         assert _recompile_module(module, source, module.__file__) is None
     assert cuda_context_core.runtime() is state
     assert cuda_kernel_core.kernel_functions is function
     assert cuda_kernel_core.CudaKernel is kernel_class
-    assert voxel_cuda_view._kernel_for(0) is voxel
-    assert graph_cuda_view._functions(0) == lines
-
-
-def test_legacy_compiled_functions_transfer_without_recompilation(cuda, monkeypatch):
-    from meltygui.view import voxel_cuda_view, graph_cuda_view
-    voxel = voxel_cuda_view._kernel_for(0)
-    lines = graph_cuda_view._functions(0)
-    state = cuda_context_core.runtime()
-    voxel_entry = state.kernels[('voxels', 0, ('march', 'bake_mip', 'bake_floor'))]
-    line_entry = state.kernels[('lines', 0, ('line_ranges', 'lines_image'))]
-    monkeypatch.setattr(state, 'kernels', {})
-    monkeypatch.delattr(state, 'legacy_kernels')
-    monkeypatch.setitem(sys.__dict__, '_lsd_cuda_march_kernels', {
-        0: dict(voxel_entry.functions, __source__=hash(voxel_cuda_view.KERNEL))})
-    monkeypatch.setitem(sys.__dict__, '_melty_cuda_line_kernels', {
-        0: (graph_cuda_view._SOURCE, line_entry.module, *lines)})
-    import meltygui_pycuda.compiler
-    def forbidden(*args, **kwargs):
-        raise AssertionError('existing CUDA functions recompiled')
-    monkeypatch.setattr(meltygui_pycuda.compiler, 'SourceModule', forbidden)
-    assert voxel_cuda_view._kernel_for(0) is voxel
-    assert graph_cuda_view._functions(0) == lines
-    assert '_lsd_cuda_march_kernels' not in sys.__dict__
-    assert '_melty_cuda_line_kernels' not in sys.__dict__
-    assert state.legacy_kernels == {'voxels': {}, 'lines': {}}
+    assert cuda_march_core._kernel_for(0) is voxel
+    assert cuda_line_core._functions(0) == lines

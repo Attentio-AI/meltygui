@@ -3,6 +3,7 @@
 #include <vector>
 
 typedef void (^MetalOperation)(id<MTLCommandBuffer>);
+static MTLRenderPassDescriptor *passFor(id<MTLTexture> target);
 @interface MeltyMetalRenderer : NSObject <MeltyRenderer>
 @property(nonatomic, strong) id<MTLDevice> device;
 @property(nonatomic, strong) NSThread *owner;
@@ -10,8 +11,17 @@ typedef void (^MetalOperation)(id<MTLCommandBuffer>);
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id<MTLTexture>> *textures;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, id<MTLRenderPipelineState>> *pipelines;
 @property(nonatomic, strong) NSMutableArray<MetalOperation> *pending;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *sampling;
 @property(nonatomic) uint64_t nextTexture;
 @property(nonatomic) uint64_t scene;
+@property(nonatomic, strong) id<MTLRenderCommandEncoder> renderEncoder;
+@property(nonatomic, strong) id<MTLTexture> renderTarget;
+#if MELTY_METAL_TESTING
+@property(nonatomic) NSUInteger renderPasses;
+#endif
+- (void)endRenderPass;
+- (id<MTLRenderCommandEncoder>)beginRenderPass:(MTLRenderPassDescriptor *)pass commands:(id<MTLCommandBuffer>)commands;
+- (id<MTLRenderCommandEncoder>)encoderFor:(id<MTLTexture>)target commands:(id<MTLCommandBuffer>)commands;
 - (id<MTLRenderPipelineState>)pipeline:(NSString *)fragment format:(MTLPixelFormat)format blend:(NSString *)blend;
 - (BOOL)encodeFrame:(id<MTLCommandBuffer>)commands target:(id<MTLTexture>)target error:(NSError **)error;
 @end
@@ -21,17 +31,50 @@ static NSString *testManifest;
 #endif
 
 @implementation MeltyMetalRenderer
+- (void)endRenderPass {
+    [self.renderEncoder endEncoding];
+    self.renderEncoder=nil;
+    self.renderTarget=nil;
+}
+- (id<MTLRenderCommandEncoder>)beginRenderPass:(MTLRenderPassDescriptor *)pass commands:(id<MTLCommandBuffer>)commands {
+    [self endRenderPass];
+    self.renderTarget=pass.colorAttachments[0].texture;
+    self.renderEncoder=[commands renderCommandEncoderWithDescriptor:pass];
+#if MELTY_METAL_TESTING
+    ++self.renderPasses;
+#endif
+    return self.renderEncoder;
+}
+- (id<MTLRenderCommandEncoder>)encoderFor:(id<MTLTexture>)target commands:(id<MTLCommandBuffer>)commands {
+    // Keep adjacent mask/shadow/content draws in one pass. Ending a pass for
+    // every rectangle repeatedly stores and reloads the same tile attachment.
+    // Target changes, clears and uploads remain ordered barriers.
+    if (!self.renderEncoder || self.renderTarget!=target)
+        [self beginRenderPass:passFor(target) commands:commands];
+    return self.renderEncoder;
+}
 - (instancetype)initWithDevice:(id<MTLDevice>)device error:(NSError **)error {
     if ((self = [super init])) {
         self.device=device; self.owner=NSThread.currentThread;
         NSURL *url=[NSBundle.mainBundle URLForResource:@"Melty" withExtension:@"metallib"];
-        if (!url) {
-            if(error) *error=[NSError errorWithDomain:@"MeltyMetal" code:1 userInfo:@{NSLocalizedDescriptionKey:@"Melty.metallib is missing; run the iOS shader packaging build phase"}];
-            return nil;
+        if (url) {
+            self.library=[device newLibraryWithURL:url error:error];
+        } else {
+            // Linux can generate the same finite shader ports without Apple's
+            // offline compiler. Compile once on this device, on the render thread.
+            NSURL *sourceURL=[NSBundle.mainBundle URLForResource:@"Melty" withExtension:@"metal"];
+            if (!sourceURL) {
+                if(error) *error=[NSError errorWithDomain:@"MeltyMetal" code:1 userInfo:@{NSLocalizedDescriptionKey:@"The app is missing its Melty shader library or generated Metal source"}];
+                return nil;
+            }
+            NSString *source=[NSString stringWithContentsOfURL:sourceURL encoding:NSUTF8StringEncoding error:error];
+            if (!source) return nil;
+            MTLCompileOptions *options=[MTLCompileOptions new];
+            options.languageVersion=MTLLanguageVersion3_0;
+            self.library=[device newLibraryWithSource:source options:options error:error];
         }
-        self.library=[device newLibraryWithURL:url error:error];
         if(!self.library) return nil;
-        self.textures=[NSMutableDictionary new]; self.pipelines=[NSMutableDictionary new]; self.pending=[NSMutableArray new];
+        self.sampling=[NSMutableDictionary new]; self.textures=[NSMutableDictionary new]; self.pipelines=[NSMutableDictionary new]; self.pending=[NSMutableArray new];
         engine=self;
     }
     return self;
@@ -72,7 +115,7 @@ static NSString *testManifest;
         pass.colorAttachments[0].texture=target;
         pass.colorAttachments[0].loadAction=MTLLoadActionClear; pass.colorAttachments[0].storeAction=MTLStoreActionStore;
         pass.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,1);
-        id<MTLRenderCommandEncoder> encoder=[commands renderCommandEncoderWithDescriptor:pass];
+        id<MTLRenderCommandEncoder> encoder=[self beginRenderPass:pass commands:commands];
         // The keyboard animates a clip over a stable full-size drawable.
         // Copy the current scene at native pixel scale, anchored at top-left.
         // This also handles a drawable acquired before a rotation/resize.
@@ -83,9 +126,10 @@ static NSString *testManifest;
         [encoder setRenderPipelineState:[self pipeline:present format:target.pixelFormat blend:@"replace"]];
         [encoder setVertexBytes:quad length:sizeof(quad) atIndex:0];
         [encoder setFragmentTexture:scene atIndex:0];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [encoder endEncoding];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [self endRenderPass];
         return YES;
     } @catch(NSException *exception) {
+        [self endRenderPass];
         [self.pending removeAllObjects];
         if(error) *error=[NSError errorWithDomain:@"MeltyMetal" code:2 userInfo:@{NSLocalizedDescriptionKey:exception.reason ?: exception.name}];
         return NO;
@@ -117,12 +161,17 @@ static MTLRenderPassDescriptor *passFor(id<MTLTexture> target) {
     MTLRenderPassDescriptor *p=[MTLRenderPassDescriptor renderPassDescriptor];
     p.colorAttachments[0].texture=target; p.colorAttachments[0].loadAction=MTLLoadActionLoad; p.colorAttachments[0].storeAction=MTLStoreActionStore; return p;
 }
+static NSUInteger strideOf(MTLPixelFormat f) {
+    return f==MTLPixelFormatRGBA32Float ? 16 : f==MTLPixelFormatRGBA16Float ? 8 : f==MTLPixelFormatR16Unorm ? 2 : f==MTLPixelFormatR8Unorm ? 1 : 4;
+}
 static PyObject *createTexture(PyObject *,PyObject *args) {
-    int w,h; const char *format; PyObject *pixels=Py_None;
-    if(!PyArg_ParseTuple(args,"iis|O",&w,&h,&format,&pixels)||!ready()) return nullptr;
+    int w,h; const char *format; PyObject *pixels=Py_None; unsigned long long existing=0;
+    if(!PyArg_ParseTuple(args,"iis|OK",&w,&h,&format,&pixels,&existing)||!ready()) return nullptr;
+    if(existing && !texture(existing)) return nullptr;
     if(w<1 || h<1 || w>16384 || h>16384) { PyErr_SetString(PyExc_ValueError,"Texture dimensions must be 1..16384"); return nullptr; }
-    MTLPixelFormat f; size_t stride;
-    if(!strcmp(format,"rgba16f")) { f=MTLPixelFormatRGBA16Float; stride=8; }
+    MTLPixelFormat f; size_t stride; bool coverage=!strcmp(format,"alpha8");
+    if(coverage) { f=MTLPixelFormatR8Unorm; stride=1; }
+    else if(!strcmp(format,"rgba16f")) { f=MTLPixelFormatRGBA16Float; stride=8; }
     else if(!strcmp(format,"rgba32f")) { f=MTLPixelFormatRGBA32Float; stride=16; }
     else if(!strcmp(format,"r16")) { f=MTLPixelFormatR16Unorm; stride=2; }
     else if(!strcmp(format,"rgba8")) { f=MTLPixelFormatRGBA8Unorm; stride=4; }
@@ -130,6 +179,12 @@ static PyObject *createTexture(PyObject *,PyObject *args) {
     else { PyErr_SetString(PyExc_ValueError,"Unsupported Metal texture format"); return nullptr; }
     MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f width:w height:h mipmapped:NO];
     d.storageMode=MTLStorageModeShared; d.usage=MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead;
+    // "alpha8": the font atlas, one byte of coverage read as white with that alpha (GL's swizzle).
+    // Only sampled and uploaded to, never drawn into.
+    if(coverage) {
+        d.swizzle=MTLTextureSwizzleChannelsMake(MTLTextureSwizzleOne,MTLTextureSwizzleOne,MTLTextureSwizzleOne,MTLTextureSwizzleRed);
+        d.usage=MTLTextureUsageShaderRead;
+    }
     id<MTLTexture> t=[engine.device newTextureWithDescriptor:d];
     if(!t) return PyErr_NoMemory();
     if(pixels!=Py_None) {
@@ -137,32 +192,43 @@ static PyObject *createTexture(PyObject *,PyObject *args) {
         if(data.length!=(NSUInteger)w*h*stride) { PyErr_SetString(PyExc_ValueError,"Texture upload byte size mismatch"); return nullptr; }
         [t replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:data.bytes bytesPerRow:w*stride];
     }
-    uint64_t identifier=++engine.nextTexture; engine.textures[@(identifier)]=t;
+    uint64_t identifier=existing ? existing : ++engine.nextTexture; engine.textures[@(identifier)]=t;
     return PyLong_FromUnsignedLongLong(identifier);
 }
 static PyObject *deleteTexture(PyObject *,PyObject *arg) {
     uint64_t handle=PyLong_AsUnsignedLongLong(arg); if(PyErr_Occurred()||!ready()) return nullptr;
     // Submitted operations hold strong references independently of this registry.
-    [engine.textures removeObjectForKey:@(handle)]; Py_RETURN_NONE;
+    [engine.textures removeObjectForKey:@(handle)]; [engine.sampling removeObjectForKey:@(handle)]; Py_RETURN_NONE;
+}
+static PyObject *setTextureSampling(PyObject *,PyObject *args) {
+    unsigned long long handle; int mode;
+    if(!PyArg_ParseTuple(args,"Ki",&handle,&mode)||!ready()||!texture(handle)) return nullptr;
+    if(mode<0 || mode>3) { PyErr_SetString(PyExc_ValueError,"Invalid texture sampling mode"); return nullptr; }
+    engine.sampling[@(handle)]=@(mode); Py_RETURN_NONE;
 }
 static PyObject *uploadTexture(PyObject *,PyObject *args) {
-    unsigned long long handle; int w,h; PyObject *pixels;
-    if(!PyArg_ParseTuple(args,"KiiO",&handle,&w,&h,&pixels)||!ready()) return nullptr;
+    // Rows y..y+h from the top, so a large upload can go up a band a frame (stage_font_texture).
+    unsigned long long handle; int w,h,y=0; PyObject *pixels;
+    if(!PyArg_ParseTuple(args,"KiiO|i",&handle,&w,&h,&pixels,&y)||!ready()) return nullptr;
     id<MTLTexture> t=texture(handle); if(!t) return nullptr;
-    NSData *data=bytes(pixels); if(!data) return nullptr;
-    NSUInteger stride=t.pixelFormat==MTLPixelFormatRGBA32Float ? 16 : t.pixelFormat==MTLPixelFormatRGBA16Float ? 8 : t.pixelFormat==MTLPixelFormatR16Unorm ? 2 : 4;
-    if(w<1 || h<1 || (NSUInteger)w>t.width || (NSUInteger)h>t.height || data.length!=(NSUInteger)w*h*stride) { PyErr_SetString(PyExc_ValueError,"Texture upload dimensions/byte size mismatch"); return nullptr; }
+    Py_buffer view; if(PyObject_GetBuffer(pixels,&view,PyBUF_CONTIG_RO)) return nullptr;
+    NSUInteger stride=strideOf(t.pixelFormat);
+    if(w<1 || h<1 || y<0 || (NSUInteger)w>t.width || (NSUInteger)y+(NSUInteger)h>t.height || (NSUInteger)view.len!=(NSUInteger)w*h*stride) {
+        PyBuffer_Release(&view); PyErr_SetString(PyExc_ValueError,"Texture upload dimensions/byte size mismatch"); return nullptr;
+    }
     // Ordered with preceding and subsequent draws, not an immediate CPU write
-    // into a texture still being sampled by another queued pass.
+    // into a texture still being sampled by another queued pass. One copy: the
+    // caller's buffer straight into the padded staging rows.
     NSUInteger pitch=((w*stride+255)/256)*256;
-    NSMutableData *padded=[NSMutableData dataWithLength:pitch*h];
-    for(int row=0;row<h;row++) memcpy((uint8_t *)padded.mutableBytes+row*pitch,(const uint8_t *)data.bytes+row*w*stride,w*stride);
-    id<MTLBuffer> staging=[engine.device newBufferWithBytes:padded.bytes length:padded.length options:MTLResourceStorageModeShared];
+    id<MTLBuffer> staging=[engine.device newBufferWithLength:pitch*h options:MTLResourceStorageModeShared];
+    if(staging) for(int row=0;row<h;row++) memcpy((uint8_t *)staging.contents+row*pitch,(const uint8_t *)view.buf+row*w*stride,w*stride);
+    PyBuffer_Release(&view);
     if(!staging) return PyErr_NoMemory();
     [engine.pending addObject:^(id<MTLCommandBuffer> commands) {
+        [engine endRenderPass];
         id<MTLBlitCommandEncoder> blit=[commands blitCommandEncoder];
         [blit copyFromBuffer:staging sourceOffset:0 sourceBytesPerRow:pitch sourceBytesPerImage:pitch*h
-                 sourceSize:MTLSizeMake(w,h,1) toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
+                 sourceSize:MTLSizeMake(w,h,1) toTexture:t destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,y,0)];
         [blit endEncoding];
     }];
     Py_RETURN_NONE;
@@ -174,7 +240,7 @@ static PyObject *clearTexture(PyObject *,PyObject *args) {
     MTLClearColor clear=MTLClearColorMake(c[0],c[1],c[2],c[3]);
     [engine.pending addObject:^(id<MTLCommandBuffer> commands) {
         MTLRenderPassDescriptor *p=passFor(target); p.colorAttachments[0].loadAction=MTLLoadActionClear; p.colorAttachments[0].clearColor=clear;
-        [[commands renderCommandEncoderWithDescriptor:p] endEncoding];
+        [engine beginRenderPass:p commands:commands];
     }]; Py_RETURN_NONE;
 }
 static PyObject *drawQuad(PyObject *,PyObject *args) {
@@ -198,13 +264,13 @@ static PyObject *drawQuad(PyObject *,PyObject *args) {
     @try { pipeline=[engine pipeline:[NSString stringWithUTF8String:shader] format:target.pixelFormat blend:[NSString stringWithUTF8String:blend]]; }
     @catch(NSException *e) { PyErr_SetString(PyExc_RuntimeError,e.reason.UTF8String); return nullptr; }
     [engine.pending addObject:^(id<MTLCommandBuffer> commands) {
-        id<MTLRenderCommandEncoder> encoder=[commands renderCommandEncoderWithDescriptor:passFor(target)];
+        id<MTLRenderCommandEncoder> encoder=[engine encoderFor:target commands:commands];
         [encoder setRenderPipelineState:pipeline]; [encoder setScissorRect:scissor];
         [encoder setVertexBytes:quad.bytes length:quad.length atIndex:0];
         [encoder setFragmentBytes:quad.bytes length:quad.length atIndex:0];
         if(params.length) [encoder setFragmentBytes:params.bytes length:params.length atIndex:1];
         for(NSUInteger i=0;i<textures.count;i++) [encoder setFragmentTexture:textures[i] atIndex:i];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [encoder endEncoding];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }]; Py_RETURN_NONE;
 }
 static PyObject *setScene(PyObject *,PyObject *arg) {
@@ -243,7 +309,7 @@ static PyObject *drawMesh(PyObject *,PyObject *args) {
         int x1=MIN((int)target.width,(int)ceilf(r[2])),y1=MIN((int)target.height,(int)ceilf(r[3]));
         if(x1<=x0||y1<=y0||!count) continue;
         NSMutableData *params=[p mutableCopy]; float *f=(float *)params.mutableBytes;
-        f[7]=tid==font ? 1 : 0; f[11]=r[4];
+        f[7]=tid==font ? 1 : -[engine.sampling[@(tid)] intValue]; f[11]=r[4];
         [rows addObject:@{ @"texture":tex,@"first":@(first),@"count":@(count),@"x":@(x0),@"y":@(y0),@"w":@(x1-x0),@"h":@(y1-y0),@"params":params }];
     }
     Py_DECREF(seq);
@@ -251,7 +317,7 @@ static PyObject *drawMesh(PyObject *,PyObject *args) {
     @try { pipeline=[engine pipeline:@"mesh_fragment" format:target.pixelFormat blend:@"over"]; }
     @catch(NSException *e) { PyErr_SetString(PyExc_RuntimeError,e.reason.UTF8String); return nullptr; }
     [engine.pending addObject:^(id<MTLCommandBuffer> buffer) {
-        id<MTLRenderCommandEncoder> encoder=[buffer renderCommandEncoderWithDescriptor:passFor(target)];
+        id<MTLRenderCommandEncoder> encoder=[engine encoderFor:target commands:buffer];
         [encoder setRenderPipelineState:pipeline]; [encoder setVertexBuffer:vb offset:0 atIndex:0];
         [encoder setFragmentTexture:style atIndex:1]; [encoder setFragmentTexture:occlusion atIndex:2];
         for(NSDictionary *row in rows) {
@@ -262,7 +328,6 @@ static PyObject *drawMesh(PyObject *,PyObject *args) {
             [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:[row[@"count"] unsignedIntegerValue]
                                  indexType:MTLIndexTypeUInt32 indexBuffer:ib indexBufferOffset:[row[@"first"] unsignedIntegerValue]*4];
         }
-        [encoder endEncoding];
     }]; Py_RETURN_NONE;
 }
 static PyObject *drawShape(PyObject *,PyObject *args) {
@@ -284,14 +349,13 @@ static PyObject *drawShape(PyObject *,PyObject *args) {
     @try { pipeline=[engine pipeline:@"shadow_shape_fragment" format:target.pixelFormat blend:[NSString stringWithUTF8String:blend]]; }
     @catch(NSException *e) { PyErr_SetString(PyExc_RuntimeError,e.reason.UTF8String); return nullptr; }
     [engine.pending addObject:^(id<MTLCommandBuffer> commands) {
-        id<MTLRenderCommandEncoder> encoder=[commands renderCommandEncoderWithDescriptor:passFor(target)];
+        id<MTLRenderCommandEncoder> encoder=[engine encoderFor:target commands:commands];
         [encoder setRenderPipelineState:pipeline]; [encoder setScissorRect:scissor];
         [encoder setVertexBuffer:buffer offset:0 atIndex:0];
         [encoder setVertexBytes:params.bytes length:params.length atIndex:1];
         [encoder setFragmentBytes:params.bytes length:params.length atIndex:1];
         [encoder setFragmentTexture:win atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:data.length/12];
-        [encoder endEncoding];
     }]; Py_RETURN_NONE;
 }
 static PyObject *programManifest(PyObject *,PyObject *) {
@@ -318,25 +382,27 @@ static PyObject *testInitialize(PyObject *,PyObject *args) {
     if(!renderer.library) { PyErr_SetString(PyExc_RuntimeError,error.localizedDescription.UTF8String); return nullptr; }
     testManifest=[NSString stringWithContentsOfFile:[NSString stringWithUTF8String:manifest] encoding:NSUTF8StringEncoding error:&error];
     if(!testManifest) { PyErr_SetString(PyExc_RuntimeError,error.localizedDescription.UTF8String); return nullptr; }
-    renderer.textures=[NSMutableDictionary new];renderer.pipelines=[NSMutableDictionary new];renderer.pending=[NSMutableArray new];
+    renderer.sampling=[NSMutableDictionary new]; renderer.textures=[NSMutableDictionary new];renderer.pipelines=[NSMutableDictionary new];renderer.pending=[NSMutableArray new];
     engine=renderer; Py_RETURN_NONE;
 }
 static PyObject *testFlush(PyObject *,PyObject *) {
     if(!ready()) return nullptr;
+    engine.renderPasses=0;
     @try {
         id<MTLCommandQueue> queue=[engine.device newCommandQueue];
         id<MTLCommandBuffer> commands=[queue commandBuffer];
         NSArray<MetalOperation> *operations=[engine.pending copy];[engine.pending removeAllObjects];
         for(MetalOperation operation in operations) operation(commands);
+        [engine endRenderPass];
         [commands commit];[commands waitUntilCompleted];
         if(commands.error) { PyErr_SetString(PyExc_RuntimeError,commands.error.localizedDescription.UTF8String); return nullptr; }
-    } @catch(NSException *e) { PyErr_SetString(PyExc_RuntimeError,e.reason.UTF8String);return nullptr; }
-    Py_RETURN_NONE;
+    } @catch(NSException *e) { [engine endRenderPass];PyErr_SetString(PyExc_RuntimeError,e.reason.UTF8String);return nullptr; }
+    return PyLong_FromUnsignedLong(engine.renderPasses);
 }
 static PyObject *testPixels(PyObject *,PyObject *arg) {
     unsigned long long handle=PyLong_AsUnsignedLongLong(arg); if(PyErr_Occurred()||!ready()) return nullptr;
     id<MTLTexture> t=texture(handle);if(!t) return nullptr;
-    NSUInteger stride=t.pixelFormat==MTLPixelFormatRGBA32Float ? 16 : t.pixelFormat==MTLPixelFormatRGBA16Float ? 8 : t.pixelFormat==MTLPixelFormatR16Unorm ? 2 : 4;
+    NSUInteger stride=strideOf(t.pixelFormat);
     PyObject *result=PyBytes_FromStringAndSize(nullptr,t.width*t.height*stride);if(!result)return nullptr;
     [t getBytes:PyBytes_AS_STRING(result) bytesPerRow:t.width*stride fromRegion:MTLRegionMake2D(0,0,t.width,t.height) mipmapLevel:0];
     return result;
@@ -344,6 +410,7 @@ static PyObject *testPixels(PyObject *,PyObject *arg) {
 static PyObject *testPresent(PyObject *,PyObject *arg) {
     unsigned long long handle=PyLong_AsUnsignedLongLong(arg); if(PyErr_Occurred()||!ready()) return nullptr;
     id<MTLTexture> target=texture(handle); if(!target) return nullptr;
+    engine.renderPasses=0;
     id<MTLCommandQueue> queue=[engine.device newCommandQueue];
     id<MTLCommandBuffer> commands=[queue commandBuffer];
     NSError *error=nil;
@@ -352,7 +419,7 @@ static PyObject *testPresent(PyObject *,PyObject *arg) {
     }
     [commands commit]; [commands waitUntilCompleted];
     if(commands.error) { PyErr_SetString(PyExc_RuntimeError,commands.error.localizedDescription.UTF8String); return nullptr; }
-    Py_RETURN_NONE;
+    return PyLong_FromUnsignedLong(engine.renderPasses);
 }
 #endif
 static PyMethodDef methods[]={
@@ -363,6 +430,7 @@ static PyMethodDef methods[]={
 #endif
     {"program_manifest",programManifest,METH_NOARGS,nullptr},
     {"create_texture",createTexture,METH_VARARGS,nullptr},{"delete_texture",deleteTexture,METH_O,nullptr},
+    {"set_texture_sampling",setTextureSampling,METH_VARARGS,nullptr},
     {"upload_texture",uploadTexture,METH_VARARGS,nullptr},{"clear_texture",clearTexture,METH_VARARGS,nullptr},
     {"quad",drawQuad,METH_VARARGS,nullptr},{"set_scene",setScene,METH_O,nullptr},
     {"mesh",drawMesh,METH_VARARGS,nullptr},{"shape",drawShape,METH_VARARGS,nullptr},

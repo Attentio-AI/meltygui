@@ -1,4 +1,4 @@
-"""Per-file display attributes (tint, icon, order …) in ONE store shared
+"""Per-file attributes (icon, order, project, breakpoints …) in ONE store shared
 by every meltygui app on the machine — the studio, melty_code_editor, the
 folder windows — as `file_meta_store()`: a FileMetaProxy, path string ->
 FileMeta, backed by a pickle at ~/.melty/file_meta.pkl on desktop, or in
@@ -10,7 +10,7 @@ live. The file I/O is the proxy's job and stays off the render thread:
 
 * Writes are debounced (`SAVE_DELAY_S` after the last edit) and atomic
   (tmp + os.replace) on a worker thread; an edit to an entry in place
-  (`entry["tint"] = …`) reaches the store through FileMeta's change hooks.
+  (`entry["icon"] = …`) reaches the store through FileMeta's change hooks.
   Empty entries are not written (the studio's folder scan setdefault()s
   thousands of them; they cost nothing in memory and re-create on demand).
 * Other processes' writes: a poller thread stats the file every
@@ -19,10 +19,10 @@ live. The file I/O is the proxy's job and stays off the render thread:
   keeping entries this process edited since its last save (`_dirty`) and
   then repainting: `Melty.cache.invalidate_all()` + request_render. The
   poller queues render delivery so observers also update without a reader.
-* The root save no longer carries the entries (FileMetaCollection is
-  `@no_save("file_meta")`); a root loaded from an older save migrates the
-  entries it still holds into the store on its on_load, once — the store
-  wins for a path it already has.
+
+Tints are not here: they live in each folder's `.melty`, read and written
+through `meltygui.model.tint_model`. Entries saved before 2026-11-13 still
+hold a `tint`; nothing reads it.
 
 `MELTY_FILE_META=/path.pkl` overrides the location (tests, a second user).
 An iOS override must resolve within the current app container.
@@ -42,9 +42,6 @@ if os.name == "nt":
 else:
     import fcntl
 
-from meltygui.core.conversion.dict_conversion import DictConversion
-from meltygui.core.rendering.core_decoration import defaults
-from meltygui.core.rendering.core_decoration import no_save
 from meltygui.core.runtime.paths import data_root
 
 SAVE_DELAY_S = 0.4
@@ -99,22 +96,16 @@ def default_store_path():
     return Path.home() / ".melty" / "file_meta.pkl"
 
 
-@defaults(show_tint=False, show_name=True, show_excluded=True)
 class FileMeta(dict):
-    """One file's attribute entry in FileMetaCollection.file_meta.
+    """One file's attribute entry in file_meta_store().
 
-    A plain dict to the framework — the codec kwargs layer merges its items,
-    the folder tree syncs it, and it serializes like any dict — but a TYPE of
-    its own, so file attributes have a home: class-level attrs declare the
-    vocabulary and its defaults (and give draw_any / @defaults / the context
-    menu a class to anchor on), while the dict itself holds only the values
-    actually attached to the file. Reading `entry.tint` falls through to the
-    class default when the file has nothing stored."""
+    A plain dict to the framework (it pickles and draws like any dict) but a
+    TYPE of its own: class-level attrs declare the vocabulary and its defaults,
+    while the dict itself holds only the values actually attached to the file. Reading `entry.icon` falls through to the
+    class default when the file has nothing stored. A `tint` left from an
+    older save is stale (tints live in `.melty`, see tint_model): readers of
+    entries drop it."""
 
-    # Black transparent = UNPAINTED: no tint on the file's views, and every
-    # consumer (tabs, trees, search rows) falls back to its own default. Get
-    # tints through painted_tint(), not entry["tint"] directly.
-    tint = (0.0, 0.0, 0.0, 0.0)
     icon = None  # glyph drawn before the file name (editor tabs); None = no icon
     # A FOLDER marked as a project (folder_project): a root for the editor's
     # global search, the symbol's usage graph, tabs and editability. Files
@@ -123,24 +114,8 @@ class FileMeta(dict):
     environment = None  # Project venv folder override; None means auto-detect.
     breakpoints = None  # Deterministic source-site tuple keys -> breakpoint options.
 
-    # The pre-09-02 class default; stored values of it are dropped at load
-    # (folder_files._init_file_meta) so the files read as unpainted.
-    _LEGACY_DEFAULT_TINT = (0.11, 0.122, 0.14)
-
-    @staticmethod
-    def painted_tint(entry):
-        """The tint a user attached to `entry` (a FileMeta / dict / None) as
-        an rgb(a) tuple, or None when the file is unpainted — no tint, a
-        malformed one, or one with alpha 0 (the default)."""
-        tint = entry.get("tint") if isinstance(entry, dict) else None
-        if not (isinstance(tint, (tuple, list)) and len(tint) >= 3):
-            return None
-        if len(tint) >= 4 and not tint[3]:
-            return None
-        return tuple(tint)
-
     def __getattribute__(self, name):
-        # Stored-first attribute access: `entry.tint` is the file's own value
+        # Stored-first attribute access: `entry.icon` is the file's own value
         # when one is attached, the class default otherwise. (A plain
         # __getattr__ can't do this - normal lookup finds the class attr
         # first and the dict value would never win.) Dunder/internal names
@@ -153,9 +128,9 @@ class FileMeta(dict):
         return super().__getattribute__(name)
 
     # ── Merged iteration: class defaults flow like stored values ───────────
-    # The iteration protocol serves class the class together, so every
-    # consumer that iterates - draw_collection, the codec kwargs layer, the
-    # folder tree sync - sees every declared attribute on every entry, and
+    # The iteration protocol serves the class defaults and stored values
+    # together, so every consumer that iterates (draw_any, the codec layer)
+    # sees every declared attribute on every entry, and
     # editing a default row simply attaches the value (__setitem__). This is
     # deliberate: the defaults ARE the entry's effective values. A consumer
     # that ever needs only what's explicitly attached reads dict.items(entry)
@@ -212,7 +187,7 @@ class FileMeta(dict):
         except KeyError:
             return default
 
-    # ── Mutation hooks: an entry edited in-place (`entry["tint"] = ...`) tells
+    # ── Mutation hooks: an entry edited in-place (`entry["icon"] = ...`) tells
     # the store that holds it (FileMetaProxy stamps `_owner` on insertion)
     # so the shared file gets written. dict-level raw edits (`dict.pop(entry,
     # ...)`) bypass these on purpose - you store.touch() after those.
@@ -288,7 +263,7 @@ class FileMetaProxy(dict):
         the inode never repeats."""
         try:
             st = self.path.stat()
-        except OSError:
+        except FileNotFoundError:
             return None
         return (st.st_ino, st.st_mtime_ns, st.st_size)
 
@@ -307,16 +282,19 @@ class FileMetaProxy(dict):
             os.close(fd)
 
     def _read_file(self):
-        """{path: stored dict} from disk, {} when absent / unreadable."""
+        """Read stored entries; only an absent file means an empty store.
+
+        A disconnected mount or corrupt snapshot must not become an empty
+        catalog that renderer registration can subsequently save over the file.
+        """
         try:
             with open(self.path, "rb") as fh:
                 data = pickle.load(fh)
-        except (OSError, EOFError, pickle.UnpicklingError, AttributeError,
-                ImportError, ValueError):
+        except FileNotFoundError:
             return {}
         entries = data.get("entries") if isinstance(data, dict) else None
         if not isinstance(entries, dict):
-            return {}
+            raise ValueError(f'Invalid file metadata store: {self.path}')
         return {str(k): dict(v) for k, v in entries.items() if isinstance(v, dict)}
 
     def load(self):
@@ -530,22 +508,45 @@ class FileMetaProxy(dict):
     def _ensure_poller(self):
         if self._poller is not None:
             return
+        # The iOS runtime publishes completed local mirror updates. Reading the
+        # catalog never needs a timer or an SSH request on that platform.
+        try:
+            import _hub_files
+        except ImportError:
+            _hub_files = None
+        watch = getattr(_hub_files, "watch", None)
+        if watch is not None:
+            import weakref
+            owner = weakref.ref(self)
+            def changed():
+                store = owner()
+                if store is not None:
+                    store._poll_once()
+            self._poller = changed  # Runtime holds only a weak callback reference.
+            watch(changed)
+            return
         self._poller = threading.Thread(target=self._poll, name="file-meta-poll",
                                         daemon=True)
         self._poller.start()
 
+    def _poll_once(self):
+        with self._lock:
+            if self._pending or self._timer is not None:
+                return
+            try:
+                sig = self._stat_sig()
+            except OSError:
+                return  # Keep the current catalog during an unavailable snapshot.
+            changed = sig != self._disk_sig
+            if changed:
+                self._pending = True
+        if changed:
+            self._queue_repaint()
+
     def _poll(self):
         while True:
             time.sleep(POLL_S)
-            with self._lock:
-                if self._pending or self._timer is not None:
-                    continue          # already flagged or our own write is coming
-                sig = self._stat_sig()
-                changed = sig != self._disk_sig
-                if changed:
-                    self._pending = True
-            if changed:
-                self._queue_repaint()
+            self._poll_once()
 
     def _sync(self):
         if self._pending:
@@ -676,43 +677,3 @@ def file_meta_store():
                 _store = FileMetaProxy()
                 _store._ensure_poller()
     return _store
-
-
-@no_save("file_meta")
-class FileMetaCollection(DictConversion):
-    """AppModel's handle on the shared per-file attribute store.
-
-    `file_meta` IS the process's FileMetaProxy (path string -> FileMeta:
-    `tint`, `expanded`, `order`, …), the same object file_meta_store()
-    returns, so the folder tree, the editor tabs and the codec layer keep
-    reading `root.file_meta_collection.file_meta` unchanged. It is no_save:
-    the entries live in ~/.melty/file_meta.pkl, not the root save. A root
-    loaded from an older save still carries them — on_load migrates those
-    into the store (the store wins where it already has the path) and puts
-    the proxy back."""
-
-    def __init__(self):
-        super().__init__()
-        self.name = "File Metadata"
-        self.file_meta = file_meta_store()
-
-    def on_load(self, vis=None, root=None):
-        store = file_meta_store()
-        held = self.__dict__.get("file_meta")
-        if held is store:
-            return
-        if isinstance(held, dict) and held:
-            migrated = 0
-            for path, entry in held.items():
-                if not isinstance(entry, dict) or not entry:
-                    continue
-                stored = {k: v for k, v in dict.items(entry)
-                          if not (isinstance(k, str) and k.startswith("__"))}
-                if not stored or path in store:
-                    continue
-                store[str(path)] = FileMeta(stored)
-                migrated += 1
-            if migrated:
-                print(f"[file_meta] migrated {migrated} entries from the root save "
-                      f"into {store.path}")
-        self.file_meta = store

@@ -10,6 +10,22 @@ from meltygui.core.runtime.toggles import Toggles
 from meltygui.core.graphics.gl_state import GLState, current_context, is_gl_thread
 
 
+def upload_native_rgba(renderer, width, height, pixels, format='rgba8srgb'):
+    """Match GL's upload orientation for CPU images sampled by the native GPU.
+
+    ImGui image UVs address the uploaded first row at v=0. Metal's mesh shader
+    flips v to retain the GL texture contract used by render targets, so CPU
+    rows must be reversed once on upload. Keep channel bytes/alpha untouched;
+    SDR bytes use hardware sRGB decoding; linear HDR half floats pass through.
+    """
+    stride = width * {'rgba8srgb': 4, 'rgba16f': 8}[format]
+    data = memoryview(pixels)
+    if len(data) != stride * height:
+        raise ValueError('RGBA image byte count does not match its dimensions')
+    rows = b''.join(data[y * stride:(y + 1) * stride] for y in range(height - 1, -1, -1))
+    return renderer.create_texture(width, height, format, rows)
+
+
 @total_ordering
 class TextureId:
     """A texture ID proxy. Resolve it only where an OpenGL ID is needed.
@@ -155,8 +171,8 @@ class ImageTexture(TextureId):
             if self.gl_format == 0x1907:
                 from PIL import Image
                 pixels = Image.frombytes('RGB', (self.tex_width, self.tex_height), pixels).convert('RGBA').tobytes()
-            return SimpleNamespace(texture_id=renderer.create_texture(
-                self.tex_width, self.tex_height, 'rgba8srgb', pixels))
+            return SimpleNamespace(texture_id=upload_native_rgba(
+                renderer, self.tex_width, self.tex_height, pixels))
 
         return state.get('image', create, lambda texture: renderer.delete_texture(texture.texture_id))
 
@@ -171,34 +187,6 @@ class ImageTexture(TextureId):
         self.__dict__.update(state)
         self.target = 0x0DE1
         self._states = {}
-
-
-def texture_filter_target(state, key, width, height, nearest=False):
-    """Own a view's filter output instead of borrowing Filter's shared cache.
-
-    Change precision here for all texture-view color passes. HDR values require
-    floating-point storage; sampler choice belongs to this output, not the input.
-    """
-    def create():
-        previous = int(gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D))
-        texture = int(gl.glGenTextures(1))
-        try:
-            gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
-            gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA16F, width, height, 0,
-                            gl.GL_RGBA, gl.GL_HALF_FLOAT, None)
-            mode = gl.GL_NEAREST if nearest else gl.GL_LINEAR
-            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, mode)
-            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, mode)
-            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_S, gl.GL_CLAMP_TO_EDGE)
-            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_T, gl.GL_CLAMP_TO_EDGE)
-            return GLTexture(texture, gl.GL_TEXTURE_2D, (height, width), gl.GL_RGBA16F)
-        except Exception:
-            gl.glDeleteTextures([texture])
-            raise
-        finally:
-            gl.glBindTexture(gl.GL_TEXTURE_2D, previous)
-    return state.get(key, create, lambda texture: gl.glDeleteTextures([texture.texture_id]),
-                     deps=(width, height, nearest)).texture_id
 
 
 def _upload_cuda_image(gl_state, out):
@@ -265,17 +253,3 @@ def _scalar_int(v):
         return int(v)
     except TypeError:
         return int(v[0])
-
-
-def _cached_volume_texture(gl_state, vol_key, keys=("volume_cuda", "volume", "cuda_view")):
-    """The already-uploaded volume texture for `vol_key`, or None. Checks
-    both upload paths (interop CudaVolume wraps its GLTexture as .texture);
-    a hit means draw_voxels skips slice_volume AND the upload outright."""
-    for key in keys:
-        rec = gl_state.peek(key)
-        if rec is None:
-            continue
-        tex = getattr(rec, "texture", rec)
-        if getattr(tex, "_vol_key", None) == vol_key:
-            return tex
-    return None

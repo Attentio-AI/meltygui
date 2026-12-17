@@ -37,7 +37,7 @@ def verify(directory, require_license=False, core_only=False):
         raise SystemExit('Publication needs the owner-selected project license and LICENSE file.')
     found = set()
     seen = set()
-    versions = {'meltygui': project['version'], 'meltygui-imgui': '2.0.0.post3',
+    versions = {'meltygui': project['version'], 'meltygui-imgui': '2.0.3',
                 'meltygui-pycuda': '2026.1.post2'}
     for path in sorted(directory.glob('*.whl')):
         with zipfile.ZipFile(path) as wheel:
@@ -45,7 +45,7 @@ def verify(directory, require_license=False, core_only=False):
             metadata = BytesParser().parsebytes(wheel.read(next(n for n in names if n.endswith('.dist-info/METADATA'))))
             name = metadata['Name'].replace('_', '-')
             assert name in expected_packages, (path, name)
-            # The support packages ship one wheel per CPython and platform; meltygui itself is pure Python.
+            # Every package ships one wheel per CPython and platform (meltygui: its `@gui` host extension).
             interpreter, platform = path.name.split('-')[2], path.stem.split('-')[4]
             platform = 'manylinux' if platform.startswith('manylinux') else platform
             assert (name, interpreter, platform) not in seen, ('Duplicate release wheel', path.name)

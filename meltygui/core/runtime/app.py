@@ -1,43 +1,18 @@
-"""meltygui apps: ``@glfw_window`` turns a draw function into an OS window.
+"""Register one window per @os_window root while the app module loads.
 
-    from meltygui import glfw_window, draw_text, pressed
-
-    @glfw_window
-    def editor():
-        changed, new = draw_text(text)
-        ...
-
-The first decoration boots meltygui (``boot``): the start-up shortcuts
-(warm_start.py), then the import thread (``_run_imports``: the render
-libraries — imgui, numpy, OpenGL — and meltygui's GL-side modules) while the
-calling thread does glfw.init, the hidden owner window (the GL share group's
-root and the imgui context that owns the font atlas) and its first
-make_context_current, the driver load. The two overlap, and the overlap is
-implicit: nothing the app imports before its first ``@glfw_window`` touches
-those libraries. ``meltygui``, core_render and the views are light; the GL
-modules load on the thread, and the code-editing stack (libcst: hotswap, the
-inputs tab, code views) loads with the first code edit.
-tests/test_startup_imports.py keeps it that way.
-Every decoration registers its function; the loop starts when the main
-module's top level finishes (a trace hook on that frame's return — atexit
-is too late: threading is already shut down), or explicitly with ``run()``.
-An app whose first frame used the code stack last time (a code editor: the
-warm-start hint) gets it on the thread too. ``run`` joins the thread, builds
-the fonts and session (``_init_melty``), a Surface per window, and enters the
-loop; ``after_first_frame`` callbacks run once the first frame is on screen.
-
-Each window is a Surface (surface.py): frameless with meltygui's own title bar,
-window controls, corner cut and shadow unless Toggles.Melty.wayland_show_frame
-asks for the compositor's frame. Windows are peers: closing one closes it
-alone, the loop ends when the last is gone. Child windows come from
-``draw_something(glfw_window=True)`` inside a body (the render wrapper) and
-follow their parent like nested meltygui windows.
+The first decoration overlaps rendering imports with opening the display
+and the hidden owner window. The owner shares GL resources and fonts.
+After the module returns, run() joins the import thread, loads the session
+and draws the first frame. Each surface can close independently. The app
+exits once its last window closes.
 
 Every launch appends a phase timing table to ~/.cache/<app_id>/startup.log;
 MELTY_BENCH=1 also prints it and exits after the first frame.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import inspect
 import os
 import pathlib
@@ -54,6 +29,7 @@ _state = dict(booted=False, ran=False, app_id=None, app_name=None, cache=None, i
               import_error=None, switch_interval=None, failed=False)
 # The kernel keeps a process's name (/proc/<pid>/comm) in 16 bytes including the terminator.
 PROCESS_NAME_BYTES = 15
+_embedded_app_state = ContextVar('meltygui_embedded_app_state', default=None)
 
 
 def mark(label):
@@ -81,6 +57,25 @@ def _write_startup_log(app_id, subject):
 
 
 # --- boot -------------------------------------------------------------------------
+@contextmanager
+def embedded_imports():
+    """Import views into an existing host without starting their application.
+
+    Window registration, boot/run and first-frame startup callbacks stay with
+    the host. Persisted models start from their factories in a temporary,
+    shared import scope; the source app's saved session is never opened.
+    Nested and transitive imports share that scope, isolated from other threads.
+    """
+    if _embedded_app_state.get() is not None:
+        yield
+        return
+    token = _embedded_app_state.set({})
+    try:
+        yield
+    finally:
+        _embedded_app_state.reset(token)
+
+
 def install_native_host(host):
     """Select an externally paced host before app imports register their views.
 
@@ -99,7 +94,15 @@ def install_native_host(host):
 def _default_app_id():
     main = sys.modules.get('__main__')
     path = getattr(main, '__file__', None)
-    return pathlib.Path(path).stem.replace('_', '-') if path else 'meltygui-app'
+    if not path:
+        return 'meltygui-app'
+    script = pathlib.Path(path)
+    if script.name == 'main.py':
+        # Generated desktop projects already have an identity beside main.py.
+        folder = script.absolute().parent
+        if (folder / f'{folder.name}.desktop').is_file():
+            return folder.name
+    return script.stem.replace('_', '-')
 
 
 def _utf8_output():
@@ -116,6 +119,8 @@ def _utf8_output():
 def boot(app_id=None):
     """Start meltygui: shortcuts, glfw, the owner window, the import thread.
     Idempotent; the first @glfw_window calls it."""
+    if _embedded_app_state.get() is not None:
+        return
     if _state['booted']:
         if app_id and app_id != _state['app_id']:
             print(f"meltygui: app_id {app_id!r} ignored — already booted as {_state['app_id']!r} "
@@ -186,7 +191,6 @@ def _run_imports():
     """The import thread: everything the first frame needs that the app's own
     imports do not bring in. Imports only — no GL calls (the context belongs
     to the render thread and ShaderRegistry is not thread safe)."""
-    import meltygui.core.styling.warm_start as warm_start
     try:
         # PyOpenGL only imports numpy during the first renderer call,
         # after the driver work could have overlapped it.
@@ -194,29 +198,13 @@ def _run_imports():
         import meltygui_imgui  # noqa: F401
         import OpenGL.GL  # noqa: F401
         mark('imgui/numpy/GL imported (bg)')
-        # The GL side of the runtime: surfaces and their overlay renderer,
-        # the tile cache, GLState, textures / filters / shaders (Melty's
-        # RuntimeResources), the texture view; then what run() imports.
         import meltygui.core.windowing.surface  # noqa: F401
         import meltygui.core.cache.tile_cache  # noqa: F401
         import meltygui.core.graphics.gl_state  # noqa: F401
         import meltygui.graphics  # noqa: F401
-        import meltygui.view.texture_view  # noqa: F401
         import meltygui.core.windowing.geometry_feed  # noqa: F401
         import meltygui.core.automation.input_recording_core  # noqa: F401
-        import rtree.index  # noqa: F401  (Melty's collision index)
-        import meltygui.core.rendering.mode  # noqa: F401  (the renderer policies: every built-in view)
         mark('meltygui imported (bg)')
-        # The code-editing stack (libcst) when the app's last first frame
-        # used it (warm_start.code_stack_hint, written by
-        # _first_frame_presented): a code editor's session and views bring
-        # it in before the loop, which would otherwise be serial.
-        if warm_start.code_stack_hint(_state['cache']):
-            import meltygui.code.libcst_conversion  # noqa: F401
-            import meltygui.code.new_converters  # noqa: F401
-            import meltygui.editor.text_editor  # noqa: F401
-            import meltygui.view.code_view  # noqa: F401
-            mark('code stack imported (bg)')
     except BaseException as e:  # re-raised on the main thread
         _state['import_error'] = e
 
@@ -239,19 +227,16 @@ def _init_melty():
     import meltygui_imgui as imgui
     from meltygui.core.melty import Melty
     from meltygui.core.windowing.surface import Surface
-    import meltygui.core.styling.warm_start as warm_start
     owner = _state['owner']
     glfw.make_context_current(owner)
     Surface.owner_window = owner
     Surface.owner_context = imgui.create_context()
     imgui.get_io().ini_file_name = None
-    imgui.get_io().display_size = (1.0, 1.0)     # the atlas hinting pass frames on it
     Melty.glfw_window = owner
     window_size, framebuffer_size = glfw.get_window_size(owner), glfw.get_framebuffer_size(owner)
     pixel_scale = max(1.0, *(pixels / max(1, points)
                               for pixels, points in zip(framebuffer_size, window_size)))
     _initialize_fonts(imgui.get_io(), pixel_scale=pixel_scale)
-    warm_start.cache_hinted_atlas(Melty.font_mgr, _state['cache'])
     mark('fonts loaded')
     Surface.session = _initialize_session()
     Surface.app_id = _state['app_id']
@@ -265,6 +250,10 @@ def _initialize_fonts(io, *, pixel_scale=1.0):
     from meltygui.core.melty import Melty
     from meltygui.core.styling.fonts import FontManager
     Melty.font_mgr = FontManager(io, Melty.resolve_ui_scale(), pixel_scale=pixel_scale)
+    import meltygui.core.styling.warm_start as warm_start
+    hint = warm_start.font_hint(_state['cache']) if _state.get('cache') is not None else ()
+    if hint:
+        Melty.font_mgr.expect(hint)
     Melty.font_mgr.prewarm()
 
 
@@ -275,19 +264,9 @@ def _initialize_session():
     from meltygui.core.runtime.toggles import Toggles
     Melty.style_manager = ImGuiStyleManager()
     Melty.global_attrs['style_manager'] = Melty.style_manager
-    # The app's persisted draw states (app_session.py): loaded on the
-    # first Surface so every surface's `Melty.vis.root` is the session and
-    # get_draw_state / note_window_seen / the window z-order read and write
-    # the stores that run() saves on exit.
     session = _load_session()
     _register_projects()
     Melty.draw_state_registry = session.draw_state_registry
-    Melty.adopt_registered_windows(session)
-    # meltygui boots in "annotation mode" (view calls return carriers, nothing
-    # renders) until the studio's Melty.init() clears it. That init also
-    # starts file watchers and a jedi worker we do not need.
-    Melty.annotation_mode = False
-    # The Toggles.show_fps readout stays on in apps and their child surfaces;
     # MELTY_SHOW_FPS=0 hides it for one launch (clean screenshots).
     if os.environ.get('MELTY_SHOW_FPS', '1').strip().lower() in ('0', 'false', 'no', 'off'):
         Toggles.show_fps = False
@@ -318,6 +297,8 @@ def after_first_frame(fn):
     model loads): their imports and GIL time then come after the first
     frame instead of stretching it. Registered after that frame, ``fn``
     runs at once."""
+    if _embedded_app_state.get() is not None:
+        return
     if _state.get('presented'):
         fn()
     else:
@@ -329,7 +310,11 @@ def _first_frame_presented(surfaces):
     mark('first frame presented')
     _write_startup_log(_state['app_id'], ' '.join(s.name for s in surfaces))
     import meltygui.core.styling.warm_start as warm_start
-    warm_start.remember_code_stack(_state['cache'], 'meltygui.code.libcst_conversion' in sys.modules)
+    from meltygui.core.melty import Melty
+    if Melty.font_mgr is not None:
+        Melty.font_mgr.booting = False      # from now on a new size bakes beside the frames
+        if _state['cache'] is not None:
+            warm_start.remember_fonts(_state['cache'], Melty.font_mgr.asked())
     callbacks, _AFTER_FIRST_FRAME[:] = list(_AFTER_FIRST_FRAME), []
     for fn in callbacks:
         try:
@@ -339,7 +324,12 @@ def _first_frame_presented(surfaces):
 
 
 def persisted(name, factory, *, app_id=None):
-    """An object the app keeps between runs: last run's saved `name`, or a
+    """Superseded by `@save` (app_save.py), the standard for an app's state
+    since 2026-11-14: new code decorates a class instead, which is kept in a
+    pickle of its own beside its module. This keeps working for the apps
+    that use it.
+
+    An object the app keeps between runs: last run's saved `name`, or a
     fresh `factory()` when there is none (or the saved one is not an
     instance of `factory`, a class). It rides the app's session
     (app_session.AppSession.app_state) and is saved with the draw states
@@ -351,12 +341,16 @@ def persisted(name, factory, *, app_id=None):
     `app_id` names the session file when this runs before the first
     `@glfw_window` (the usual place — the object feeds the window's body);
     the decorator's later `app_id` must match it."""
-    boot(app_id)
-    session = _load_session()
-    saved = session.app_state.get(name)
+    app_state = _embedded_app_state.get()
+    if app_state is None:
+        boot(app_id)
+        app_state, key = _load_session().app_state, name
+    else:
+        key = (app_id, name)
+    saved = app_state.get(key)
     if saved is None or (isinstance(factory, type) and not isinstance(saved, factory)):
         saved = factory()
-        session.app_state[name] = saved
+        app_state[key] = saved
     return saved
 
 
@@ -438,25 +432,13 @@ def glfw_window(fn=None, *, name=None, width=1280, height=800, app_id=None, app_
     runs (app_settings.py): loaded INTO that dict in place before the loop
     starts (so the app reads it like any dict), nested dicts as
     sub-folders, saved to `$XDG_CONFIG_HOME/<app_id>/settings.json` when
-    edited and on exit. A window with settings gets a cog in its title bar
-    beside the window controls that opens the settings window (the dict
-    drawn as a child OS window).
-    These are the universal meltygui names (`@window`, every view's kwargs),
-    never `title=` or `size=` (Lukas 09-12).
-
-    Every other keyword argument is the root VIEW's, exactly as `@window`'s
-    are the studio window's (`tint=`, `disable_scroll=`, `value=`,
-    `with_header=`, `show_name=`, ...): a render-func body is drawn with
-    them as the window's root view; a plain-function body runs under the
-    `tint` (the style tint its filling view colours from). Like `@window`
-    the decorator is an INPUT SOURCE of the view (`@glfw_window(<fn>)` in
-    the inputs tab, read and written by `locate_<param>`): its file's
-    project becomes editable source, and a hotswap that re-runs the
-    decorator (an edited kwarg lands as a recompile of the def) updates
-    the registered window's config IN PLACE — same name, same window,
-    the new kwargs on the next frame — instead of registering a second
-    root."""
+    edited and on exit. The title bar cog on an @os_window opens
+    the settings dict as a movable popup.
+    All other keywords go to the root view. Updating its decorator changes
+    the live window's configuration and preserves its identity."""
     def wrap(fn):
+        if _embedded_app_state.get() is not None:
+            return fn
         boot(app_id)
         name_app(app_name)
         try:
@@ -498,31 +480,23 @@ def _app_settings(values, window_name, existing):
 
 
 def _root_body(fn, name, view_kwargs=None, config=None):
-    """The window's body. A plain function draws inline into the surface
-    root (its filling view sizes itself to the window). A RENDER FUNC (the
-    @window playgrounds: `@glfw_window` over `@render_func`, the direct
-    swap) is drawn as the window's root view the way the studio draws a
-    @window: a meltygui view filling the window, with the background and
-    layout context its children (draw_rows, draw_any, fields) expect —
-    minus the closable chrome, which the OS window provides.
-
-    ``config`` is the root's LIVE registration (the dict in _ROOTS): a
-    render-func body reads its `view_kwargs` on every frame, so a
-    re-decoration (a hotswapped `@glfw_window(tint=...)` edit) reaches the
-    open window; without it `view_kwargs` is fixed."""
+    """Read the live registration so hotswapping a root updates its arguments."""
     def current_kwargs():
         source = config.get('view_kwargs') if config is not None else view_kwargs
         return dict(source or {})
-    if hasattr(fn, '__render_func__'):
-        return lambda surface: _draw_root(fn, name, **current_kwargs())
+    if config and config.get('settings') is not None and _state.get('native_host') is None:
+        if not hasattr(fn, '__gui_definition__'):
+            # A plain ImGui root also needs a host for the settings popup.
+            from meltygui.core.rendering.gui_prototype import gui
+            fn = gui(fn, use_cache=False)
+    if hasattr(fn, '__gui_definition__'):
+        from meltygui.core.rendering.gui_window_prototype import draw_gui_surface
+        return lambda surface: draw_gui_surface(surface, fn, current_kwargs())
     if current_kwargs().get('tint') is None and config is None:
         return lambda surface: fn()
 
     def tinted(surface):
-        # The body runs under the decorator's tint (what draw_bg and the
-        # style colours read), and after - the same push/restore the
-        # wrapper does around a tinted view. Read per frame: a live tint
-        # edit (anywhere.live_apply) or a re-decoration changes the config.
+        # A decorator edit can change the tint of a running window.
         tint = current_kwargs().get('tint')
         if tint is None:
             fn()
@@ -538,53 +512,66 @@ def _root_body(fn, name, view_kwargs=None, config=None):
 
 
 def _searchable_body(body, config=None):
-    """The root body plus the app's global search (app_search.draw: a no-op
-    unless meltygui.global_search enabled it and this is its window), drawn
-    AFTER the body so the search window floats above the root, and the
-    window's settings window (`@glfw_window(settings=...)`, read off the
-    LIVE config each frame so a hotswapped decorator reaches it): its
-    lifecycle call runs every frame, as a closable window's must."""
+    """Apply the current settings before drawing the root and its extensions."""
     def searchable(surface):
-        body(surface)
         from meltygui.core.runtime.extensions import call
-        from meltygui.editor.source_preview import draw_pending_preview
-        draw_pending_preview()
+        if config is not None:
+            surface.settings = config.get('settings')
+        body(surface)
         call('root_draw', surface)
-        settings = config.get('settings') if config is not None else None
-        surface.settings = settings
-        if settings is not None:
-            settings.draw()
     return searchable
 
 
-def _draw_root(fn, name, value=None, **kwargs):
-    """Draw the render func ``fn`` as the window's root view, filling it:
-    what `@glfw_window` over `@render_func` does each frame. ``value`` is
-    the view's input value (None: the view owns its state); ``kwargs`` are
-    the decorator's view kwargs. ``with_header=draw_header`` puts the meltygui
-    header in the chrome row beside the window controls
-    (surface_frame.root_view_kwargs)."""
-    from meltygui.core.windowing.surface_frame import root_view_kwargs
-    # A closable meltygui window (the studio's Mode.MODE_WINDOW), pinned to
-    # the surface: layouts (draw_rows / draw_columns) register their
-    # children on the enclosing view, so the root must be one.
-    return fn(value, **root_view_kwargs(name or fn.__name__, **kwargs))
+# Lever: the sys.monitoring tool slots the implicit start may take (the first free one;
+# 0-2 and 5 are the debugger's, coverage's, the profiler's and the optimizer's).
+_START_TOOLS = (3, 4)
+
+
+def _main_frame():
+    """The main module's top level frame under the caller, or None when it is not on the stack."""
+    frame = sys._getframe(2)
+    while frame is not None and not (frame.f_globals.get('__name__') == '__main__'
+                                     and frame.f_code.co_name == '<module>'):
+        frame = frame.f_back
+    return frame
 
 
 def _hook_main_return():
     """Start the loop when the main module's top level returns, so a script
-    is just decorated functions. A local trace function on that frame sees
-    its 'return' event (tracing has to be enabled globally for local trace
-    functions to fire; the global one declines every other frame, and line
-    events are off, so the cost is one call per function call until the
-    module ends). Declines when a debugger already traces; ``run()`` then
-    has to be called explicitly."""
-    if sys.gettrace() is not None:
+    is just decorated functions. sys.monitoring watches that one code object
+    for its return: it costs nothing elsewhere and works beside a debugger's
+    tracer. An exception leaving the module is not a return and starts nothing.
+    Python 3.11, or no free tool slot: `_trace_main_return`."""
+    frame = _main_frame()
+    if frame is None:
         return
-    frame = sys._getframe(1)
-    while frame is not None and frame.f_globals.get('__name__') != '__main__':
-        frame = frame.f_back
-    if frame is None or frame.f_code.co_name != '<module>':
+    monitoring = getattr(sys, 'monitoring', None)
+    tool = next((tool for tool in _START_TOOLS if monitoring.get_tool(tool) is None), None) if monitoring else None
+    if tool is None:
+        return _trace_main_return(frame)
+    code = frame.f_code
+
+    def returned(returning, offset, value):
+        if returning is not code or sys._getframe(1) is not frame:
+            return
+        _unhook_main_return()
+        # A monitoring callback suppresses monitoring and tracing while it runs:
+        # call_tracing gives the loop both back, so breakpoints in views work.
+        sys.call_tracing(run, ())
+
+    monitoring.use_tool_id(tool, 'meltygui-start')
+    monitoring.register_callback(tool, monitoring.events.PY_RETURN, returned)
+    monitoring.set_local_events(tool, code, monitoring.events.PY_RETURN)
+    _state['start_tool'] = (tool, code)
+
+
+def _trace_main_return(frame):
+    """The same start through a local trace function on the main frame (tracing
+    has to be enabled globally for it to fire; the global one declines every
+    other frame, and line events are off, so the cost is one call per function
+    call until the module ends). Declines when a debugger already traces;
+    ``run()`` then has to be called explicitly."""
+    if sys.gettrace() is not None:
         return
     state = {'failed': False}
 
@@ -596,9 +583,7 @@ def _hook_main_return():
             fr.f_trace = None
             _state['hooked'] = False
             if not state['failed']:
-                # The implicit loop starts inside a trace callback. Python
-                # otherwise suppresses sys.monitoring for its entire lifetime,
-                # including breakpoints in the app's render callbacks.
+                # Tracing is suppressed inside a trace callback: call_tracing gives it back.
                 sys.call_tracing(run, ())
         return local
 
@@ -610,14 +595,21 @@ def _hook_main_return():
 
 # --- the loop -----------------------------------------------------------------------
 def _unhook_main_return():
-    """Drop the implicit-start trace hook. It needs GLOBAL tracing on to
-    fire its local 'return' hook, and global tracing costs a callback per
-    Python call — fine for the moment between the decorators and the
-    module's return, ruinous for a whole session: a script that calls
-    run() itself never returns from its module while the loop runs, and
-    every frame ran under the tracer (draw_text 26 ms for an empty line,
-    the chat window at 7 fps, 09-12)."""
+    """Drop the implicit start hook: the loop is starting, by the hook or by ``run()``.
+    The trace fallback must not outlive this: global tracing costs a callback
+    per Python call, and a script that calls run() itself never returns from
+    its module while the loop runs (draw_text 26 ms for an empty line, the
+    chat window at 7 fps, 09-12)."""
     if not _state.get('hooked'):
+        return
+    _state['hooked'] = False
+    started = _state.pop('start_tool', None)
+    if started is not None:
+        tool, code = started
+        monitoring = sys.monitoring
+        monitoring.set_local_events(tool, code, 0)
+        monitoring.register_callback(tool, monitoring.events.PY_RETURN, None)
+        monitoring.free_tool_id(tool)
         return
     if sys.gettrace() is not _state.get('tracer'):
         return                      # a debugger's tracer, not ours: leave it
@@ -627,7 +619,6 @@ def _unhook_main_return():
         if frame.f_globals.get('__name__') == '__main__' and frame.f_code.co_name == '<module>':
             frame.f_trace = None
         frame = frame.f_back
-    _state['hooked'] = False
 
 
 def _process_events(timeout=None):
@@ -675,9 +666,6 @@ def refresh_surface(surface):
         if surface.wants_frame():
             Melty.app_tick += 1
             surface.frame()
-            # Mark children against THIS tick before the outer loop advances
-            # again. Their actual native-window teardown stays outside GLFW.
-            _close_stale_children()
     except Exception as error:
         _state['failed'] = True
         _state['refresh_error'] = error
@@ -691,6 +679,8 @@ def refresh_surface(surface):
 
 def run():
     """Open every registered window and run until the last one closes."""
+    if _embedded_app_state.get() is not None:
+        return
     if _state['ran']:
         return
     _unhook_main_return()
@@ -711,14 +701,10 @@ def run():
         call('root_ready', _ROOTS[0][1]['name'])
     for fn, kw in _ROOTS:
         view_kwargs = kw.get('view_kwargs') or {}
-        # A plain-function body draws straight onto the surface, so its
-        # decorator tint is the surface's; a render-func body gets its
-        # kwargs from _draw_root and sits on the default ground.
-        ground_tint = None if hasattr(fn, '__render_func__') else view_kwargs.get('tint')
+        ground_tint = view_kwargs.get('tint')
         surface = Surface(kw['name'], _searchable_body(_root_body(fn, kw['name'], view_kwargs, config=kw), kw),
                           width=kw['width'], height=kw['height'], tint=ground_tint, on_close=kw.get('on_close'),
-                          state=root_surface_state(Surface.session,
-                                                   f'{fn.__module__}.{fn.__qualname__}', kw['name']))
+                          state=root_surface_state(Surface.session, f'{fn.__module__}.{fn.__qualname__}'))
         surface.settings = kw.get('settings')
     mark(f'{len(Surface.all)} window(s) created')
     # Input recording (MELTY_RECORD_INPUT / Toggles.InputRecording.record_on_launch):
@@ -734,17 +720,13 @@ def run():
     glfw_utils.request_render()
     try:
         while Surface.all:
+            # Read input as late as the compositor's schedule allows, so the frame shows what the pointer does now.
+            glfw.pace(glfw_utils._needs_render.is_set)
             _process_events()
-            _open_requested_children()
-            # A frame only on a request (request_render: the input layer's
-            # callbacks, Surface's focus/resize/close hooks, animations via
-            # frames_left, post-render rendering, a window / white flag), as in
-            # the studio's loop; an idle app blocks in wait_events. The flag
-            # is cleared BEFORE the frame so a request made mid-frame
-            # remains for the next iteration. app_tick advances only with a
-            # frame: a child not drawn in a TICK closes (_close_stale_children).
-            # Only the windows the requests were for draw (Surface.wants_frame):
-            # a clean one keeps its last buffer on screen, no frame, no swap.
+            # What threads without the interpreter queued: each becomes its cache's wake, which asks for the frame.
+            glfw_utils.drain_wakes()
+            # Clear before drawing so requests made mid-frame survive.
+            # Clean windows keep their buffers without another swap.
             if glfw_utils._needs_render.is_set():
                 glfw_utils._needs_render.clear()
                 Melty.app_tick += 1
@@ -768,30 +750,23 @@ def run():
                     # windows that drew in it (the others were clean: wants_frame).
                     spent = (time.perf_counter() - started) * 1000
                     print(f'meltygui: frame {frames} {spent:.1f} ms  drew {drawn}', flush=True)
-                _close_stale_children()
-            for surface in list(Surface.all):
-                _present_children(surface)
             for surface in list(Surface.all):
                 if surface.closed:
-                    _note_closed(surface)
                     surface.destroy()
-            if first and Surface.all:
+            # A window whose first frame waits for its fonts has nothing on screen yet (Surface.held).
+            if first and Surface.all and not any(surface.held for surface in Surface.all):
                 first = False
                 _first_frame_presented(Surface.all)
                 if bench:
                     break
             if glfw_utils._needs_render.is_set():
                 continue
-            # glfw.wait_events also returns for events not asked for (on
-            # Hyprland the NVIDIA EGL driver's per-swap wl_buffer teardown is
-            # posted on the event queue), hence the gate above. Children
-            # follow their parent through the geometry feed, a child that
-            # requests nothing: poll while any exist. The idle wait is
-            # bounded so a signal (Ctrl+C) gets a turn: Python runs its
-            # handler between bytecodes, never inside a blocked OS call.
-            _process_events(1 / 60 if any(s.children for s in Surface.all) else 1.0)
+            # Bounded so Python can deliver Ctrl+C between event waits.
+            _process_events(1.0)
     finally:
         _debug(f'{frames} frames rendered')
+        # The window system goes below: threads without the interpreter stop rousing its event wait.
+        glfw_utils.close_wakes()
         input_recording_core.stop_on_exit()
         # Standalone apps do not run Melty.cleanup. Cocoa's file watcher
         # must stop before interpreter teardown, even after a failed frame.
@@ -808,9 +783,9 @@ def checkpoint():
 
     Native hosts call this on the render thread between frames before the
     app is suspended; mobile processes may disappear without an exit callback.
-    The desktop exit uses the same save order. Return False if the runtime has
-    failed or a persistence write failed; a failed runtime keeps the last good
-    session instead of overwriting it. Pending source-save exceptions propagate.
+    Desktop exit saves in the same order. Write @save classes before
+    the session, settings and launch overrides. A failed runtime keeps
+    the last good files. Return False if a write fails.
     """
     if _state['failed']:
         return False
@@ -818,30 +793,13 @@ def checkpoint():
     render_thread = getattr(window_utils, '_render_thread_id', None)
     if render_thread is not None and render_thread != threading.get_ident():
         raise RuntimeError('Application checkpoints must run on the render thread between frames')
-    _flush_pending_saves()
+    import meltygui.core.runtime.app_save as app_save
+    classes_saved = app_save.write()
     session_saved = _save_session()
     settings_saved = _save_settings()
     from meltygui.core.runtime import launch_override
     overrides_saved = launch_override.flush()
-    return session_saved and settings_saved and overrides_saved
-
-
-def _flush_pending_saves():
-    """Write the edits the file hosts hold. A code_file_io host's save is
-    the studio's deferred model: each edit queues into PendingSave (in
-    memory) and the disk write happens at apply_all_saves, which the studio
-    runs from Melty.shutdown. An app that draws such hosts (the code editor)
-    exits through here, so flush here too — before the surfaces go, while
-    the imgui context the codecs' notifications expect is still alive. A
-    failed frame skips it: nothing written from a broken state. An app that
-    never loaded the code stack (pending_save.py rides it) has nothing
-    pending, and does not load it now."""
-    pending_save = sys.modules.get('meltygui.editor.pending_save')
-    if pending_save is None or not pending_save.PendingSave.pending_saves:
-        return
-    PendingSave = pending_save.PendingSave
-    _debug(f'flushing {len(PendingSave.pending_saves)} pending save(s)')
-    PendingSave.apply_all_saves()
+    return classes_saved and session_saved and settings_saved and overrides_saved
 
 
 def _save_settings():
@@ -864,151 +822,19 @@ def _save_session():
     session = _state.get('session')
     if session is None:
         return True
+    surfaces = sys.modules.get('meltygui.core.windowing.surface')
+    for surface in surfaces.Surface.all if surfaces is not None else ():
+        if surface._gui_prototype is not None:
+            surface._gui_prototype.prepare_save()
     import meltygui.core.runtime.app_session as app_session
     path = app_session.save(session, _state['app_id'])
     _debug(f'session saved to {path}' if path else 'session save failed')
     return path is not None
 
 
-def _open_requested_children():
-    """Child surfaces the render wrapper asked for (glfw_window=True) since
-    the last tick: Melty.surface_requests, filled by surface_window_request."""
-    from meltygui.core.melty import Melty
-    from meltygui.core.windowing.surface import Surface
-    requests = Melty.surface_requests
-    while requests:
-        req = requests.pop(0)
-        parent = req.parent_surface
-        if parent is None or parent not in Surface.all or req.surface is not None or req.closed:
-            continue
-        ds = req.draw_state
-        size = req.window_size
-        child = Surface(req.name, _child_body(req), width=size[0], height=size[1],
-                        parent=parent, draw_state=ds)
-        child.request = req
-        req.surface = child
-        _debug(f'child surface {child.title!r} of {parent.title!r} size={size}')
-
-
-def _child_body(req):
-    def body(surface):
-        from meltygui.core.melty import Melty
-        Melty.draw_surface_root(req, surface)
-    return body
-
-
-def _close_stale_children():
-    """Immediate mode: a child whose glfw_window=True call was not made
-    this tick closes (its parent stopped drawing it); the next call
-    reopens it."""
-    from meltygui.core.melty import Melty
-    for req in list(Melty.surface_windows.values()):
-        child = req.surface
-        parent = req.parent_surface
-        if parent is not None and parent.drawn_tick != Melty.app_tick:
-            continue        # its parent skipped this tick (Surface.wants_frame): the call was not due
-        if child is not None and req.tick != Melty.app_tick:
-            child.closed = True
-            child.stale = True
-
-
-def _note_closed(surface, *, user_closed=True):
-    """A surface on its way out. An OS close of a child (the title bar's
-    X, the compositor) leaves its request CLOSED: the parent's calls
-    return (False, None) from then on, as a closed meltygui window's do. A
-    stale child (not drawn this tick) just drops its surface."""
-    req = surface.request
-    if req is not None:
-        req.surface = None
-        if not getattr(surface, 'stale', False):
-            was_closed = req.closed
-            req.closed = True
-            if req.draw_state is not None:
-                from meltygui.core.windowing.window_visibility import native_user_window_closed
-                if user_closed and not was_closed:
-                    native_user_window_closed(req.draw_state, True)
-                req.draw_state.closed = True
-    for child in list(surface.children):
-        _note_closed(child, user_closed=False)
-
-
-ACK_TIMEOUT_S = 0.5
-
-
 def _debug(msg):
     if os.environ.get('MELTY_DEBUG'):
         print(f'[app] {msg}', flush=True)
-
-
-def _present_children(parent):
-    """Children follow their parent exactly as nested meltygui windows do:
-    the request's window_pos is the parent-relative offset. Each tick the
-    child's target rect = the parent's screen rect (geometry feed) + the
-    offset, sent to the compositor when it differs from what was last
-    sent (Hyprland). A child the USER dragged — its feed rect moved while
-    the parent's did not, once our own last placement was acknowledged —
-    adopts the new offset, unless window_pos= pinned it. GNOME: rects are
-    read but never sent."""
-    if not parent.children:
-        return
-    import meltygui.core.windowing.window_api as glfw
-    import meltygui.core.windowing.geometry_feed as geometry_feed
-    import meltygui.core.windowing.titlebar as titlebar
-    import meltygui.core.windowing.wayland_move as wayland_move
-    prect = geometry_feed.surface_rect(parent.title)
-    if prect is None:
-        return
-    now = time.monotonic()
-    parent_moved = parent.seen_rect is not None and tuple(prect[:2]) != tuple(parent.seen_rect[:2])
-    parent.seen_rect = prect
-    for child in list(parent.children):
-        req = child.request
-        if req is None or child.window is None:
-            continue
-        # Retry a missing relationship, including surfaces created before
-        # the set_parent fix was hotswapped into the running app.
-        if (getattr(child, 'toplevel', None) and parent.toplevel
-                and not getattr(child, 'parent_linked', False)):
-            child.parent_linked = wayland_move.set_parent(child.toplevel, parent.toplevel)
-        crect = geometry_feed.surface_rect(child.title)
-        child_moved = (crect is not None and child.seen_rect is not None
-                       and tuple(crect[:2]) != tuple(child.seen_rect[:2]))
-        child.seen_rect = crect
-        if child.await_ack and child.last_sent_rect is not None:
-            if (crect is not None and tuple(crect[:2]) == tuple(child.last_sent_rect[:2])) \
-                    or now - child.sent_at > ACK_TIMEOUT_S:
-                child.await_ack = False
-                child_moved = False          # that was our placement landing
-        if (child_moved and not parent_moved and not req.pinned and not child.await_ack
-                and child.last_sent_rect is not None):
-            req.window_pos = (crect[0] - prect[0], crect[1] - prect[1])
-            from meltygui.core.windowing.window_visibility import native_user_window_position
-            native_user_window_position(req.draw_state, req.window_pos)
-            _debug(f'child {child.title!r} dragged: offset now {req.window_pos}')
-        pos = req.window_pos
-        width, height = glfw.get_window_size(child.window)
-        if geometry_feed.hypr_honors_geometry():
-            # The box is the CONTENT: the surface less the shadow inset.
-            child.activate()
-            inset = int(titlebar.window_inset())
-            width, height = max(1, width - 2 * inset), max(1, height - 2 * inset)
-        target = (int(prect[0] + pos[0]), int(prect[1] + pos[1]), int(width), int(height))
-        # Following a parent's POSITION only. Reissuing GLFW's size
-        # through the compositor races pending edge-solver commits and
-        # turns an ordinary resize into a second, foreign resize.
-        if child.last_sent_rect is None or target[:2] != child.last_sent_rect[:2]:
-            if crect is not None and tuple(crect[:2]) == target[:2]:
-                child.last_sent_rect = target       # already there
-            elif geometry_feed.place_window(child.title, target, resize=False,
-                                            initial=child.last_sent_rect is None):
-                # Initial placement is applied with the next buffer commit,
-                # even if this child would otherwise have no reason to draw.
-                if child.last_sent_rect is None:
-                    child.request_frame()
-                _debug(f'place {child.title!r} at {target} (parent {prect[:2]} + {pos})')
-                child.last_sent_rect = target
-                child.await_ack = True
-                child.sent_at = now
 
 
 # Window input -----------------------------------------------------------------------------
