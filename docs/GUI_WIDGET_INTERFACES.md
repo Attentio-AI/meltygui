@@ -71,10 +71,8 @@ a second copy of which popup is open.
   from the full values, independently of the display labels. Distinct
   objects with identical string representations need a better key before
   these examples can serve as general library views.
-- **What happens at the edge?** The sketches use ordinary horizontal flow.
-  At small widths the strip can run out of space. Compare wrapping with
-  putting remaining tabs in the existing dropdown. The heading opens on
-  press. Switching headings on hover is still a design choice.
+- **How should menu headings switch?** A press opens a heading.
+  Switching headings on hover is still a design choice.
 
 ### Compare installed widgets
 

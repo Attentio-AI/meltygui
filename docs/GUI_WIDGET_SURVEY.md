@@ -119,10 +119,8 @@ intact. I would settle the first three with callers before the second wave.
    alongside a row replaced through style. A
    string of draw-list commands in one body hides individual rows from
    selectors.
-4. **Overflow.** Compare wrapping tabs with putting the remaining tabs in a
-   dropdown. Keep the current choice visible and reach every choice at
-   narrow widths. Keep the pre-existing flag toggle gesture. Use Shift
-   for a list selection in the comparison.
+4. **Selection gestures.** Keep the existing flag toggle gesture. Use
+   Shift for a list selection in the comparison.
 5. **Filtering and finding.** `search_text=` filters rows. Existing
    `draw_editor(search=...)` navigates matches with surrounding text still
    visible. Keep both meanings. A folder search is a separate operation.
