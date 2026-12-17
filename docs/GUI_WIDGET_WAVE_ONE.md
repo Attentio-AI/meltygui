@@ -1,19 +1,31 @@
 # First widget wave
 
-**Proposed launch brief, 17 December 2026.** Compare three independent
-implementations of each of six assignments. This is a plan for 18 Opus
-agents. No candidate has been selected. The public API is listed in
+**Prepared 17 December 2026.** Compare three independent implementations
+of each of six assignments. This is a plan for 18 Opus agents. No
+candidate has been selected. The public API is listed in
 [the widget catalog](GUI_WIDGET_SURVEY.md#available-today).
 
 ## Shared caller
 
-Use [the playground](../examples/widget_playground.py) to edit inputs,
-switch between two instances and a floating window, change the style and
-inspect returns. Keep each comparison runnable from its own checkout.
-Give every candidate for one assignment the same inputs, calls and
-interactions. Start each from the same framework version and preserve
-the original example. Try another interaction after the first one works
-and keep the discovery available beside the comparison.
+Run the [comparison](../examples/widget_comparison.py) in the reference
+or a candidate folder. Pick a group along the top. Switch Default to
+Larger to change font and margins. Floating copy opens an independent
+instance. Width and height on Sizing can change separately. In Progress,
+click each job to advance it, then reverse the order. In Choices, look
+at the returned path and type when the captions match.
+
+```sh
+.venv/bin/python examples/widget_comparison.py
+.venv/bin/python tests/benchmark_widget_comparison.py
+```
+
+Keep both files unchanged. Each group is one function in the example.
+A missing public call is marked unavailable. After publishing a candidate
+with `.venv/bin/python stubs.py`, reopen the example. Missing features
+are printed separately from the checks for duplicate runs and idle work.
+Try the [playground](../examples/widget_playground.py) for editable inputs,
+style controls and the source editor. Keep any extra interaction in its own
+runnable example.
 
 The available values are `options=` in the planned API. The installed
 dropdown still takes `choices=`. Use `draw_dropdown(mode, MODES)` in the
@@ -69,10 +81,81 @@ Keep `item=` provisional until the comparison.
    implementation of each shared behavior into the next layer. The first
    integrated caller is the [file browser](GUI_WIDGET_CALLERS.md#1-browse-a-folder-and-preview-a-file).
 
-## Before launch
+## Reference observations
 
-Prepare a frozen comparison caller per group and run it against stock
-where the view exists. Capture existing failures separately. Start the
-six trios in named experimental worktrees with isolated saved state.
-Reserve desktop and benchmark time for each candidate. Keep the first
-wave independent of unresolved style design and Source API work.
+Measured 17 December 2026 in `~/Desktop/meltygui-widget-reference` on a
+reserved Wayland desktop with the OpenGL host and a GeForce RTX 4090.
+
+| Group | What the comparison starts with |
+| --- | --- |
+| A | In the 800 × 600 test host, both axes wrapping, Apply measures 47 × 17 px. String, Boolean, Integer, Float, Color and Dropdown each reserve 1 × 17 px. Change Width to Fixed to expose the field between Reset and After. |
+| B | The five inputs are visible as plain ImGui text for reference. There is no public `draw_text` yet. |
+| C | Unbounded drag fields are available. Neither field accepts the three numeric controls. Neither slider is published. |
+| D | Manual job steps and reordering work. There is no public progress view yet. |
+| E | Picking the current `src/main.py` again returns `(True, 'src/main.py')`. The second main.py returns `(True, 'tests/main.py')`. The mixed pair can return the string '1' as distinct from the integer. Radio and tabs are examples only. |
+| F | The caller supplies 0, 1 or 10,000 integer IDs, a query and matching titles in pairs. The last ID is 9999 with title Job 4999. There is no public list yet. |
+
+**Known failure in Floating copy.** The built-in dropdown popup can open
+behind a Melty window (Hub bug `302b22c97ed6`). In Sizing the pointer
+cannot pick Fixed in the copy. Opening Width and pressing Down, Enter
+changes Wrap to Fixed. Test pointer selection in Nested as well. Keep
+the floating case in view and report any difference from this baseline.
+
+The [comparison check](../tests/benchmark_widget_comparison.py) observed
+zero duplicate runs at mount and through ten more frames, and zero body
+runs during the last five frames, for all six groups at both sizes.
+Those numbers describe the available controls only. Check the actual
+gesture yourself after implementing a view.
+
+The following focused set passed 130 checks in 1.30 seconds. In the
+separate redraw benchmark, 512 children plus their parent took 3.416 ms
+median and 3.554 ms p95 to redraw. Unchanged frames took 0.164 ms median.
+These measure CPU submission, excluding GPU completion. Repeat timings
+on an otherwise quiet machine, one candidate at a time.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_button_view.py tests/test_gui_dropdown.py \
+    tests/test_gui_value.py tests/test_gui_edit_delivery.py tests/test_gui_any_view.py
+.venv/bin/python tests/benchmark_gui_redraw.py --trees 2:512 --frames 52 --warm 8 --hot \
+    --output .venv/comparison/redraw.json
+```
+
+## Worktrees and launch order
+
+Use `~/Desktop/meltygui-` followed by the suffix in the table. A1 is
+`~/Desktop/meltygui-size-intrinsic`. The numbers identify assignments
+within wave one. Record each Hub agent ID next to its assignment at launch.
+The suffix is a starting idea. Keep room for a better approach.
+
+| Group | 1 | 2 | 3 |
+| --- | --- | --- | --- |
+| A | `size-intrinsic` | `size-content` | `size-reservation` |
+| B | `text-lines` | `text-paragraph` | `text-flow` |
+| C | `number-drag` | `number-range` | `number-precision` |
+| D | `progress-fill` | `progress-track` | `progress-jobs` |
+| E | `choice-value` | `choice-label` | `choice-filter` |
+| F | `list-style` | `list-content` | `list-press` |
+
+Each experiment has its own Python 3.12 environment, copies of the
+native modules, ImGui and melty-meta, and its own MeltyGUI import path.
+The experiment interpreter sets HOME and the four XDG storage roots under
+`.venv/comparison/`. This applies to every Python process in that environment.
+`@save` files stay beside the module in that worktree. Use the interpreter
+directly from that folder. Running the comparison needs no arguments.
+Reserve an agent desktop when starting the interactive check and release
+it when done. Use A1 through F1, then A2 through F2 and A3 through F3
+for the separate quiet timing pass. Run implementation work in parallel.
+
+## Brief for each agent
+
+Read your assignment, the interface sketches and the reference observations.
+Use the comparison before changing anything. Make the smallest view you
+would enjoy writing again from memory. Keep application state with the caller
+and style choices outside the behavior. Flag a substantial increase in shared
+framework code. Use the result, then ask “What do I wish I could do next?”
+Try building that too. Keep the original comparison runnable.
+
+Bring back the worktree, runnable example, shortest useful caller, actual
+return values, comparison output, interactions tried and any failures.
+Identify shared changes and how another widget would reuse them. Leave the
+selection of a winner and integration to the review across all three.
