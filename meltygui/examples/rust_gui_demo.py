@@ -1,26 +1,15 @@
-"""Throwaway Rust @gui proving ground inside the existing tile manager.
+"""The four @gui bodies the prototype benchmarks bind to a native runtime.
 
-Both experimental hosts execute the SAME four Python bodies. The separate
-"Existing collection" mode deliberately includes production features absent
-from this prototype, so its ratio is not a wrapper-only speedup claim.
+tests/benchmark_gui_prototype.py, tests/benchmark_gui_full_app.py and
+tests/test_gui_prototype_rendering.py call `make_views(decorate, counts)` with
+`partial(_bind_native, runtime)` or `gui`, and feed them `sample_data(rows)`.
 """
-from collections import deque
 from collections.abc import MutableMapping
-from statistics import median
-from time import perf_counter_ns
 
 import meltygui_imgui as imgui
 
 from meltygui.core.conversion.dict_conversion import DictConversion
-from meltygui.core.core_render import render_func
-from meltygui.core.layout.tile_manager_core import TileManagerState, draw_tiles
-from meltygui.core.rendering.core_decoration import no_save_exclude
-from functools import partial
-from meltygui.core.rendering.gui_prototype import _new_native, _bind_native
-from meltygui.core.runtime.toggles import Tint, Toggles
-from meltygui.core.windowing.glfw_utils import request_render
-from meltygui.model.tile_model import Split, Tile
-from meltygui.view.header_view import flat_button as host_button
+from meltygui.core.runtime.toggles import Tint
 
 
 class ButtonState(DictConversion):
@@ -30,7 +19,7 @@ class ButtonState(DictConversion):
 
 
 def make_views(decorate, counts):
-    """Same bodies, layout and work for native and render_func host comparisons."""
+    """The same bodies, layout and work for every host the benchmarks compare."""
     gui = decorate
     views = {}
 
@@ -137,171 +126,5 @@ def make_views(decorate, counts):
     return views
 
 
-def python_gui(func=None, **decoration):
-    """Use the production wrapper with exactly the same experimental bodies."""
-    decoration.pop('events', None)
-    decoration = {'use_cache': False, 'show_bg': False, 'with_header': None, 'show_name': False,
-                  'disable_scroll': True, 'tint': (.22, .34, .45), **decoration}
-    if func is None:
-        return lambda function: python_gui(function, **decoration)
-    # The production registry is keyed by function name; these experimental
-    # copies must not replace RenderFuncs.draw_int/draw_float/draw_collection.
-    func.__name__ = f'prototype_python_{func.__name__}'
-    return render_func(func, **decoration)
-
-
 def sample_data(rows):
     return {f'Row {index:04d}': {'count': index, 'gain': index / 10.0} for index in range(rows)}
-
-
-@no_save_exclude('runtime', 'native_views', 'python_views', 'native_counts', 'python_counts',
-                 'native_times', 'python_times', 'native_stats', 'tree')
-class PrototypeState(DictConversion):
-    def __init__(self):
-        super().__init__()
-        self.rows = 25
-        self.baseline = 'Same bodies'
-        self.render_python = True
-        self.render_native = True
-        self.native_counts, self.python_counts = [0], [0]
-        self.runtime = _new_native()
-        self.native_views = make_views(partial(_bind_native, self.runtime), self.native_counts)
-        self.python_views = make_views(python_gui, self.python_counts)
-        self.native_times, self.python_times = deque(maxlen=120), deque(maxlen=120)
-        self.native_stats = {}
-        self.native_data, self.python_data = sample_data(self.rows), sample_data(self.rows)
-        self.tree = Split('x', [
-            Tile('Python comparison', render_func=draw_python_panel, input_value=self),
-            Tile('Rust @gui', render_func=draw_native_panel, input_value=self),
-        ])
-
-    def reset(self, rows=None):
-        self.rows = self.rows if rows is None else rows
-        self.native_data, self.python_data = sample_data(self.rows), sample_data(self.rows)
-        self.native_times.clear()
-        self.python_times.clear()
-
-
-def timing_label(samples):
-    if not samples:
-        return 'Warming up'
-    ordered = sorted(samples)
-    return f'{median(ordered):.2f} ms median   {ordered[int((len(ordered) - 1) * .95)]:.2f} ms p95'
-
-
-@render_func(tint=(.22, .32, .46), use_cache=False, with_header=None, disable_scroll=False)
-def draw_python_panel(input_value: object, draw_state=None, mouse_pos=(-1, -1)):
-    state = input_value
-    imgui.text(f'Python @render_func  |  {state.baseline}')
-    imgui.text(timing_label(state.python_times))
-    imgui.text(f'{state.rows} rows   {state.python_counts[0]} body calls' if state.baseline == 'Same bodies'
-               else f'{state.rows} rows   Production collection and controls')
-    imgui.separator()
-    if not state.render_python:
-        imgui.text('Python panel paused. Resume it for the side-by-side comparison.')
-        return False, state
-    state.python_counts[0] = 0
-    start = perf_counter_ns()
-    if state.baseline == 'Same bodies':
-        changed, value = state.python_views['draw_collection'](
-            state.python_data, name='Values', width=draw_state.content_width - 12,
-            mouse_pos=imgui.get_mouse_pos(), child_kwargs={'precision': 3})
-    else:
-        from meltygui.view.collection_view import draw_collection
-        # Select the actual render_func host for nested collections too. This
-        # is a local experiment setting; restore the user's global immediately.
-        previous = Toggles.Collection.fast_draw_collection
-        Toggles.Collection.fast_draw_collection = False
-        try:
-            changed, value = draw_collection(
-                state.python_data, name='Values', width=draw_state.content_width - 12,
-                use_cache=False, expanded=True, child_kwargs={'use_cache': False, 'expanded': True})
-        finally:
-            Toggles.Collection.fast_draw_collection = previous
-    state.python_times.append((perf_counter_ns() - start) / 1e6)
-    if changed:
-        state.python_data = value
-    return changed, state
-
-
-@render_func(tint=(.18, .41, .33), use_cache=False, with_header=None, disable_scroll=False)
-def draw_native_panel(input_value: object, draw_state=None, style_manager=None):
-    state = input_value
-    imgui.text('Rust @gui  |  Dynamic native fields')
-    imgui.text(timing_label(state.native_times))
-    imgui.text(f'{state.rows} rows   {state.native_counts[0]} body calls')
-    imgui.separator()
-    if not state.render_native:
-        imgui.text('Rust panel paused.')
-        return False, state
-    state.native_counts[0] = 0
-    state.runtime.begin_frame(owner=draw_state, width=draw_state.content_width - 12,
-                              mouse_pos=imgui.get_mouse_pos(), style_manager=style_manager)
-    try:
-        start = perf_counter_ns()
-        changed, value = state.native_views['draw_collection'](
-            state.native_data, name='Values', child_kwargs={'precision': 3})
-        state.native_times.append((perf_counter_ns() - start) / 1e6)
-        state.native_stats = state.runtime.stats()
-    finally:
-        state.runtime.end_frame()
-    if changed:
-        state.native_data = value
-    return changed, state
-
-
-def close_prototype(draw_state):
-    state = draw_state.misc.get('prototype_state')
-    if state is not None:
-        state.runtime.clear()
-
-
-@render_func(tint=(.22, .28, .33), use_cache=False, live=True, disable_scroll=True,
-             on_cleanup=close_prototype)
-def draw_rust_gui_demo(input_value: object, draw_state=None,
-                       prototype_state: PrototypeState = None, tile_state: TileManagerState = None):
-    state = prototype_state
-    imgui.text('Rust @gui prototype')
-    imgui.text('Drag numbers to edit. Click collection headers to collapse. Resize the tile divider.')
-    for index, count in enumerate((25, 100, 300, 1000)):
-        if index:
-            imgui.same_line()
-        if host_button(f'{count} rows', draw_state, f'rows-{count}', width=100):
-            state.reset(count)
-    imgui.same_line()
-    if host_button('Reset values', draw_state, 'reset', width=110):
-        state.reset()
-    if host_button(f'Baseline: {state.baseline}', draw_state, 'baseline', width=230):
-        state.baseline = 'Existing collection' if state.baseline == 'Same bodies' else 'Same bodies'
-        state.python_times.clear()
-        state.native_times.clear()
-    imgui.same_line()
-    if host_button('Pause Python' if state.render_python else 'Resume Python',
-                   draw_state, 'pause-python', width=145):
-        state.render_python = not state.render_python
-        state.python_times.clear()
-        state.native_times.clear()
-    imgui.same_line()
-    if host_button('Pause Rust' if state.render_native else 'Resume Rust',
-                   draw_state, 'pause-rust', width=130):
-        state.render_native = not state.render_native
-        state.python_times.clear()
-        state.native_times.clear()
-    if state.render_native and state.render_python and state.native_times and state.python_times:
-        ratio = median(state.python_times) / max(.00001, median(state.native_times))
-        imgui.text(f'{ratio:.1f}x collection wall-time ratio   '
-                   f'Rust wrapper: {state.native_stats.get("wrapper_us", 0) / 1000:.2f} ms   '
-                   f'{state.native_stats.get("fields", 0)} dynamic fields')
-    else:
-        imgui.text('Warming up comparison' if state.render_native and state.render_python
-                   else 'Comparison paused; timing the active panel only')
-    imgui.text('Same bodies isolates host costs. Existing collection also includes its production features.')
-    imgui.text('Both panels share one frame. Pause Python to try the native controls at full speed.')
-    changed = draw_tiles(state.tree, draw_state, tile_state=tile_state,
-                         content_top=imgui.get_cursor_screen_pos()[1],
-                         use_cache=False,
-                         multi_instance_renderers=(draw_python_panel, draw_native_panel))
-    # This app is explicitly a continuous benchmark. Time drawing, not waiting
-    # for input or replaying a previously captured texture.
-    request_render()
-    return changed, input_value

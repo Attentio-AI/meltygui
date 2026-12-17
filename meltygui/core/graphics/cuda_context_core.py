@@ -18,7 +18,6 @@ class CudaContextRuntime:
     def __init__(self):
         self.contexts = {}
         self.kernels = {}
-        self.legacy_kernels = None
         self.primary_context = None
         self.primary_thread = None
         self.last_logged = None

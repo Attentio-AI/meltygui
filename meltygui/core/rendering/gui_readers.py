@@ -17,8 +17,8 @@ A retained view runs again only when it is asked to, so a model that swaps in
 a result on a worker thread has to say who read the old one: without this a
 cached root keeps passing the value it read on its last run. `note` costs a
 context lookup; `wake` is `RetainedGui.wake`, the one cache call a worker
-may make (from a view's body, `wake_next` for a reader that already ran). A host that runs its root on every frame (`use_cache=False`, the
-legacy host) has no reading view: `wake` then only asks for a frame.
+may make (from a view's body, `wake_next` for a reader that already ran). An immediate root that runs on every frame (`use_cache=False`) has no
+reading view: `wake` then only asks for a frame.
 """
 import weakref
 

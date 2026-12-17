@@ -1,7 +1,7 @@
 """Code suggestions, signature hints and import fixes for an `Editor`.
 
 The ranking, snippet, member and import logic is the pure code of
-`text_editor.py`; this module only sequences it over a `Document`. The legacy
+`python.py`; this module only sequences it over a `Document`. Those
 helpers keep their caches on whatever object they are given: `Bag` is that
 object here. The candidates are the names the session's `Source` found
 bound around the caret (`Editor.names`); helpers that read around the caret
@@ -114,7 +114,7 @@ class Menu:
 
 
 class Bag:
-    """Attribute store for the legacy completion helpers."""
+    """Attribute store for the completion helpers of python.py."""
     text_cursor_pos = 0
     base = 0           # where the window the helpers are given starts in the text
     site = None        # the armed snippet trigger: (offset in the text, trigger)
@@ -127,9 +127,6 @@ class Bag:
     @_ac_snip_site.setter
     def _ac_snip_site(self, found):
         self.site = found and (found[0] + self.base, found[1])
-
-    def invalidate_up(self):
-        pass
 
 
 class Suggest(Menu):
@@ -366,7 +363,7 @@ class Suggest(Menu):
                 if doc.slice(doc.start(line), anchor).strip():
                     rows = [(name, kind) for name, kind in rows if kind != 'kw' or name in EXPRESSION_WORDS]
                 # A buffer that is its whole file has every module-level name in the pool. Only a part of
-                # a file needs the file's own table for them, which the legacy roster reads on this thread.
+                # a file needs the file's own table for them, which `_ac_import_rows` reads on this thread.
                 whole = ed.numbers.table is None and ed.numbers.first == 1
                 rows = self.shortcuts(rows, prefix, anchor, None if whole else address, keep)
         if prefix != was:
@@ -381,7 +378,7 @@ class Suggest(Menu):
             self.describe(ed, anchor, receiver, owner, path, roster, wake)
 
     def shortcuts(self, rows, prefix, anchor, address, keep):
-        """Merge import shortcut rows. The legacy merge rescans the loaded
+        """Merge import shortcut rows. The merge (python.py) rescans the loaded
         modules on every call, so it runs once per word; further letters
         narrow its result here."""
         bag = self.bag
@@ -416,8 +413,7 @@ class Suggest(Menu):
         bag.text_cursor_pos = doc.caret
         if (bag._ac_import_stmts or {}).get(pick):
             # An import shortcut: its statement goes to the top of the text.
-            address = SimpleNamespace(path=path, start=None) if path else None
-            imported = helper._ac_apply_auto_import(bag, pick, address, doc.text)
+            imported = helper._ac_apply_auto_import(bag, pick, doc.text)
             if imported != doc.text:
                 edit.rewrite(doc, imported, bag.text_cursor_pos)
         self.close()
@@ -529,7 +525,7 @@ def tinted(roster, path, receiver):
 def fix_import(ed, statement, path=None):
     """Apply one missing import quick fix. True if the text changed."""
     doc = ed.doc
-    changed, text = tools()._apply_import_fix(statement, None, doc.text)
+    changed, text = tools()._apply_import_fix(statement, doc.text)
     if changed:
         edit.rewrite(doc, text)
     return changed

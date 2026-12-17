@@ -15,19 +15,14 @@ dependencies = [
     "meltygui-imgui>=2.0.7,<2.0.22",
     "glfw>=2.10; sys_platform != 'ios'", "PyOpenGL>=3.1.7; sys_platform != 'ios'",
     "PyOpenGL-accelerate>=3.1.7; sys_platform != 'ios'",
-    "numpy>=1.26", "libcst>=1.4", "jedi>=0.19", "Pygments>=2.18", "freetype-py>=2.4",
-    "watchdog>=4", "pillow>=10", "rtree>=1.2", "packaging>=24", "tomlkit>=0.13",
-    "httpx>=0.27", "anthropic>=0.40", "pyte>=0.8", "psutil>=6; sys_platform != 'ios'", "rich>=13",
-    "symspellpy>=6.7", "mcp>=2.0", "uvicorn>=0.30", "paramiko>=3.5",
+    "numpy>=1.26", "jedi>=0.19", "Pygments>=2.18", "freetype-py>=2.4",
+    "watchdog>=4", "pillow>=10", "packaging>=24",
+    "rich>=13", "symspellpy>=6.7", "paramiko>=3.5",
     "melty-meta>=0.1",
 ]
 
 [project.optional-dependencies]
 tensor = ["torch>=2.2", "meltygui-pycuda>=2026.3,<2026.4; sys_platform == 'linux'"]
-# The Claude Code chat backend (meltygui.chat.claude_code); imported on the first conversation.
-claude = ["claude-agent-sdk>=0.2.152"]
-input = ["evdev>=1.7; sys_platform == 'linux'", "pynput>=1.7"]
-profile = ["line-profiler>=4"]
 
 [dependency-groups]
 dev = ["pytest>=8", "build>=1.2", "PyGLM>=2.8"]
@@ -37,11 +32,11 @@ dev = ["pytest>=8", "build>=1.2", "PyGLM>=2.8"]
 packages = ["meltygui"]
 exclude = ["**/.melty"]
 
-# Compiles the Rust `Source` extension into the package (hatch_build.py).
+# Compiles the Rust `Source` and `@gui` host extensions into the package (hatch_build.py).
 [tool.hatch.build.targets.wheel.hooks.custom]
 
 [tool.hatch.build.targets.sdist]
-include = ["/meltygui", "/tests", "/examples", "/tools/native_wheels", "/tools/release.py", "/tools/build_source.py", "/hatch_build.py", "/native/source/src", "/native/source/Cargo.toml", "/native/source/Cargo.lock", "/README.md", "/LICENSE", "/docs/APPS.md", "/docs/INPUT_RECORDING.md", "/docs/DEVELOPMENT.md", "/docs/SUPPORT_WHEELS.md", "/docs/PUBLISHING.md", "/pyproject.toml"]
+include = ["/meltygui", "/tests", "/examples", "/tools/native_wheels", "/tools/release.py", "/tools/build_source.py", "/tools/build_gui_prototype.py", "/hatch_build.py", "/native/source/src", "/native/source/Cargo.toml", "/native/source/Cargo.lock", "/native/gui_prototype/src", "/native/gui_prototype/build.rs", "/native/gui_prototype/Cargo.toml", "/native/gui_prototype/Cargo.lock", "/README.md", "/LICENSE", "/docs/APPS.md", "/docs/INPUT_RECORDING.md", "/docs/DEVELOPMENT.md", "/docs/SUPPORT_WHEELS.md", "/docs/PUBLISHING.md", "/pyproject.toml"]
 exclude = ["**/.melty"]
 
 [tool.pytest.ini_options]
@@ -50,19 +45,12 @@ markers = [
     "style_internal: exercises a specific style implementation, excluded from cross-engine comparisons",
 ]
 
-[tool.melty.tasks."Run examples/tile_manager.py"]
-cmd = "python tile_manager.py"
+[tool.melty.tasks."Run examples/gui_editor_tree.py"]
+cmd = "python gui_editor_tree.py"
 cwd = "examples"
-module = "examples/tile_manager.py"
+module = "examples/gui_editor_tree.py"
 
-[tool.melty.tasks."Run examples/tile_manager.py".env]
-
-[tool.melty.tasks."Run examples/example_ui.py"]
-cmd = "python example_ui.py"
-cwd = "examples"
-module = "examples/example_ui.py"
-
-[tool.melty.tasks."Run examples/example_ui.py".env]
+[tool.melty.tasks."Run examples/gui_editor_tree.py".env]
 
 [tool.melty.tasks."Run examples/rust_example.py"]
 cmd = "python rust_example.py"

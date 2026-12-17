@@ -322,6 +322,7 @@ def test_end_to_end_fullscreen_draw_into_fbo(st):
     fb = st.fbo("target", 8, 8)
     with fb:
         gl.glDisable(gl.GL_DEPTH_TEST)
+        gl.glDisable(gl.GL_SCISSOR_TEST)  # earlier GL tests may leave a scissor box on
         gl.glClearColor(0.0, 0.0, 0.0, 0.0)
         gl.glClear(gl.GL_COLOR_BUFFER_BIT | gl.GL_DEPTH_BUFFER_BIT)
         sf(st, fill=1.0)

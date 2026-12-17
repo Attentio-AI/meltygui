@@ -6,15 +6,33 @@ framework's hotkey, which pops the stack and has each change re-apply itself.
 A step holds the splices of one command, never whole texts, so a keystroke in
 a multi megabyte buffer records a few characters.
 
-Typing folds into the step before it by the framework's own rule
-(`UndoManager._typing_continues`, here for splices): same direction, at the
-run's caret edge, until a new word starts. Importing this module loads the
-undo manager; `syntax.warm` does that off the render thread.
+Typing folds into the step before it as IntelliJ merges commands: same
+direction, at the run's caret edge (`edge`), until a new word starts
+(`word_starts`). Importing this module loads the undo manager; `syntax.warm`
+does that off the render thread.
 """
 import time
 
 from meltygui.core.rendering.core_decoration import Core
-from meltygui.state.core_undo import Change, UndoManager, _TypingEdit, _run_edge, _word_starts
+from meltygui.state.core_undo import Change, UndoManager
+
+
+def edge(kind, pos, text, prev_end):
+    """(edit_end, edge_char) of a typing run once a `kind` edit of `text`
+    at offset `pos` joins it: the caret after the edit, and the last
+    character typed in typing order (a Backspace run's first removed, a
+    Delete run's last). A run's first delete reads as Backspace."""
+    if kind == 'insert':
+        return pos + len(text), text[-1]
+    backspace = prev_end is None or pos + len(text) == prev_end
+    return pos, (text[0] if backspace else text[-1])
+
+
+def word_starts(run):
+    """A new word starts inside `run` (a non-space right after whitespace):
+    each word is its own undo step. `run` is the step's edge char and the new
+    keystrokes in typing order."""
+    return any(run[at - 1].isspace() and not run[at].isspace() for at in range(1, len(run)))
 
 
 class Step(Change):
@@ -25,9 +43,9 @@ class Step(Change):
 
     def __init__(self, ed, part, before, after, kind, group):
         low, old, new = part
-        edge = _run_edge(_TypingEdit(kind, low, new or old), low, None) if kind else (None, '')
+        end, char = edge(kind, low, new or old, None) if kind else (None, '')
         super().__init__(ed, old, new, t=time.time(), direction=kind or 'replace', group_id=group,
-                         frame=Core.melty.frame_count, edit_end=edge[0], edge_char=edge[1], sealed=kind is None)
+                         frame=Core.melty.frame_count, edit_end=end, edge_char=char, sealed=kind is None)
         self.parts, self.before, self.after = [part], before, after
         self.version = ed.doc.version
         self.drag = None           # the offset of the token an inline widget is dragging
@@ -78,15 +96,15 @@ def record(ed, low, old, new, before, after):
         else:
             part = None
         from meltygui.core.runtime.toggles import Toggles
-        if part is not None and not (Toggles.CodeEditor.undo_word_steps and _word_starts(top.edge_char + typed)):
+        if part is not None and not (Toggles.CodeEditor.undo_word_steps and word_starts(top.edge_char + typed)):
             top.parts[0] = part
-            top.edit_end, top.edge_char = _run_edge(_TypingEdit(kind, low, text), low, top.edit_end)
+            top.edit_end, top.edge_char = edge(kind, low, text, top.edit_end)
             top.old, top.new, top.after, top.version = part[1], part[2], after, doc.version
             top.t, top.frame = time.time(), Core.melty.frame_count
             ed.step = top
             return
     # A new step. It joins the group of a change another view recorded for
-    # the same user action (a frame or two ago), as `UndoManager.record` does.
+    # the same user action (a frame or two ago: `UndoManager.GROUP_FRAME_WINDOW`).
     group = None
     if top is not None and Core.melty.frame_count - top.frame <= UndoManager.GROUP_FRAME_WINDOW:
         group = top.group_id

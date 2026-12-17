@@ -7,12 +7,9 @@ would, so the whole marker/window/watcher stack works unchanged.
 How the rendezvous holds with NO live_view tokens in the file: every injected
 call is stamped with the ORIGINAL line number of the assignment it follows
 (ast.copy_location), and the twin compiles against the real co_filename. At
-publish time, capture-side site resolution for a line that has no live_view
-call falls back to the statement's own CST key — ('x',), ('if##0', 'z'), or a
-('line:N',) key for statements the dict conversion doesn't surface (aug-
-assigns, while/with bodies — which therefore get coverage here that manual
-live_view() calls can't anchor). The store object resolves by co_filename +
-lineno to the ORIGINAL function, not the twin.
+publish time the key is the assignment's line and name, `line:N#name`
+(live_view.twin_snap). The store object resolves by co_filename + lineno to
+the ORIGINAL function, not the twin.
 
 The twin is rebuilt per code version: the cache keys on the original
 function's CURRENT __code__ identity, and hotswap replaces __code__ in place,
@@ -31,22 +28,19 @@ import linecache
 import sys
 import textwrap
 import weakref
-from pathlib import Path
 
-from meltygui.code.live_view import live_view
+from meltygui.code.locate import current
 from meltygui.code.live_view import twin_snap
 from meltygui.code.live_view import twin_ret
 from meltygui.code.live_view import _loop_name
 
-# id(original __code__) -> ((source mtime, pending gen), twin function |
-# original on fallback). Identity-keyed for the same reason as
-# live_view._sites: code objects compare equal across files; weakref.finalize
-# evicts when hotswap drops the lastref. The signature is the SEAMLESS-EDIT
-# half: the twin builds from the file's IN-MEMORY text (disk + PendingSave
-# splices - deferred saves never reach disk before shutdown), so both a plain
-# disk save (mtime) and a queued editor edit (pending gen) rebuild the twin
-# even though fn.__code__ hasn't been hotswapped - otherwise Run keeps
-# replaying the pre-edit code and "nothing updates".
+# id(original __code__) -> (the file's version, twin function | original on
+# fallback). Identity-keyed for the same reason as live_view._sites: code
+# objects compare equal across files; weakref.finalize evicts when hotswap
+# drops the last ref. The twin builds from the file's text as the editor has
+# it (`locate.current`: an open `File`, else the disk), so an edit rebuilds
+# the twin even though fn.__code__ hasn't been hotswapped - otherwise Run
+# keeps replaying the pre-edit code and "nothing updates".
 _twins = {}
 
 _SNAP_NAME = "__lv_view__"
@@ -137,11 +131,8 @@ def _stamp_error_line(target, twin, exc):
 
 def instrumented_twin(fn):
     """The instrumented twin of `fn` for its CURRENT SOURCE — cached, rebuilt
-    after a hotswap (new __code__), a plain disk save (new mtime), OR a
-    deferred in-editor edit (new PendingSave gen: the twin compiles from the
-    file's in-memory text, the same text Ctrl+Enter's hotswap compiles, so
-    Run executes the latest code even though deferred saves never reach
-    disk). Returns `fn` itself when instrumentation isn't possible, so
+    after a hotswap (new __code__) or an edit of its file (`locate.current`'s
+    version). Returns `fn` itself when instrumentation isn't possible, so
     callers never need a fallback."""
     try:
         fn = inspect.unwrap(fn)
@@ -150,18 +141,13 @@ def instrumented_twin(fn):
     code = getattr(fn, "__code__", None)
     if code is None:
         return fn
-    try:
-        mtime = Path(code.co_filename).stat().st_mtime
-    except OSError:
-        mtime = None
-    sig = (mtime, _pending_gen(code.co_filename))
+    text, sig = current(code.co_filename)
     cached = _twins.get(id(code))
     if cached is not None and cached[0] == sig:
         return cached[1]
-    pending = _pending_state(code.co_filename)[1]   # O(file) - miss only
     try:
         linecache.checkcache(code.co_filename)  # getsourcelines must see the save
-        twin = _build_twin(fn, pending)
+        twin = _build_twin(fn, text)
     except Exception as e:
         print(f"live_instrument: falling back to uninstrumented "
               f"{getattr(fn, '__qualname__', fn)}: {e!r}", file=sys.stderr)
@@ -172,103 +158,33 @@ def instrumented_twin(fn):
     return twin
 
 
-def _pending_gen(path):
-    """Combined pending-edit generation for `path` — the CHEAP half of the
-    cache signature (dict lookups only; never builds text). Sums the raw and
-    resolved Path keys: queue_save keys the counter on the address's own
-    path value (new_converters does the same dual lookup); only monotonicity
-    matters."""
-    try:
-        from meltygui.editor.pending_save import PendingSave
-        p = Path(path)
-        gen = PendingSave.pending_gen_for(p)
-        try:
-            rp = p.resolve()
-            if rp != p:
-                gen += PendingSave.pending_gen_for(rp)
-        except OSError:
-            pass
-        return gen
-    except Exception:
-        return 0
-
-
-def _pending_state(path):
-    """(pending edit generation, in-memory file text | None) for a
-    co_filename. The text build is O(file) (current_file_text splices) — a
-    MISS-only cost: callers compare a (mtime, _pending_gen) signature first
-    and only then call this. gen 0 → nothing queued → (0, None) and the twin
-    builds straight from disk via getsourcelines."""
-    gen = _pending_gen(path)
-    if not gen:
-        return 0, None
-    try:
-        from meltygui.editor.pending_save import PendingSave
-        return gen, PendingSave.current_file_text(Path(path))
-    except Exception:
-        return gen, None
-
-
-def _delta_above(path, lineno):
-    """Net line-count change of queued span edits fully ABOVE 1-indexed disk
-    line `lineno` — bridges the live code's DISK coordinates (the
-    co_firstlineno invariant) to positions in the pending text; the same sum
-    text_editor's _pending_line_delta computes, without its buffer-cache
-    plumbing."""
-    from meltygui.editor.pending_save import PendingSave
-    try:
-        rp = Path(path).resolve()
-    except OSError:
-        return 0
-    delta = 0
-    for addr, (codec, kwargs) in list(PendingSave.pending_saves.items()):
-        data = kwargs.get("data")
-        start, end = getattr(addr, "start", None), getattr(addr, "end", None)
-        if (not isinstance(data, str) or start is None or end is None
-                or end > lineno - 1):
-            continue
-        try:
-            if Path(addr.path).resolve() != rp:
-                continue
-        except OSError:
-            continue
-        d = data[:-1] if data.endswith("\n") else data
-        delta += (d.count("\n") + 1) - (end - start)
-    return delta
-
-
-def _fn_source(fn, pending):
-    """(source text incl. decorators, 1-indexed anchor line in DISK coords)
-    of the function's CURRENT code. With nothing queued (`pending` is None)
-    this is exactly inspect.getsourcelines. Otherwise the def is located in
-    the pending text — by name, nearest its expected (delta-shifted) line —
-    and the anchor maps BACK to disk coordinates so the injected snapshot
-    linenos keep matching the hotswapped code's disk-coord stamps and the
-    editor overlay's line math (disk span start + pending-relative offset)."""
-    if pending is None:
+def _fn_source(fn, text):
+    """(source text incl. decorators, 1-indexed first line) of the function
+    in `text`, its file as the editor has it: the def of its name nearest
+    the line its running code starts at. Without a text (unreadable), or
+    when the def is gone from it, inspect.getsourcelines."""
+    if text is None:
         src_lines, start = inspect.getsourcelines(fn)
         return "".join(src_lines), start
     code = fn.__code__
-    delta = _delta_above(code.co_filename, code.co_firstlineno)
-    want = code.co_firstlineno + delta
+    want = code.co_firstlineno
     best = None
-    for node in ast.walk(ast.parse(pending)):
+    for node in ast.walk(ast.parse(text)):
         if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and node.name == code.co_name):
             score = abs(node.lineno - want)
             if best is None or score < best[0]:
                 best = (score, node)
-    if best is None:        # def renamed/deleted in the pending text
+    if best is None:        # def renamed/deleted in the text
         src_lines, start = inspect.getsourcelines(fn)
         return "".join(src_lines), start
     node = best[1]
     start = min([node.lineno] + [d.lineno for d in node.decorator_list])
-    lines = pending.split("\n")
-    return ("\n".join(lines[start - 1:node.end_lineno]) + "\n",
-            start - delta)
+    lines = text.split("\n")
+    return "\n".join(lines[start - 1:node.end_lineno]) + "\n", start
 
 
-def _build_twin(fn, pending=None):
+def _build_twin(fn, text=None):
     code = fn.__code__
     if code.co_freevars:
         return fn  # a standalone def can't rebind another frame's cells
@@ -276,7 +192,7 @@ def _build_twin(fn, pending=None):
                         | inspect.CO_ASYNC_GENERATOR):
         return fn
 
-    src, start = _fn_source(fn, pending)
+    src, start = _fn_source(fn, text)
     tree = ast.parse(textwrap.dedent(src))
     ast.increment_lineno(tree, start - 1)
     fdef = tree.body[0]
@@ -292,8 +208,7 @@ def _build_twin(fn, pending=None):
 
     # A COPY of the function's globals: the twin's def lands here instead of
     # the real module (no name pollution). The snap name is twin_snap - the
-    # fast line-keyed publish path (no per-span libcst site resolution; see
-    # live_view.twin_snap) - bound directly and crucially with NO wrapper
+    # fast line-keyed publish path (no site resolution; see live_view.twin_snap) - bound directly and crucially with NO wrapper
     # call in between: it reads sys._getframe(1), so the injected call must
     # be the twin's own frame for the stamp to carry the original
     # assignment's file + line. Manual live_view() calls in the body still

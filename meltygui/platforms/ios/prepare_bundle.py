@@ -15,14 +15,7 @@ import uuid
 
 
 def prepare_imports(bundle):
-    """Keep only source and the render index; the device persists import caches."""
-    import runpy
-    toolkit = Path(bundle) / 'app_packages/meltygui'
-    discovery = toolkit / 'core/runtime/public_exports.py'
-    if discovery.is_file():
-        write_exports = runpy.run_path(str(discovery)).get('write_render_exports')
-        if write_exports is not None:
-            write_exports(toolkit)
+    """Keep only source; the device persists import caches."""
     for folder in ('python', 'host', 'app_packages'):
         for cache in (Path(bundle) / folder).rglob('*.pyc'):
             cache.unlink()

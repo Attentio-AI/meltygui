@@ -1,15 +1,14 @@
-"""Evaluate Python in the live launcher process via MCP.
+"""Run Python on the render thread of a live app, from any other thread.
 
-When a studio session is running the snippet runs on the render thread (GL
-context current, safe to read/poke Melty + imgui state) via a post_frame
-hand-off, mirroring screenshot.py; otherwise it runs inline on the caller's
-thread (fine for pure-Python inspection of launcher/server state).
+`request_eval(code)` and `request_call(fn)` queue the work and block until the
+next frame's post-render (core/melty.py calls `process_evals`) has run it, with
+the GL context current and Melty + imgui state safe to read and poke. An agent's
+tool or an inspection bridge rides this; `Melty` is pre-bound for `code`, import
+anything else. A trailing expression's repr is returned with captured
+stdout/stderr.
 
-`Melty` and `server`/`model_server` are pre-bound; import anything else you
-need. A trailing expression's repr is returned alongside captured stdout/stderr.
-
-This is arbitrary in-process code execution — intended for inspecting and
-poking live state while iterating.
+This is arbitrary in-process code execution, meant for inspecting and poking
+live state while iterating.
 """
 
 import threading
@@ -18,28 +17,7 @@ _pending = []
 _lock = threading.Lock()
 
 
-def _build_namespace(extra=None):
-    ns = {"__builtins__": __builtins__}
-    try:
-        from meltygui.core.melty import Melty
-        ns["Melty"] = Melty
-        # Conveniences reachable from Melty: the studio (vis) and the root
-        # AppModel (vis.root). Everything here derives from Melty.
-        vis = getattr(Melty, "vis", None)
-        if vis is not None:
-            ns["vis"] = vis
-            root = getattr(vis, "root", None)
-            if root is not None:
-                ns["app"] = root
-                ns["root"] = root
-    except Exception:
-        pass
-    if extra:
-        ns.update(extra)
-    return ns
-
-
-def _run_code(code, extra=None):
+def _run_code(code):
     """Execute `code`, returning (stdout_text, result_repr_or_None, error_or_None).
 
     Tries to evaluate it as a single expression first (to capture a value);
@@ -48,8 +26,9 @@ def _run_code(code, extra=None):
     import io
     import contextlib
     import traceback
+    from meltygui.core.melty import Melty
 
-    ns = _build_namespace(extra)
+    ns = {"__builtins__": __builtins__, "Melty": Melty}
     buf = io.StringIO()
     result = None
     error = None
@@ -70,22 +49,8 @@ def _run_code(code, extra=None):
     return buf.getvalue(), result, error
 
 
-def request_eval(code, model_server, timeout=10.0):
-    """Run `code` and return formatted text (where it ran + stdout + result/error)."""
-    extra = {"server": model_server, "model_server": model_server}
-
-    studio_running = False
-    try:
-        studio_running = model_server._studio_running()
-    except Exception:
-        pass
-
-    if not studio_running:
-        out, result, error = _run_code(code, extra)
-        return _format(out, result, error, where="launcher thread (no studio)")
-
-    req = {"code": code, "extra": extra, "event": threading.Event(),
-           "out": "", "result": None, "error": None}
+def _wait(req, timeout):
+    """Queue `req` for the render thread, wake it, and wait. False on timeout."""
     with _lock:
         _pending.append(req)
     try:
@@ -93,50 +58,33 @@ def request_eval(code, model_server, timeout=10.0):
         request_render()  # force a frame so the request is served soon
     except Exception:
         pass
-
-    if not req["event"].wait(timeout):
-        with _lock:
-            if req in _pending:
-                _pending.remove(req)
-        return f"timed out after {timeout:.0f}s waiting for the render thread"
-    return _format(req["out"], req["result"], req["error"], where="render thread")
-
-
-def request_call(fn, model_server, timeout=10.0):
-    """Run the no-arg callable `fn` on the render thread (inline when no
-    studio is running) and return `(result, error_text)`. The typed MCP
-    query tools (mcp_query.py) ride this instead of eval_python's source
-    string: same queue, same post_frame drain, a Python value back."""
-    import traceback
-    studio_running = False
-    try:
-        studio_running = model_server._studio_running()
-    except Exception:
-        pass
-    if not studio_running:
-        try:
-            return fn(), None
-        except Exception:
-            return None, traceback.format_exc()
-
-    req = {"fn": fn, "event": threading.Event(), "result": None, "error": None}
+    if req["event"].wait(timeout):
+        return True
     with _lock:
-        _pending.append(req)
-    try:
-        from meltygui.core.windowing.glfw_utils import request_render
-        request_render()
-    except Exception:
-        pass
-    if not req["event"].wait(timeout):
-        with _lock:
-            if req in _pending:
-                _pending.remove(req)
+        if req in _pending:
+            _pending.remove(req)
+    return False
+
+
+def request_eval(code, timeout=10.0):
+    """Run `code` and return formatted text (stdout + result/error)."""
+    req = {"code": code, "event": threading.Event(), "out": "", "result": None, "error": None}
+    if not _wait(req, timeout):
+        return f"timed out after {timeout:.0f}s waiting for the render thread"
+    return _format(req["out"], req["result"], req["error"])
+
+
+def request_call(fn, timeout=10.0):
+    """Run the no-arg callable `fn` on the render thread and return
+    `(result, error_text)`: the same queue as request_eval, a Python value back."""
+    req = {"fn": fn, "event": threading.Event(), "result": None, "error": None}
+    if not _wait(req, timeout):
         return None, f"timed out after {timeout:.0f}s waiting for the render thread"
     return req["result"], req["error"]
 
 
 def process_evals():
-    """Run pending eval requests on the render thread. Call from post_frame."""
+    """Run pending requests on the render thread. Call from post_frame."""
     import traceback
     with _lock:
         if not _pending:
@@ -150,18 +98,16 @@ def process_evals():
             except Exception:
                 req["error"] = traceback.format_exc()
         else:
-            req["out"], req["result"], req["error"] = _run_code(req["code"], req["extra"])
+            req["out"], req["result"], req["error"] = _run_code(req["code"])
         req["event"].set()
 
 
-def _format(out, result, error, where):
-    parts = [f"[ran on {where}]"]
+def _format(out, result, error):
+    parts = []
     if out.strip():
         parts.append("stdout:\n" + out.rstrip())
     if result is not None:
         parts.append("result: " + result)
     if error:
         parts.append("error:\n" + error.rstrip())
-    if len(parts) == 1:
-        parts.append("(no output)")
-    return "\n".join(parts)
+    return "\n".join(parts) or "(no output)"

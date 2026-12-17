@@ -82,7 +82,7 @@ def test_the_run_of_a_call_reports_it(show):
 
     host = show(root, height=220.0)
     press(host, 4)
-    assert ran == [False, True]                                 # told once, in the run of the call
+    assert ran == [False, True, False]                          # told once; the caller then confirms it
 
 
 def test_a_call_that_raises_shows_its_error_and_reports_nothing(show, capsys):

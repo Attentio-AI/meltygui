@@ -133,20 +133,6 @@ def test_chord_press_does_not_restart_active_pointer_gesture():
     assert handler.pointer_press_token() is None
 
 
-def test_handle_regrab_does_not_subtract_previous_gesture_total(monkeypatch):
-    from meltygui.core.input.input_handler import InputHandler
-    from meltygui.core.layout.column_core import _drag_inc
-    handler = InputHandler()
-    monkeypatch.setattr(Melty, 'event_handler', handler)
-    view = SimpleNamespace()
-    handler.feed_down('left_mouse', 100, 100, t=10.)
-    assert _drag_inc(view, 'divider', SimpleNamespace(total_dx=80.)) == 80.
-    handler.feed_up('left_mouse', 180, 100, t=11.)
-    handler.feed_down('left_mouse', 180, 100, t=12.)
-    assert _drag_inc(view, 'divider', SimpleNamespace(total_dx=5.)) == 5.
-    assert _drag_inc(view, 'divider', SimpleNamespace(total_dx=8.)) == 3.
-
-
 def test_queued_release_cannot_clear_new_press_baseline(monkeypatch):
     from meltygui.core.input import input_handler
     handler = input_handler.InputHandler()

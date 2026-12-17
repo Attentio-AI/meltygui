@@ -1,6 +1,5 @@
 """Host hooks of the retained graph, without a GPU: caller-bound nodes,
-per-view placement, declaration and failure callbacks. The legacy bridge
-(core/rendering/gui_compat.py) is built on them."""
+woken callers and failures of views the graph runs on its own."""
 import pytest
 from meltygui.core.rendering.retained_gui_prototype import RetainedGui
 
@@ -76,35 +75,9 @@ def test_returned_edit_from_an_independent_child_wakes_a_bound_caller():
         cache.close()
 
 
-def test_place_and_declare_hooks_replace_flow_placement():
+def test_failure_of_a_view_the_graph_ran_on_its_own_leaves_flush():
     cache = RetainedGui(graphics=False)
-    placed, declared = [], []
-    cache.on_declare = lambda node, parent: declared.append((node, parent))
-
-    @cache.gui(place=placed.append)
-    def hosted(input_value):
-        return False, input_value
-
-    @cache.gui()
-    def plain(input_value):
-        hosted(input_value)
-
-    try:
-        assert hosted('a') == (False, 'a')
-        root = placed[-1]
-        assert declared == [(root, 0)]
-        assert hosted('a') == (False, 'a')
-        assert placed == [root, root]
-        plain('b')
-        nested = placed[-1]
-        assert nested != root and (nested, cache.graph.parent(nested)) in declared
-    finally:
-        cache.close()
-
-
-def test_failure_hook_contains_a_view_the_graph_ran_on_its_own():
-    cache = RetainedGui(graphics=False)
-    failures, broken, nodes = [], {'now': False}, {}
+    broken, nodes = {'now': False}, {}
 
     @cache.gui()
     def fragile(input_value):
@@ -123,11 +96,5 @@ def test_failure_hook_contains_a_view_the_graph_ran_on_its_own():
         cache.invalidate_id(nodes['fragile'])
         with pytest.raises(ValueError, match='body failed'):
             cache.flush()
-        cache.on_failure = lambda node, error: failures.append((node, str(error))) or cache.graph.bind(node)
-        cache.flush()
-        assert failures == [(nodes['fragile'], 'body failed')]
-        # Bound by the hook: later flushes leave it to its caller.
-        cache.flush()
-        assert len(failures) == 1
     finally:
         cache.close()

@@ -44,7 +44,8 @@ def test_install_matrix_selects_each_interpreters_staged_wheels(tmp_path, staged
     script = textwrap.dedent(re.split(r'^      - ', source, maxsplit=1, flags=re.M)[0])
     release = tmp_path / 'dist/release'
     release.mkdir(parents=True)
-    (release / 'meltygui-0.1.1-py3-none-any.whl').touch()
+    for abi in ('311', '312', '313'):
+        (release / f'meltygui-0.1.1-cp{abi}-cp{abi}-linux_x86_64.whl').touch()
     if staged:
         for name in ('imgui', 'pycuda'):
             directory = tmp_path / 'dist/support' / name
@@ -65,7 +66,8 @@ def test_install_matrix_selects_each_interpreters_staged_wheels(tmp_path, staged
     assert len(installs) == 3
     for version, line in zip(('311', '312', '313'), installs):
         assert '*' not in line
-        assert 'meltygui-0.1.1-py3-none-any.whl' in line
+        for other in ('311', '312', '313'):
+            assert (f'meltygui-0.1.1-cp{other}-cp{other}-linux_x86_64.whl' in line) == (other == version)
         for native in ('imgui', 'pycuda'):
             assert (f'meltygui_{native}-1.0-cp{version}-cp{version}-' in line) == staged
 
@@ -124,7 +126,29 @@ def test_release_gate_runs_all_versions_and_propagates_failure(tmp_path, failure
         assert f'Python {version}' in result.stdout
     assert '-I -m pytest' in result.stdout
     assert '--noconftest' in result.stdout
-    assert 'TestScannerParity::test_sample' in result.stdout
+    assert 'tests/test_source.py::test_the_store_matches_a_python_string_under_random_edits' in result.stdout
+
+
+def test_build_step_makes_one_wheel_per_python_from_the_sdist(tmp_path):
+    """Run the actual build step; a recording uv stands in for the builds."""
+    workflow = Path(__file__).resolve().parents[1] / '.github/workflows/release.yml'
+    if not workflow.is_file():
+        pytest.skip('Workflow is only present in the source checkout')
+    source = workflow.read_text().split('      - name: Build the sdist and a wheel per Python\n', 1)[1]
+    script = textwrap.dedent(re.split(r'^      - ', source.split('        run: |\n', 1)[1], maxsplit=1, flags=re.M)[0])
+    (tmp_path / 'dist').mkdir()
+    (tmp_path / 'dist/meltygui-0.1.1.tar.gz').touch()
+    uv = tmp_path / 'uv'
+    uv.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$BUILD_LOG"\n')
+    uv.chmod(0o755)
+    result = subprocess.run([shutil.which('bash'), '-e', '-c', 'cd -- "$1"\n' + script, 'release-build', str(tmp_path)],
+                            env={**os.environ, 'PATH': str(tmp_path) + os.pathsep + os.environ.get('PATH', ''),
+                                 'BUILD_LOG': str(tmp_path / 'builds')},
+                            text=True, capture_output=True, close_fds=False, timeout=10)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / 'builds').read_text().splitlines() == ['build --no-sources --sdist', *(
+        f'build --no-sources --wheel --python {version} --out-dir dist dist/meltygui-0.1.1.tar.gz'
+        for version in ('3.11', '3.12', '3.13'))]
 
 
 def test_release_workflow_has_no_eight_second_deadline():

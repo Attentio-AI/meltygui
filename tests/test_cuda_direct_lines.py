@@ -2,7 +2,7 @@
 import pytest
 import torch
 
-from meltygui.view import graph_cuda_view as line_kernels
+from meltygui.core.graphics import cuda_line_core as line_kernels
 from meltygui.core.graphics.cuda_kernel_core import available
 from meltygui.model.graph_model import slice_lines
 

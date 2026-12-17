@@ -19,10 +19,6 @@ live. The file I/O is the proxy's job and stays off the render thread:
   keeping entries this process edited since its last save (`_dirty`) and
   then repainting: `Melty.cache.invalidate_all()` + request_render. The
   poller queues render delivery so observers also update without a reader.
-* The root save no longer carries the entries (FileMetaCollection is
-  `@no_save("file_meta")`); a root loaded from an older save migrates the
-  entries it still holds into the store on its on_load, once — the store
-  wins for a path it already has.
 
 Tints are not here: they live in each folder's `.melty`, read and written
 through `meltygui.model.tint_model`. Entries saved before 2026-11-13 still
@@ -30,18 +26,9 @@ hold a `tint`; nothing reads it.
 
 `MELTY_FILE_META=/path.pkl` overrides the location (tests, a second user).
 An iOS override must resolve within the current app container.
-
-`@render_func` also records each decorated function here: its full Python
-`module.qualname` is the key, with `is_render_func=True` in the entry. Functions
-launched as `__main__` use `source_path::qualname` to keep app identities distinct.
-Entries also retain `source_path` and `source_qualname` when available. This is
-an accumulated catalog of functions observed by apps sharing the store, not a
-scan of unimported code. `file_meta_store().render_func_paths()` returns the
-sorted paths for consumers such as guigym, without importing the renderers.
 """
 import atexit
 import contextlib
-import inspect
 import os
 import pickle
 import sys
@@ -55,9 +42,6 @@ if os.name == "nt":
 else:
     import fcntl
 
-from meltygui.core.conversion.dict_conversion import DictConversion
-from meltygui.core.rendering.core_decoration import defaults
-from meltygui.core.rendering.core_decoration import no_save
 from meltygui.core.runtime.paths import data_root
 
 SAVE_DELAY_S = 0.4
@@ -112,16 +96,12 @@ def default_store_path():
     return Path.home() / ".melty" / "file_meta.pkl"
 
 
-@defaults(show_tint=False, show_name=True, show_excluded=True)
 class FileMeta(dict):
-    """One file's attribute entry in FileMetaCollection.file_meta.
+    """One file's attribute entry in file_meta_store().
 
-    A plain dict to the framework — the codec kwargs layer merges its items,
-    the folder tree syncs it, and it serializes like any dict — but a TYPE of
-    its own, so file attributes have a home: class-level attrs declare the
-    vocabulary and its defaults (and give draw_any / @defaults / the context
-    menu a class to anchor on), while the dict itself holds only the values
-    actually attached to the file. Reading `entry.icon` falls through to the
+    A plain dict to the framework (it pickles and draws like any dict) but a
+    TYPE of its own: class-level attrs declare the vocabulary and its defaults,
+    while the dict itself holds only the values actually attached to the file. Reading `entry.icon` falls through to the
     class default when the file has nothing stored. A `tint` left from an
     older save is stale (tints live in `.melty`, see tint_model): readers of
     entries drop it."""
@@ -148,9 +128,9 @@ class FileMeta(dict):
         return super().__getattribute__(name)
 
     # ── Merged iteration: class defaults flow like stored values ───────────
-    # The iteration protocol serves class the class together, so every
-    # consumer that iterates - draw_collection, the codec kwargs layer, the
-    # folder tree sync - sees every declared attribute on every entry, and
+    # The iteration protocol serves the class defaults and stored values
+    # together, so every consumer that iterates (draw_any, the codec layer)
+    # sees every declared attribute on every entry, and
     # editing a default row simply attaches the value (__setitem__). This is
     # deliberate: the defaults ARE the entry's effective values. A consumer
     # that ever needs only what's explicitly attached reads dict.items(entry)
@@ -274,44 +254,6 @@ class FileMetaProxy(dict):
         self._changed_paths = set()
         self.load()
         atexit.register(self.flush)
-
-    def register_render_func(self, func):
-        """Remember a renderer's source as well as its Python import identity.
-
-        Entry scripts all run as __main__; use source::qualname for those so
-        different apps' identically named functions cannot overwrite each other.
-        """
-        path = f"{func.__module__}.{func.__qualname__}"
-        origin = {}
-        try:
-            raw = inspect.unwrap(func)
-            filename = inspect.getsourcefile(raw)
-            if filename and not filename.startswith('<'):
-                source = str(Path(filename).resolve())
-                origin = {'source_path': source, 'source_qualname': raw.__qualname__}
-                if func.__module__ == '__main__':
-                    path = f'{source}::{raw.__qualname__}'
-        except (TypeError, ValueError):
-            pass
-        with self._lock:
-            entry = self.get(path)
-            if entry is None:
-                self[path] = {"is_render_func": True, **origin}
-            else:
-                for name, value in {"is_render_func": True, **origin}.items():
-                    if entry.get(name) != value:
-                        entry[name] = value
-
-    def render_func_paths(self):
-        """Sorted full paths observed across apps, including earlier runs.
-
-        Local functions retain their Python `<locals>` qualifier; a catalog
-        entry records discovery and does not guarantee the path is importable.
-        """
-        self._sync()
-        with self._lock:
-            return sorted(path for path, entry in dict.items(self)
-                          if entry.get("is_render_func") is True)
 
     # ── file ───────────────────────────────────────────────────────────────
     def _stat_sig(self):
@@ -735,43 +677,3 @@ def file_meta_store():
                 _store = FileMetaProxy()
                 _store._ensure_poller()
     return _store
-
-
-@no_save("file_meta")
-class FileMetaCollection(DictConversion):
-    """AppModel's handle on the shared per-file attribute store.
-
-    `file_meta` IS the process's FileMetaProxy (path string -> FileMeta:
-    `icon`, `expanded`, `order`, …), the same object file_meta_store()
-    returns, so the folder tree, the editor tabs and the codec layer keep
-    reading `root.file_meta_collection.file_meta` unchanged. It is no_save:
-    the entries live in ~/.melty/file_meta.pkl, not the root save. A root
-    loaded from an older save still carries them — on_load migrates those
-    into the store (the store wins where it already has the path) and puts
-    the proxy back."""
-
-    def __init__(self):
-        super().__init__()
-        self.name = "File Metadata"
-        self.file_meta = file_meta_store()
-
-    def on_load(self, vis=None, root=None):
-        store = file_meta_store()
-        held = self.__dict__.get("file_meta")
-        if held is store:
-            return
-        if isinstance(held, dict) and held:
-            migrated = 0
-            for path, entry in held.items():
-                if not isinstance(entry, dict) or not entry:
-                    continue
-                stored = {k: v for k, v in dict.items(entry)
-                          if not (isinstance(k, str) and k.startswith("__"))}
-                if not stored or path in store:
-                    continue
-                store[str(path)] = FileMeta(stored)
-                migrated += 1
-            if migrated:
-                print(f"[file_meta] migrated {migrated} entries from the root save "
-                      f"into {store.path}")
-        self.file_meta = store

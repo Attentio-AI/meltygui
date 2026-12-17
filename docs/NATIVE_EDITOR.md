@@ -2,16 +2,17 @@
 
 State as of 2026-11-11. `draw_editor` is the code and text editor rebuilt as
 native `@gui` views ([the Rust `@gui` host](GUI_PROTOTYPE.md)); `Source` is the
-Rust model it reads its text and code facts from. Together they are meant to
-replace `draw_text` (`meltygui/view/text_view.py`) and, for code files, the code
-hosts behind it.
+Rust model it reads its text and code facts from. Together they replace
+`draw_text` and, for code files, the code hosts behind it. This `@gui` only
+checkout no longer has `draw_text` or the old editor.
 
 **Status in one paragraph.** The architecture is in place and measured: a frame
 costs the same at 100,000 lines as at 1,000. Editing, colouring, folds, inline
 widgets, undo on the framework's stack, lint, tints, completion, search with
 its find bar (Ctrl+F), go to definition and usages (Ctrl+B), breakpoints, spell
-check, several panes on one file and the cross-file roster work and are tested. It is not the editor of the Melty code editor yet:
-`meltygui_pro/editor/code_editor.py` still calls `draw_text`, a list of
+check, several panes on one file and the cross-file roster work and are tested. It is not the editor of the Melty code editor yet.
+`meltygui_pro/editor/code_editor.py` still calls `draw_text`, which this checkout
+removes. A list of
 `draw_text` features is not ported ([below](#not-ported-from-draw_text)), and
 only Linux with OpenGL has been built and run ([platforms](#platforms-and-packaging)).
 
@@ -375,7 +376,7 @@ without its three sources, and frame times while a value is dragged, are in the
   each call all three show.
 - **'running'**, the code being executed, is not built (`at='running'` raises).
   Nothing records the text a module was compiled from. The one place every
-  hotswap passes is `_announce_hotswap` (`code/file_converters.py`), which
+  hotswap passes is `_announce_hotswap` (`code/hotswap.py`), which
   would have to be given the file and the source; a function or class swap
   knows only its span, which has to be spliced into the text kept for the file.
   No hotswap runs in a plain `@os_window` app today.
@@ -393,7 +394,6 @@ without its three sources, and frame times while a value is dragged, are in the
   decorators above a definition are not part of `scope.text`.
 - Linux only for following the disk (`watch` in file.rs); elsewhere changes by
   other programs are not seen.
-- The legacy stack does not know about it: see Known gaps.
 
 ## `Source.tree`: the code as keys and values
 
@@ -554,8 +554,9 @@ median 2.38 / 2.43 ms, p99 5.04 / 4.90 ms.
 - **`Roster`** (`project(path)`): one per project, kept in `Melty.rosters` and
   injected. Rust holds a symbol table per file, a module index and, per name,
   the files that define and use it, built on the roster's own thread. Python
-  says which files belong and pushes unsaved text when `PendingSave` announces
-  an edit; an open `Source` is its file's table (`roster.join(source)`). Ask
+  says which files belong. An open `Source` is its file's table
+  (`roster.join(source)`), and once it leaves, `changed` pushes the file's text
+  (`text_of`). Ask
   `tints`, `lookup`, `resolve` and `uses` off the render thread; each `tints`
   answer names what it hung on, and only watchers whose needs went stale wake.
 - **`Spelling(source)`**: teal wavy underlines while
@@ -633,7 +634,8 @@ median 2.38 / 2.43 ms, p99 5.04 / 4.90 ms.
 ## Not ported from `draw_text`
 
 From the review of `draw_text` and the passes since. Small refinements are not
-listed.
+listed. `draw_text` itself is gone from this checkout. The comparison copy in
+`.essential/baseline/meltygui/view/text_view.py` keeps it.
 
 | Missing | What exists already |
 | --- | --- |
@@ -649,11 +651,10 @@ listed.
 | Console and bash modes; colouring for other languages | non-Python text paints plain |
 | Context menu, middle button, right-drag pan | a right drag over the editor resizes its window, as over any view (Lukas, 2026-11-12) |
 | Touch | the host delivers touch contacts (`event.touches()`); the editor does not ask for them |
-| Swap into `meltygui_pro` and `melty_code_editor` | untouched; they call `draw_text` |
+| Swap into `meltygui_pro` and `melty_code_editor` | untouched, they still call `draw_text`, which is gone here |
 
-Code hosts are still what `draw_text` and `CodeDict` use. `Source` replaces them
-only inside the native editor so far; `Source.tree` is the first part of the
-code dict on it ([above](#sourcetree-the-code-as-keys-and-values)).
+`Source.tree` is the first part of the code dict on `Source`
+([above](#sourcetree-the-code-as-keys-and-values)).
 
 ## Performance
 
@@ -816,14 +817,12 @@ reading.
 - **Verified:** Linux, native Wayland windows, OpenGL. No CUDA path is involved.
 - **`Source` extension:** built against the stable ABI (`abi3-py311`). One build
   loaded under CPython 3.11 to 3.14 here. `hatch_build.py` compiles it for every
-  wheel and editable install. A wheel built today is
-  `meltygui-0.1.9-cp311-abi3-linux_x86_64.whl` and holds
-  `meltygui/model/_source_native.abi3.so`.
-- **The `@gui` host is not in the wheel.** `_gui_native` is built by
-  `tools/build_gui_prototype.py` only, for one interpreter version (not the
-  stable ABI), and the build hook does not name it. A wheel install therefore
-  has `Source` and the roster but cannot run `draw_editor`. The editor runs from
-  a checkout where both crates were built.
+  wheel and editable install, as `meltygui/model/_source_native.abi3.so`.
+- **The `@gui` host** (`_gui_native`) is built by
+  `tools/build_gui_prototype.py` for one interpreter version (not the
+  stable ABI). A regular wheel runs that script too and holds the host, so the
+  wheel is tagged for its interpreter, for example `cp312-cp312-linux_x86_64`.
+  An editable install does not build the host. Run the script in the checkout.
 - **Not done:** Windows and macOS builds have not been attempted. The Linux tag
   is `linux_x86_64`, not a manylinux tag an index accepts. The release flow
   (`tools/release.py`, CI) still assumes a pure Python wheel; whether it takes
@@ -851,7 +850,7 @@ reading.
   (`PATH_ALIAS`) instead of being compared.
 - **Start-up:** the fonts of the first frame are remembered and prebaked
   (`core/styling/fonts.py`, `warm_start.py`); the kwarg-names warm-up in
-  `core_render.py` was cut from 65 to 115 ms down to 20 to 28 ms.
+  `core_render.py` (since removed) was cut from 65 to 115 ms down to 20 to 28 ms.
 - **`Melty.rosters`**: the project rosters.
 - **`Readers`** (`core/rendering/gui_readers.py`, 2026-11-12): a model notes
   the view that reads its values and wakes it when a worker swaps in new
@@ -915,16 +914,10 @@ steps made within two frames into one undo.
   when an edit from outside touched the value's ends (21.5 ms at 100,000
   lines), which a write to an item of a list just written in a text over
   `INLINE` characters also runs into.
-- **`Source(thing)` and the legacy stack disagree.** Unsaved text of the legacy
-  editor lives in `PendingSave`, and `model/roster_model.py` and
-  `editor/lookup.py` read `PendingSave.current_file_text`. They do not see a
-  `File`'s text until it is on disk, and a `File` does not see a pending save
-  until it is written. Pending spans flushed at exit are written over what a
-  `File` wrote. `@save(to_code=True)` leaves a field alone, and says so, when
-  the file's value changed during the run, which a write through a `File` is.
-  In the studio (`Melty.init`) every write through a `File` is also an event
-  for `FileWatch`: the file is read again there and its listeners run. A plain
-  `@os_window` app starts no watcher and no hotswap.
+- **`@save(to_code=True)` and a `File`.** `@save(to_code=True)` leaves a field
+  alone, and says so, when the file's value changed during the run, which a
+  write through a `File` is. A plain `@os_window` app starts no watcher and no
+  hotswap.
 - The roster does not propagate tints to locals, has no write-through for
   setting a tint, no worlds for merge panes, does not notice files created or
   deleted after `gather`, and does not list uses through an alias.
@@ -935,7 +928,8 @@ steps made within two frames into one undo.
 - Ctrl+B answers from the tables the roster has when asked: while a project is
   still being read for the first time, uses in files not read yet are missing.
   A picker row's text for a file that is not open is read through
-  `PendingSave.current_file_text`, as the roster's own pushes are.
+  `roster_model.text_of` (the open `File`'s text, else the disk's), as the
+  roster's own pushes are.
 - The roster's thread wakes watchers through a Python call (measured harmless,
   guarded at exit); the `Source` thread uses the C handle.
 - The first signature lookup and a member lookup without an answer join the

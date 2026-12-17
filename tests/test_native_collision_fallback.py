@@ -1,9 +1,9 @@
-"""Unsupported native adjustment leaves real window bounds as fixed walls."""
+"""Unsupported native adjustment leaves real window bounds as fixed walls (the divider side:
+test_native_collision_surface.py)."""
 import pytest
 
-from meltygui.core.windowing import geometry_feed, wayland_move
-from test_os_frame import studio, hand, app_root, root, os_frame, tb
-from test_surface_body_resize import body_frame
+from meltygui.core.windowing import geometry_feed, os_frame, titlebar as tb, wayland_move
+from test_os_frame import hand, studio  # noqa: F401 (fixtures)
 
 
 @pytest.mark.parametrize('platform,wayland,feed,offset,floating,expected', [
@@ -43,63 +43,22 @@ def test_a_readable_position_is_not_permission_to_adjust_the_frame(monkeypatch):
 
 
 @pytest.mark.parametrize('axis', ['x', 'y'])
-def test_fixed_native_bounds_keep_divider_limits_sticky_and_stable(studio, hand, axis):
-    studio.mode = None
-    studio.size = [1000., 800.]
-    window = app_root(studio)
-    body_frame(studio, window, 30.)
-    pair = window._frame_edges if axis == 'x' else window._frame_rows
-    views = window._edge_views if axis == 'x' else window._row_views
-    cells = window._edge_cells if axis == 'x' else window._row_cells
-    divider = {axis: 300.}
-    views[('fallback', axis)] = (window, [pair[0], divider, pair[1]])
-    cells[('fallback', axis)] = ([100., 200.], [500., None])
-    body_frame(studio, window, 30.)
-    previous = 0.
-    for travel in (-500., -500., 0., 800., 800., 0.):
-        pending = window._pending_drags if axis == 'x' else window._pending_row_drags
-        pending.append((divider, divider[axis] + travel - previous, True))
-        previous = travel
-        body_frame(studio, window, 30.)
-        expected = max(100., min(500., 300. + travel))
-        assert divider[axis] == pytest.approx(expected)
-        assert (window.window_pos, window.width, window.height) == ((0., 30.), 1000., 770.)
-        assert studio.requests == []
-        for _ in range(3):
-            body_frame(studio, window, 30.)
-            assert divider[axis] == pytest.approx(expected)
-            assert studio.requests == []
-
-
-@pytest.mark.parametrize('axis', ['x', 'y'])
 @pytest.mark.parametrize('index', [0, 1])
 def test_native_background_drag_cannot_move_fixed_walls(studio, hand, axis, index):
     studio.mode = None
-    window = root(studio, x=100., width=400.)
+    studio.frame()
     before = tuple(e[axis] for e in os_frame.edges(axis))
     for _ in range(4):
         os_frame.queue_drag(axis, index, -100. if index == 0 else 100.)
-        studio.frame(window)
+        studio.frame()
         assert tuple(e[axis] for e in os_frame.edges(axis)) == before
         assert studio.requests == []
         assert os_frame._STATE['unapplied'] == [0., 0.]
 
 
-def test_native_shrink_still_compresses_contained_windows_without_adjustment(studio):
-    studio.mode = None
-    studio.size = [1000., 800.]
-    window = root(studio, x=400., width=400., min_width=200.)
-    studio.size[0] = 600.
-    studio.frame(window)
-    assert window.window_pos[0] + window.width <= 600.
-    assert window.width >= 200.
-    assert studio.requests == []
-
-
 @pytest.mark.parametrize('collision', [True, False])
 def test_lost_capability_cancels_collision_requests_but_allows_explicit_sizes(
         studio, monkeypatch, collision):
-    window = root(studio, x=100., width=400.)
     native = object()
     monkeypatch.setattr(tb, 'can_adjust_window_edges', lambda w: False)
     monkeypatch.setattr(wayland_move, 'clear_surface_offset', lambda: None)
@@ -111,15 +70,10 @@ def test_lost_capability_cancels_collision_requests_but_allows_explicit_sizes(
     monkeypatch.setitem(os_frame._STATE, 'pending_surface_collision', collision)
     monkeypatch.setattr(tb, '_pending_surface_fit', False)
     os_frame._STATE['unapplied'] = [-80., -40.]
-    os_frame._STATE['unapplied_far'] = [80., 40.]
     sizes = []
     monkeypatch.setattr(tb, 'set_surface_size', lambda w, *args, **kw: sizes.append(args))
-    before = window.window_pos
     tb.apply_pending_surface_size(native)
     assert sizes == ([] if collision else [(900, 700)])
-    assert window.window_pos == before
     assert os_frame.mode() == 'walls'
     assert os_frame._STATE['unapplied'] == [0., 0.]
-    assert os_frame._STATE['unapplied_far'] == [0., 0.]
-    assert os_frame._STATE['pin_rebases'] == {}
     assert tb._pending_surface_size is None

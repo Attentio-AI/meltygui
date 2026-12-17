@@ -47,14 +47,13 @@ REJECTED = ('glfw_window', 'window_pos')
 
 def gui_views():
     """Public view name -> module, for module-level functions under `@gui`."""
-    from meltygui.core.runtime.public_exports import _module_statements, _sources
     views = {}
-    for path in _sources(ROOT):
+    for path in sorted((ROOT / 'view/common').glob('*.py')):
         source = path.read_text(encoding='utf-8')
         if 'gui' not in source:
             continue
         module = '.'.join(('meltygui', *path.relative_to(ROOT).with_suffix('').parts))
-        for node in _module_statements(ast.parse(source, filename=str(path)).body):
+        for node in ast.parse(source, filename=str(path)).body:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not (
                     node.name.startswith('draw_') or node.name == 'style_editor'):
                 continue
@@ -162,7 +161,6 @@ def rust_stub(core, views):
 
 def build():
     """path -> text for every generated file."""
-    from meltygui.core.runtime.public_exports import discover_render_exports
     views = gui_views()
 
     rust_path = ROOT / 'rust.py'
@@ -176,16 +174,13 @@ def build():
     names = {alias.asname or alias.name: (node.module, alias.name) for node in init.body
              if isinstance(node, ast.ImportFrom) and node.module.startswith('meltygui') for alias in node.names}
     names |= table(init, '_LAZY_EXPORTS')
-    taken = set(names) | set(modules(ROOT)) | {'imgui', 'toggles', 'window_api'}
-    render = {name: spec for name, spec in sorted(discover_render_exports(ROOT).items())
-              if name not in taken and not name.startswith('_')}
 
     files = {
         rust_path: rust,
         ROOT / 'rust.pyi': rust_stub(core, views),
         ROOT / '__init__.pyi': (HEADER + '\n'.join(SPECIAL) + '\n'
                                 + ''.join(f'from . import {name} as {name}\n' for name in modules(ROOT))
-                                + imports(names) + '\n# @render_func views\n' + imports(render)),
+                                + imports(names)),
     }
     for package in PACKAGES:
         files[ROOT / package / '__init__.pyi'] = HEADER + ''.join(

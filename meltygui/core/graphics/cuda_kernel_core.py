@@ -3,8 +3,6 @@
 Feature views supply CUDA source and entry points. Melty's CUDA runtime retains
 modules alongside their primary contexts, including across definition hotswaps.
 """
-import sys
-
 from meltygui.core.graphics.cuda_context_core import runtime, using_device
 
 
@@ -37,13 +35,6 @@ def _cache():
     state = runtime()
     if 'kernels' not in state.__dict__:
         state.kernels = {}
-    # One-time runtime transfer, not import compatibility. Keep existing compiled
-    # functions alive until their feature is next requested under its context.
-    if 'legacy_kernels' not in state.__dict__ or state.legacy_kernels is None:
-        state.legacy_kernels = {
-            'voxels': sys.__dict__.pop('_lsd_cuda_march_kernels', {}),
-            'lines': sys.__dict__.pop('_melty_cuda_line_kernels', {}),
-        }
     return state.kernels
 
 
@@ -56,24 +47,14 @@ def kernel_functions(feature, device, source, names):
     """
     device = int(device)
     names = tuple(names)
-    # This also enforces the render-thread contract on hits and before adopting
-    # old entries; none of the runtime dictionaries can be mutated by workers.
+    # This also enforces the render-thread contract on hits; none of the
+    # runtime dictionaries can be mutated by workers.
     with using_device(device):
         cache = _cache()
         key = (feature, device, names)
         entry = cache.get(key)
         if entry is not None and entry.source == source:
             return entry.functions
-        legacy = runtime().legacy_kernels.get(feature, {}).get(device)
-        if legacy is not None:
-            if feature == 'voxels' and isinstance(legacy, dict) and legacy.get('__source__') == hash(source):
-                entry = CudaKernel(source, None, {name: legacy[name] for name in names})
-            elif feature == 'lines' and legacy[0] == source:
-                entry = CudaKernel(source, legacy[1], dict(zip(names, legacy[2:])))
-            if entry is not None and entry.source == source:
-                cache[key] = entry
-                runtime().legacy_kernels[feature].pop(device)
-                return entry.functions
         import meltygui_pycuda.driver as cuda
         from meltygui_pycuda.compiler import SourceModule
         capability = cuda.Device(device).compute_capability()
@@ -85,7 +66,6 @@ def kernel_functions(feature, device, source, names):
             del module
             raise
         cache[key] = CudaKernel(source, module, functions)
-        runtime().legacy_kernels.get(feature, {}).pop(device, None)
-        # Drop replaced and transferred references while the context is active.
-        del entry, legacy
+        # Drop the replaced module while the context is active.
+        del entry
         return functions

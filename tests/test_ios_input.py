@@ -110,223 +110,6 @@ def native(monkeypatch):
     adapter.close()
 
 
-@pytest.fixture
-def body_input(native, monkeypatch):
-    """Actual cached-action replay and dispatch, without drawing GPU pixels."""
-    from meltygui.core.melty import Melty
-    from meltygui.core.runtime.toggles import Toggles
-    from meltygui.state.new_core_model import DrawState
-    hits = []
-    native.melty.bvh_query = lambda x, y: hits
-    native.melty.cache = SimpleNamespace(_pixels_preserved=lambda view: True)
-    native.melty.max_layer = Melty.max_layer
-    overlay = Mock()
-    monkeypatch.setattr(imgui, 'get_overlay_draw_list', lambda: overlay)
-    monkeypatch.setattr(imgui, 'get_mouse_pos', lambda: native.io.mouse_pos)
-    monkeypatch.setattr(Melty, 'event_handler', native.handler)
-    monkeypatch.setattr(Melty, 'imgui_main_window_hovered', True)
-    monkeypatch.setattr(Melty, 'inside_clip', lambda **kwargs: True)
-    monkeypatch.setattr(Toggles.InputHandlerToggles, 'show_debug', False)
-
-    def view(identity, x=0, suffix='press', events=('left_mouse_down',), fast=False):
-        state = DrawState()
-        state._tile_id = identity
-        state.window_pos = x, 0
-        state.width = state.height = 60
-        state._wrapper = SimpleNamespace(fast_host=fast)
-        state._body_actions = (0, [(suffix, events, 0, (0, 0, 60, 60),
-                                    imgui.MOUSE_CURSOR_HAND, None)])
-        return state
-
-    return SimpleNamespace(native=native, hits=hits, view=view, overlay=overlay)
-
-
-def test_first_contact_rehits_body_after_priming(body_input):
-    native, hits = body_input.native, body_input.hits
-    target = body_input.view('fresh', x=100)
-    hits.append(target)
-    native.adapter.process_inputs(frame_info(), [touch('begin', x=120, y=30)])
-    native.adapter.process_inputs(frame_info(1), [])  # Present the primed contact.
-    native.adapter.pump()
-    result = native.handler.process_frame()[0]
-    assert result['fresh_press']['left_mouse_down'].tile_id == 'fresh'
-    body_input.overlay.channels_split.assert_called_once_with(native.melty.max_layer)
-    body_input.overlay.channels_merge.assert_called_once()
-
-
-def test_fast_swipe_rehits_origin_even_when_it_leaves_before_the_frame(body_input):
-    native, hits = body_input.native, body_input.hits
-    target = body_input.view('pane', x=0, suffix='scroll', events=('touch_scroll_changed',))
-    hits.append(target)
-    native.adapter.process_inputs(frame_info(), [touch('begin', x=20, y=30),
-                                                touch('move', x=220, y=10),
-                                                touch('end', x=220, y=10)])
-    assert native.io.mouse_pos == (20, 30)
-    assert not native.io.mouse_down[0]
-    native.adapter.process_inputs(frame_info(1), [])
-    native.adapter.pump()
-    native.handler.process_frame()
-    native.adapter.process_inputs(frame_info(2), [])
-    native.adapter.pump()
-    event = native.handler.process_frame()[0]['pane_scroll']['touch_scroll_changed']
-    assert event.value == -20
-    assert native.io.mouse_pos == (220, 10)
-
-
-def test_new_contact_removes_old_named_body_target_and_keeps_wrapper(body_input):
-    native, hits = body_input.native, body_input.hits
-    old = body_input.view('old', fast=True)
-    parent, target = body_input.view('parent'), body_input.view('fresh', x=100)
-    parent._body_actions = None
-    parent._children['row'] = old
-    hits.append(parent)
-    native.adapter.process_inputs(frame_info(), [])
-    native.io.mouse_pos = (20, 30)
-    native.adapter.pump()  # remember the previous render's hit states
-    old.replay_body_actions()
-    native.handler.register_hovered('old', ['other_down'], priority=100000,
-                                    tile_id='old', blocker=True)
-    native.handler.feed_down('other', 20, 30)
-    hits[:] = [target]
-    native.adapter.process_inputs(frame_info(1), [touch('begin', x=120, y=30)])
-    native.adapter.process_inputs(frame_info(1), [])  # Present the primed contact.
-    native.adapter.pump()
-    assert 'old_press' not in native.handler._view_cursor
-    assert native.handler._blocker_views == {'old'}
-    result = native.handler.process_frame()[0]
-    assert 'old_press' not in result
-    assert result['fresh_press']['left_mouse_down'].tile_id == 'fresh'
-    assert result['old']['other_down'].tile_id == 'old'
-
-
-def test_short_new_contact_keeps_both_edges_across_presented_frames(body_input):
-    native, hits = body_input.native, body_input.hits
-    target = body_input.view('short', events=('left_mouse_down', 'left_mouse_up',
-                                              'left_mouse_clicked'))
-    hits.append(target)
-    native.adapter.process_inputs(frame_info(), [touch('begin'), touch('end')])
-    native.adapter.pump()
-    assert not native.handler.process_frame()[0]
-    native.adapter.process_inputs(frame_info(1), [])
-    native.adapter.pump()
-    assert set(native.handler.process_frame()[0]['short_press']) == {'left_mouse_down'}
-    native.handler.begin_frame()
-    target.replay_body_actions()
-    native.adapter.process_inputs(frame_info(2), [])
-    native.adapter.pump()
-    result = native.handler.process_frame()[0]
-    assert set(result['short_press']) == {'left_mouse_up', 'left_mouse_clicked'}
-    assert all(event.tile_id == 'short' for event in result['short_press'].values())
-
-
-def test_first_contact_rehits_declared_parameters_and_removes_old_target(body_input):
-    native, hits = body_input.native, body_input.hits
-    old, target = body_input.view('old'), body_input.view('text', x=100)
-    for view in (old, target):
-        view._body_actions = None
-        view._wrapper.__params__ = {'left_mouse_down': None}
-        view._kwargs = {'left_mouse_down': None}
-        view.header_height = view.footer_height = 0
-    hits.append(old)
-    native.adapter.process_inputs(frame_info(), [])
-    native.adapter.pump()
-    native.handler.register_hovered('old', ['left_mouse_down', 'other_down'], tile_id='old')
-    hits[:] = [target]
-    native.adapter.process_inputs(frame_info(1), [touch('begin', x=120, y=30)])
-    native.adapter.process_inputs(frame_info(1), [])  # Present the primed contact.
-    native.adapter.pump()
-    native.handler.feed_down('other', 120, 30)
-    events = native.handler.process_frame()[0]
-    assert 'left_mouse_down' not in events['old']
-    assert events['old']['other_down'].tile_id == 'old'
-    assert events['text']['left_mouse_down'].tile_id == 'text'
-
-
-def test_first_contact_respects_declared_parameter_rect(body_input):
-    native, hits = body_input.native, body_input.hits
-    view = body_input.view('text', x=100)
-    view._body_actions = None
-    view._wrapper.__params__ = {'left_mouse_down': None}
-    view._kwargs = {'left_mouse_down': None}
-    view._event_rects = {'left_mouse_down': [(0, 0, 10, 60)]}
-    view.header_height = view.footer_height = 0
-    hits.append(view)
-    native.adapter.process_inputs(frame_info(), [touch('begin', x=120, y=30)])
-    native.adapter.process_inputs(frame_info(1), [])  # Present the primed contact.
-    native.adapter.pump()
-    assert 'text' not in native.handler.process_frame()[0]
-
-
-def test_first_contact_does_not_revive_a_hidden_branch(body_input):
-    native, hits = body_input.native, body_input.hits
-    stale = body_input.view('hidden')
-    target = body_input.view('visible')
-    native.melty.cache._pixels_preserved = lambda view: view is target
-    hits[:] = [stale, target]
-    native.adapter.process_inputs(frame_info(), [touch('begin')])
-    native.adapter.process_inputs(frame_info(1), [])  # Present the primed contact.
-    native.adapter.pump()
-    events = native.handler.process_frame()[0]
-    assert 'hidden_press' not in events
-    assert events['visible_press']['left_mouse_down'].tile_id == 'visible'
-
-
-def test_new_contact_replays_shared_fast_host_child_once(body_input, monkeypatch):
-    from meltygui.state.new_core_model import DrawState
-    native, hits = body_input.native, body_input.hits
-    parent = body_input.view('parent', x=100)
-    child = body_input.view('fast-row', x=100, fast=True)
-    parent._body_actions = None
-    parent._view_children['row'] = child
-    hits[:] = [child, parent]  # both are indexed, but the parent's replay visits the row
-    calls = []
-    replay = DrawState.replay_body_actions
-    def observe(state):
-        calls.append(state)
-        return replay(state)
-    monkeypatch.setattr(DrawState, 'replay_body_actions', observe)
-    native.adapter.process_inputs(frame_info(), [touch('begin', x=120, y=30)])
-    native.adapter.process_inputs(frame_info(1), [])  # Present the primed contact.
-    native.adapter.pump()
-    result = native.handler.process_frame()[0]
-    assert calls == [parent, child]
-    assert result['fast-row_press']['left_mouse_down'].tile_id == 'fast-row'
-
-
-def test_touch_rehit_preserves_captured_drag_after_leaving_the_body(body_input):
-    native, hits = body_input.native, body_input.hits
-    target = body_input.view('drag', events=('left_mouse_down', 'left_mouse_drag',
-                                             'left_mouse_drag_released'))
-    hits.append(target)
-    native.adapter.process_inputs(frame_info(), [touch('begin', x=20, y=30)])
-    native.adapter.process_inputs(frame_info(1), [])  # Present the primed contact.
-    native.adapter.pump()
-    assert 'left_mouse_down' in native.handler.process_frame()[0]['drag_press']
-    native.handler.begin_frame()
-    hits.clear()
-    native.adapter.process_inputs(frame_info(1), [touch('move', x=220, y=30)])
-    native.adapter.pump()
-    result = native.handler.process_frame()[0]
-    assert result['drag_press']['left_mouse_drag'].total_dx == 200
-    native.handler.begin_frame()
-    native.adapter.process_inputs(frame_info(2), [touch('end', x=220, y=30)])
-    native.adapter.pump()
-    result = native.handler.process_frame()[0]
-    assert 'left_mouse_drag_released' in result['drag_press']
-    assert not native.handler._drag_capture
-
-
-def test_no_new_contact_does_not_walk_or_replay_body_children(body_input):
-    native, hits = body_input.native, body_input.hits
-    # A normal keyboard/idle frame records only the BVH hits. This sentinel
-    # has no child/record attributes, so an unnecessary tree walk fails.
-    hits.append(object())
-    native.adapter.process_inputs(frame_info(), [dict(kind='text', text='x')])
-    native.adapter.pump()
-    body_input.overlay.channels_split.assert_not_called()
-    assert native.melty.frame_text_events == ['x']
-
-
 def test_geometry_has_point_coordinates_and_pixel_framebuffer(native):
     native.adapter.process_inputs(frame_info(), [touch('begin', x=37, y=52)])
     assert native.io.display_size == (400, 300)
@@ -578,7 +361,7 @@ def test_hardware_shortcut_and_suspend_reset_held_state(native):
 def test_native_clipboard_callbacks_and_keyboard_service(native):
     native.io.set_clipboard_text_fn('λ = 3')
     assert native.io.get_clipboard_text_fn() == 'λ = 3'
-    native.melty.text_focused_ds = SimpleNamespace(_kwargs={'editable': True})
+    native.io.want_text_input = True
     native.adapter.update_keyboard()
     native.adapter.update_keyboard()
     assert native.host.keyboard == [True]
@@ -638,6 +421,7 @@ def test_backend_callbacks_and_missing_services_are_explicit(native):
 def test_adapter_accepts_the_actual_imgui_binding():
     previous = imgui.get_current_context()
     context = imgui.create_context()
+    imgui.set_current_context(context)
     backend = Backend(Host())
     melty = SimpleNamespace(frame_key_events=[], frame_text_events=[], _keys_down=set(),
                             text_focused_ds=None)
@@ -657,6 +441,7 @@ def test_adapter_accepts_the_actual_imgui_binding():
 def test_single_contact_with_real_imgui_button(release_x, expected_clicks, after_scroll):
     previous = imgui.get_current_context()
     context = imgui.create_context()
+    imgui.set_current_context(context)
     io = imgui.get_io()
     io.ini_file_name = None
     io.fonts.get_tex_data_as_rgba32()

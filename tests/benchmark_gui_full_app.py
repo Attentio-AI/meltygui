@@ -1,4 +1,4 @@
-"""Whole application comparison. Run each variant in a separate desktop process.
+"""Whole application @os_window benchmark. Run each cache setting in a separate desktop process.
 
 Uses public decorators and the unchanged app loop. The timer runs between
 successive event-poll entries, enclosing dispatch, Surface.frame, GPU completion,
@@ -12,7 +12,6 @@ from statistics import median
 from time import perf_counter_ns, process_time_ns
 
 parser = argparse.ArgumentParser()
-parser.add_argument('--variant', choices=('python', 'rust'), required=True)
 parser.add_argument('--cache', choices=('on', 'off'), default='on')
 parser.add_argument('--scenarios', nargs='+', choices=('hot','row','redraw'), default=['hot','redraw'])
 parser.add_argument('--rows', type=int, default=25)
@@ -35,8 +34,7 @@ from meltygui import gui, os_window
 from meltygui.core.runtime import app
 from meltygui.core.windowing.surface import Surface
 from meltygui.core.windowing import window_api
-from meltygui.core.melty import Melty
-from meltygui.examples.rust_gui_demo import make_views, python_gui, sample_data
+from meltygui.examples.rust_gui_demo import make_views, sample_data
 from OpenGL import GL as gl
 
 counts = [0]
@@ -48,9 +46,8 @@ def decorate(func=None, **options):
         return lambda fn: decorate(fn, **options)
     options['use_cache'] = args.cache == 'on'
     # The retained decorator needs explicit content-driven height for collections.
-    # Apply the same declaration to the production wrapper.
     options.setdefault('height', None)
-    return (gui if args.variant == 'rust' else python_gui)(func, **options)
+    return gui(func, **options)
 
 
 views = make_views(decorate, counts)
@@ -64,13 +61,9 @@ def root(input_value: object = None, draw_state=None):
     return changed, input_value
 
 
-host_options = dict(name=f'Full renderer benchmark {args.variant}', width=1000, height=800,
-                    app_id=f'meltygui-full-benchmark-{args.variant}-{os.getpid()}')
-if args.variant == 'rust':
-    root = os_window(**host_options, use_cache=args.cache == 'on')(root)
-else:
-    from meltygui.core.core_render import render_func
-    root = meltygui.glfw_window(**host_options)(render_func(use_cache=args.cache == 'on')(root))
+host_options = dict(name='Full renderer benchmark', width=1000, height=800,
+                    app_id=f'meltygui-full-benchmark-{os.getpid()}')
+root = os_window(**host_options, use_cache=args.cache == 'on')(root)
 
 original_process_events = app._process_events
 original_frame = Surface.frame
@@ -97,7 +90,7 @@ def event_poll(*positional, **kwargs):
             state.update(index=0, phase=state['phase'] + 1, samples=[])
             if state['phase'] == len(phases):
                 args.out.write_text(json.dumps({
-                    'variant': args.variant, 'rows': args.rows, 'warm': args.warm,
+                    'rows': args.rows, 'warm': args.warm,
                     'frames': args.frames, 'backend': window_api.backend_name(),
                     'viewport': args.viewport, 'profiled': bool(args.profile), 'cache': args.cache,
                     'profile_phase': args.profile_phase if args.profile else None,
@@ -129,18 +122,11 @@ def frame(surface):
         if args.cache == 'off':
             pass  # Bodies execute normally without explicit invalidation.
         elif phases[state['phase']] == 'row':
-            if args.variant == 'rust':
-                surface._gui_prototype.cache.invalidate(data['Row 0000'])
-            else:
-                surface.activate()
-                Melty.cache.invalidate_by_obj(data['Row 0000'])
-        elif args.variant == 'rust':
+            surface._gui_prototype.cache.invalidate(data['Row 0000'])
+        else:
             cache = surface._gui_prototype.cache
             for node in tuple(cache.records):
                 cache.invalidate_id(node)
-        else:
-            surface.activate()
-            Melty.cache.invalidate_all()
     original_frame(surface)
     submit_end = perf_counter_ns()
     if not surface.closed and state['phase'] >= 0:
@@ -149,7 +135,6 @@ def frame(surface):
         prototype = getattr(surface, '_gui_prototype', None)
         state['pending'] = {
             'bodies': counts[0] - before,
-            'global_cache_enabled': Melty.cache.enabled,
             'configured_cache': args.cache,
             'retained_nodes': len(prototype.cache.records) if prototype else None,
             'surface_ms': (finish_end - frame_start) / 1e6,

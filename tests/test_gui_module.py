@@ -888,20 +888,3 @@ def test_style_colours_and_display_size_read_back_as_imgui_vectors():
     assert colours[3].w == 0.4 and tuple(colours[3]) == (0.1, 0.2, 0.3, 0.4)
     io = hosting.Io(lambda: None, _app=type('Sized', (), {'extent': lambda self: (640, 480)})())
     assert io.display_size.x == 640 and io.display_size.y == 480
-
-
-def test_each_instance_of_a_legacy_root_has_an_identity_of_its_own(monkeypatch):
-    """The root's legacy identity is under the hosting view's, so two instances share no draw state."""
-    from types import SimpleNamespace
-    from meltygui.core.rendering import gui_module as hosting
-    monkeypatch.setattr(hosting, '_legacy', {})
-
-    def root(input_value, draw_state):
-        pass
-    names = []
-    for node, unique in (('left', 11), ('right', 12)):
-        app = object()
-        frame = hosting.legacy_frame(root, app, {'name': 'Editor', 'width': 900})
-        frame(None, SimpleNamespace(stack=[node], current=node, uniques={node: unique}), {'width': 400, 'height': 300})
-        names.append(hosting._legacy[app][2]['unique_name'])
-    assert names == ['Editor 11', 'Editor 12']

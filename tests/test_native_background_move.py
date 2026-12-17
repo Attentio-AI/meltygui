@@ -11,7 +11,7 @@ from meltygui.core.melty import Melty
 from meltygui.core.input.input_handler import InputHandler
 from meltygui.core.input.pynput_backend import GlfwQueueBackend
 from meltygui.core.runtime.toggles import Toggles
-from meltygui.core.windowing import melty_windows as bridge, titlebar, window_api as glfw
+from meltygui.core.windowing import gui_titlebar, melty_windows as bridge, titlebar, window_api as glfw
 
 
 def test_cached_helper_gains_pointer_safe_move_exports_after_hotswap(monkeypatch):
@@ -43,7 +43,9 @@ def move_api(monkeypatch):
     monkeypatch.setattr(bridge, '_window_number', lambda window: window)
     monkeypatch.setattr(bridge.time, 'monotonic', lambda: 19.)
     monkeypatch.setattr(bridge, '_frame_api', lambda path: api)
-    monkeypatch.setattr(glfw, 'get_cocoa_window', lambda window: 700 + window)
+    # GLFW exposes get_cocoa_window only on macOS, and window_api forwards to the selected
+    # backend: the simulated Cocoa handle goes into window_api itself and leaves with the test.
+    monkeypatch.setitem(glfw.__dict__, 'get_cocoa_window', lambda window: 700 + window)
     return api, state
 
 
@@ -77,6 +79,8 @@ def test_decorated_cocoa_background_uses_normal_down_capture(monkeypatch, contro
     monkeypatch.setattr(Melty, 'event_handler', handler)
     monkeypatch.setattr(Melty, 'events', {})
     monkeypatch.setattr(titlebar, 'sys', SimpleNamespace(platform='darwin'))
+    monkeypatch.setattr(gui_titlebar, 'sys', SimpleNamespace(platform='darwin'))
+    monkeypatch.setattr(Toggles, 'show_fps', False)
     monkeypatch.setattr(titlebar, 'sync_decoration', lambda window: False)
     monkeypatch.setattr(titlebar, 'settings_available', lambda: False)
     monkeypatch.setattr(titlebar, '_fullscreen', lambda window: False)
@@ -90,7 +94,8 @@ def test_decorated_cocoa_background_uses_normal_down_capture(monkeypatch, contro
     handler.register_hovered('workspace', [], priority=0, blocker=True)
     if control:
         handler.register_hovered('text/divider', ['left_mouse_drag'], priority=-2)
-    titlebar.draw_titlebar(window)
+    surface = SimpleNamespace(window=window)
+    gui_titlebar.draw(surface, None)
     handler.feed_down('left_mouse', x=200, y=200)
     handler.process_frame()
     expected = 'text/divider' if control else titlebar._STRIP_ID
@@ -98,8 +103,8 @@ def test_decorated_cocoa_background_uses_normal_down_capture(monkeypatch, contro
     move.assert_not_called()  # a click alone never hands off to Cocoa
     if not control:
         monkeypatch.setattr(Melty, 'events', {titlebar._STRIP_ID: {'non_blocking_left_mouse_dragged': object()}})
-        titlebar.draw_titlebar(window)
-        titlebar.draw_titlebar(window)
+        gui_titlebar.draw(surface, None)
+        gui_titlebar.draw(surface, None)
         move.assert_called_once_with(window)
 
 

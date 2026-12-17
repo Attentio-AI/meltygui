@@ -80,7 +80,7 @@ def test_object_roundtrip_owned_state_exclusions_and_default_precedence():
 
 def test_an_app_session_keeps_a_view_parameter_named_state(tmp_path, monkeypatch):
     """`draw_editor(state: EditorState)`: the caret and the rows of the last session come back after a restart
-    of an app (`app_session.save`, which drops the studio's own runtime fields)."""
+    of an app (`app_session.save`, which drops the runtime-only fields in `app_session.EXCLUDED`)."""
     from meltygui.core.runtime import app_session
     from meltygui.state.editor_state import EditorState
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path))

@@ -4,7 +4,7 @@ Type stub file for Filter class.
 This file is auto-generated to provide IDE autocomplete for
 dynamically created shader methods.
 
-To regenerate: python -m shader_manager.stub_generator
+Regenerate with python -m meltygui.graphics.stub_generator
 """
 
 from typing import Optional, Dict, Any, Tuple, List
@@ -16,12 +16,12 @@ from .registry import ShaderRegistry
 class Filter(AbstractContextManager):
     """
     Main interface for shader-based texture filtering.
-    
+
     All registered shaders are available as methods for IDE autocomplete.
     """
-    
+
     def __init__(self, auto_compile: bool = True) -> None: ...
-    
+
     def box_blur(
         self,
         texture_id: int = 0,
@@ -35,7 +35,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply box_blur shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -46,12 +46,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def brightness_contrast(
         self,
         texture_id: int = 0,
@@ -65,7 +65,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply brightness_contrast shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -76,12 +76,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def bulge(
         self,
         texture_id: int = 0,
@@ -96,7 +96,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply bulge shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -108,12 +108,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def chromatic_aberration(
         self,
         texture_id: int = 0,
@@ -126,7 +126,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply chromatic_aberration shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -136,12 +136,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def gamma(
         self,
         texture_id: int = 0,
@@ -154,7 +154,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply gamma shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -164,12 +164,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def gaussian_blur(
         self,
         texture_id: int = 0,
@@ -183,7 +183,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply gaussian_blur shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -194,12 +194,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def gaussian_blur_h(
         self,
         texture_id: int = 0,
@@ -213,7 +213,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply gaussian_blur_h shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -224,12 +224,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def gaussian_blur_v(
         self,
         texture_id: int = 0,
@@ -243,7 +243,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply gaussian_blur_v shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -254,12 +254,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def grayscale(
         self,
         texture_id: int = 0,
@@ -272,7 +272,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply grayscale shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -282,12 +282,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def hue_saturation(
         self,
         texture_id: int = 0,
@@ -302,7 +302,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply hue_saturation shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -314,12 +314,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def invert(
         self,
         texture_id: int = 0,
@@ -332,7 +332,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply invert shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -342,12 +342,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def jet(
         self,
         texture_id: int = 0,
@@ -360,7 +360,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply jet shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -370,12 +370,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def laplacian(
         self,
         texture_id: int = 0,
@@ -389,7 +389,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply laplacian shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -400,12 +400,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def min_max_reduction(
         self,
         texture_id: int = 0,
@@ -418,7 +418,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply min_max_reduction shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -428,12 +428,40 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
+    def multiply(
+        self,
+        texture_id: int = 0,
+        in_place: bool = False,
+        factor: float = 1.0,
+        output_texture: Optional[int] = None,
+        output_framebuffer: Optional[int] = None,
+        input_framebuffer: Optional[int] = None,
+        output_size: Optional[Tuple[int, int]] = None,
+    ) -> int:
+        """
+        Apply multiply shader to a texture or framebuffer.
+
+        Args:
+            texture_id: Input texture ID (ignored if input_framebuffer set)
+            in_place: If True, modify the input texture directly
+            factor: Shader uniform (float)
+            output_texture: Optional specific output texture to render to
+            output_framebuffer: Optional framebuffer to render to (e.g., 0 for main screen)
+            input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
+            output_size: Optional (width, height) render resolution; runs the shader
+                at a lower resolution while sampling the full-res input
+
+        Returns:
+            Output texture ID (0 if rendering to framebuffer)
+        """
+        ...
+
     def normalize_remap(
         self,
         texture_id: int = 0,
@@ -446,7 +474,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply normalize_remap shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -456,12 +484,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def passthrough(
         self,
         texture_id: int = 0,
@@ -473,7 +501,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply passthrough shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -482,12 +510,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def pixelate(
         self,
         texture_id: int = 0,
@@ -501,7 +529,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply pixelate shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -512,12 +540,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def posterize(
         self,
         texture_id: int = 0,
@@ -530,7 +558,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply posterize shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -540,12 +568,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def sepia(
         self,
         texture_id: int = 0,
@@ -558,7 +586,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply sepia shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -568,12 +596,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def shadow_blur(
         self,
         texture_id: int = 0,
@@ -588,7 +616,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply shadow_blur shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -600,12 +628,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def shadow_cast(
         self,
         texture_id: int = 0,
@@ -631,7 +659,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply shadow_cast shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -654,12 +682,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def shadow_composite(
         self,
         texture_id: int = 0,
@@ -667,6 +695,9 @@ class Filter(AbstractContextManager):
         depth_map: Any = None,
         depth_scale: float = 1.0,
         depth_sharpness: float = 50.0,
+        frame_origin: Tuple[float, float] = (0.0, 0.0),
+        frame_radius: float = 0.0,
+        frame_size: Tuple[float, float] = (0.0, 0.0),
         glow_map: Any = None,
         glow_shadow_cut: float = 1.0,
         glow_strength: float = 0.0,
@@ -693,13 +724,16 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply shadow_composite shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
             depth_map: Shader uniform (Any)
             depth_scale: Shader uniform (float)
             depth_sharpness: Shader uniform (float)
+            frame_origin: Shader uniform (Tuple[float, float])
+            frame_radius: Shader uniform (float)
+            frame_size: Shader uniform (Tuple[float, float])
             glow_map: Shader uniform (Any)
             glow_shadow_cut: Shader uniform (float)
             glow_strength: Shader uniform (float)
@@ -724,12 +758,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def sobel(
         self,
         texture_id: int = 0,
@@ -743,7 +777,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply sobel shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -754,12 +788,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def swirl(
         self,
         texture_id: int = 0,
@@ -774,7 +808,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply swirl shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -786,12 +820,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def threshold(
         self,
         texture_id: int = 0,
@@ -805,7 +839,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply threshold shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -816,12 +850,12 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    
+
     def vignette(
         self,
         texture_id: int = 0,
@@ -836,7 +870,7 @@ class Filter(AbstractContextManager):
     ) -> int:
         """
         Apply vignette shader to a texture or framebuffer.
-        
+
         Args:
             texture_id: Input texture ID (ignored if input_framebuffer set)
             in_place: If True, modify the input texture directly
@@ -848,9 +882,8 @@ class Filter(AbstractContextManager):
             input_framebuffer: Optional framebuffer to read from (e.g., 0 for main screen)
             output_size: Optional (width, height) render resolution; runs the shader
                 at a lower resolution while sampling the full-res input
-        
+
         Returns:
             Output texture ID (0 if rendering to framebuffer)
         """
         ...
-    

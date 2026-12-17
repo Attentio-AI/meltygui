@@ -19,7 +19,6 @@ import importlib.util
 import os
 import sys
 import tempfile
-import textwrap
 import types
 import unittest
 from pathlib import Path
@@ -27,10 +26,9 @@ from pathlib import Path
 _root = os.path.join(os.path.dirname(__file__), '..')
 
 from meltygui.core.melty import Melty
-from meltygui.code.file_converters import _recompile_module
-from meltygui.code.file_converters import _recompile_class
-from meltygui.code.file_converters import stamp_module_baseline
-from meltygui.code.file_converters import _attr_source_map
+from meltygui.code.hotswap import _recompile_module
+from meltygui.code.hotswap import stamp_module_baseline
+from meltygui.code.hotswap import _attr_source_map
 
 SOURCE_V1 = """\
 import types
@@ -155,28 +153,15 @@ class HotswapPreservesRuntimeState(unittest.TestCase):
         self.assertIsNone(_recompile_module(mod, SOURCE_V2, str(path)))
         self.assertIs(Single.flag, False)
 
-    def test_class_span_recompile_keeps_state(self):
-        mod, path = _load(SOURCE_V1, "hs_span")
+    def test_class_only_edit_keeps_state(self):
+        mod, path = _load(SOURCE_V1, "hs_class_edit")
         stamp_module_baseline(mod, SOURCE_V1)
         Single = mod.Single
         marker = object()
         Single.cache = marker
-        span = textwrap.dedent("""\
-            class Single:
-                cache = None
-                flag = True
-                items = []
-                limit = 7
-                backend = Backend()
-
-                class Inner:
-                    x = 1
-                    cache = None
-
-                def describe(self):
-                    return "span"
-            """)
-        self.assertIsNone(_recompile_class(Single, span, str(path)))
+        edited = SOURCE_V1.replace("limit = 5", "limit = 7").replace('return "v1"', 'return "span"')
+        self.assertIsNone(_recompile_module(mod, edited, str(path)))
+        self.assertIs(mod.Single, Single)
         self.assertIs(Single.cache, marker)
         self.assertEqual(Single.limit, 7)
         self.assertEqual(Single().describe(), "span")
@@ -189,13 +174,11 @@ class HotswapPreservesRuntimeState(unittest.TestCase):
         stamp_module_baseline(melty_mod, source)
         sentinel = _StubCache()
         Melty.cache = sentinel
-        Melty.annotation_mode = False
         Melty.scroll_version = 4242
         err = _recompile_module(melty_mod, source, str(path))
         self.assertIsNone(err)
         self.assertIs(melty_mod.Melty, Melty)
         self.assertIs(Melty.cache, sentinel)
-        self.assertIs(Melty.annotation_mode, False)
         self.assertEqual(Melty.scroll_version, 4242)
         self.assertIs(Core.melty, Melty)
 

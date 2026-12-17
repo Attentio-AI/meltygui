@@ -76,7 +76,7 @@ def test_pagination_finds_older_preparation():
 def test_publish_path_uses_original_artifacts_and_skips_build_steps():
     import re
     source = (ROOT / '.github/workflows/release.yml').read_text()
-    job = 'verify' if ROOT.name == 'meltygui' else 'build'
+    job = 'verify' if '\n  verify:\n' in source else 'build'
     build = source.split(f'  {job}:\n', 1)[1].split('\n  windows:', 1)[0].split('\n  publish:', 1)[0]
     steps = re.split(r'(?=^      - )', build, flags=re.M)[1:]
     exempt = ('      - uses: actions/checkout@v4', '      - uses: astral-sh/setup-uv@v6',

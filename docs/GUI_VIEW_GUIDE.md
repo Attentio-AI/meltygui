@@ -1022,8 +1022,7 @@ changed, model.gain = meltygui.rust.draw_float(model.gain, name='gain', left=8.0
 - **Home**: [meltygui/view/common/](../meltygui/view/common/), as
   `common/<thing>_view.py`. The default views (`@is_default_for` above
   `@gui`, what `draw_any` draws a value with) and the common widgets are all
-  in that one folder; `meltygui/view/` itself is the legacy `@render_func`
-  views.
+  in that one folder.
 - **Publish**: run `.venv/bin/python stubs.py`. It finds every module-level
   `@gui` function named `draw_<thing>`, rewrites `VIEWS` in
   [rust.py](../meltygui/rust.py) and the stubs the IDE completes from.

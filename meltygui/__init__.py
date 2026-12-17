@@ -1,12 +1,7 @@
-"""MeltyGUI: immediate-mode apps, live code editing, HDR and tensor views.
+"""MeltyGUI, immediate-mode apps with live code editing and HDR rendering.
 
-Install with ``uv pip install meltygui``; define windows with ``@glfw_window``.
-Importing this package does not start a GUI, and it stays light: the views
-below import on first use, the render libraries (imgui, numpy, OpenGL) and
-the GL side of the runtime load on the boot's import thread while the first
-``@glfw_window`` opens the display, and the code-editing stack (libcst) loads
-with the first code edit. core/runtime/app.py describes the boot sequence;
-tests/test_startup_imports.py keeps the import graph that shape.
+Declare the root with @os_window and import views from meltygui.rust.
+Heavy rendering imports overlap window creation in core/runtime/app.py.
 """
 import os
 import sys
@@ -16,9 +11,6 @@ import sys
 if sys.platform.startswith('linux') and (os.environ.get('WAYLAND_DISPLAY') or os.environ.get('WAYLAND_SOCKET')):
     os.environ.setdefault('PYOPENGL_PLATFORM', 'egl')
 
-from meltygui.core.styling.style import Style
-from meltygui.core.styling.style import default_tint_accumulation
-from meltygui.core.styling.style import default_scalar_accumulation
 
 from meltygui.core.runtime.app import boot
 from meltygui.core.runtime.app import embedded_imports
@@ -39,7 +31,7 @@ from meltygui.hdr_color import PERCEPTUAL
 from meltygui.hdr_color import SRGB
 from meltygui.hdr_color import SRGB_PLUS
 
-# Non-render helpers keep explicit locations; @render_func views are discovered.
+# Public views have their own table in meltygui.rust.
 _LAZY_EXPORTS = {
     'columns': ('meltygui.core.rendering.gui_layout_prototype', 'columns'),
     'rows': ('meltygui.core.rendering.gui_layout_prototype', 'rows'),
@@ -51,13 +43,6 @@ _LAZY_EXPORTS = {
     'inspect_layout': ('meltygui.core.styling.layout_inspector', 'inspect_layout'),
     'effect': ('meltygui.core.styling.effect', 'effect'),
     'gui_module': ('meltygui.core.rendering.gui_module', 'gui_module'),
-    'DrawState': ('meltygui.state.new_core_model', 'DrawState'),
-    'render_func': ('meltygui.core.core_render', 'render_func'),
-    'multi_instance': ('meltygui.model.tile_model', 'multi_instance'),
-    'draw_claude_chat': ('meltygui.view.chat_view', 'draw_claude_chat'),
-    'draw_any': ('meltygui.core.rendering.render_dispatch', 'draw_any'),
-    'draw_menu_bar': ('meltygui.view.menu_view', 'draw_menu_bar'),
-    'draw_breadcrumbs': ('meltygui.view.file_view', 'draw_breadcrumbs'),
 }
 
 
@@ -75,10 +60,6 @@ def __getattr__(name):
     if name == 'window_api':
         import meltygui.core.windowing.window_api as window_api
         return window_api
-    if name == '__all__':
-        value = list(dict.fromkeys([*_PUBLIC_NAMES, *_LAZY_EXPORTS, *_render_exports()]))
-        globals()[name] = value
-        return value
     import importlib
     from meltygui.core.runtime.app import _wait_imports
     spec = _LAZY_EXPORTS.get(name)
@@ -91,8 +72,6 @@ def __getattr__(name):
             if error.name != path:
                 raise
     if spec is None:
-        spec = _render_exports().get(name)
-    if spec is None:
         raise AttributeError(name)
     _wait_imports()
     value = getattr(importlib.import_module(spec[0]), spec[1])
@@ -100,17 +79,13 @@ def __getattr__(name):
     return value
 
 
-_PUBLIC_NAMES = [
-    'Style', 'boot', 'embedded_imports', 'glfw_window', 'run', 'pressed',
+__all__ = [
+    *_LAZY_EXPORTS,
+    'boot', 'embedded_imports', 'glfw_window', 'run', 'pressed',
     'content_size', 'mark', 'persisted', 'save', 'after_first_frame', 'checkpoint',
     'toggles', 'window_api', 'imgui', 'rust', 'FILL', 'WRAP', 'DYNAMIC_PERCEPTUAL', 'HDR', 'PERCEPTUAL', 'SRGB', 'SRGB_PLUS',
 ]
 
 
-def _render_exports():
-    from meltygui.core.runtime.public_exports import render_exports
-    return render_exports()
-
-
 def __dir__():
-    return sorted(set(globals()) | set(_PUBLIC_NAMES) | set(_LAZY_EXPORTS) | set(_render_exports()))
+    return sorted(set(globals()) | set(__all__))

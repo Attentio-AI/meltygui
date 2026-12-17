@@ -1,19 +1,12 @@
 """Decoded image values render without a pending view or shared path cache."""
 import io
 import pickle
-import inspect
 from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace
-from unittest.mock import Mock
 
 import numpy as np
 import OpenGL.GL as gl
-import pytest
 from PIL import Image
 
-from meltygui.code.new_codecs import ImageCodec
-from meltygui.core.conversion.dict_conversion import DictConversion
-from meltygui.core.conversion.load_save_v2 import LSDUnpickler
 from meltygui.core.graphics.gl_state import GLState
 from meltygui.model.texture_model import ImageTexture
 
@@ -21,7 +14,9 @@ from meltygui.model.texture_model import ImageTexture
 def decoded(color=(255, 0, 0), key='image'):
     stream = io.BytesIO()
     Image.new('RGB', (3, 2), color).save(stream, format='PNG')
-    return ImageCodec.decode_bytes(stream.getvalue(), key)
+    image = Image.open(io.BytesIO(stream.getvalue())).transpose(Image.FLIP_TOP_BOTTOM)
+    return ImageTexture(name=key, tex_width=image.width, tex_height=image.height,
+                        gl_format=gl.GL_RGB, data=image.tobytes())
 
 
 def test_decode_worker_does_not_upload_and_same_path_can_reload():
@@ -69,53 +64,3 @@ def test_upload_is_lazy_tightly_packed_and_owned(gl_context):
         gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, unpack)
         gl.glPixelStorei(gl.GL_UNPACK_ROW_LENGTH, row_length)
         gl.glPixelStorei(gl.GL_PACK_ALIGNMENT, pack)
-
-
-def test_old_image_symbols_resolve_to_direct_renderer_and_model():
-    from meltygui.view.texture_view import draw_texture
-    from meltygui.core.rendering.render_funcs import RenderFuncs
-    unpickler = LSDUnpickler(io.BytesIO())
-    assert unpickler.find_class('meltygui.graphics.texture_manager', 'PendingTexture') is ImageTexture
-    assert unpickler.find_class('meltygui.view.texture_view', 'draw_pending_texture') is draw_texture
-    for module, expected in (
-        ('meltygui.view.texture_view', draw_texture),
-        (DictConversion.RENDER_FUNC_MODULE, RenderFuncs.draw_texture),
-    ):
-        ref = ('draw_pending_texture', module, DictConversion.FUNCTION_TAG)
-        assert DictConversion.resolve_callable(ref) is expected
-
-
-@pytest.mark.parametrize('jet', [False, True])
-def test_direct_view_uses_numeric_gl_id_and_preserves_input(gl_context, monkeypatch, jet):
-    import meltygui_imgui as imgui
-    from meltygui.core.rendering.core_decoration import Core
-    from meltygui.state.new_core_model import ZoomState
-    from meltygui.state.texture_state import TextureViewState
-    from meltygui.view.texture_view import draw_texture
-    texture = decoded()
-    filters = SimpleNamespace(**{name: Mock(side_effect=lambda value, **kw: value)
-                                for name in ('brightness_contrast', 'hue_saturation', 'jet')})
-    monkeypatch.setattr(Core, 'melty', SimpleNamespace(
-        filter=filters, text_focused_ds=None, silence_invalidate=True,
-        push_clip=Mock(), pop_clip=Mock()))
-    ds = SimpleNamespace(width=400, height=250, abs_left=0, abs_top=0,
-                         on_action=lambda name: None)
-    prepared, resources = TextureViewState(), GLState()
-    imgui.new_frame()
-    imgui.begin('Direct texture')
-    try:
-        changed, result = inspect.unwrap(draw_texture)(
-            texture, hovered=False, scroll_y_changed=None, middle_mouse_drag=None,
-            double_right_mouse_drag=None, zoom_state=ZoomState(), zoom_speed=.3,
-            draw_state=ds, jet=jet, _texture_state=prepared, gl_state=resources)
-        assert not changed and result is texture
-        assert filters.brightness_contrast.call_args.args == (int(texture),)
-        assert type(filters.brightness_contrast.call_args.args[0]) is int
-        assert prepared.texture_id != int(texture)
-        assert filters.brightness_contrast.call_args.kwargs['output_texture'] != prepared.texture_id
-    finally:
-        imgui.end()
-        imgui.end_frame()
-        texture.release()
-        resources.release()
-        GLState.flush_deletes()

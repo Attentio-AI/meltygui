@@ -232,20 +232,6 @@ class MetalRenderer:
         if not self._has_overlay or not draw_data.commands_lists:
             return
         from meltygui.core.melty import Melty
-        sx, sy = self.io.display_fb_scale
-        height = self._textures[self.scene_framebuffer][1]
-        seen = set()
-        windows = [getattr(w, "draw_state", None) for w in Melty.registered_windows.values()]
-        windows += [ds for roots in Melty.root_draw_states.values() for ds in roots]
-        for ds in windows:
-            if ds is None or id(ds) in seen or ds.closed or getattr(ds, "_hidden_offscreen", False):
-                continue
-            seen.add(id(ds))
-            if None in (ds.abs_left,ds.abs_top,ds.width,ds.height):
-                continue
-            channel = Melty.overlay_channel_for(ds) / Melty.max_layer
-            self.draw("mask", self._occlusion, rect=(ds.abs_left*sx,height-(ds.abs_top+ds.height)*sy,ds.width*sx,ds.height*sy),
-                      uRankNorm=channel, blend="max")
         ranges = getattr(Melty, "_overlay_channel_ranges", None)
         if ranges:
             ranges = [(channel / Melty.max_layer, start, end) for channel,start,end in ranges]
@@ -315,10 +301,6 @@ class MetalRenderer:
     def flush_deletes(self):
         from meltygui.core.graphics.gl_state import GLState
         return GLState.flush_deletes()
-
-    def on_window_deleted(self, ds):
-        from meltygui.core.graphics.gl_state import GLState
-        GLState.on_window_deleted(ds)
 
     def shutdown(self):
         self._shadow_key = None

@@ -1,10 +1,10 @@
-"""An app's settings: the plain dict `@glfw_window(settings=...)` was given,
+"""An app's settings: the plain dict `@os_window(settings=...)` was given,
 kept between runs and edited in a settings window the title bar's cog opens.
 
     SETTINGS = {'font_size': 14, 'editor': {'tab_width': 4, 'wrap': False}}
 
-    @glfw_window(name='Editor', settings=SETTINGS)
-    def editor():
+    @os_window(settings=SETTINGS)
+    def editor(width=0.0, height=0.0):
         size = SETTINGS['font_size']          # the same dict, live
 
 The decorator's dict IS the settings: it is loaded INTO (in place, so every
@@ -12,7 +12,7 @@ reference the app holds sees the saved values before the loop starts) and
 the app reads it like any dict. The dict's own values are the defaults and
 the schema: a saved value lands only on a key the dict has, with the same
 type (a bool never lands on an int, a str never on a nested dict), and a
-nested dict is a sub-folder merged the same way — so a setting removed or
+nested dict is a sub-folder merged the same way, so a setting removed or
 renamed in the code simply disappears from the window and the file, and a
 new one shows up with its default. The file:
 `$XDG_CONFIG_HOME/<app_id>/settings.json` (default `~/.config`) on desktop,
@@ -22,10 +22,11 @@ the file). Written when the settings window changes a value and on the
 loop's exit; a file that fails to parse is moved aside
 (`settings.json.broken-<time>`), never overwritten in place.
 
-The window is `draw_any(settings, glfw_window=True)`: the dict drawn by the
-collection view as a child OS window of the app's, nested dicts as its
-collapsible folders, opened by the title bar's cog (titlebar "settings"
-control -> AppSettings.open_requested) and closed by its own chrome.
+The window is the dict drawn by its `@gui` default view (`draw_any`, the
+collection view: nested dicts as collapsible folders) as a popup of the
+window's `@gui` root (`AppSettings.draw`, called by gui_window_prototype.py
+after the root view). The title bar's cog (titlebar "settings" control ->
+`request_open`) opens or raises it; a press outside it or Escape closes it.
 """
 from __future__ import annotations
 
@@ -37,9 +38,11 @@ import time
 
 from meltygui.core.runtime.paths import config_root
 
-# The settings window's content size when it opens. Change here for every app.
-WINDOW_SIZE = (520, 640)
-# The window's name: its OS title and the draw_any call's name.
+# The settings window's size when it first opens, and its gap from the root's top right corner.
+# Change here for every app; after that the user's place and size are kept.
+WINDOW_SIZE = (380, 260)
+WINDOW_MARGIN = 8.0
+# The draw_any call's name: the settings window's identity under the root.
 WINDOW_NAME = 'Settings'
 
 
@@ -120,25 +123,15 @@ def write_file(path, data):
     return path
 
 
-def persists_itself(values):
-    """Whether `values` is a CodeDict: a class mirrored as a dict, whose
-    write_to sinks keep every edit themselves (the launch overrides file for
-    the user's choice, the live class for the running app). The settings file
-    then has nothing to load into it or save from it. Looked up through
-    sys.modules so an app with plain-dict settings never imports the model."""
-    module = sys.modules.get('meltygui.model.code_dict_model')
-    return module is not None and isinstance(values, module.CodeDict)
 
 
 class AppSettings:
     """One window's settings: `values` is the decorator's dict (identity
-    preserved), `section` the window name keying it in the file. A CodeDict
-    (`persists_itself`) is drawn the same way and persists through its own
-    sinks instead of the file."""
+    preserved), `section` the window name keying it in the file."""
 
     def __init__(self, values, section, path):
         if not isinstance(values, dict):
-            raise TypeError(f'@glfw_window(settings=...) takes a dict of defaults, not {type(values).__name__}')
+            raise TypeError(f'@os_window(settings=...) takes a dict of defaults, not {type(values).__name__}')
         self.values = values
         self.section = section
         self.path = pathlib.Path(path)
@@ -147,17 +140,12 @@ class AppSettings:
 
     def load(self):
         """Merge the file's section into the dict in place (merge_saved)."""
-        if not persists_itself(self.values):
-            merge_saved(self.values, read_file(self.path).get(self.section))
+        merge_saved(self.values, read_file(self.path).get(self.section))
         return self.values
 
     def save(self):
         """Write the dict as the file's section, keeping the other windows'
         sections as they are on disk."""
-        if persists_itself(self.values):
-            from meltygui.core.runtime import launch_override
-            launch_override.flush()
-            return self.path
         data = read_file(self.path)
         data[self.section] = self.values
         return write_file(self.path, data)
@@ -169,14 +157,16 @@ class AppSettings:
         self.open_requested = True
         request_render()
 
-    def draw(self):
-        """Every frame, after the window's body (app._searchable_body): the
-        settings window's lifecycle call. A child OS window of the active
-        surface that starts closed, opens on `open_requested`, closes with
-        its own chrome; an edit in it saves the file."""
-        from meltygui.core.rendering.render_dispatch import draw_any
-        changed, _ = draw_any(self.values, name=WINDOW_NAME, glfw_window=True,
-                              open_requested=self.open_requested, window_size=WINDOW_SIZE)
+    def draw(self, width):
+        """Every frame, inside the `@gui` root's frame after the root view (gui_window_prototype.py):
+        the settings popup, opened by `open_requested` in the root's top right corner (`width` is the
+        root's); an edit in it saves the file."""
+        from meltygui.core.rendering.gui_any import draw_any
+        w, h = WINDOW_SIZE
+        changed, _ = draw_any(self.values, name=WINDOW_NAME, popup=self.open_requested,
+                              movable=True, resizable=True,
+                              initial={'left': max(0.0, width - w - WINDOW_MARGIN), 'top': WINDOW_MARGIN,
+                                       'width': w, 'height': h})
         self.open_requested = False
         if changed:
             self.save()

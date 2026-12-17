@@ -5,8 +5,8 @@ takes them as the 'hits' set: a `marks.Hits` kept in Rust). This module adds
 what a search session is besides them: which hit is the current one (the
 one mark of the 'found' set, so it stays on its text through edits),
 stepping through the hits with wrap-around (`Find.step`: two bisections in
-`Hits`, never a pass over them), and the find bar's field. As in the legacy
-editor a term is matched case blind, the caret and the selection stay where
+`Hits`, never a pass over them), and the find bar's field. A term is
+matched case blind, the caret and the selection stay where
 they are, and landing on a hit opens the folds over it, brings it into view
 and flashes it.
 

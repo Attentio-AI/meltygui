@@ -172,17 +172,17 @@ def test_snippet_rows_insert_their_template_with_the_caret_at_the_stop(monkeypat
 
 def test_an_import_shortcut_row_completes_the_name_and_adds_its_import():
     ed = session('import os\n\nvalue = ')
-    type_in(ed, 'path_fin')
+    type_in(ed, 'dict_conver')
     names = dict(ed.suggest.rows)
-    assert names.get('path_finder') == 'auto_import'
-    ed.suggest.index = [name for name, _ in ed.suggest.rows].index('path_finder')
+    assert names.get('dict_conversion') == 'auto_import'
+    ed.suggest.index = [name for name, _ in ed.suggest.rows].index('dict_conversion')
     ed.suggest.accept(ed)
     lines = ed.doc.text.split('\n')
-    assert 'from meltygui.core.conversion import path_finder' in lines
-    assert lines[-1] == 'value = path_finder' and ed.doc.caret == len(ed.doc.text)
+    assert 'from meltygui.core.conversion import dict_conversion' in lines
+    assert lines[-1] == 'value = dict_conversion' and ed.doc.caret == len(ed.doc.text)
     from meltygui.state.core_undo import UndoManager
     UndoManager.undo()
-    assert ed.doc.text == 'import os\n\nvalue = path_fin', 'the name and its import are one step'
+    assert ed.doc.text == 'import os\n\nvalue = dict_conver', 'the name and its import are one step'
 
 
 def test_import_fix_inserts_after_the_import_block_and_keeps_the_caret():

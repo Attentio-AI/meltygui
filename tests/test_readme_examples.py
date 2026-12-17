@@ -10,15 +10,11 @@ import pathlib
 import re
 import subprocess
 import sys
-import textwrap
 
 import pytest
 
 README = pathlib.Path(__file__).resolve().parents[1] / 'README.md'
-SMOKE_TIMEOUT_SECONDS = 120
-# The first block is the complete script; its lines before the window call
-# (imports and the volume) are what the later fragments build on.
-WINDOW_CALL = 'meltygui.glfw_window('
+SMOKE_TIMEOUT_SECONDS = 12
 
 # Tests copied away from the checkout (tools/torch_matrix.py) have no README beside them.
 pytestmark = pytest.mark.skipif(not README.is_file(), reason='no README.md beside the tests')
@@ -31,29 +27,12 @@ def readme_blocks():
 
 
 def runnable_examples():
-    """Each README block as a script that stands alone: the first as written,
-    a decorated window after the shared preamble, bare draw calls inside a
-    decorated window body."""
-    blocks = readme_blocks()
-    if not blocks:
-        return {}
-    preamble = blocks[0][:blocks[0].index(WINDOW_CALL)]
-    examples = {}
-    for index, block in enumerate(blocks):
-        if index == 0:
-            source = block
-        elif '@meltygui.glfw_window' in block:
-            source = preamble + block
-        else:
-            source = (preamble + f'@meltygui.glfw_window(name="Example {index}")\n'
-                      'def example_window():\n' + textwrap.indent(block, '    '))
-        examples[f'readme_block_{index}'] = source
-    return examples
+    return {f'readme_block_{i}': block for i, block in enumerate(readme_blocks())}
 
 
 def test_readme_has_a_complete_first_example():
     blocks = readme_blocks()
-    assert blocks and WINDOW_CALL in blocks[0]
+    assert blocks and '@meltygui.os_window' in blocks[0]
     assert 'import meltygui' in blocks[0]
 
 

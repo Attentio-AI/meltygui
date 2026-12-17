@@ -1,4 +1,6 @@
-"""Keep live definitions canonical when their source moves between modules."""
+"""Patch live definitions in place and keep them canonical when their source moves between modules.
+
+The module swap that uses these is `code/hotswap.py`."""
 import inspect
 import gc
 import sys
@@ -8,55 +10,6 @@ from meltygui.core.melty import Melty
 # A function may run a dispatcher in place of its own code (core/runtime/dispatch.py): its code is
 # read and written through these, so an edit reaches the code the dispatcher runs.
 from meltygui.core.runtime.dispatch import code as code_of, recode, sync
-
-
-def bind_class_namespace(cls, compiled_namespace, live_namespace):
-    """Class-only compilation isolates bindings, but methods use live globals.
-
-    A temporary exec dictionary is not a new module. Leaving methods attached
-    to it freezes global values and makes module_is_live(globals()) false.
-    Only fresh functions from that dictionary are rebound, including wrappers.
-    """
-    rebound = {}
-
-    def function(value):
-        if not isinstance(value, types.FunctionType):
-            return value
-        if id(value) in rebound:
-            return rebound[id(value)]
-        result = value
-        if value.__globals__ is compiled_namespace:
-            result = types.FunctionType(value.__code__, live_namespace, value.__name__,
-                                        value.__defaults__, value.__closure__)
-        rebound[id(value)] = result
-        if result is not value:
-            result.__dict__.update(value.__dict__)
-            result.__kwdefaults__ = value.__kwdefaults__
-            result.__annotations__ = value.__annotations__
-            result.__qualname__, result.__module__ = value.__qualname__, value.__module__
-            result.__doc__ = value.__doc__
-        for cell in result.__closure__ or ():
-            try:
-                held = cell.cell_contents
-            except ValueError:
-                continue
-            if isinstance(held, types.FunctionType):
-                cell.cell_contents = function(held)
-        if isinstance(result.__dict__.get('__wrapped__'), types.FunctionType):
-            result.__wrapped__ = function(result.__wrapped__)
-        return result
-
-    for name, value in tuple(vars(cls).items()):
-        if isinstance(value, types.FunctionType):
-            setattr(cls, name, function(value))
-        elif isinstance(value, (staticmethod, classmethod)):
-            setattr(cls, name, type(value)(function(value.__func__)))
-        elif isinstance(value, property):
-            setattr(cls, name, property(function(value.fget), function(value.fset),
-                                        function(value.fdel), value.__doc__))
-        elif (isinstance(value, type)
-              and value.__qualname__.startswith(cls.__qualname__ + '.')):
-            bind_class_namespace(value, compiled_namespace, live_namespace)
 
 
 def _patch_nested_functions(previous, replacement, namespace):
@@ -193,8 +146,8 @@ def canonicalize_definitions(replacements):
 
     Only exact object identities are replaced, never names shared by unrelated
     modules. Runtime instances and arbitrary application object graphs are not
-    traversed. Closure metadata matters for render_func's injection plans and
-    for zero-argument super() in relocated methods.
+    traversed. Closure metadata matters for zero-argument super() in relocated
+    methods.
     """
     # Keep the original alive too: replaced tuples/signatures can otherwise
     # be freed mid-walk and their ids reused by later function metadata.

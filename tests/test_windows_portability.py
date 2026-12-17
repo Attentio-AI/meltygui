@@ -47,10 +47,10 @@ def test_free_vram_is_unknown_without_the_memory_info_extension(monkeypatch):
 
 def test_jedi_pool_uses_spawn_where_forkserver_is_missing(monkeypatch):
     import multiprocessing
-    import meltygui.code.libcst_conversion as libcst_conversion
-    monkeypatch.setattr(libcst_conversion, '_jedi_mp_ctx', None)
+    import meltygui.code.completion as completion
+    monkeypatch.setattr(completion, '_jedi_mp_ctx', None)
     monkeypatch.setattr(multiprocessing, 'get_all_start_methods', lambda: ['spawn'])
-    assert libcst_conversion._get_jedi_mp_ctx().get_start_method() == 'spawn'
+    assert completion._get_jedi_mp_ctx().get_start_method() == 'spawn'
 
 
 def test_windows_auto_scale_follows_the_monitor_content_scale(monkeypatch):
@@ -77,12 +77,3 @@ def test_debug_logs_live_in_the_system_temp_folder(tmp_path, monkeypatch):
     from meltygui.core.runtime.paths import debug_log_path
     monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
     assert debug_log_path('x.log') == str(tmp_path / 'x.log')
-
-
-def test_moving_a_file_over_an_existing_one_replaces_it(tmp_path):
-    import meltygui.model.file_model as file_model
-    source, target = tmp_path / 'a.txt', tmp_path / 'b.txt'
-    source.write_text('new'); target.write_text('old')
-    pending = {source}
-    file_model._create(target, source, pending)
-    assert target.read_text() == 'new' and not source.exists() and not pending

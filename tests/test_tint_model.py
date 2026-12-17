@@ -2,7 +2,6 @@
 import os
 import subprocess
 import sys
-from types import SimpleNamespace
 
 import melty_meta
 import pytest
@@ -127,18 +126,3 @@ def test_failed_save_is_reported_and_shows_disk(tints, folder, monkeypatch):
     assert len(shown) == 1 and 'main.py' in shown[0]
     assert tints.tint(folder / 'main.py') is None
     assert (folder / '.melty').read_text() == '{damaged'
-
-
-def test_codec_layer_reads_and_writes_tint_model(tints, folder, monkeypatch):
-    import meltygui.models.file_meta as file_meta
-    from meltygui.code.new_codecs import Codec
-    store = {str(folder / 'main.py'): file_meta.FileMeta({'tint': (0.1, 0.1, 0.1), 'icon': 'x'})}
-    monkeypatch.setattr(file_meta, 'file_meta_store', lambda: store)
-    ds = SimpleNamespace(_file_meta=str(folder / 'main.py'))
-    assert Codec.file_tint(ds) is None                       # the old entry's tint is stale
-    assert Codec.update_file_meta(ds, 'tint', (0.4, 0.5, 0.6))
-    assert Codec.file_tint(ds) == (0.4, 0.5, 0.6)
-    assert dict.__getitem__(store[str(folder / 'main.py')], 'tint') == (0.1, 0.1, 0.1)
-    assert Codec.update_file_meta(ds, 'icon', 'y') and store[str(folder / 'main.py')]['icon'] == 'y'
-    tints.flush()
-    assert melty_meta.tint(folder / 'main.py') == (0.4, 0.5, 0.6)

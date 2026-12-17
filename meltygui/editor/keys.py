@@ -179,8 +179,7 @@ def _paste(ed, desk):
 # Ctrl+Minus / Ctrl+Equal collapse and expand the scope at the caret and walk
 # outward on repeated presses; with Shift they act on every root scope and
 # one level below. With a selection all four act only on the folds whose
-# header line it covers. The rules are the legacy editor's (`draw_text`,
-# "Keyboard folding"; its helpers `fold_root_scopes`, `fold_child_scopes`).
+# header line it covers (`python.fold_child_scopes` finds the level below).
 # Every root scope and its children are found where the folds are kept
 # (`Rows.levels`), and a chord's targets change in one call (`Rows.set`):
 # both cost the same however many folds there are. Only the scope layer is touched:

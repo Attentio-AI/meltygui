@@ -213,8 +213,10 @@ def test_an_apps_view_wins_whichever_registers_first(order):
 
 def test_importing_the_router_loads_no_view():
     from test_startup_imports import imported_after
-    base = imported_after('from meltygui import gui')
-    loaded = imported_after('from meltygui import gui', 'from meltygui.core.rendering.gui_any import draw_any')
+    # Shaped uses dataclasses. The base GUI no longer imports it at startup.
+    setup = ('from meltygui import gui', 'import dataclasses')
+    base = imported_after(*setup)
+    loaded = imported_after(*setup, 'from meltygui.core.rendering.gui_any import draw_any')
     assert loaded - base == {'meltygui.core.rendering.gui_any', 'meltygui.core.rendering.shaped',
                              'meltygui.core.rendering.keyed'}
 

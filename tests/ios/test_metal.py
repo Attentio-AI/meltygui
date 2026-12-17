@@ -55,38 +55,6 @@ class MetalPixels(unittest.TestCase):
             for x,pixel in enumerate(row):
                 self.assertEqual(pixel,(0.25,0.5,1,1) if 2<=x<5 and 5<=y<7 else (0,0,0,0))
 
-    def test_picker_gradients_match_screen_rows(self):
-        import numpy as np
-        from meltygui import hdr_color
-        from meltygui.core.graphics.gl_state import GLState
-        from meltygui.view.color_view import _native_picker_texture
-
-        r = self.renderer
-        state = GLState()
-        try:
-            for key, expected in (
-                ('wide', hdr_color.wide_square_linear(0.0, 16, 0.2, 4.0)),
-                ('extended', hdr_color.srgb_plus_linear(0.0, 16, 4, 4, 4.0)),
-            ):
-                height, width = expected.shape[:2]
-                texture = _native_picker_texture(
-                    r, state, key, width, height, lambda: expected, ())
-                r.set_texture_sampling(texture.texture_id, True, True)
-                r.begin_scene(64, 48, (0, 0, 0, 0))
-                r.draw_backgrounds([], (0, 0, 0, 0))
-                self.imgui.new_frame()
-                self.imgui.get_background_draw_list().add_image(
-                    texture.texture_id, (8, 8), (8 + width, 8 + height))
-                r.begin_frame_split()
-                self.imgui.render()
-                r.render_except_overlay(self.imgui.get_draw_data())
-                displayed = np.asarray(self.pixels(r.scene_framebuffer))[
-                    8:8 + height, 8:8 + width]
-                np.testing.assert_allclose(displayed, expected, rtol=.003, atol=.003)
-        finally:
-            state.release()
-            GLState.flush_deletes()
-
     def test_adjacent_draws_share_pass_and_preserve_blending_and_scissors(self):
         r, native = self.renderer, self.native
         native._test_flush()
@@ -147,111 +115,6 @@ class MetalPixels(unittest.TestCase):
                         self.assertEqual(pixel,values[y*sw+x] if x<sw and y<sh else (0,0,0,1))
                 r.delete_texture(scene)
                 r.delete_texture(target)
-
-    def test_rank_mask_copy_excludes_other_views(self):
-        r=self.renderer
-        source=r.create_texture(8,8,"rgba32f")
-        r.native.clear_texture(source,(.2,.4,.8,.3))
-        top=r.create_texture(8,8,"r16")
-        sub=r.create_texture(8,8,"r16")
-        tile=r.create_texture(8,8,"rgba32f")
-        for target,rect,rank in ((top,(0,0,8,8),2/65535),(top,(0,0,4,8),1/65535),(sub,(0,0,4,8),1/65535)):
-            r.draw("mask",target,rect=rect,uRankNorm=rank)
-        r.draw("tile_copy",tile,uSrc=source,uTopMask=top,uSubMask=sub,
-               uFBSize=(8,8),uSrcRectPx=(0,0,8,8),uDebugScale=1,uCopyDebugMode=0,uTint=(1,1,1,1))
-        image=self.pixels(tile)
-        for row in image:
-            for x,pixel in enumerate(row):
-                if x<4:
-                    self.assertAlmostEqual(pixel[0],.2,places=5)
-                    self.assertEqual(pixel[3],1)
-                else:
-                    self.assertEqual(pixel,(0,0,0,0))
-
-    def test_resize_preserves_top_anchor_and_clears_new_bands(self):
-        from types import SimpleNamespace
-        from meltygui.core.graphics.metal_tiles import MetalTileBackend
-        backend=MetalTileBackend(self.renderer)
-        ds=SimpleNamespace(freeze_resize=False)
-        tile=backend.ensure_tile(None,10,10,1,ds,(1,1))
-        self.renderer.clear_rect(tile.tex,(0,self.renderer._textures[tile.tex][1]-10,10,10),(1,0,0,1))
-        same=backend.ensure_tile(tile,12,12,2,ds,(1,1))
-        self.assertIs(same,tile)
-        image=self.pixels(tile.tex)
-        self.assertEqual(image[0][0],(1,0,0,1))
-        self.assertEqual(image[11][11],(0,0,0,0))
-        grown=backend.ensure_tile(tile,34,34,3,ds,(1,1))
-        image=self.pixels(grown.tex)
-        self.assertEqual(image[0][0],(1,0,0,1))
-        self.assertEqual(image[33][33],(0,0,0,0))
-        backend.delete_tile(grown)
-
-    def test_fractional_sizes_and_capture_phase_keep_resize_edges_clean(self):
-        from types import SimpleNamespace
-        from meltygui.core.graphics.metal_tiles import MetalTileBackend
-        backend = MetalTileBackend(self.renderer)
-        ds = SimpleNamespace(freeze_resize=False)
-        tiny = backend.ensure_tile(None, .25, .375, 1, ds, (3, 3))
-        try:
-            self.assertEqual(tiny.size, (.25, .375))
-            self.assertGreater(self.renderer._textures[tiny.tex][0], 0)
-        finally:
-            backend.delete_tile(tiny)
-        tile = backend.ensure_tile(None, 10.125, 10.125, 1, ds, (3, 3))
-        try:
-            tile.capture_offset = (.375, .75)
-            self.native.clear_texture(tile.tex, (1, 1, 1, 1))
-            same = backend.ensure_tile(tile, 10.25, 10.25, 2, ds, (3, 3))
-            self.assertIs(same, tile)
-            self.assertEqual(tile.size, (10.25, 10.25))
-            image = self.pixels(tile.tex)
-            for row in image[:32]:
-                self.assertTrue(all(pixel == (1, 1, 1, 1) for pixel in row[:31]))
-                self.assertEqual(row[31], (0, 0, 0, 0))
-        finally:
-            backend.delete_tile(tile)
-
-    def test_cached_images_move_by_quarter_physical_pixels(self):
-        from meltygui.core.cache.tile_cache import _tile_image_uv
-        from meltygui.core.graphics.metal_tiles import MetalTileBackend
-        r, imgui = self.renderer, self.imgui
-        backend = MetalTileBackend(r)
-        for scale in (1, 2, 3):
-            with self.subTest(scale=scale):
-                tile = backend.ensure_tile(None, 8, 8, 1, None, (scale, scale))
-                tile.capture_offset = (.375, .75)
-                aw, ah, _ = r._textures[tile.tex]
-                values = [v for y in range(ah) for x in range(aw) for v in (x % 2, 0, 0, 1)]
-                r.redefine_texture(tile.tex, aw, ah, 'rgba32f', struct.pack(f'{len(values)}f', *values))
-                io = imgui.get_io()
-                io.display_size, io.display_fb_scale = (48, 48), (scale, scale)
-                previous = None
-                for offset in (0, .25, .5, .75, 1):
-                    x, y = 16 + (.375 + offset) / scale, 16 + .75 / scale
-                    r.begin_scene(48 * scale, 48 * scale, (0, 0, 0, 0))
-                    r.draw_backgrounds([], (0, 0, 0, 0))
-                    imgui.new_frame()
-                    uv_a, uv_b = _tile_image_uv(tile, (x, y), align_to_pixels=False)
-                    imgui.get_background_draw_list().add_image(tile.tex, (x, y), (x+8, y+8),
-                                                               uv_a, uv_b)
-                    r.begin_frame_split()
-                    imgui.render()
-                    r.render_except_overlay(imgui.get_draw_data())
-                    r.end_scene()
-                    pixels = self.pixels(r.scene_framebuffer)
-                    row = []
-                    for screen_x in range(16 * scale + 2, 24 * scale - 2):
-                        sample = screen_x - 16 * scale - offset
-                        base = int(sample)
-                        fraction = sample - base
-                        expected = (base % 2) * (1-fraction) + ((base+1) % 2) * fraction
-                        value = pixels[20 * scale][screen_x][0]
-                        self.assertAlmostEqual(value, expected, delta=.002)
-                        row.append(value)
-                    if previous is not None:
-                        self.assertNotEqual(row, previous)
-                    previous = row
-                backend.delete_tile(tile)
 
     def test_shadow_strip_and_glow_execute(self):
         r=self.renderer
@@ -330,7 +193,7 @@ class MetalPixels(unittest.TestCase):
         import numpy as np
         from types import SimpleNamespace
         from meltygui.image_load import PRIMARIES_TO_SRGB
-        from meltygui.model.folder_icon_model import load_folder_icon, FolderIconTexture
+        from meltygui.model.folder_icon_model import FolderIconTexture, Probe, decode_icon, folder_icon_candidates
         from meltygui.platforms.ios.app_icon import write_hdr_icon
 
         nits = np.array([[[1000., 0, 0], [0, 1000, 0]],
@@ -340,7 +203,8 @@ class MetalPixels(unittest.TestCase):
             root = Path(directory)
             write_hdr_icon(root/'hdr.png', nits, 2, bytes([9, 16, 0, 1]), alpha)
             (root/'app.desktop').write_text('[Desktop Entry]\nType=Application\nIcon=./hdr.png\n')
-            pixels, _ = load_folder_icon(root)
+            icon = next(path for _, _, path in folder_icon_candidates(root, Probe()) if path is not None)
+            pixels = decode_icon(icon)
         self.assertEqual(pixels.format, 'rgba16f')
         r = self.renderer
         state = SimpleNamespace(get=lambda key, create, delete: create())

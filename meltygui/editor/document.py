@@ -20,8 +20,8 @@ from meltygui.model.source_model import Source, Splice, LINES, LOG   # noqa: F40
 # repaint less per keystroke, larger ones declare fewer views. The lever is
 # `LINES` in native/source/src/store.rs.
 BLOCK = LINES
-# Lever: characters before the caret that context helpers may read (bracket
-# matching for indents looks back this far in the legacy editor too).
+# Lever: characters before the caret that context helpers may read (python.py's
+# bracket matching for indents looks back this far).
 NEAR = 4000
 
 

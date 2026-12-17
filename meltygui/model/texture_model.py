@@ -189,43 +189,6 @@ class ImageTexture(TextureId):
         self._states = {}
 
 
-def texture_filter_target(state, key, width, height, nearest=False):
-    """Own a view's filter output instead of borrowing Filter's shared cache.
-
-    Change precision here for all texture-view color passes. HDR values require
-    floating-point storage; sampler choice belongs to this output, not the input.
-    """
-    from meltygui.core.melty import Melty
-    renderer = Melty.graphics_backend
-    if renderer is not None:
-        def create_native():
-            handle = renderer.create_texture(width, height, 'rgba16f')
-            renderer.set_texture_sampling(handle, nearest, nearest)
-            return handle
-        return state.get(key, create_native, renderer.delete_texture,
-                         deps=(renderer, width, height, nearest))
-    def create():
-        previous = int(gl.glGetIntegerv(gl.GL_TEXTURE_BINDING_2D))
-        texture = int(gl.glGenTextures(1))
-        try:
-            gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
-            gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA16F, width, height, 0,
-                            gl.GL_RGBA, gl.GL_HALF_FLOAT, None)
-            mode = gl.GL_NEAREST if nearest else gl.GL_LINEAR
-            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, mode)
-            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, mode)
-            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_S, gl.GL_CLAMP_TO_EDGE)
-            gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_T, gl.GL_CLAMP_TO_EDGE)
-            return GLTexture(texture, gl.GL_TEXTURE_2D, (height, width), gl.GL_RGBA16F)
-        except Exception:
-            gl.glDeleteTextures([texture])
-            raise
-        finally:
-            gl.glBindTexture(gl.GL_TEXTURE_2D, previous)
-    return state.get(key, create, lambda texture: gl.glDeleteTextures([texture.texture_id]),
-                     deps=(width, height, nearest)).texture_id
-
-
 def _upload_cuda_image(gl_state, out):
     """Transfer only the finished 2-D pixels; never the source tensor.
 
@@ -290,17 +253,3 @@ def _scalar_int(v):
         return int(v)
     except TypeError:
         return int(v[0])
-
-
-def _cached_volume_texture(gl_state, vol_key, keys=("volume_cuda", "volume", "cuda_view")):
-    """The already-uploaded volume texture for `vol_key`, or None. Checks
-    both upload paths (interop CudaVolume wraps its GLTexture as .texture);
-    a hit means draw_voxels skips slice_volume AND the upload outright."""
-    for key in keys:
-        rec = gl_state.peek(key)
-        if rec is None:
-            continue
-        tex = getattr(rec, "texture", rec)
-        if getattr(tex, "_vol_key", None) == vol_key:
-            return tex
-    return None

@@ -1,9 +1,15 @@
 # MeltyGUI on iOS
 
 UIKit owns one native surface and display link; Metal owns GPU submission.
-MeltyGUI supplies the application lifecycle, ordinary window/view rendering,
+MeltyGUI supplies the application lifecycle, plain ImGui root rendering,
 input, settings, persistence and tile cache. The same application entry module
 runs on desktop and iOS. Applications do not implement a native adapter.
+
+A `@glfw_window` root drawing plain ImGui runs here. A `@gui` root (`@os_window`)
+and `@gui` views have never run on iOS: the retained raster draws with OpenGL
+(`native/gui_prototype`), the device build compiles neither `_gui_native` nor
+`Source`'s `_source_native`, and a checkout wheel built on the Mac carries macOS
+builds of both, which packaging rejects as non-device binaries.
 
 ## Touch scrolling and taps
 
@@ -42,13 +48,12 @@ receivers even while the recent-scroll buffer still suppresses hover redraws.
 ## Fractional rendering
 
 Scroll and drag positions stay in floating-point logical coordinates through
-DrawState, nested layout, clipping, ImGui text and cached-image replay. Native
+clipping, ImGui text and cached-image replay. Native
 binding `meltygui-imgui` 2.0.3 is required; updating Python sources alone cannot
 remove the older binding's integer layout and text snapping.
 
-Columns, rows, split dividers and tile bodies also retain fractional logical sizes,
-including padding, footer placement and resize previews. Cache coverage is tracked
-in that same coordinate space so a fractional edge does not force repeated redraws.
+Cache coverage is tracked in that same coordinate space so a fractional edge does
+not force repeated redraws.
 Texture allocations and newly exposed resize bands use enclosing physical texels;
 the resize bands include the stored capture offset to preserve existing edge pixels.
 Native OS window-size requests remain quantized at the platform boundary.
@@ -158,8 +163,6 @@ icons continue to build. Icon edits/additions/removal trigger a native rebuild
 and reinstall; unchanged icons preserve source-only device updates. Generated
 artwork and its dependency receipt live in the app's iOS build directory.
 
-`examples/portable_counter` is a second app with no Pro dependency and no
-platform Python code. The editor likewise uses its existing `editor.py`.
 
 ## Device dependencies
 
@@ -240,15 +243,14 @@ Conflicting versions and missing device dependencies fail explicitly.
 ## Stage and build an app
 
 Run in the application directory. For a development checkout, explicitly supply
-the package sources used by that app; a toolkit-only app needs no Pro source:
+the package sources used by that app:
 
 ```sh
 python -m meltygui.platforms.ios stage --application . \
   --package-source /checkout/meltygui
 ```
 
-For the editor, add `--package-source /checkout/meltygui-pro`. For installed
-releases, supply their ordinary wheels with `--wheel-dir`. Staging produces
+For installed releases, supply their ordinary wheels with `--wheel-dir`. Staging produces
 `build/ios/app-bundle/{app,packages,manifest.json}` and includes no editable
 install, `.pth` file, desktop virtualenv or implicit sibling checkout. The manifest
 records explicit `--package-source` paths; device Run rebuilds those wheels before
@@ -274,8 +276,7 @@ entry module and bundle identity. The host installs the native runtime before
 importing that module; its normal decorators and `run()` then use the shared
 MeltyGUI lifecycle.
 
-The packaging phase ships Python source and a generated public render-function
-index, without bundled bytecode. The native host configures a private writable
+The packaging phase ships Python source without bundled bytecode. The native host configures a private writable
 `Library/Caches/PythonBytecode-v1` directory before initializing CPython. Imports
 compile only when needed and atomically save checked-hash caches for later
 launches; same-size, same-timestamp edits invalidate cached modules correctly.
@@ -297,14 +298,14 @@ and the first frame. The existing app `startup.log` records font/session setup
 and first-frame presentation. Compare launches of the same app/session on the
 same device, separating the first launch after installation from later launches.
 
-## Run from the editor
+## Run on a device
 
-On macOS the Tasks environment picker includes paired iPhones/iPads by their
-device names. Device commands honor `DEVELOPER_DIR` and the selected full Xcode.
+Hub's project tasks list paired iPhones/iPads by their device names
+(`devices.list_devices`) and run them through `devices.run_application`. Device commands honor `DEVELOPER_DIR` and the selected full Xcode.
 If only Command Line Tools are selected, they find Xcode (including Xcode beta)
 in `/Applications` without changing the system developer-directory selection. Select one and Run the task for the app's declared `entry` module.
-MeltyGUI stages the app's current sources (including the entry's pending editor
-text), builds with Xcode, installs the signed app and streams its device console.
+MeltyGUI stages the app's current sources (the entry's text when the request
+carries it), builds with Xcode, installs the signed app and streams its device console.
 Stop terminates the installed app; it does not stop unrelated device processes.
 
 Stage dependencies and generate the signed Xcode project once using the steps
@@ -321,8 +322,8 @@ venv targets continue to support Run and Debug. Device discovery/deployment uses
 
 ## Runtime ownership
 
-`core/windowing/surface_frame.py` owns the common root layout, settings controls,
-render-host pump and frame drawing. Desktop surfaces and the UIKit owner supply
+`core/windowing/surface_frame.py` owns the common root layout, settings controls
+and frame drawing. Desktop surfaces and the UIKit owner supply
 input, geometry, graphics targets and presentation. Fonts, styles and session
 initialization are shared in `core/runtime/app.py`. Platform resources are
 released by their owning host.
@@ -414,11 +415,6 @@ window; submitted frames and requested refresh rate alone do not prove display
 cadence. Presentation callbacks run when the FPS setting or diagnostics are
 enabled; the remaining diagnostic timing collection requires `frame_diagnostics`.
 
-Project execution/debugging belongs to MeltyGUI Pro's `ProjectExecution` model.
-On iOS it runs Python modules in the embedded interpreter and rejects shell or
-external-process requests. The editor's Tasks tile only owns its definitions,
-selection and presentation. User code shares process state; cancellation is
-cooperative, and native blocking calls must return.
 
 ## Incremental development runs
 
@@ -440,19 +436,16 @@ by host/worker tests; physical-device transport still needs verification.
 
 ## Verification and remaining device work
 
-Run toolkit tests with `python -m pytest tests/ios tests/test_portable_native_app.py`.
-The portable-app test exercises the real Python frame, settings, cache and save
-lifecycle while recording GPU calls; it does not validate Metal pixels.
+Run toolkit tests with `python -m pytest tests/ios`.
 On macOS, `tests/ios/build_metal_test.py` builds the real offscreen Metal encoder;
 set `MELTY_METAL_TEST=1` to opt into pixel tests. On a Mac with a display server,
 `tests/ios/test_presentation.py` also checks 90 real display-link drawables using
 the production submission helper and Metal validation. Offscreen pixel tests
-do not exercise the compositor or drawable presentation fences. Editor integration/device checks
-remain in the editor repository's `tests/ios` directory.
+do not exercise the compositor or drawable presentation fences.
 
 Physical-device verification is still required for input latency, 120 Hz pacing,
-keyboard transitions, task cancellation, suspension and relaunch. Queued editor
-input still needs durable handling before suspension checkpoint guarantees hold.
+keyboard transitions, suspension and relaunch. Queued text input still needs
+durable handling before suspension checkpoint guarantees hold.
 The host currently supports basic UIKeyInput text/backspace, not full UITextInput
 composition/selection, hardware-key handling or accessibility. Files coordination,
 external-write conflicts and container-relative persisted references remain work.

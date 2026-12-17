@@ -2,7 +2,6 @@
 
 import math
 
-import numpy as np
 
 # Display-axis position in a sliced (z, y, x) volume.
 _AXIS_POS = {"z": 0, "y": 1, "x": 2}
@@ -16,8 +15,7 @@ class TensorDim(int):
     — a dim picker rather than a number field.
 
     Values only stay TensorDim if whatever writes them keeps the type: a
-    renderer registered `@render_func(is_default_for=TensorDim)` should return
-    TensorDim(...), otherwise the first edit stores a plain int and the row
+    view that edits one should return TensorDim(...), otherwise the first edit stores a plain int and the row
     falls back to the int renderer."""
 
     __slots__ = ()
@@ -38,7 +36,6 @@ class TensorDims(tuple):
         return f"TensorDims({tuple(int(v) for v in self)})"
 
 
-from meltygui.model.lut_model import Lut
 
 
 def _clean_dim_name(x, i):
@@ -47,13 +44,6 @@ def _clean_dim_name(x, i):
     and one of those blows up every radio row and billboard bake."""
     first = (str(x).splitlines() or [""])[0].strip()
     return first[:48] if first else f"dim{i}"
-
-
-def _collection_dim_labels(col):
-    """Dim-name labels from the collection's `dim_names` entry; [] when no
-    names are in reach."""
-    raw_names = col.get("dim_names", ()) if col is not None else ()
-    return [_clean_dim_name(x, i) for i, x in enumerate(raw_names or ())]
 
 
 def _resolve_dim(dim_names, v, n):
@@ -240,7 +230,7 @@ def slice_volume(t, dim_names=(), x_dim=None, y_dim=None, z_dim=None,
                  nf_on=False, nf_chop=None, nf_along=None, nf_chunk=128,
                  nf_pad=False):
     """tensor → (depth, height, width) display volume, PURE: every choice
-    arrives as an argument (the draw_voxels params), nothing is stored.
+    arrives as an argument, nothing is stored.
     Unmapped dims pin to their `slices` index (missing entries → 0) or
     average when listed in mean_dims (keepdim, then pinned at 0); a
     DISPLAYED dim in mean_dims keeps its extent with the mean broadcast
@@ -267,7 +257,7 @@ def slice_volume(t, dim_names=(), x_dim=None, y_dim=None, z_dim=None,
 class CudaVolumeView:
     """The cuda_march stand-in for the volume GLTexture: NO GL object — the
     kernel samples `view` (a strided (z, y, x) torch view of the source, on
-    whatever GPU it lives) in place. Carries the same metadata draw_voxels
+    whatever GPU it lives) in place. Carries the same metadata a caller
     reads off a volume texture (`shape` = DISPLAYED extents after neural
     flow, source_shape, mapping, clamp_note) plus the kernel's sampling
     facts: `nf` = (chop_axis, along_axis, chunk) with axes 0=z 1=y 2=x
@@ -297,7 +287,7 @@ def slice_volume_view(t, dim_names=(), x_dim=None, y_dim=None, z_dim=None,
     no dtype copy, neural flow as in-kernel index math, normalize as a
     (lo, hi) pair the kernel applies per sample. Only sort/mean (genuine
     transforms) and densify/complex materialize anything; those run once
-    per vol_key like everything else behind draw_voxels' cache gate."""
+    per volume key, never per frame."""
     vol, mapping, shape, chop, along = _slice_core(
         t, dim_names, x_dim, y_dim, z_dim, slices, mean_dims, sort_dim,
         nf_on, nf_chop, nf_along, materialize=False)
@@ -380,19 +370,6 @@ def auto_neural_flow(shape, dim_names, x_dim, y_dim, z_dim, max_extent):
     chunk = next((c for c in range(root, min(size, max_extent) + 1) if size % c == 0),
                  root)
     return chop, along, chunk
-
-
-def _is_tensorish(v):
-    """A torch tensor / ndarray, or a container whose top level holds one."""
-    if isinstance(v, np.ndarray):
-        return True
-    if type(v).__module__.startswith("torch") and hasattr(v, "data_ptr"):
-        return True
-    if isinstance(v, (list, tuple)):
-        return any(_is_tensorish(x) for x in v)
-    if isinstance(v, dict):
-        return any(_is_tensorish(x) for x in v.values())
-    return False
 
 
 def nf_display_shape(src_shape, chop_axis, along_axis, chunk, pad=True):

@@ -80,7 +80,7 @@ def pick(text, wanted):
 def texts(rows, source, roster):
     """The text of each row's line ((path or None, line, ..) rows): the
     buffer's from its landed reading, another open source's from its own
-    (`Roster.joined`), a file's as the roster read it (unsaved edits in)."""
+    (`Roster.joined`), a file's as everyone sees it (`roster_model.text_of`)."""
     files, found = {}, []
     for row in rows:
         if row[0] is not None:
@@ -90,8 +90,8 @@ def texts(rows, source, roster):
         if other is not None:
             files[path] = {line: other.native.span(line, line) for line in lines}
         else:
-            from meltygui.editor.pending_save import PendingSave
-            files[path] = pick(PendingSave.current_file_text(path, canonical_file=True) or '', sorted(lines))
+            from meltygui.model.roster_model import text_of
+            files[path] = pick(text_of(path) or '', sorted(lines))
         park()
     for path, line, *_ in rows:
         found.append((source.native.span(line, line) if path is None else files[path].get(line, '')).strip()[:WIDE])

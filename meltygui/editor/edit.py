@@ -2,7 +2,7 @@
 it through `Document.replace`; none draws or reads input.
 
 Indentation, comment toggling and word rules are the pure helpers of
-`text_editor.py`. They are handed the text near the caret (`Document.near`) or
+`python.py`. They are handed the text near the caret (`Document.near`) or
 the selected lines, never the whole file, so a command costs the same in a
 long file as in a short one. To add a command, write it here and bind it in
 `keys.py`.
@@ -16,7 +16,7 @@ PAIRS = {'(': ')', '[': ']', '{': '}', '"': '"', "'": "'"}
 
 
 def _near(doc, helper, index):
-    """A legacy `helper(text, index) -> index` over the text around `index`."""
+    """A python.py `helper(text, index) -> index` over the text around `index`."""
     text, base = doc.near(index)
     return base + helper(text, index - base)
 
@@ -235,7 +235,7 @@ def _keep_selection(doc, change, low, high):
 
 
 def _lines(doc, helper, **options):
-    """Run a legacy `helper(text, low, high) -> (text, low, high)` over the
+    """Run a python.py `helper(text, low, high) -> (text, low, high)` over the
     selected lines only and keep them selected."""
     low, high = doc.selection
     base, stop = doc.start(doc.line_of(low)), doc.end(doc.line_of(high))

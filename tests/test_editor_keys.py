@@ -1,4 +1,4 @@
-"""Key chords and edit commands of the native editor that follow the legacy editor (no window)."""
+"""Key chords and edit commands of the native editor (no window)."""
 import meltygui.core.windowing.window_constants as glfw
 from meltygui.core.runtime.toggles import Toggles
 from meltygui.editor import edit, keys
@@ -251,21 +251,31 @@ def test_ctrl_i_inserts_the_placeholder_icon():
     assert not press(ed, glfw.KEY_I, CTRL, keys.Desk(editable=False)) and len(ed.doc.text) == 11
 
 
-def test_the_folds_of_the_all_chords_are_the_legacy_levels_on_real_files():
-    """`Rows.levels` (Rust) against the legacy helpers it replaced in `chosen`, and `Rows.set` against a toggle each."""
+FOLDED = ('"""Doc\nstring."""\nimport os\nimport sys\n\n\nclass Shape:\n    """Its doc\n    more."""\n    def area(self):\n'
+          '        if self:\n            return 1\n        return 0\n\n    def side(self):\n        for x in range(3):\n            pass\n\n\n'
+          '# one\n# two\ndef free():\n    pass\n')
+
+
+def test_the_folds_of_the_all_chords():
+    """`Rows.levels`: the heads the fold-all chords close. Every class and def, never a block inside one; with
+    the defaults (imports, comment runs, long strings) too."""
+    rows = session(FOLDED).rows
+    assert list(zip(rows.ranges(), rows.names())) == [
+        ((2, 3), ('imports',)), ((6, 16), ('scope', 'Shape')), ((9, 12), ('scope', 'Shape', 'area')),
+        ((10, 11), ('block', 'Shape', 'area', 'if', 'if self:')), ((14, 16), ('scope', 'Shape', 'side')),
+        ((15, 16), ('block', 'Shape', 'side', 'for', 'for x in range(3):')), ((19, 20), ('comment', '# one')), ((21, 22), ('scope', 'free'))]
+    assert sorted(rows.levels(True)) == [2, 6, 9, 14, 19, 21]
+    assert sorted(rows.levels(False)) == [6, 9, 14, 21]
+
+
+def test_one_set_of_the_all_chords_is_a_toggle_each_on_real_files():
+    """`Rows.set` over the levels leaves what a toggle of each one did."""
     from pathlib import Path
     root, compared = Path(__file__).parent.parent / 'meltygui', 0
     for name in ('editor/editor.py', 'editor/keys.py', 'editor/marks.py', 'model/source_model.py', 'model/roster_model.py',
                  'view/common/editor_view.py', 'view/common/icon_picker_view.py', 'core/runtime/extensions.py', 'state/editor_state.py'):
-        ed = session((root / name).read_text())
-        rows = ed.rows
-        ranges = rows.ranges()
-        skip = {item for item, name in zip(ranges, rows.names()) if name[0] in keys.DEFAULTS}
-        roots = tools().fold_root_scopes(ranges, skip)
-        both = roots + tools().fold_child_scopes(ranges, roots)
-        assert sorted(rows.levels(True)) == sorted(head for head, _ in set(both) | skip), name
-        assert sorted(rows.levels(False)) == sorted(head for head, _ in set(both) - skip), name
-        # One call for all of them leaves what a toggle each did.
+        rows = session((root / name).read_text()).rows
+        skip = {item for item, kind in zip(rows.ranges(), rows.names()) if kind[0] in keys.DEFAULTS}
         other = session((root / name).read_text()).rows
         for head in rows.levels(True):
             if other.fold(head) == (0, False):
@@ -273,5 +283,5 @@ def test_the_folds_of_the_all_chords_are_the_legacy_levels_on_real_files():
         assert rows.set(rows.levels(True), True) and not rows.set(rows.levels(True), True)
         assert rows.closed() == other.closed() and rows.count == other.count and sorted(map(repr, rows.collapsed())) == sorted(map(repr, other.collapsed())), name
         assert rows.set(rows.levels(False), False) and all(item in skip for item in rows.closed()), name
-        compared += len(both)
+        compared += len(rows.levels(True))
     assert compared > 200

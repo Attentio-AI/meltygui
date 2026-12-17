@@ -5,12 +5,18 @@ boundaries and render-function contract. This page covers the environment and
 verification workflow. [Architecture gaps](ARCHITECTURE_DEBT.md) records the
 remaining migration work and deliberate deferrals.
 
-The opt-in Rust `@gui` work is documented in the
-[prototype overview and usage guide](GUI_PROTOTYPE.md), with
-[scrolling design and measurements](GUI_SCROLL_PROTOTYPE.md). The editor being
-built on it, and the Rust `Source` model behind it, are in
-[Native editor](NATIVE_EDITOR.md): what works, what is not ported from
-`draw_text`, measurements and platform status.
+This checkout is the `@gui` only cut of MeltyGUI. `@render_func`, the studio,
+the legacy views and bridges, the old text editor and the code converters are
+gone. `@gui` with `@os_window`, the native editor and `Source`, `@save`, the
+tensor renderers, input recording and the platform hosts stay. The tree before
+the cut is at `.essential/baseline` for comparison.
+
+`@gui` is documented in the
+[overview and usage guide](GUI_PROTOTYPE.md), with
+[scrolling design and measurements](GUI_SCROLL_PROTOTYPE.md). The editor built
+on it, and the Rust `Source` model behind it, are in
+[Native editor](NATIVE_EDITOR.md) with what works, measurements and platform
+status.
 
 ## Setup
 
@@ -28,8 +34,8 @@ uv venv --python 3.12
 uv pip install --python .venv/bin/python -e . --group dev
 ```
 
-The install also compiles the Rust `Source` extension the native editor
-reads its text through (`native/source`); it needs cargo, on `PATH` or in
+An editable install compiles the Rust `Source` extension the native editor
+reads its text through (`native/source`). It needs cargo, on `PATH` or in
 `~/.cargo/bin`. The library lands as `meltygui/model/_source_native.abi3.so`
 (`.pyd` on Windows): it uses Python's stable ABI, so one build serves every
 CPython from 3.11 on. After changing the Rust code, build in place and restart
@@ -37,11 +43,12 @@ running apps, which keep the library they loaded:
 
 ```sh
 .venv/bin/python tools/build_source.py            # --offline when the crates are cached
-.venv/bin/python tools/build_gui_prototype.py     # the `@gui` host; not built by the install
+.venv/bin/python tools/build_gui_prototype.py     # the `@gui` host, not built by an editable install
 ```
 
-The native editor needs both: the host crate holds the wake queue the `Source`
-thread calls. See [Native editor](NATIVE_EDITOR.md) and the
+Every `@gui` app needs the host, `meltygui/core/rendering/_gui_native<EXT_SUFFIX>`,
+built for the interpreter that runs it. The native editor needs both, since the
+host crate holds the wake queue the `Source` thread calls. See [Native editor](NATIVE_EDITOR.md) and the
 [crate's README](../native/source/README.md).
 
 On macOS, install `uv` with `brew install uv` if needed. Install Xcode Command
@@ -57,10 +64,10 @@ uv add "meltygui[tensor] @ /path/to/meltygui"
 
 `meltygui-imgui` supplies a namespaced binding; it does not replace upstream
 `imgui`. Low-level app code uses `from meltygui import imgui`.
-The opt-in Rust prototype additionally allows `from meltygui import os_window`
-followed by `import imgui`: importing either prototype decorator installs an
+`@gui` also allows `from meltygui import os_window`
+followed by `import imgui`: importing `os_window` or `gui` installs an
 import bridge to the same namespaced binding. Importing upstream `imgui` first
-is rejected when opting into the prototype, since its native contexts are
+is rejected, since its native contexts are
 incompatible. This does not replace either installed distribution.
 
 ### The imgui binding
@@ -122,7 +129,7 @@ python3 tools/torch_matrix.py --window-smoke   # also opens the README example: 
 ## Run and check
 
 Run apps with the environment's Python. The native Wayland and GLFW backends
-share the same render functions.
+share the same `@gui` views.
 
 macOS native resizing redraws through GLFW's window-refresh callback while
 Cocoa holds the event loop. The app only permits those frames during its OS
@@ -133,8 +140,8 @@ changes alone do not exercise Cocoa's live-resize loop.
 
 ```sh
 .venv/bin/pytest
-.venv/bin/python examples/tensor_live.py
-.venv/bin/python examples/voxel_playground.py
+.venv/bin/python examples/gui_todo.py
+.venv/bin/python examples/gui_editor.py
 ```
 
 Use `MELTY_BENCH=1` for a first-frame smoke run; it prints the start-up
@@ -142,7 +149,7 @@ phase table (also appended to `~/.cache/<app_id>/startup.log` on every launch)
 and exits after the first frame:
 
 ```sh
-MELTY_BENCH=1 .venv/bin/python examples/tensor_live.py
+MELTY_BENCH=1 .venv/bin/python examples/gui_todo.py
 ```
 
 ### Comparing relative styles
@@ -422,16 +429,14 @@ only and keep no page picture: `url` is the published sample they were measured 
 
 The boot sequence is described at the top of `meltygui/core/runtime/app.py`
 and in the `meltygui` package docstring. An app's own imports run before its
-first `@glfw_window`; that decoration starts an import thread (the render
-libraries — imgui, numpy, OpenGL — and the GL side of the runtime) and opens
+first `@os_window`. That decoration starts an import thread (the render
+libraries such as imgui, numpy and OpenGL, and the GL side of the runtime) and opens
 the display on the calling thread, so the two overlap. The overlap is only real
-while the render graph stays light: `meltygui`, `core_render` and the views
+while the import graph stays light. `meltygui` and the views
 must not import the render libraries or the code-editing stack (libcst) at
-module level. The code stack loads with the first code edit — the inputs tab,
-a code view, a hotswap. `tests/test_startup_imports.py` pins this; when a
-change makes it fail, move the import into the function that needs it or,
-for a renderer of a code-stack type, register it by name
-(`is_default_for='CodeLine'`). Start-up workers belong in
+module level. `tests/test_startup_imports.py` pins this. When a
+change makes it fail, move the import into the function that needs it.
+Start-up workers belong in
 `meltygui.after_first_frame(fn)`, not in the first frame.
 
 Smoke-run every README example the same way (opens windows; run it from a
@@ -474,16 +479,14 @@ See [Native dependency wheels](SUPPORT_WHEELS.md#local-release-candidate-install
 installing the resulting wheel into a separate environment. Run validation
 from outside the repository to ensure imports resolve to the installed package.
 
-With the Rust `Source` extension the wheel is no longer pure Python:
-`hatch_build.py` compiles the crate and tags the wheel
-`cp311-abi3-<platform>`, one per platform for every CPython from 3.11 on. Only
-Linux has been built, with the tag `linux_x86_64` (not manylinux). The `@gui`
-host extension (`_gui_native`) is not built by the hook and is not in the wheel,
-so the native editor runs from a checkout only. `tools/release.py`, the release
-checks and CI still assume
-one `py3-none-any` wheel; they have not been changed, and whether the release
-takes per-platform wheels (Linux, Windows, macOS, an iOS pipeline entry) is an
-open decision.
+A regular wheel holds both native extensions. `hatch_build.py` compiles
+`Source` (`_source_native.abi3.so`) and the `@gui` host (`_gui_native` for the
+building interpreter, through `tools/build_gui_prototype.py`) and tags the wheel
+for that interpreter, for example `cp312-cp312-linux_x86_64`. A wheel built
+from the sdist carries the host too. The verification workflow selects one
+wheel per Python version. The experiment builds local Linux wheels tagged
+`linux_x86_64`. Distribution on PyPI would still require a compatible
+manylinux build. No public release is part of this experiment.
 
 MeltyGUI is licensed under Apache 2.0 and is not yet published to PyPI.
 The public distribution excludes the separate proprietary IDE package.
@@ -491,28 +494,25 @@ See [Publishing](PUBLISHING.md) for account setup and release verification.
 
 ## Project structure
 
-- `meltygui/core`: rendering/injection, Melty, modes, shared conversion and
+- `meltygui/core`: `@gui` rendering and injection, Melty, shared conversion and
   persistence, events, caches, window lifecycle and backend integration.
-- `meltygui/view/<feature>_view.py`: reusable plain render functions.
+- `meltygui/view/common/<thing>_view.py`: the `@gui` views, published as
+  `meltygui.rust.draw_<thing>`.
 - `meltygui/model/<feature>_model.py`: value adapters and feature operations.
 - `meltygui/state/<feature>_state.py`: explicit feature/view state and helpers.
 - `meltygui/examples` and top-level `examples`: sample data, composition and apps.
 - `meltygui/core/runtime/extensions.py`: optional application service callbacks.
+- `meltygui/editor`: the session code of the [native editor](NATIVE_EDITOR.md).
 - `native/source`: the Rust crate behind `model/source_model.py` and
   `model/roster_model.py` (text, code facts, project roster).
 - `native/gui_prototype`: the Rust `@gui` host.
 
-`views`, `widgets`, `rendering` and `windows` have been removed. All imports use
-current paths; update `meltygui_pro` and `melty_code_editor` together with moves.
-Saved-session name translation does not make historical paths importable.
-Remaining `tensor`, `graphics`, `files`, `models`, `chat`, `completion`, `code`,
-`editor` and helper modules are a mixture of feature implementations and adapters
+All imports use current paths. Update `meltygui_pro` and `melty_code_editor`
+together with moves. Saved-session name translation does not make historical
+paths importable. Remaining `graphics`, `models`, `chat`, `completion`, `code`
+and helper modules are a mixture of feature implementations and adapters
 still being classified. Their existing locations are not the template for new
-contributions. The text-editor refactor is deferred; see the architecture inventory
-before including adjacent work. Its replacement is built beside it: the session
-code of the [native editor](NATIVE_EDITOR.md) lives in `meltygui/editor/`
-(`editor.py`, `document.py`, `keys.py`, `edit.py`, `marks.py`, ...) next to the
-legacy `text_editor.py`, whose pure helpers it still calls.
+contributions.
 
 Project management, venvs, dependency tools, Git, open-file tabs and the full
 code-editor window are maintained in the separate private package. They are

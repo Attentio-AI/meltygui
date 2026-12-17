@@ -2,8 +2,8 @@
 
 Use `@gui` for new work. Start with [Designing Melty](DESIGN.md) and the
 [view guide](GUI_VIEW_GUIDE.md). This reference follows the runtime from
-its November 2026 prototype through later changes. `@render_func` remains
-available for legacy views.
+its November 2026 prototype through later changes. This experiment
+uses the native host for all Melty views.
 
 The current implementation has stable identity, native draw-state persistence,
 relative geometry, cached nested scrolling, `left`/`top` positioning, runtime
@@ -93,9 +93,8 @@ the edit while the caller repeats its previous value. The three-frame
 `SETTLE` window in [retained.rs](../native/gui_prototype/src/retained.rs)
 limits this grace period. A new value from the caller takes effect at its
 declaration. A static value wins again when the grace period ends. See
-[test_gui_immediate.py](../tests/test_gui_immediate.py),
-[test_gui_immediate_view.py](../tests/test_gui_immediate_view.py) and the
-bridge cases in [test_gui_legacy_bridge.py](../tests/test_gui_legacy_bridge.py).
+[test_gui_immediate.py](../tests/test_gui_immediate.py) and
+[test_gui_immediate_view.py](../tests/test_gui_immediate_view.py).
 A value edited in place (a dict, a `Source`) is the caller's own object and has
 nothing to settle.
 
@@ -504,7 +503,7 @@ a wheel step 0.5 ms, a fling of 30 rows a frame 1.1 ms, dragging a number 0.4 ms
 1,000 entries, 2.5 ms at 100,000, 15 to 18 ms at 1,000,000.
 
 Not there yet: rows of different heights, sets, add / delete / reorder,
-search, undo of an edit. (An enum is `draw_enum`, [enum_view.py](../meltygui/view/common/enum_view.py); a colour `draw_color`.) `meltygui.draw_any` is still the legacy one.
+search, undo of an edit. Use `draw_enum` for an enum and `draw_color` for a colour.
 Every row keeps its view state once it was shown, about 1.5 to 3 KB a row (see the known issues).
 
 ### Results from other threads

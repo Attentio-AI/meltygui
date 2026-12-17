@@ -196,7 +196,7 @@ class RetainedGui:
         # then. `since` is Executor.runs at that input pass; `hosted`: a host declares through `frame`.
         self.due, self.since, self.hosted = [], 0, False
         # The host runs an input pass every frame (`_take_later`), the only place `later` is served: a host
-        # without one (the legacy bridge) would never run a view whose wake waits there.
+        # without one (a direct graph user) would never run a view whose wake waits there.
         self.paced = False
         self.confirming = False
         # Under a host with a tree, what runs every view (a bake of the font atlas, a rule that was
@@ -223,16 +223,6 @@ class RetainedGui:
         # Set by melty_colors(): the raster follows the host's glyph settings each frame.
         self.melty = False
         self.auto_layout = False
-        # Hosts that declare retained views from inside an immediate tree (the
-        # legacy bridge, gui_compat.py): a root's image is drawn where it is
-        # declared, in the caller's draw list, instead of by present().
-        self.inline_roots = False
-        # Host hook, called with (node, parent) by every declaration that
-        # reaches the bridge (the first one of an identity always does).
-        self.on_declare = None
-        # Host hook, called with (node, error) when a view Rust ran on its own
-        # raises. Without one the error leaves flush(), as before.
-        self.on_failure = None
         self.reporting = False  # An error in the diagnostic itself must not open another window.
         self.request_frame = None
         # Node to when (time.monotonic) its view last ran more than once in a frame: `_doubles` marks it.
@@ -445,7 +435,7 @@ class RetainedGui:
         relative_style.baked(self.imgui)
 
     def gui(self, func=None, *, left=None, top=None, width=FILL, height=FILL, min_height=0, max_height=8192,
-            inject=None, events=(), state_id=None, no_save=(), scroll=False, place=None, listen=None,
+            inject=None, events=(), state_id=None, no_save=(), scroll=False, listen=None,
             cursor=None, **decoration):
         _check_position_arguments(decoration, no_save)
         if listen is not None and tuple(listen):
@@ -455,7 +445,7 @@ class RetainedGui:
         if func is None:
             return lambda fn: self.gui(fn, left=left, top=top, width=width, height=height, min_height=min_height,
                                        max_height=max_height, inject=inject, events=events,
-                                       state_id=state_id, no_save=no_save, scroll=scroll, place=place,
+                                       state_id=state_id, no_save=no_save, scroll=scroll,
                                        listen=listen, cursor=cursor, **decoration)
         decorated_left, decorated_top = left, top
         parameters = inspect.signature(func).parameters
@@ -574,7 +564,7 @@ class RetainedGui:
             outcome = declared.declare(parent, renderer_id, keyed, key, kwargs.get('name', decoration_name),
                                        stamp,
                                        (scope is None or scope[0].owner != parent) and not (telling and parent in telling),
-                                       place is None,
+                                       True,       # unbound: no host places the view itself
                                        not geometry.frozen, self.auto_layout, input_value, kwargs,
                                        geometry.bindings)
             kind = type(outcome)
@@ -900,19 +890,10 @@ class RetainedGui:
                 x, y, right, bottom = pull
             if popup:
                 self.focus.ran(identity_handle)
-            if self.on_declare is not None:
-                self.on_declare(node, parent)
-            if place is not None:
-                # `place`: this definition's host draws the image and owns the
-                # layout advance (a legacy view in window coordinates).
-                place(node)
-                if extras:
-                    return changed, value, self.states[node]
-                return changed, value
             if graphics:
                 if not parent:
                     x, y = x + self.origin[0], y + self.origin[1]     # back to the host's cursor space
-                if (parent or self.inline_roots) and not portal:
+                if parent and not portal:
                     imgui.set_cursor_screen_pos((x, y))
                     if not flags & 4:
                         self._draw_image(imgui.get_window_draw_list(),node,x,y,w,h)
@@ -1331,12 +1312,7 @@ class RetainedGui:
                 break
             for node in dirty:
                 if self.graph.dirty(node):
-                    try:
-                        self._execute(node, independent=True)
-                    except Exception as error:
-                        if self.on_failure is None:
-                            raise
-                        self.on_failure(node, error)
+                    self._execute(node, independent=True)
             self._retire()
         else:
             pending = [(self.records[node][2].__name__, node, self.graph.rect(node))
@@ -1530,7 +1506,7 @@ class RetainedGui:
         self.origin = origin
         dl = imgui.get_window_draw_list()
         for node in sorted(self.root_ids):
-            if not self.graph.is_portal(node) and not self.inline_roots:
+            if not self.graph.is_portal(node):
                 self._image(dl, node, origin)
         self.geometry.paint(dl,origin)
         for node in self.graph.windows():
@@ -1558,7 +1534,7 @@ class RetainedGui:
         """Outline, in red with a tag in the top right corner, every view that ran more than once
         in a frame (`again`: the ones of this frame, from Executor.end_frame), for DOUBLE_HOLD
         seconds after its last such frame. A second run draws the same pixels: this is what shows it."""
-        if not self._toggles.developer_mode or self.inline_roots:
+        if not self._toggles.developer_mode:
             self.doubled.clear()
             return
         now = time.monotonic()

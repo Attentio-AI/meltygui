@@ -13,9 +13,9 @@ import pytest
 from meltygui.core.cache.tile_cache import TileCacheMasked
 from meltygui.core.input import input_handler
 from meltygui.core.melty import FileWatch, Melty
-from meltygui.core.runtime import app, launch_override, paths
+from meltygui.core.runtime import app, app_save, launch_override, paths
 from meltygui.core.runtime.native_app import NativeApplication
-from meltygui.core.styling import fonts, warm_start
+from meltygui.core.styling import fonts
 from meltygui.core.windowing import glfw_utils, window_api, window_constants as codes
 
 
@@ -145,8 +145,8 @@ def native(monkeypatch, app_environment):
     # Production owns these globals for an app's lifetime; isolate each test.
     reset = dict(glfw_window=None, native_surface=None, graphics_backend=None, is_touch=False,
                  font_mgr=None, style_manager=None, global_attrs={}, vis=None,
-                 draw_state_registry={}, registered_windows={}, event_handler=None,
-                 backend=None, cache=None, annotation_mode=False, app_tick=0,
+                 draw_state_registry={}, event_handler=None,
+                 backend=None, cache=None, app_tick=0,
                  framebuffer_size=(0, 0), frame_inset=0, frame_origin=(0, 0),
                  frame_key_events=[], frame_text_events=[], _keys_down=set(),
                  text_focused_ds=None, _render_tasks=[], _pointer_inside=False)
@@ -177,7 +177,7 @@ def native(monkeypatch, app_environment):
     monkeypatch.setattr(app, '_root_body', lambda fn, name, config: lambda surface: None)
     monkeypatch.setattr(app, '_searchable_body', lambda body, config: body)
     monkeypatch.setattr(FileWatch, 'stop', lambda: calls.append('watcher-stop'))
-    monkeypatch.setattr(app, '_flush_pending_saves', lambda: calls.append('save-source'))
+    monkeypatch.setattr(app_save, 'write', lambda: calls.append('save-classes') or True)
     monkeypatch.setattr(app, '_save_session', lambda: calls.append('save-session') or True)
     monkeypatch.setattr(app, '_save_settings', lambda: calls.append('save-settings') or True)
     monkeypatch.setattr(launch_override, 'flush', lambda: calls.append('save-overrides') or True)
@@ -273,11 +273,12 @@ def test_native_start_owns_real_context_and_shared_runtime(native):
     assert surface.started
     assert surface.settings is native.root_config['settings']
     assert Melty.draw_state_registry is native.session.draw_state_registry
-    assert Melty.registered_windows is native.session.registered_windows
     assert Melty.backend is surface.input
     assert Melty.event_handler is surface.input.handler
     assert Melty.cache is native.renderer.cache
-    assert not surface.cache.enabled
+    # The cache is used as the renderer made it: native start has no warm-up toggle.
+    assert surface.cache.enabled
+    assert not any(call[0] == 'cache-enabled' for call in native.calls if isinstance(call, tuple))
     assert surface in glfw_utils._open_surfaces
     assert TileCacheMasked.window_caches[surface.cache] == surface.request_frame
     assert native.calls.count('fonts-prewarmed') == native.calls.count('create-cache') == 1
@@ -447,7 +448,6 @@ def test_keyboard_shrink_requests_one_focused_caret_reveal_before_draw(native, m
     assert reveals == [False, False, True, False, False, True]
     assert invalidations == [(400, 180), (400, 180)]
     assert focused.misc == {'existing-state': preserved}
-    assert native.host.keyboard == [True]
 
 
 def test_rotation_reveals_focused_caret_when_either_axis_shrinks(native, monkeypatch):
@@ -500,16 +500,17 @@ def test_zero_size_layout_and_recovery_do_not_request_caret_reveal(native, monke
     assert not app._state['failed']
 
 
-def test_warmup_enables_cache_and_idle_frames_stop(native):
+def test_first_frames_draw_then_idle_frames_stop(native):
     surface = native.surface
     surface.start()
     assert surface.frame(frame_info(0), []) is True
-    assert not surface.cache.enabled
     assert surface.frame(frame_info(1), []) is True
-    assert surface.cache.enabled
     assert surface.frame(frame_info(2), []) is False
-    assert native.calls.count(('cache-enabled', True)) == 1
     assert surface.frames == 3
+    # Idle frames neither toggle nor rebuild the cache.
+    assert surface.cache.enabled
+    assert not any(call[0] == 'cache-enabled' for call in native.calls if isinstance(call, tuple))
+    assert native.calls.count('create-cache') == 1
 
 
 def test_queued_input_keeps_frames_until_ordered_edits_are_consumed(native):
@@ -581,7 +582,7 @@ def test_suspend_cancels_input_checkpoints_once_and_resume_wakes(native):
     assert not surface.input.handler._touch_input.active
     assert not surface.input._touch_pending
     assert not surface.window.touches and not Melty._keys_down
-    assert native.calls == ['save-source', 'save-session', 'save-settings', 'save-overrides']
+    assert native.calls == ['save-classes', 'save-session', 'save-settings', 'save-overrides']
     assert surface.frame(frame_info(1), []) is False
     assert surface.frames == 1
     wakes = len(native.host.wakes)
@@ -607,7 +608,7 @@ def test_close_saves_before_releasing_resources_and_is_idempotent(native):
     window = surface.window
     native.calls.clear()
     surface.close()
-    assert native.calls == ['watcher-stop', 'save-source', 'save-session', 'save-settings',
+    assert native.calls == ['watcher-stop', 'save-classes', 'save-session', 'save-settings',
                             'save-overrides', 'cache-cleanup', 'renderer-shutdown']
     assert surface.closed and surface.ctx is None
     assert surface not in glfw_utils._open_surfaces
@@ -623,7 +624,7 @@ def test_close_saves_before_releasing_resources_and_is_idempotent(native):
 
 
 def test_consecutive_native_closes_stop_ios_autocomplete_workers(native, monkeypatch):
-    from meltygui.code import libcst_conversion as code
+    from meltygui.code import completion as code
     # Real executor threads exercise the leak masked by a one-launch test.
     monkeypatch.setattr(code, '_jedi_pools', {})
     workers = []
@@ -645,38 +646,6 @@ def test_consecutive_native_closes_stop_ios_autocomplete_workers(native, monkeyp
         finally:
             pool.shutdown(wait=True, cancel_futures=True)
             surface.close()
-
-
-def test_native_close_stops_brightness_worker_and_allows_another_session(native, monkeypatch):
-    from meltygui.core.diagnostics import monitor_core
-    class SessionMonitor(metaclass=monitor_core._MonitorMeta):
-        pass
-    monkeypatch.setattr(monitor_core, 'Monitor', SessionMonitor)
-    changed = threading.Event()
-    values = []
-    def set_brightness(command):
-        values.append(command[-1])
-        changed.set()
-    monkeypatch.setattr(monitor_core.subprocess, 'run', set_brightness)
-    assert SessionMonitor._thread is None  # No import-time worker.
-    SessionMonitor.shutdown()  # Closing an unused service is safe.
-    for value in (20, 40, 60):
-        surface = NativeApplication({'app_id': 'native-test'}, native.host,
-                                    lambda: RecordingRenderer(native.calls))
-        surface.start()
-        try:
-            changed.clear()
-            SessionMonitor.brightness = value
-            assert changed.wait(2)
-            worker = SessionMonitor._thread
-            surface.close()
-            assert not worker.is_alive()
-            assert SessionMonitor._thread is None
-            surface.close()
-        finally:
-            SessionMonitor.shutdown()
-            surface.close()
-    assert values == ['20', '40', '60']
 
 
 def test_failed_frame_does_not_save_broken_state_and_close_still_releases(native, monkeypatch):
@@ -774,7 +743,6 @@ def test_lifecycle_methods_require_owner_thread_but_wakes_do_not(native):
 
 def test_first_presented_callback_waits_for_host_submission_and_runs_once(native, monkeypatch):
     monkeypatch.setattr(app, '_write_startup_log', lambda *args: None)
-    monkeypatch.setattr(warm_start, 'remember_code_stack', lambda *args: None)
     submitted = []
     app.after_first_frame(lambda: submitted.append('presented'))
     native.surface.start()

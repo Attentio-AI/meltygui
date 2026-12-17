@@ -1,6 +1,5 @@
 """Cocoa refresh callbacks must present before its modal resize loop returns."""
 import threading
-from types import SimpleNamespace
 
 import pytest
 import meltygui_imgui as imgui
@@ -51,7 +50,6 @@ def refresh_windows(monkeypatch):
     monkeypatch.setattr(app.sys, 'platform', 'darwin')
     monkeypatch.setattr(app, '_state', {'failed': False})
     monkeypatch.setattr(Melty, 'app_tick', 10)
-    monkeypatch.setattr(Melty, 'surface_windows', {})
     monkeypatch.setattr(glfw_utils, '_render_thread_id', threading.get_ident())
     monkeypatch.setattr(glfw_utils, '_requested_surfaces', set())
     monkeypatch.setattr(glfw_utils, '_all_surfaces_generation', 0)
@@ -123,23 +121,6 @@ def test_refresh_during_render_queues_another_frame_without_recursing(refresh_wi
     assert len(presented) == 1
     assert second in glfw_utils._requested_surfaces
     assert context == {'gl': first.window, 'imgui': first.ctx}
-
-
-def test_refresh_reconciles_child_lifetimes_before_the_next_tick(refresh_windows, monkeypatch):
-    first, second, _, _, callback = refresh_windows
-    live, stale, unrelated = [SimpleNamespace(closed=False, stale=False) for _ in range(3)]
-    requests = [SimpleNamespace(surface=child, parent_surface=parent, tick=10)
-                for child, parent in ((live, second), (stale, second), (unrelated, first))]
-    Melty.surface_windows.update(enumerate(requests))
-    draw = second._frame
-    def drawing():
-        draw()
-        requests[0].tick = Melty.app_tick
-    second._frame = drawing
-    monkeypatch.setitem(glfw.__dict__, 'poll_events', lambda: callback(second.window))
-    app._process_events()
-    assert not live.closed and not unrelated.closed
-    assert stale.closed and stale.stale
 
 
 @pytest.mark.parametrize('blocked', ['between_dispatches', 'linux', 'uninitialized', 'closed', 'worker'])

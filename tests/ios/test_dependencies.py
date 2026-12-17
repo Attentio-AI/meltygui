@@ -227,13 +227,14 @@ class ProjectMarkerTests(unittest.TestCase):
             return {canonicalize_name(requirement.name) for requirement in requirements
                     if requirement.marker is None or requirement.marker.evaluate(env)}
 
-        desktop = {'glfw', 'pyopengl', 'pyopengl-accelerate', 'psutil'}
-        shared_native = {'meltygui-imgui', 'numpy', 'libcst', 'freetype-py', 'pillow', 'rtree'}
+        desktop = {'glfw', 'pyopengl', 'pyopengl-accelerate'}
+        shared_native = {'meltygui-imgui', 'numpy', 'freetype-py', 'pillow'}
         macos = selected('darwin', 'Darwin')
         ios = selected('ios', 'iOS')
         self.assertTrue(desktop <= macos)
         self.assertFalse(desktop & ios)
         self.assertTrue(shared_native <= ios)
+        self.assertFalse({'libcst', 'rtree', 'psutil'} & (macos | ios))
         self.assertEqual(macos - ios, desktop)
 
 

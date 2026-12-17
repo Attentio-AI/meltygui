@@ -170,7 +170,6 @@ def test_native_frame_is_available_to_chrome_and_collision_flush(backend, monkey
     monkeypatch.setattr(Toggles.Melty, 'push_os_window_edges', True)
     monkeypatch.setattr(Melty, 'display_size', (800, 600))
     monkeypatch.setattr(titlebar, 'window_inset', lambda: 0)
-    monkeypatch.setattr(os_frame, '_book_pin_rebases', lambda: None)
     state = dict(os_frame._STATE)
     state.update(mode='feed', edges={'x': [{'x': 0.}, {'x': 850.}], 'y': [{'y': 0.}, {'y': 600.}]},
                  expected=[0., 0.],
@@ -255,14 +254,14 @@ def test_pointer_motion_generation_includes_identical_local_coordinates(backend)
         assert window.cursor_motion_generation == expected
 
 
-def test_destroyed_child_in_shutdown_snapshot_is_not_destroyed_again(monkeypatch):
+def test_destroyed_surface_in_shutdown_snapshot_is_not_destroyed_again(monkeypatch):
     from meltygui.core.windowing.surface import Surface
-    # Parent teardown already removed this child; app.run's shutdown snapshot
+    # The frame loop already destroyed this surface; app.run's shutdown snapshot
     # still contains it. No context or GLFW handle may be touched a second time.
-    child = object.__new__(Surface)
+    surface = object.__new__(Surface)
     monkeypatch.setattr(Surface, 'all', [])
-    monkeypatch.setattr(child, 'activate', lambda: pytest.fail('destroyed context reactivated'))
-    child.destroy()
+    monkeypatch.setattr(surface, 'activate', lambda: pytest.fail('destroyed context reactivated'))
+    surface.destroy()
 
 
 @pytest.mark.parametrize('memfd_available', [True, False])

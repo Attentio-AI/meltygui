@@ -48,15 +48,13 @@ class NoPrivate(importlib.abc.MetaPathFinder):
             raise AssertionError('Public toolkit imported ' + fullname)
 sys.meta_path.insert(0, NoPrivate())
 import meltygui
-from meltygui import draw_text, draw_any, draw_folder_files
-from meltygui.code import symbol_roster
-from meltygui.editor import pending_save, usage_picker, source_preview
+from meltygui import Source, os_window, save
+from meltygui.rust import draw_any, draw_editor
+from meltygui.model.roster_model import Roster
+from meltygui.editor import editor, history
 from meltygui.code.source_context import analysis_project
 from meltygui.state.core_undo import UndoManager
-from meltygui.core.files import file_tree_core as file_tree
-from meltygui.core.automation import action_core as actions
-from meltygui.model import trace_report_model as crash_reports
-from meltygui.core.diagnostics import trace_core as stack_trace_view
+from meltygui.core.automation import input_recording_core
 assert not hasattr(meltygui, 'draw_code_editor')
 assert not hasattr(meltygui, 'global_search')
 assert not hasattr(meltygui, 'EditorProjectState')
@@ -66,13 +64,16 @@ context = analysis_project(path=__file__) if '__file__' in globals() else analys
 assert context.environment is None
 assert context.source_paths
 from pathlib import Path
-root = Path(sys.argv[1])
+import os
+root = Path(os.path.realpath(sys.argv[1]))
 (root / 'pyproject.toml').touch()
 source = root / 'source.py'
 source.write_text('def target():\\n    return 1\\n\\nanswer = target()\\n')
-entry = symbol_roster.table_for(source).by_name['target'][0]
-usages = symbol_roster.usages_of(entry, project=analysis_project(root))
-assert any(usage.path == str(source) and usage.line == 4 for usage in usages), usages
+roster = Roster(root, paths=[str(source)], roots=[str(root)])
+roster.settle()
+usages = roster.uses(str(source), 'target')
+roster.close()
+assert any(use[0] == str(source) and use[1] == 3 for use in usages or ()), usages   # lines count from 0
 '''
     subprocess.run([sys.executable, '-I', '-c', script, str(tmp_path)], check=True, close_fds=False)
 

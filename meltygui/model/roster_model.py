@@ -10,11 +10,10 @@ The tables and the names across them live in Rust (native/source/src/roster.rs:
 read its module text first) and are made on the roster's own thread, without
 the interpreter lock. Python only says what Rust cannot know: which files are
 the project's and where its imports are looked up (`gather`, once, on a pool
-thread), and what a file's unsaved text is. That arrives as an event, never
-by asking: `PendingSave` announces a queued edit (`listen`), `changed` notes
-the path on the announcing thread, and a pool thread pushes the text
-(`feed`). An open `Source` needs neither: `join` makes its readings its
-file's table. A text pushed for a file a source is open on waits behind it.
+thread). An open `Source` makes its readings its file's table (`join`); once
+it leaves, `changed` notes the path and a pool thread pushes the file's text
+as everyone sees it (`feed`, `text_of`). A text pushed for a file a source
+is open on waits behind it.
 
 Answers (`tints`, `lookup`, `resolve`, `uses`) may read files and take time
 proportional to what they return: ask them off the render thread (the editor's
@@ -73,17 +72,9 @@ class Roster:
         folders = context.import_paths if context is not None else (self.root,)
         self.files(paths, dict.fromkeys(os.path.realpath(folder) for folder in folders if folder and os.path.isdir(folder)))
 
-    def listen(self):
-        """Follow the unsaved edits of the project's files, and gather its files (what `project` does once)."""
-        from meltygui.core.runtime.background import Background
-        from meltygui.editor.pending_save import PendingSave
-        # (The same edge as the 'pending_save_changed' extension, which holds one callback: CodeDict's.)
-        PendingSave.subscribe(self.changed)
-        Background.submit_io(self.gather)
-
     def changed(self, address):
-        """A queued edit of a file was set or dropped (on the queuing thread, which may be a frame's):
-        note the path and leave. Also takes a plain path."""
+        """The text of a file changed outside a joined source (any thread, a frame's too): note the path
+        and leave. Takes a path or anything with a `.path`."""
         from meltygui.core.runtime.background import Background
         path = str(getattr(address, 'path', address))
         with self.lock:
@@ -94,8 +85,7 @@ class Roster:
         Background.submit_io(self.feed)
 
     def feed(self):
-        """Push the text of every file noted as it is now, unsaved edits spliced in (a pool thread)."""
-        from meltygui.editor.pending_save import PendingSave
+        """Push the text of every file noted as it is now (a pool thread)."""
         from meltygui.model.file_location_model import is_remote
         while True:
             with self.lock:
@@ -107,7 +97,7 @@ class Roster:
                 continue
             path = os.path.realpath(path)
             if self.owns(path):
-                text = PendingSave.current_file_text(path, canonical_file=True)
+                text = text_of(path)
                 if text is not None:
                     self.push(path, text, generation)
 
@@ -127,7 +117,7 @@ class Roster:
         source.native.join(self.native, path)
 
     def leave(self, source):
-        """`source` is closed: its file is the disk's again, with its unsaved edits."""
+        """`source` is closed: its file's table is the file's text again."""
         source.native.join()
         self.joined.pop(os.path.realpath(source.path), None)
         self.native.leave(os.path.realpath(source.path))
@@ -197,9 +187,25 @@ def project(path=None, context=None):
     (`Melty.rosters`) and handed to the models that use it (`Analysis(source, roster)`)."""
     from meltygui.code.source_context import analysis_project
     from meltygui.core.melty import Melty
+    from meltygui.core.runtime.background import Background
     context = analysis_project(context, path)
     found = Melty.rosters.get(context.root)
     if found is None:
         found = Melty.rosters[context.root] = Roster(context.root, context)
-        found.listen()
+        Background.submit_io(found.gather)
     return found
+
+
+def text_of(path):
+    """The text of the file at real path `path` as everyone sees it: the open `File`'s
+    (model/source_file_model.py: an edit is in the file on disk soon after), else the disk's;
+    None when it cannot be read. May wait for the file: not on the render thread."""
+    from meltygui.model.source_file_model import FILES
+    found = FILES.get(path)
+    if found is not None:
+        return found.text
+    try:
+        with open(path, encoding='utf-8', errors='replace') as file:
+            return file.read()
+    except OSError:
+        return None

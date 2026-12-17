@@ -7,7 +7,6 @@ import time
 from collections import deque, defaultdict
 from contextlib import contextmanager as _contextmanager
 
-import meltygui.core.windowing.window_api as glfw
 import meltygui_imgui as imgui
 
 from meltygui.core.styling.fonts import Font
@@ -525,11 +524,11 @@ def _file_tint(path):
     """The tint the user painted on `path` (tint_model), as RGBA, or None.
     What the editor tabs / folder tree wear."""
     try:
-        from meltygui.editor.source_ui import _file_meta_tint
-        rgb = _file_meta_tint(path)
+        from meltygui.model.tint_model import tint
+        painted = tint(path)
     except Exception:
         return None
-    return (*rgb, 1) if rgb else None
+    return (*painted[:3], 1) if painted else None
 
 
 # Rect of the most recently copied entry and when it was copied, so the click gets
@@ -568,9 +567,10 @@ def _handle_entry_click(hit_rects):
     # containing rect is the hit.
     for (x0, y0, x1, y1), text, jump in hit_rects:
         if x0 <= mx <= x1 and y0 <= my <= y1:
-            if jump is not None and not io.key_ctrl:
-                from meltygui.core.runtime.extensions import open_source as open_in_editor
-                open_in_editor(jump[0], jump[1])
+            from meltygui.core.runtime.extensions import get
+            if jump is not None and not io.key_ctrl and get('source_open') is not None:
+                from meltygui.core.runtime.extensions import open_source
+                open_source(jump[0], jump[1])
             else:
                 imgui.set_clipboard_text(text)
             _copy_flash = ((x0, y0, x1, y1), time.time())

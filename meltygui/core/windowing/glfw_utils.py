@@ -671,26 +671,6 @@ def print_stack_trace(size=None, skip=0, stack=None, frames=None, watch=None,
     if e is not None and exception is None:
         exception = e
 
-    # Every printed stack trace marks the session as crashed - the launcher
-    # reads this sentinel at backup time and logs the log entry. On sys
-    # (not a module global) because this module is recompiled per run while
-    # the launcher reads from its own import identity. First error remains
-    # (root cause); count keeps ticking. Stamped BEFORE the per-frame rate
-    # limit so suppressed traces still register.
-    try:
-        rec = getattr(sys, '_lsd_session_crash', None)
-        if rec is None:
-            rec = {"error": None, "count": 0}
-            sys._lsd_session_crash = rec
-        rec["count"] += 1
-        if rec["error"] is None:
-            if exception is not None:
-                rec["error"] = f"{type(exception).__name__}: {exception}"
-            else:
-                rec["error"] = f"trace from {sys._getframe(1).f_code.co_name}()"
-    except Exception:
-        pass
-
     if this_frame_number != Core.melty.frame_count:
         this_frame_number = Core.melty.frame_count
         stacks_printed_this_frame = 0
@@ -750,10 +730,8 @@ def print_stack_trace(size=None, skip=0, stack=None, frames=None, watch=None,
                 break
 
     # The full frame list (before the plumbing filter) goes into the saved
-    # report, so the Crash Reports window can open it as a stack trace view
-    # and with each user-code frame's locals as display strings, the values
-    # the view's live-value markers show (the same truncation as the watch
-    # table; live objects can't be saved).
+    # report, with each user-code frame's locals as display strings (the
+    # same truncation as the watch table; live objects can't be saved).
     # Gated like the Context menu's Code-tab capture: locals of any PROJECT
     # frame (tests included), never library code.
     from meltygui.code.fileref import is_editable_source
@@ -1006,13 +984,12 @@ def save_crash_report(text, exception=None, thread_name=None, frames=None, error
     """Write one printed trace as an ANSI-stripped text file under
     crash_reports_dir() and return its path (None when saving is off or
     the write failed — a crash report must never raise into the trace
-    that produced it). The first lines are a `key: value` header the
-    Crash Reports window reads without loading the whole file — `pid` the
-    printing process, `app` its app ID (`meltygui.boot(app_id=)`, what the
-    Crash Reports list filters by: every Melty process shares this folder), `commit`
-    the checkout's HEAD sha and branch (git_head_commit), `frames`
-    is the trace's (path, lineno, function) list as JSON, outermost first,
-    which the window hands to draw_stack_trace, and `locals` the matching
+    that produced it). The first lines are a `key: value` header a reader
+    takes without loading the whole file (model/trace_model.py) — `pid` the
+    printing process, `app` its app ID (every Melty process shares this
+    folder), `commit` the checkout's HEAD sha and branch (git_head_commit),
+    `frames` the trace's (path, lineno, function) list as JSON, outermost
+    first, and `locals` the matching
     list of per-frame {name: display string} snapshots (null for frames
     without one) the view shows as values; the printed trace follows after
     a blank line. `frames` entries may carry the snapshot as a 4th item.
@@ -1046,11 +1023,6 @@ def save_crash_report(text, exception=None, thread_name=None, frames=None, error
         path = directory / f"{_report_stem(exception)}.txt"
         path.write_text(header + _ANSI_RE.sub("", text), encoding="utf-8")
         _prune_crash_reports(directory)
-        try:
-            from meltygui.model.trace_report_model import reports_changed
-            reports_changed()
-        except Exception:
-            pass                                  # window's not loaded yet: nothing to repaint
         return path
     except Exception:
         return None
@@ -1478,9 +1450,7 @@ def park():
     worker turns a 3 ms frame into hundreds. Parked, the worker leaves the
     frame alone and works between frames. Keep the pieces well under a
     millisecond: a frame that starts inside one still waits for its end.
-    Returns the seconds slept; nothing on the render thread or without a
-    frame loop (`code/libcst_conversion._park_while_frame` is the same rule
-    for the conversion stack)."""
+    Returns the seconds spent parked, zero on the render thread or outside a frame loop."""
     melty = sys.modules.get('meltygui.core.melty')
     started = melty.Melty._frame_draw_start if melty is not None else 0.
     if not started or threading.get_ident() == _render_thread_id:

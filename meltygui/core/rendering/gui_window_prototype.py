@@ -1,4 +1,4 @@
-"""Private @glfw_window adapter for the opt-in native @gui experiment."""
+"""The host of an `@os_window` @gui root: one retained graph and native runtime per OS surface."""
 from meltygui.core.input import context_menu
 from meltygui.core.rendering.gui_prototype import _bind_native, _new_native, _window, _renderer_name, ABSENT
 from meltygui.core.rendering.retained_gui_prototype import RetainedGui
@@ -117,6 +117,8 @@ class _GuiWindow:
                 arguments['width'],arguments['height']=max(1.,width),max(1.,height-top)
             with self.cache.frame():
                 result = view(value, **arguments)
+                settings = getattr(surface, 'settings', None)
+                settings_changed = settings is not None and settings.draw(arguments['width'])
                 if self.cache.imgui_input.menu is not None:
                     # The menu of an immediate root is no view's popup: the surface declares it.
                     context_menu.show(self.cache, 0)
@@ -126,6 +128,9 @@ class _GuiWindow:
                 # after all dirty views ran, rather than from cache bounds.
                 self.cache.register_host_pointer(Melty.event_handler, imgui.get_mouse_pos())
             self.cache.present(self.cache.origin)
+            # Settings edit their dict after the root has already drawn this frame.
+            if settings_changed and not self.cache.invalidate(view):
+                surface.request_frame()
             if view.__gui_definition__[1].get('live', False):
                 surface.request_frame()
             return result

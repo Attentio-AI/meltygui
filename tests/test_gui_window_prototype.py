@@ -51,6 +51,32 @@ def test_window_dispatch_caches_and_forwards_dynamic_inputs(monkeypatch):
     window.close()
 
 
+def test_settings_edit_reaches_the_root_without_more_input(monkeypatch):
+    from meltygui.core.runtime.app import _root_body
+    window, surface = host(monkeypatch)
+    values = {'grid': False}
+    draws = []
+
+    @gui
+    def root():
+        draws.append(values['grid'])
+
+    def edit(width):
+        changed = not values['grid']
+        values['grid'] = True
+        return changed
+
+    surface.settings = SimpleNamespace(draw=edit)
+    try:
+        draw = _root_body(root, 'settings')
+        draw(surface)
+        assert draws == [False]
+        draw(surface)
+        draw(surface)
+        assert draws == [False, True]
+    finally:
+        window.close()
+
 def test_two_windows_own_separate_injected_state_and_close_releases_it(monkeypatch):
     import weakref
     import gc

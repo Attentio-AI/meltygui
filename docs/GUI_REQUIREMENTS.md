@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  In the separate [Essential experiment](ESSENTIAL.md), map and retain the code needed by `@gui`, current projects and the tensor workflow. Remove the rest there and compare real apps with the original checkout. Adoption is a separate decision.
+
 2026-12-17 (Lukas)  Prefer [immediate-mode composition within a view](DESIGN.md#keep-immediate-mode-local). On [one line](GUI_VIEW_GUIDE.md#controls-on-one-line), put fixed-width and wrapped elements first and the filling element last. This authoring preference places [no restriction on styles](#local-style-decisions).
 
 2026-12-17 (Lukas)  Save [guidance for missing keys](EXPERIMENT_IDEAS.md#let-the-running-app-point-out-a-missing-key) for a future experiment. Explore using automatic differentiation to trace ambiguous calls in a running view and guide the author to a direct source edit.

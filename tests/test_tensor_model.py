@@ -21,8 +21,8 @@ volume = slice_volume_view(torch.arange(24).reshape(2, 3, 4),
                            nf_on=True, nf_chunk=2)
 assert volume.shape == (4, 3, 2)
 basis(0.2, 0.4, 0.6)
-for module in ('meltygui.view.voxel_view', 'meltygui.view.voxel_cuda_view',
-               'meltygui.view.tensor_view', 'meltygui.view.graph_view'):
+for module in ('meltygui.core.graphics.tensor_core', 'meltygui.core.graphics.cuda_march_core',
+               'meltygui.core.graphics.cuda_line_core'):
     assert module not in sys.modules, module
 '''],
         close_fds=False, capture_output=True, text=True, timeout=60,

@@ -1,9 +1,8 @@
-"""The `@gui` window's title bar (`@os_window`): plain ImGui, nothing of the `@render_func` pass.
+"""The @os_window title bar uses plain ImGui.
 
 One call a frame, `draw`, from surface_frame.draw_surface_frame after the root view. The buttons
 are rects and glyphs on the window's own draw list, hit with pointer maths, and the fps readout
-rides the same list. The platform side is titlebar.py's, called as it is and shared with the
-legacy bar: decoration, geometry and input region sync, the layout the desktop asks for
+rides the same list. The platform side is titlebar.py's: decoration, geometry and input region sync, the layout the desktop asks for
 (`_button_layout`), what a button does (`_activate_button`) and the WM move and resize.
 
 A drag is offered to the host's input handler at the worst priority (`titlebar._STRIP_ID`,
@@ -260,11 +259,7 @@ def draw(surface, draw_list, fps_counter=None, fps_only=False):
         if custom:
             gestures(bar, window, (width, height), (x, y), over, maximized)
         click(bar, buttons, over, window)
-    # A legacy host mixed into the window blits its cached tiles over the window's list: only
-    # then does the bar take the overlay, and its extra render pass.
-    if Melty.root_draw_states:
-        draw_list = Melty.overlay_top_channel()
-    elif Melty.channels_split:
+    if Melty.channels_split:
         draw_list.channels_set_current(Melty.max_depth - 1)
     paint(bar, draw_list, buttons, over)
     if counter is not None:

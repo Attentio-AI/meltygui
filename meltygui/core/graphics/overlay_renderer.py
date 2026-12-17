@@ -29,28 +29,7 @@ from meltygui.hdr_color import GLSL_TEXT_CLAMP as _GLSL_TEXT_CLAMP
 from meltygui.hdr_color import set_decode_uniforms
 
 
-class _FakeWindowRect:
-    """Synthetic stand-in for a window draw_state, used to feed a fixed test
-    rect through the real masking path (_setup_channel_stencil)."""
-    closed = False
-    def __init__(self, layer, x, y, w, h):
-        self.layer = layer
-        self.abs_left = x
-        self.abs_top = y
-        self.width = w
-        self.height = h
-
-
 class SplitOverlayRenderer(WindowRenderer):
-    debug_overlay_mask = False  # one-shot diagnostics of window-mask overlay
-    # ISOLATION TEST: when set, inject a synthetic high-layer "window" with this
-    # fixed-screen rect into window_channels, so it flows through the SAME
-    # _setup_channel_stencil path as real windows. If sub-top overlays get cut
-    # inside this rect, the per-window masking path itself is correct and the
-    # bug is in the real windows' channel/coord data.
-    debug_static_mask = False
-    debug_static_rect = (400, 400, 400, 400)  # screen-space (x, y, w, h)
-
     # LCD subpixel text. The font atlas is 3x oversampled horizontally
     # (fonts.py, FontSpec.oversample), so a glyph edge covers exactly three
     # atlas texels per screen pixel and the texel at -1/0/+1 IS the coverage
@@ -150,7 +129,6 @@ class SplitOverlayRenderer(WindowRenderer):
         super().__init__(window, attach_callbacks=attach_callbacks)
         self._has_overlay = False
         self._scaled_this_frame = False
-        self._mask_debug_logged = False
 
     def process_inputs(self):
         super().process_inputs()
@@ -196,30 +174,6 @@ class SplitOverlayRenderer(WindowRenderer):
             for button in masked:
                 if 0 <= button < 3:
                     io.mouse_down[button] = False
-        # Orchestrator record/replay: inject the next slice of a replaying
-        # orchestration into the SAME handler the stock backend feeds - HERE,
-        # before imgui.new_frame, where stock input enters too (GLFW
-        # callbacks → handler, this poll → io). An injected event therefore
-        # lands in the handler and, through stamp_io right below, in imgui's
-        # io in the same frame, and process_frame dispatches it this frame at
-        # exactly a real press's moment. (It used to pump from
-        # Melty.begin_frame, inside the imgui frame: the handler saw a whole
-        # empty frame before imgui did, and on a behind press that
-        # handler-only frame raised the window and started the drag on a
-        # move handle before the widget under the press was active - the
-        # window dragged instead of the value, 09-01.) Then, while a replay
-        # or directed task drives, the VIRTUAL cursor / buttons / buttons /
-        # chars override the real ones for imgui (the handler side is handled
-        # through the input_tap funnel). No-ops otherwise.
-        from meltygui.core.automation.orchestration_core import Orchestrator
-        Orchestrator.pump()          # engine errors surface if never swallowed here
-        try:
-            Orchestrator.stamp_io(imgui.get_io())
-            if Orchestrator.replaying is not None or Orchestrator._task is not None:
-                self.drag_mouse_pos = tuple(imgui.get_io().mouse_pos)
-        except Exception:
-            pass
-
     def _create_device_objects(self):
         """Build the LCD program; if the driver can't link it (no dual-source
         blending), fall back to the stock shader + stock blending so text
@@ -359,7 +313,7 @@ class SplitOverlayRenderer(WindowRenderer):
         # handing out an ARGB buffer), the desktop showed through. Tiles
         # rendered offscreen start from alpha 0, but with the union rule
         # their alpha is the true coverage, so a blitted alpha lands solid.
-        set_decode_uniforms(self._shader_handle)   # Toggles.HLS curve, live
+        set_decode_uniforms(self._shader_handle)   # Toggles.HDR curve, live
         if not self._lcd_ok:
             gl.glBlendFuncSeparate(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA,
                                    gl.GL_ONE, gl.GL_ONE_MINUS_SRC_ALPHA)
@@ -408,12 +362,12 @@ class SplitOverlayRenderer(WindowRenderer):
             self._has_overlay = False
             return
 
-        # If Melty channel-split the foreground list, render each channel
-        # with a per-layer stencil mask. Otherwise fall back to a regular draw.
+        # If Melty channel-split the foreground list, render it channel by
+        # channel. Otherwise fall back to a regular draw.
         from meltygui.core.melty import Melty
         ranges = getattr(Melty, "_overlay_channel_ranges", None)
         if ranges:
-            self._render_overlay_channels(draw_data, lists[-1], ranges, Melty)
+            self._render_overlay_channels(draw_data, lists[-1], ranges)
         else:
             self._render_command_lists(draw_data, lists[-1:])
         self._has_overlay = False
@@ -554,12 +508,10 @@ class SplitOverlayRenderer(WindowRenderer):
         ox, oy = getattr(Melty, "frame_origin", None) or (0, 0)
         return int(ox), int(oy)
 
-    def _render_overlay_channels(self, draw_data, overlay_list, ranges, Melty) -> None:
-        """Render the foreground draw list one channel at a time. Channel index
-        equals layer_channel(draw_state.layer); the top channel is the unmasked
-        global overlay. Each channel renders with stencil set to exclude any
-        window whose layer_channel is greater than this channel — so the overlay
-        appears 'underneath' higher windows."""
+    def _render_overlay_channels(self, draw_data, overlay_list, ranges) -> None:
+        """Render the foreground draw list one channel at a time, in channel
+        order (Melty._overlay_channel_ranges); the top channel is the global
+        overlay."""
         io = self.io
         display_width, display_height = io.display_size
         fb_scale_x, fb_scale_y = io.display_fb_scale
@@ -636,65 +588,13 @@ class SplitOverlayRenderer(WindowRenderer):
             cmd_spans.append((running, running + cmd.elem_count, cmd))
             running += cmd.elem_count
 
-        # (channel, draw_state) for every registered window with a laid-out
-        # rect - used to punch holes for windows below each channel. Channels
-        # go through Melty.overlay_window_channel - the SAME dense rank map the
-        # views routed their overlays with - so the "higher than" comparison
-        # below stays exact instead of collapsing at the max_layer clamp.
-        top_channel = Melty.max_layer - 1  # global overlay is above all windows
-        window_channels = []
-        for w in Melty.registered_windows.values():
-            ds = getattr(w, "draw_state", None)
-            if ds is None or ds.closed:
-                continue
-            if ds.abs_left is None or ds.abs_top is None or ds.width is None or ds.height is None:
-                continue
-            window_channels.append((Melty.overlay_channel_for(ds), ds))
-
-        for r in Melty.root_draw_states.values():
-            for ds in r:
-                if ds is None or ds.closed:
-                    continue
-                # A window hidden because its spawner scrolled out of view
-                # isn't dispatched (no pixels this frame), so its stale rect
-                # does not punch stencil holes in lower channels.
-                if getattr(ds, "_hidden_offscreen", False):
-                    continue
-                if ds.abs_left is None or ds.abs_top is None or ds.width is None or ds.height is None:
-                    continue
-                window_channels.append((Melty.overlay_channel_for(ds), ds))
-
-        if self.debug_static_mask:
-            sx, sy, sw, sh = self.debug_static_rect
-            # Inject at a non-TOP channel so it can mask the controlled debug
-            # content drawn on channel 10 (see Melty.end_frame() rect).
-            fake_channel = 20
-            fake = _FakeWindowRect(fake_channel, sx, sy, sw, sh)
-            window_channels.append((fake_channel, fake))
-
-        if self.debug_overlay_mask and not self._mask_debug_logged:
-            self._mask_debug_logged = False
-            fbo = gl.glGetIntegerv(gl.GL_DRAW_FRAMEBUFFER_BINDING)
-            # GL_STENCIL_BITS is removed in coreGL; query the bound
-            # framebuffer's stencil attachment size instead.
-            attachment = gl.GL_STENCIL if fbo == 0 else gl.GL_STENCIL_ATTACHMENT
-            try:
-                stencil_bits = gl.glGetFramebufferAttachmentParameteriv(
-                    gl.GL_DRAW_FRAMEBUFFER, attachment,
-                    gl.GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE)
-            except Exception as e:
-                stencil_bits = f"query-failed({e})"
-            non_empty = [(c, s, e) for (c, s, e) in ranges if e > s]
-
+        gl.glDisable(gl.GL_STENCIL_TEST)
         # Only remember state within this pass: filters/other renderers own it
-        # between passes. Stencil setup below can change the scissor box.
-        bound_texture = atlas_mode = None
-        for channel_idx, idx_lo, idx_hi in ranges:
+        # between passes.
+        bound_texture = atlas_mode = scissor_box = None
+        for _channel, idx_lo, idx_hi in ranges:
             if idx_hi <= idx_lo:
                 continue
-            self._setup_channel_stencil(channel_idx, top_channel, window_channels,
-                                        fb_height, fb_scale_x, fb_scale_y, ox, oy)
-            scissor_box = None
 
             for c_lo, c_hi, cmd in cmd_spans:
                 seg_lo = max(idx_lo, c_lo)
@@ -717,10 +617,6 @@ class SplitOverlayRenderer(WindowRenderer):
                     scissor_box = box
                 self._draw_style_elements(overlay_list, cmd.texture_id, seg_lo, seg_hi, gltype)
 
-        if self.debug_overlay_mask:
-            self._debug_draw_window_rects(window_channels, fb_height,
-                                          fb_scale_x, fb_scale_y)
-
         if last_stencil_test:
             gl.glEnable(gl.GL_STENCIL_TEST)
         else:
@@ -733,70 +629,6 @@ class SplitOverlayRenderer(WindowRenderer):
         gl.glBindVertexArray(last_vertex_array)
         gl.glBindBuffer(gl.GL_ARRAY_BUFFER, last_array_buffer)
         gl.glBindBuffer(gl.GL_ELEMENT_ARRAY_BUFFER, last_element_array_buffer)
-
-    def _debug_draw_window_rects(self, window_channels, fb_height,
-                                 fb_scale_x, fb_scale_y) -> None:
-        """Visual debug: draw a bright border around each window rect using the
-        EXACT transform _setup_channel_stencil uses to punch stencil holes. If
-        these borders line up with the on-screen windows, the stencil holes are
-        positioned correctly. Magenta border; thickness scales with channel."""
-        gl.glDisable(gl.GL_STENCIL_TEST)
-        gl.glEnable(gl.GL_SCISSOR_TEST)
-        t = 2
-        for win_channel, ds in window_channels:
-            x = int(ds.abs_left * fb_scale_x)
-            y = int(fb_height - (ds.abs_top + ds.height) * fb_scale_y)
-            sw = int(ds.width * fb_scale_x)
-            sh = int(ds.height * fb_scale_y)
-            if sw <= 0 or sh <= 0:
-                continue
-            # Color-code by channel so overlapping windows are distinguishable.
-            r = 0.2 + 0.8 * ((win_channel * 37) % 100) / 100.0
-            g = 0.2 + 0.8 * ((win_channel * 71) % 100) / 100.0
-            b = 0.2 + 0.8 * ((win_channel * 13) % 100) / 100.0
-            gl.glClearColor(r, g, b, 1.0)
-            for bx, by, bw, bh in (
-                (x, y + sh - t, sw, t),  # top
-                (x, y, sw, t),           # bottom
-                (x, y, t, sh),           # left
-                (x + sw - t, y, t, sh),  # right
-            ):
-                gl.glScissor(bx, by, bw, bh)
-                gl.glClear(gl.GL_COLOR_BUFFER_BIT)
-
-    def _setup_channel_stencil(self, channel_idx, top_channel, window_channels,
-                               fb_height, fb_scale_x, fb_scale_y, ox=0, oy=0) -> None:
-        """Top channel: no stencil (global overlay, never masked). Otherwise
-        stencil=1 everywhere, then punched to 0 inside the rect of every window
-        whose layer_channel is greater than this channel. The stencil test then
-        accepts only non-zero pixels, hiding the overlay where a higher window
-        covers it."""
-        higher = [(c, ds) for (c, ds) in window_channels if c > channel_idx]
-        if channel_idx >= top_channel or not higher:
-            gl.glDisable(gl.GL_STENCIL_TEST)
-            return
-
-        gl.glEnable(gl.GL_STENCIL_TEST)
-        gl.glStencilMask(0xFF)
-
-        gl.glDisable(gl.GL_SCISSOR_TEST)
-        gl.glClearStencil(1)
-        gl.glClear(gl.GL_STENCIL_BUFFER_BIT)
-
-        gl.glEnable(gl.GL_SCISSOR_TEST)
-        gl.glClearStencil(0)
-        for win_channel, ds in higher:
-            x = int(ds.abs_left * fb_scale_x) + ox
-            y = int(fb_height - (ds.abs_top + ds.height) * fb_scale_y) + oy
-            sw = int(ds.width * fb_scale_x)
-            sh = int(ds.height * fb_scale_y)
-            if sw <= 0 or sh <= 0:
-                continue
-            gl.glScissor(x, y, sw, sh)
-            gl.glClear(gl.GL_STENCIL_BUFFER_BIT)
-
-        gl.glStencilFunc(gl.GL_NOTEQUAL, 0, 0xFF)
-        gl.glStencilOp(gl.GL_KEEP, gl.GL_KEEP, gl.GL_KEEP)
 
     def render(self, draw_data) -> None:
         """Drop-in replacement matching the upstream signature; renders all

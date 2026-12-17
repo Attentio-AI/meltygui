@@ -1,5 +1,5 @@
 """
-The draw_voxels orbit camera as math — no GL, no imgui — so the 3D-mouse
+The voxel orbit camera (tensor_core.voxel_pass, cuda_march_core) as math — no GL, no imgui — so the 3D-mouse
 mapping (and the tests) can reason about it offline.
 
 The camera is THREE angles about the orbit target `pan`, plus a distance:

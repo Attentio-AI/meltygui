@@ -54,8 +54,15 @@ jobs:
             echo "Confirmed $EXPECTED_VERSION but source states $actual_version"
             exit 1
           fi
-      - run: uv build --no-sources
+      # The `@gui` host extension is CPython specific: one wheel per checked Python, each built
+      # from the sdist in its own folder, so it holds that interpreter's library only.
+      - name: Build the sdist and a wheel per Python
         if: steps.prepared.outputs.run_id == ''
+        run: |
+          uv build --no-sources --sdist
+          for version in 3.11 3.12 3.13; do
+            uv build --no-sources --wheel --python "$version" --out-dir dist dist/meltygui-*.tar.gz
+          done
       # meltygui-imgui and meltygui-pycuda publish from their own repositories.
       # The runner's own python is 3.10; the release tool needs tomllib (3.11+).
       - run: uv run --no-project --python 3.12 tools/release.py collect --core-only --require-license
@@ -137,6 +144,8 @@ jobs:
           mkdir -p dist/support/imgui dist/support/pycuda
           for version in 3.11 3.12 3.13; do
             uv venv "$RUNNER_TEMP/meltygui-check-$version" --python "$version"
+            core=(dist/release/meltygui-*-cp${version/./}-cp${version/./}-*.whl)
+            test -f "${core[0]}" && test "${#core[@]}" = 1
             support=()
             for directory in dist/support/imgui dist/support/pycuda; do
               if compgen -G "$directory/*.whl" >/dev/null; then
@@ -145,7 +154,7 @@ jobs:
                 support+=("${wheels[@]}")
               fi
             done
-            uv pip install --python "$RUNNER_TEMP/meltygui-check-$version/bin/python" --only-binary :all: dist/release/meltygui-*.whl "${support[@]}" pytest
+            uv pip install --python "$RUNNER_TEMP/meltygui-check-$version/bin/python" --only-binary :all: "${core[0]}" "${support[@]}" pytest
           done
       - name: Test installed wheels
         if: steps.prepared.outputs.run_id == ''

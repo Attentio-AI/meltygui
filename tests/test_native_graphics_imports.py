@@ -14,7 +14,7 @@ class NoDesktop(importlib.abc.MetaPathFinder):
             attempts.append(name)
             raise AssertionError('Desktop graphics import: ' + name)
 sys.meta_path.insert(0, NoDesktop())
-import meltygui.core.rendering.mode
+import meltygui.view.common.texture_view
 from meltygui.core.graphics import desktop_gl
 from meltygui.core.windowing.surface import Surface
 from meltygui.core.graphics.shader_func import shader_func

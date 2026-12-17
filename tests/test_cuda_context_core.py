@@ -76,11 +76,9 @@ assert cuda.Context.get_current() is None
 
 def test_hotswap_preserves_pool_and_compiled_kernels(cuda):
     from pathlib import Path
-    from test_render_func_integration import _init_melty
-    from meltygui.code.file_converters import _recompile_module, stamp_module_baseline
-    from meltygui.view import graph_cuda_view as line_kernels
+    from meltygui.code.hotswap import _recompile_module, stamp_module_baseline
+    from meltygui.core.graphics import cuda_line_core as line_kernels
 
-    _init_melty()
     state = cuda_context_core.runtime()
     context = cuda_context_core.primary_context_for(0)
     with cuda_context_core.using_device(0):
@@ -98,7 +96,7 @@ def test_hotswap_preserves_pool_and_compiled_kernels(cuda):
 
 def test_voxels_and_lines_use_the_pool_on_every_device(cuda):
     import torch
-    from meltygui.view import voxel_cuda_view as cuda_march, graph_cuda_view as line_kernels
+    from meltygui.core.graphics import cuda_march_core as cuda_march, cuda_line_core as line_kernels
 
     for device in range(cuda.Device.count()):
         context = cuda_context_core.primary_context_for(device)

@@ -1,18 +1,15 @@
 """A meltygui app OUTSIDE the latent-descent checkout is editable source
 (09-12): `@glfw_window` registers the decorated function's project root
-(address.add_editable_root), so the app's own file loads into the code
-hosts, `@glfw_window(tint=...)` shows up as the input source driving the
-view's tint, and `locate_tint` writes land in that decorator. Re-running
-the decorator (what a hotswap of the def does) updates the registered
-root's config in place instead of adding a second window.
+(address.add_editable_root), so the app's own file loads as editable
+source. Re-running the decorator (what a hotswap of the def does) updates
+the registered root's config in place instead of adding a second window,
+and the root body reads that live config.
 
 Run: venv/bin/python -m pytest tests/test_glfw_window_editable_root.py -q
 """
 import importlib.util
-import os
 import sys
 import textwrap
-import time
 
 
 import pytest
@@ -23,15 +20,10 @@ import meltygui.core.runtime.app as app  # noqa: E402
 
 APP_SOURCE = textwrap.dedent('''
     from meltygui import glfw_window
-    from meltygui.core.core_render import render_func
-
-    SEEN = {}
 
     @glfw_window(name='Files', app_id='fake-browser', width=720, height=640, tint=(0.32, 0.42, 0.54))
-    @render_func()
-    def browser(_, draw_state):
-        SEEN['ds'] = draw_state
-        return False, None
+    def browser():
+        pass
 ''')
 
 
@@ -144,74 +136,17 @@ def test_redecoration_updates_the_registered_root_in_place(no_boot, monkeypatch)
     assert (config['width'], config['height']) == (640, 480) and config['view_kwargs'] == {'tint': (0.9, 0.8, 0.7)}
 
 
-def test_render_func_root_body_reads_the_live_config(monkeypatch):
-    seen = {}
+def test_gui_root_body_reads_the_live_config(monkeypatch):
+    import meltygui.core.rendering.gui_window_prototype as prototype
+    seen = []
+    monkeypatch.setattr(prototype, 'draw_gui_surface', lambda surface, fn, kwargs: seen.append(kwargs))
 
-    def fake_draw_root(fn, name=None, value=None, **kwargs):
-        seen.update(kwargs)
-    monkeypatch.setattr(app, "_draw_root", fake_draw_root)
-
-    def body(_, draw_state):
-        return False, None
-    body.__render_func__ = True
+    def body():
+        pass
+    body.__gui_definition__ = object()
     config = {'view_kwargs': {'tint': (0.1, 0.2, 0.3)}}
     draw = app._root_body(body, "panels", config['view_kwargs'], config=config)
     draw(None)
-    assert seen == {'tint': (0.1, 0.2, 0.3)}
     config['view_kwargs'] = {'tint': (0.5, 0.5, 0.5), 'show_name': True}   # the re-decoration
     draw(None)
-    assert seen == {'tint': (0.5, 0.5, 0.5), 'show_name': True}
-
-
-# ── end to end: the app's decorator is the tint's source ─────────────────
-
-def test_outside_app_decorator_is_the_tint_source(tmp_path, no_boot, fresh_roots):
-    """The 09-12 report: the file browser's header tint chip could not
-    locate its `@glfw_window(tint=...)`. Render the app's root under the
-    GL harness, pump the code hosts until its file has parsed, and ask the
-    framework which source drives `tint`."""
-    from conftest import _ensure_gl_context, begin_frame, end_frame
-    import profile_render_wrapper as H
-    _ensure_gl_context()
-    H._init_melty()
-    from meltygui.core.melty import Melty
-    from meltygui.core.rendering.parameter_core import get_source_for
-    from meltygui.core.rendering.parameter_core import _sources_for
-
-    path = _write_app(tmp_path)
-    module = _load(path)
-    fn, config = app._ROOTS[-1]
-
-    def frame():
-        H._tick()
-        begin_frame()
-        fn(None, name='files', **config['view_kwargs'])
-        for host in list(Melty.render_hosts.values()):
-            if host.draw_needed():
-                host.draw()
-        end_frame()
-
-    frame(); frame()
-    ds = module.SEEN['ds']
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        frame()
-        time.sleep(0.02)
-        sources = _sources_for(ds)
-        if "glfw window decoration" in sources["kinds"].values():
-            break
-    else:
-        pytest.fail("the app's @glfw_window never registered as an input source: "
-                    f"{sorted(sources['kinds'].values())}")
-    name = "@glfw_window(browser)"
-    assert sources["sources"][name].get("tint") == (0.32, 0.42, 0.54)
-    assert sources["locations"][name][0] == str(path)
-    assert get_source_for("tint", ds) == name
-
-    # A locate_ write reaches the root's live config at once (anywhere.live_apply),
-    # before the save + recompile trip the same write triggers.
-    ds.locate_tint = (0.1, 0.2, 0.3)
-    assert config["view_kwargs"]["tint"] == (0.1, 0.2, 0.3)
-    assert _sources_for(ds)["sources"][name].get("tint") == (0.1, 0.2, 0.3)
-    frame()
-    assert ds._kwargs.get("tint") == (0.1, 0.2, 0.3)
+    assert seen == [{'tint': (0.1, 0.2, 0.3)}, {'tint': (0.5, 0.5, 0.5), 'show_name': True}]

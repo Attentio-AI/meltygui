@@ -34,4 +34,4 @@ then search the linked file for the symbol. Run the test with the file and
 For the intended behavior, see [window collisions](WINDOW_COLLISION_COLUMNS.md),
 [the native editor](NATIVE_EDITOR.md), [styling](GUI_STYLING.md) and
 [the view guide](GUI_VIEW_GUIDE.md). The [structure map](STRUCTURE_MAP.md)
-covers earlier paths and file moves.
+shows where each part of the package lives.

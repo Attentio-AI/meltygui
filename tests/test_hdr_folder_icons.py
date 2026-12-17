@@ -7,7 +7,7 @@ from PIL import Image
 import pytest
 
 from meltygui.image_load import PRIMARIES_TO_SRGB, pq_decode
-from meltygui.model.folder_icon_model import decode_icon, load_folder_icon
+from meltygui.model.folder_icon_model import Probe, decode_icon, folder_icon_candidates
 
 
 def pq_png(path, rgba, depth=16):
@@ -49,22 +49,30 @@ def test_resize_filters_linear_light_and_excludes_invisible_hdr_rgb(tmp_path):
     assert actual[3] == .5
 
 
+def _icon(folder):
+    probe = Probe()
+    (_, _, path), = folder_icon_candidates(folder, probe)
+    return path, probe.dependencies
+
+
 def test_icon_field_detects_hdr_and_sdr_from_image_metadata(tmp_path):
     sdr, hdr = tmp_path / 'sdr.png', tmp_path / 'hdr.png'
     Image.new('RGBA', (2, 2), 'red').save(sdr)
     launcher = tmp_path / 'app.desktop'
     launcher.write_text('[Desktop Entry]\nType=Application\nIcon=./hdr.png\n')
     pq_png(hdr, [[[49271, 0, 0, 65535]]])
-    pixels, dependencies = load_folder_icon(tmp_path)
-    assert pixels.path == hdr and pixels.format == 'rgba16f'
+    path, dependencies = _icon(tmp_path)
+    assert path == hdr and decode_icon(path).format == 'rgba16f'
     assert hdr in dependencies
     hdr.write_bytes(b'broken')
-    assert load_folder_icon(tmp_path)[0] is None
+    with pytest.raises(OSError):
+        decode_icon(hdr)
     hdr.unlink()
-    assert load_folder_icon(tmp_path)[0] is None
+    assert _icon(tmp_path)[0] is None
     launcher.write_text('[Desktop Entry]\nType=Application\nIcon=./sdr.png\n')
-    assert load_folder_icon(tmp_path)[0].path == sdr
-    assert load_folder_icon(tmp_path)[0].format == 'rgba8srgb'
+    path, _ = _icon(tmp_path)
+    assert path == sdr and decode_icon(path).path == sdr
+    assert decode_icon(path).format == 'rgba8srgb'
 
 
 def test_ios_hdr_decoder_does_not_attempt_to_spawn_a_compiler(monkeypatch):

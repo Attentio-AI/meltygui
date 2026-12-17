@@ -9,7 +9,7 @@ ortho shader, glDrawElements straight off vtx_buffer_data/idx_buffer_data.
 Glyphs come from the already-rasterized shared atlas texture, so any font
 the FontManager loaded works via `font=`.
 
-GL-thread only — callers sit inside a @render_func body on the render
+GL-thread only — callers run on the render
 thread, with the MAIN imgui context current (it is restored even on error).
 The caller supplies its GLState: private layout contexts and GPU resources
 are reused locally, survive source edits and are released with their GL context.

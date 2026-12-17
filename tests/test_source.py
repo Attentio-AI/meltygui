@@ -2,11 +2,10 @@
 thread, and the `Rows` a session keeps the fold ranges in.
 
 `ast` is the oracle for what Python defines (definitions, their extents, the
-names each scope binds) on every Python file here. The fold scanner of the
-legacy editor (`_scope_fold_ranges`) is the oracle for fold ranges wherever
-no statement continues over lines in a way it misread: it took every line
-for a statement, the Rust reader follows open brackets (`bent` counts the
-lines where that makes a difference).
+names each scope binds) on every Python file here. Fold ranges, lint
+findings, the symbol table, colour runs and the spans live values are drawn
+at are pinned by explicit cases: the values the Python editor and lint
+(removed) agreed on with the Rust reader.
 """
 import ast
 import multiprocessing
@@ -20,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from meltygui.editor.rows import Rows
-from meltygui.editor.syntax import tools, LEGACY
+from meltygui.editor.syntax import LEGACY
 from meltygui.model.source_model import Source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,18 +63,6 @@ def nest(ranges):
     return [head for head, _ in ranges], [last - head for head, last in ranges], parents, ranges
 
 
-def oracle(text):
-    """The fold ranges of `text` as `Source.read` returns them, by the Python scanner."""
-    ranges, defaults, keys = tools()._scope_fold_ranges(text)
-    heads, spans, parents, ranges = nest([item for item in ranges if item[1] > item[0]])
-    lines = text.split('\n')
-    names, scopes = [], []
-    for head, last in ranges:
-        name = keys[(head, last)]
-        names.append(name)
-        line = lines[head]
-        scopes.append((len(line) - len(line.lstrip(' ')), name[0] == 'scope') if name[0] in ('scope', 'block') else None)
-    return heads, spans, parents, names, scopes, sorted((keys[item] for item in defaults if item in keys), key=repr)
 
 
 def folds(source):
@@ -84,7 +71,7 @@ def folds(source):
 
 
 def bent(source):
-    """Lines where the reader's continued statements part from the legacy scanner."""
+    """Lines where a statement continued over lines changes what a line by line scan would fold."""
     return source.native.read()[4]
 
 
@@ -158,16 +145,6 @@ def test_the_store_matches_a_python_string_under_random_edits():
         assert source.text == text
 
 
-def test_folds_agree_with_the_python_scanner_wherever_it_read_statements_right():
-    assert len(FILES) > 300
-    same = 0
-    for path in FILES:
-        text = path.read_text()
-        source = Source(text)
-        if not bent(source):
-            assert folds(source) == oracle(text), path
-            same += 1
-    assert same > len(FILES) * .9, 'the two part on few files'
 
 
 def test_bindings_agree_with_ast_on_every_file_here():
@@ -250,31 +227,68 @@ def test_what_a_statement_binds(line, names):
     assert ' '.join(name for _, _, name, kind, _ in source.bindings(0, 9) if kind != 'lambda') == names
 
 
-@pytest.mark.parametrize('text', [
-    '', '\n', 'x', 'def f(): pass', 'def f():\n    pass', 'def f():\n    pass\n',
-    'class A:\n\tdef m(self):\n\t\treturn 1\n',                              # tabs
-    'async def go():\n    async with x:\n        pass\n    async for y in z:\n        pass\n',
-    'def f():\n    s = """\ndef fake():\n    pass\n"""\n    return s\n',      # a def inside a string
-    's = "a \\" \'\'\' b"\ndef f():\n    pass\n',                            # a triple quote inside a string
-    "x = 1  # ''' not a string\ndef f():\n    pass\n",                       # ... and after a comment
-    's = """a""" + """b\nc\nd"""\nx = 1\n',                                  # two strings on a line
-    '# [tint=(1, 0, 0)]\nx = 1\n',                                           # a lone metadata comment
-    '# one\n# two\n    # three\n    # four\n\n# five\n',                     # comment runs by indent
-    'import a\nfrom b import (\n    c,\n    d,\n)\nimport e \\\n    , f\nx = 1\nimport late\n',
-    'def f():\n    pass\ndef f():\n    pass\n',                              # twins
-    'if a:\n    pass\nelif b:\n    pass\nelse:\n    pass\n',
-    'if x: # note: with a colon\n    pass\nfor  y in z :   \n    pass\nformat(x):\n    pass\n',
-    'class Ünï:\n    def möthod(self):\n        return "é"\n',
-    'def f(\n        a,\n        b):\n    return a\n',
-    'try:\n    pass\nexcept (A,\n        B):\n    pass\nfinally:\n    pass\n',
-    'match x:\n    case 1:\n        pass\n    case _:\n        pass\n',
-    'def f():\n    x = 1\n# back at column 0\n    y = 2\n',                     # a comment ends the scope, as the scanner has it
-    'x = """\n',                                                              # an unclosed string
-    'def a():\n    def b():\n        def c():\n            pass\n\n\n',
-    'a\r\nb\r\n', 'def f():\x0c\n    pass\n',
-])
-def test_folds_agree_on_the_awkward_cases(text):
-    assert not bent(Source(text)) and folds(Source(text)) == oracle(text)
+# (text, folds): `folds(Source(text))`, the same as the old line scanner read them.
+AWKWARD = [
+    ('',
+     ([], [], [], [], [], [])),
+    ('\n',
+     ([], [], [], [], [], [])),
+    ('x',
+     ([], [], [], [], [], [])),
+    ('def f(): pass',
+     ([], [], [], [], [], [])),
+    ('def f():\n    pass',
+     ([0], [1], [-1], [('scope', 'f')], [(0, True)], [])),
+    ('def f():\n    pass\n',
+     ([0], [1], [-1], [('scope', 'f')], [(0, True)], [])),
+    ('class A:\n\tdef m(self):\n\t\treturn 1\n',
+     ([0, 1], [2, 1], [-1, 0], [('scope', 'A'), ('scope', 'A', 'm')], [(0, True), (0, True)], [])),
+    ('async def go():\n    async with x:\n        pass\n    async for y in z:\n        pass\n',
+     ([0, 1, 3], [4, 1, 1], [-1, 0, 0], [('scope', 'go'), ('block', 'go', 'with', 'async with x:'), ('block', 'go', 'for', 'async for y in z:')], [(0, True), (4, False), (4, False)], [])),
+    ('def f():\n    s = """\ndef fake():\n    pass\n"""\n    return s\n',
+     ([0, 1], [5, 2], [-1, 0], [('scope', 'f'), ('str', 's = """')], [(0, True), None], [('str', 's = """')])),
+    ('s = "a \\" \'\'\' b"\ndef f():\n    pass\n',
+     ([1], [1], [-1], [('scope', 'f')], [(0, True)], [])),
+    ("x = 1  # ''' not a string\ndef f():\n    pass\n",
+     ([1], [1], [-1], [('scope', 'f')], [(0, True)], [])),
+    ('s = """a""" + """b\nc\nd"""\nx = 1\n',
+     ([0], [1], [-1], [('str', 's = """a""" + """b')], [None], [('str', 's = """a""" + """b')])),
+    ('# [tint=(1, 0, 0)]\nx = 1\n',
+     ([], [], [], [], [], [('comment', '# [tint=(1, 0, 0)]')])),
+    ('# one\n# two\n    # three\n    # four\n\n# five\n',
+     ([0, 2], [1, 1], [-1, -1], [('comment', '# one'), ('comment', '# three')], [None, None], [('comment', '# one'), ('comment', '# three')])),
+    ('import a\nfrom b import (\n    c,\n    d,\n)\nimport e \\\n    , f\nx = 1\nimport late\n',
+     ([0], [6], [-1], [('imports',)], [None], [('imports',)])),
+    ('def f():\n    pass\ndef f():\n    pass\n',
+     ([0, 2], [1, 1], [-1, -1], [('scope', 'f'), ('scope', 'f', 1)], [(0, True), (0, True)], [])),
+    ('if a:\n    pass\nelif b:\n    pass\nelse:\n    pass\n',
+     ([0, 2, 4], [1, 1, 1], [-1, -1, -1], [('block', 'if', 'if a:'), ('block', 'elif', 'elif b:'), ('block', 'else', 'else:')], [(0, False), (0, False), (0, False)], [])),
+    ('if x: # note: with a colon\n    pass\nfor  y in z :   \n    pass\nformat(x):\n    pass\n',
+     ([0, 2], [1, 1], [-1, -1], [('block', 'if', 'if x: # note: with a colon'), ('block', 'for', 'for  y in z :')], [(0, False), (0, False)], [])),
+    ('class Ünï:\n    def möthod(self):\n        return "é"\n',
+     ([0, 1], [2, 1], [-1, 0], [('scope', 'Ünï'), ('scope', 'Ünï', 'möthod')], [(0, True), (4, True)], [])),
+    ('def f(\n        a,\n        b):\n    return a\n',
+     ([0], [3], [-1], [('scope', 'f')], [(0, True)], [])),
+    ('try:\n    pass\nexcept (A,\n        B):\n    pass\nfinally:\n    pass\n',
+     ([0, 5], [1, 1], [-1, -1], [('block', 'try', 'try:'), ('block', 'finally', 'finally:')], [(0, False), (0, False)], [])),
+    ('match x:\n    case 1:\n        pass\n    case _:\n        pass\n',
+     ([0, 1, 3], [4, 1, 1], [-1, 0, 0], [('block', 'match', 'match x:'), ('block', 'case', 'case 1:'), ('block', 'case', 'case _:')], [(0, False), (4, False), (4, False)], [])),
+    ('def f():\n    x = 1\n# back at column 0\n    y = 2\n',
+     ([0], [1], [-1], [('scope', 'f')], [(0, True)], [])),
+    ('x = """\n',
+     ([], [], [], [], [], [])),
+    ('def a():\n    def b():\n        def c():\n            pass\n\n\n',
+     ([0, 1, 2], [3, 2, 1], [-1, 0, 1], [('scope', 'a'), ('scope', 'a', 'b'), ('scope', 'a', 'b', 'c')], [(0, True), (4, True), (8, True)], [])),
+    ('a\r\nb\r\n',
+     ([], [], [], [], [], [])),
+    ('def f():\x0c\n    pass\n',
+     ([0], [1], [-1], [('scope', 'f')], [(0, True)], [])),
+]
+
+
+@pytest.mark.parametrize('text, want', AWKWARD)
+def test_folds_of_the_awkward_cases(text, want):
+    assert not bent(Source(text)) and folds(Source(text)) == want
 
 
 def test_facts_after_edits_are_the_facts_of_the_text():
@@ -292,7 +306,7 @@ def test_facts_after_edits_are_the_facts_of_the_text():
         source.splice(low, high, new, version)
         if version % 3 == 0:
             assert source.native.read() == Source(text, version=version).native.read(), version
-    assert source.text == text and (bent(source) or folds(source) == oracle(text))
+    assert source.text == text
 
 
 def test_definitions_agree_with_ast_on_every_file_here():
@@ -442,84 +456,33 @@ def undefined(text, path=None, live=()):
     return {(line + 1, name) for line, _, name, known, noted in source.undefined if not known and not noted}, source
 
 
-def by_oracle(text, path=None):
-    """{(file line, name)} of the undefined names `code_checks.check_source` reports."""
-    import re
+BOUND = ('import os\nfrom pathlib import Path as P\nLIMIT = 1\n\ndef helper(x):\n    return x\n\nclass Shape:\n'
+         '    def area(self, scale):\n        total = helper(scale) * LIMIT\n        return total, os.sep, P\n')
+
+
+@pytest.mark.parametrize('line, changed, want', [
+    (0, 'pass', {(11, 'os')}), (1, 'pass', {(11, 'P')}), (2, 'pass', {(10, 'LIMIT')}),
+    (4, 'def helper_renamed(x):', {(10, 'helper')}), (9, '        pass', {(11, 'total')}),
+])
+def test_a_binding_taken_out_leaves_its_uses_undefined(line, changed, want):
+    rows = BOUND.split('\n')
+    assert undefined(BOUND)[0] == set()
+    assert undefined('\n'.join(rows[:line] + [changed] + rows[line + 1:]))[0] == want
+
+
+def test_import_suggestions_are_for_the_names_really_undefined():
+    """An undefined name gets the imports that would bind it; a bound one gets none."""
     from meltygui.code import code_checks
-    found = (re.match(r"name '(\w+)' is not defined", message) and (line, re.match(r"name '(\w+)'", message).group(1))
-             for line, message in code_checks.check_source(text, path, max_reports=10 ** 9))
-    return {item for item in found if item}
-
-
-def _undefined_one(path):
-    """(path when the source and the oracle disagree else None, names reported)."""
-    from meltygui.code import code_checks
-    text = path.read_text()
-    module = code_checks._module_for(str(path))
-    live = set(vars(module)) if module is not None else set()
-    got, source = undefined(text, str(path), live)
-    # A name the live module has is still reported when an import would bring it (the oracle's rule).
-    got |= {(line + 1, name) for line, _, name, known, noted in source.undefined
-            if known and not noted and code_checks._suggest_import_for_path(name, str(path))}
-    return (None if got == by_oracle(text, str(path)) else path), len(got)
-
-
-def test_undefined_names_agree_with_the_lint_oracle_on_every_file_here():
-    results = pmap(_undefined_one, FILES)
-    assert [path for path, _ in results if path] == []
-    assert sum(count for _, count in results) > 5
-
-
-def test_undefined_names_agree_with_the_oracle_when_a_binding_is_taken_out():
-    """Every name the source reports, the oracle reports (no false alarm). The oracle may report a few more:
-    the source binds a lambda's parameters and a comprehension's targets in the function they are written in."""
-    import re
-    texts = found = silent = 0
-    for path in sample(9):
-        rows = path.read_text().split('\n')
-        picks = [at for at, row in enumerate(rows) if re.match(r'(import |from \w[\w.]* import \w|[A-Za-z_]\w* = |def \w+\(|    [a-z_]\w* = )', row)
-                 and not row.rstrip().endswith(('(', '\\', ','))]
-        # (The lines taken out of a file are its own too: seeded by its path, not by the files before it.)
-        for at in random.Random(stamp(path)).sample(picks, min(4, len(picks))):
-            row = rows[at]
-            changed = re.sub(r'def (\w+)', r'def \1_renamed', row) if row.startswith('def ') else row[:len(row) - len(row.lstrip())] + 'pass'
-            text = '\n'.join(rows[:at] + [changed] + rows[at + 1:])
-            try:
-                ast.parse(text)
-            except SyntaxError:
-                continue
-            got, want = undefined(text)[0], by_oracle(text)
-            assert got <= want, (path, at, sorted(got - want)[:3])
-            texts += 1
-            found += len(got)
-            silent += len(want - got)
-    assert texts > 200 and found > 300 and silent <= found * .02, f'{silent} of {found + silent} names the oracle reports are missed'
-
-
-def _suggestions_one(path):
-    """(failure or None, source suggestions, oracle suggestions) of one file."""
-    from meltygui.code import code_checks
-    suggest = code_checks._suggest_import_for_path
-    text = path.read_text()
-    want = {(line, statement) for line, statements in code_checks.collect_import_suggestions(text, str(path), full=True).items()
-            for statement in statements}
-    source = undefined(text, str(path))[1]
-    got = {(line + 1, statement) for line, _, name, _, _ in source.undefined for statement in suggest(name, str(path)) or ()}
-    if not got <= want:
-        return (path, 'extra', sorted(got - want)[:3]), 0, 0
-    if not {(line, statement) for line, name in by_oracle(text, str(path)) for statement in suggest(name, str(path)) or ()} <= got:
-        return (path, 'missing'), 0, 0
-    return None, len(got), len(want)
-
-
-def test_import_suggestions_are_the_oracles_for_the_names_really_undefined():
-    """`collect_import_suggestions` scans tokens against a flat set of bound names: it also suggests imports for
-    annotated fields, lambda parameters, keyword names and unpacked targets. The source suggests for undefined
-    names only: every one of its suggestions is among the oracle's, and none for a name the lint oracle misses."""
-    results = pmap(_suggestions_one, FILES)
-    assert [failure for failure, _, _ in results if failure] == []
-    ours, theirs = sum(got for _, got, _ in results), sum(want for _, _, want in results)
-    assert ours > 10 and theirs >= ours
+    path = str(ROOT / 'tests' / 'suggest_case.py')
+    text = 'json.dumps(1)\nos.sep\nx = defaultdict(list)\nPath("a")\nnot_a_module_anywhere\n'
+    names, source = undefined(text, path)
+    assert names == {(1, 'json'), (2, 'os'), (3, 'defaultdict'), (4, 'Path'), (5, 'not_a_module_anywhere')}
+    got = {(line + 1, statement) for line, _, name, _, _ in source.undefined
+           for statement in code_checks._suggest_import_for_path(name, path) or ()}
+    assert {(1, 'import json'), (2, 'import os'), (3, 'from collections import defaultdict'), (4, 'from pathlib import Path')} <= got
+    assert not any(line == 5 for line, _ in got)
+    source = undefined('import os\nos.sep\n', path)[1]
+    assert [name for _, _, name, _, _ in source.undefined] == []
 
 
 MATCH = '''import os
@@ -557,7 +520,7 @@ def test_a_case_binds_the_names_its_pattern_captures():
     """`match` and `case` are soft keywords: a header's first word is no name used, a capture is bound in the
     scope around, a class, a dotted value and the guard are names used, `_` in a pattern is neither."""
     got, source = undefined(MATCH)
-    assert got == by_oracle(MATCH) == {(23, 'nowhere'), (23, '_')}
+    assert got == {(23, 'nowhere'), (23, '_')}
     want = bindings(ast.parse(MATCH))
     assert {name for _, _, name, kind, scope in source.bindings(0, 99) if scope == 0 and kind != 'param'} == want[1] - {'command', 'Point', 'limit'}
     used = lambda line: {name for _, _, name, store in source.references(line, line) if not store}
@@ -588,17 +551,6 @@ def miscalls(text):
     return {(line, message) for line, _, message in source.miscalls}
 
 
-def miscalls_by_oracle(text):
-    """{(line, message)} of `code_checks._check_call_static` (the check of calls to definitions in the
-    buffer that `check_source` runs on every call), uncapped; None when the text does not parse."""
-    from meltygui.code import code_checks
-    try:
-        collector = code_checks._Collector()
-        collector.run(code_checks._parse_for_analysis(text))
-    except (SyntaxError, ValueError, RecursionError):
-        return None
-    found = ((call.lineno - 1, code_checks._check_call_static(call, scope)) for call, scope, _ in collector.calls)
-    return {item for item in found if item[1]}
 
 
 ARGUMENTS = ('{}, zz_bogus=1', '1, 2, 3, 4, 5, 6, 7, 8, 9, {}', '', '*(1, 2), {}', '"text", {}', '*[1, 2, 3, 4, 5, 6, 7], **more', 'True, -2.5, {}', '1')
@@ -647,33 +599,34 @@ def miscalled(text):
     return '\n'.join(rows)
 
 
-def test_call_signatures_agree_with_the_oracle_on_every_file_here():
-    reported = 0
-    for path in FILES:
-        text = path.read_text()
-        want = miscalls_by_oracle(text)
-        if want is not None:
-            assert miscalls(text) == want, path
-            reported += len(want)
-    assert reported >= 1
+# Misfits of the calls in `headed` without a decorator line (one more line down with one).
+BY_DECORATOR = {
+    '': {(4, "m() missing required argument: 'a'"), (6, 'm() takes 1 positional argument but 2 were given')},
+    '@staticmethod': {(4, "m() missing required arguments: 'self', 'a'"), (5, "m() missing required argument: 'a'")},
+    '@classmethod': {(4, "m() missing required argument: 'a'"), (6, 'm() takes 1 positional argument but 2 were given')},
+    '@window(title="x")': {(4, "m() missing required argument: 'a'"), (6, 'm() takes 1 positional argument but 2 were given')},
+    '@other': set(),
+}
+BY_HEADER = {
+    'zz_new, ': {(7, "f() missing required argument: 'zz_new'"), (11, "f() missing required argument: 'zz_new'")},
+    'zz_new: int = 3, /, ': {(10, "f() got an unexpected keyword argument 'zz_new'")},
+    '*zz_all, ': {(10, "f() got an unexpected keyword argument 'zz_new'")},
+}
 
 
-def test_call_signatures_agree_with_the_oracle_when_calls_and_headers_are_changed():
-    """Every misfit the source reports, the oracle reports (no false alarm). The oracle may report a few
-    more: a call in a lambda written in a class body, and one in an f-string that nests its own quote."""
-    random.seed(7)
-    texts = found = silent = 0
-    for path in FILES[::2]:
-        text = miscalled(path.read_text())
-        want = miscalls_by_oracle(text) if text is not None else None
-        if want is None:
-            continue
-        got = miscalls(text)
-        assert got <= want, (path, sorted(got - want)[:3])
-        texts += 1
-        found += len(got)
-        silent += len(want - got)
-    assert texts > 200 and found > 300 and silent * 100 <= found, (texts, found, silent)
+def headed(header, decorator):
+    return (f'def f({header}a=1, b=2): pass\nclass K:\n' + (f'    {decorator}\n' if decorator else '') +
+            '    def m(self, a): pass\n    def use(self):\n        self.m()\n        self.m(1)\n        self.m(1, 2)\n'
+            'f()\nf(1)\nf(1, 2, 3)\nf(zz_new=1, a=1)\nf(a=1)\n')
+
+
+@pytest.mark.parametrize('header', HEADERS)
+@pytest.mark.parametrize('decorator', ('',) + DECORATORS)
+def test_calls_follow_a_changed_header_or_decorator(header, decorator):
+    """A positional or keyword-only parameter added, a staticmethod's missing self, a classmethod's bound
+    cls, a window decorator that keeps the signature, an unknown decorator that hides it."""
+    shift = bool(decorator)
+    assert miscalls(headed(header, decorator)) == {(line + shift, message) for line, message in BY_DECORATOR[decorator] | BY_HEADER[header]}
 
 
 def test_what_counts_as_a_misfitting_call():
@@ -722,7 +675,6 @@ def test_what_counts_as_a_misfitting_call():
             'def twice(a, b): pass\n'
             'twice()\n'
             'f = print\n')
-    assert miscalls(text) == miscalls_by_oracle(text)
     assert miscalls(text) == {
         (16, "still() missing required argument: 'a'"),
         (17, 'build() takes 1 positional argument but 2 were given'),
@@ -736,7 +688,23 @@ def test_what_counts_as_a_misfitting_call():
         (40, "Made() got an unexpected keyword argument 'a'"),
     }, 'f is bound twice (the last line), so none of its calls is judged'
     text = text.replace('f = print\n', '')
-    assert miscalls(text) == miscalls_by_oracle(text)
+    assert miscalls(text) == {
+        (16, "still() missing required argument: 'a'"),
+        (17, 'build() takes 1 positional argument but 2 were given'),
+        (19, "shown() missing required argument: 'value'"),
+        (20, 'method() takes 0 positional arguments but 1 were given'),
+        (24, "f() missing required arguments: 'a', 'c'"),
+        (25, 'f() takes 2 positional arguments but 3 were given'),
+        (26, "f() got multiple values for argument 'a'"),
+        (27, "f() got an unexpected keyword argument 'd'"),
+        (30, 'f() takes 2 positional arguments but 3 were given'),
+        (33, "typed() expected int for 'count', got float"),
+        (34, "typed() expected bool for 'on', got int"),
+        (36, "typed() expected int for 'count', got bool"),
+        (37, 'Plain() takes no arguments'),
+        (39, "Made() missing required argument: 'b'"),
+        (40, "Made() got an unexpected keyword argument 'a'"),
+    }, 'f is no longer rebound: its calls are judged'
     source = Source('def f(a: int): pass\nf()\nmissing\nf(1.5)\n')
     source.lint = True
     source.ask(now=True)
@@ -766,133 +734,18 @@ def live_miscalls(text, path):
     return {(line, message) for line, _, message in source.miscalls}, source
 
 
-def live_miscalls_by_oracle(text, path):
-    """{(line, message)} of the call checks `check_source` runs on a whole file: `_check_call_static`, then
-    `_check_call_live` outside a `try` that catches TypeError; None when the text does not parse."""
+
+
+def test_the_worker_reports_attributes_and_calls_a_live_module_lacks():
+    """`editor_model.attributes` (the attribute a live module lacks) and the source's misfitting calls once
+    told the running process's signatures. A `try` that catches AttributeError keeps its attribute quiet."""
     from meltygui.code import code_checks
-    try:
-        collector = code_checks._Collector()
-        collector.run(code_checks._parse_for_analysis(text))
-    except (SyntaxError, ValueError, RecursionError):
-        return None
-    live = code_checks._LiveCtx(code_checks._module_for(path), collector.declared_attrs)
-    found = set()
-    for call, scope, guarded in collector.calls:
-        message = code_checks._check_call_static(call, scope)
-        if message is None and not guarded:
-            message = code_checks._check_call_live(live, call, scope)
-        if message:
-            found.add((call.lineno - 1, message))
-    return found
-
-
-def _live_calls_one(task):
-    """(failure or None, texts changed, calls found, calls the oracle has more) of one file; `at` is its place in FILES."""
-    at, path = task
-    rng = random.Random(7 + stamp(path))
-    texts = found = silent = 0
-    text = path.read_text()
-    want = live_miscalls_by_oracle(text, str(path))
-    if want is None:
-        return None, 0, 0, 0
-    got, source = live_miscalls(text, str(path))
-    if got != want:
-        return (path, 'unchanged'), 0, 0, 0
-    source.native.callees()
-    if at % 2:
-        return None, 0, 0, 0
-    # Every third call given other arguments.
-    try:
-        tree = ast.parse(text)
-    except RecursionError:
-        return None, 0, 0, 0
-    raw = text.encode()
-    starts = [0]
-    for row in raw.split(b'\n'):
-        starts.append(starts[-1] + len(row) + 1)
-    spans, kept = [], []
-    for node in ast.walk(tree):
-        func = getattr(node, 'func', None)
-        if isinstance(node, ast.Call) and isinstance(func, (ast.Name, ast.Attribute)) and rng.random() < .3:
-            low, high = starts[func.end_lineno - 1] + func.end_col_offset, starts[node.end_lineno - 1] + node.end_col_offset - 1
-            if raw[low:low + 1] == b'(' and raw[high:high + 1] == b')':
-                spans.append((low, high))
-    for low, high in sorted(spans):
-        if not kept or low >= kept[-1][1]:
-            kept.append((low, high))
-    for low, high in reversed(kept):
-        raw = raw[:low + 1] + rng.choice(ARGUMENTS).format(raw[low + 1:high].decode()).encode() + raw[high:]
-    want = live_miscalls_by_oracle(raw.decode(), str(path))
-    if want is None:
-        return None, 0, 0, 0
-    got = live_miscalls(raw.decode(), str(path))[0]
-    if not got <= want:
-        return (path, 'changed', sorted(got - want)[:3]), 0, 0, 0
-    texts += 1
-    found += len(got)
-    silent += len(want - got)
-    return None, texts, found, silent
-
-
-def test_calls_into_the_running_process_agree_with_the_oracle_on_every_file_and_on_changed_calls():
-    """Signatures of what is called in the running process are pushed in as plain rows. No false alarm; the
-    oracle may report a call more in an f-string that nests its own quote."""
-    results = pmap(_live_calls_one, list(enumerate(FILES)))
-    assert [failure for failure, *_ in results if failure] == []
-    texts, found, silent = (sum(column) for column in list(zip(*results))[1:])
-    assert texts > 100 and found > 200 and silent * 100 <= found, (texts, found, silent)
-
-
-def _worker_report_one(task):
-    from meltygui.code import code_checks
-    from meltygui.core.runtime import extensions
     from meltygui.model import editor_model
-    path, text, remote = task
-
-    def live():
-        return code_checks._module_for(str(path)) is not None or extensions.get('source_diagnostics') is not None
-
-    if remote and live():
-        return None
-    want = {found for found in code_checks.check_source(text, str(path), max_reports=10 ** 9) if not found[1].startswith("name '")}
-    try:
-        compile(text, str(path), 'exec')
-    except (SyntaxError, ValueError):
-        return ()
-    got = set(editor_model.attributes(text, str(path))) | {(line + 1, message) for line, message in live_miscalls(text, str(path))[0]}
-    if remote and live():
-        return None
-    assert got == want, path
-    return got
-
-
-def test_the_worker_reports_what_check_source_did_without_running_its_call_checks():
-    """`editor_model.attributes` (the attribute a live module lacks, extensions) and the source's misfitting
-    calls are `check_source`'s findings but the undefined names (those are compared above)."""
-    from meltygui.code import code_checks
-    from meltygui.core.runtime import extensions
-    reported = 0
     lacking = 'import os\nimport os.path\nos.nothing_here\nos.path.nothing(1)\nos.getcwd(1)\nlen()\ntry:\n    os.nowhere\nexcept AttributeError:\n    pass\n'
-    texts = [(path, path.read_text()) for path in FILES[::3] + [ROOT / 'meltygui/code/libcst_conversion.py']]
-    local, parallel = [], []
-    for path, text in texts:
-        if code_checks._module_for(str(path)) is not None:
-            local.append((path, text, False))
-        else:
-            parallel.append((path, text, True))
-    # Live modules and diagnostic extensions must be checked in this process.
-    for task in local:
-        reported += len(_worker_report_one(task))
-    results = pmap(_worker_report_one, parallel) if parallel and extensions.get('source_diagnostics') is None else [None] * len(parallel)
-    for (path, text, _), got in zip(parallel, results):
-        if got is None or code_checks._module_for(str(path)) is not None or extensions.get('source_diagnostics') is not None:
-            got = _worker_report_one((path, text, False))
-        reported += len(got)
-    got = _worker_report_one((Path(code_checks.__file__), lacking, False))
-    reported += len(got)
+    path = code_checks.__file__
+    got = set(editor_model.attributes(lacking, path)) | {(line + 1, message) for line, message in live_miscalls(lacking, path)[0]}
     assert got == {(3, "module 'os' has no attribute 'nothing_here'"), (4, "module 'posixpath' has no attribute 'nothing'"),
                    (5, 'getcwd() takes 0 positional arguments but 1 were given'), (6, "len() missing required argument: 'obj'")}
-    assert reported >= 5
 
 
 def test_what_a_call_into_the_running_process_is():
@@ -1114,91 +967,15 @@ def table(text):
     return rows, {alias: (module, name) for alias, module, name in imports}, stars, source
 
 
-def table_by_oracle(path, text):
-    """The same rows from `symbol_roster.extract_table` (lines from 0)."""
-    from meltygui.code import symbol_roster
-    found = symbol_roster.extract_table(str(path), text, with_tints=False)
-    rows = [(entry.qualname, entry.name, entry.kind, entry.line - 1, entry.end - 1, entry.indent, entry.col, entry.parent, entry.sig)
-            for entry in found.entries]
-    return rows, dict(found.imports), list(found.star_imports)
-
-
-def test_the_symbol_table_agrees_with_the_roster_wherever_that_reads_statements_right():
-    """`extract_table` reads line by line, blind to strings and brackets. Every entry of the source is one of
-    its entries; where they differ the oracle read a line inside a string or inside brackets as a statement:
-    it has entries for those lines, and ends a definition there, at the `):` of its own header too (so the
-    end and the dotted name of what follows differ, and the function's locals become entries). Its imports
-    hold words of comments and strings after `import`."""
-    entries = same = ends = dotted = alone = strings = inside = locals_ = other = imports = prose = 0
-    for path in FILES:
-        text = path.read_text()
-        got, got_imports, got_stars, source = table(text)
-        want, want_imports, want_stars = table_by_oracle(path, text)
-        lines = text.count('\n') + 1
-        states = list(source.native.states(0, lines))
-        continued = {line for first, last in source.statements(0, lines) for line in range(first + 1, last + 1)}
-        place = lambda row: (row[1], row[2], row[3], row[5], row[6], row[8])
-        by_place = {place(row): row for row in want}
-        for row in got:
-            entries += 1
-            twin = by_place.pop(place(row), None)
-            same += twin == row
-            alone += twin is None
-            ends += twin is not None and twin[4] != row[4]
-            dotted += twin is not None and twin[0] != row[0]
-        functions = [(row[3], row[4]) for row in got if row[2] == 'def']
-        for row in by_place.values():
-            line = row[3]
-            if states[line] not in (0, 255):
-                strings += 1
-            elif line in continued:
-                inside += 1
-            elif any(first < line <= last for first, last in functions):
-                locals_ += 1
-            else:
-                other += 1
-        assert got_stars == want_stars, path
-        bound = {name for _, _, name, kind, _ in source.bindings(0, lines) if kind == 'import'}
-        for alias, target in want_imports.items():
-            imports += 1
-            if got_imports.get(alias) != target:
-                prose += 1
-                assert alias not in got_imports and alias not in bound, (path, alias, target, got_imports.get(alias))
-        assert set(got_imports) <= set(want_imports), path
-    assert entries > 15000 and same * 100 >= entries * 99 and alone * 1000 <= entries, (entries, same, alone)
-    assert other * 1000 <= entries, f'{other} oracle entries are on lines the source reads as statements of the module or a class'
-    print(f'{entries} entries, {same} the same, {ends} end elsewhere, {dotted} with another dotted name, {alone} not in the oracle; '
-          f'oracle only: {strings} in strings, {inside} inside brackets, {locals_} locals of a function it ended early, {other} other; '
-          f'imports {imports}, {prose} from comments or strings')
-
-
-def test_the_tints_of_the_symbol_table_are_the_ones_the_editor_reads():
-    """The tint an entry's source states: a `# [tint=(..)]` comment, a decorator's `tint=(..)`, a `tint = (..)`
-    in the body: as `text_editor._scan_def_tint_lines` (the resolver the roster calls) reads it for every
-    entry. `extract_table` itself asks that resolver only when a line at or above the entry mentions a
-    tint, so it misses a class whose only tint is in its body: counted, not asserted."""
-    from meltygui.code import symbol_roster
-    from meltygui.editor import text_editor
-    tinted = entries = missed = deep = 0
-    for path in FILES:
-        text = path.read_text()
-        if 'tint' not in text:
-            continue
-        lines = text.split('\n')
-        source = table(text)[3]
-        by_table = {(entry.name, entry.kind, entry.line - 1): tuple(entry.tint) for entry in symbol_roster.extract_table(str(path), text).entries if entry.tint}
-        for _, name, kind, line, *_ in source.native.table()[0]:
-            found = text_editor._scan_def_tint_lines(lines, line + 1, None if kind == 'var' else name)
-            want = tuple(found[0][:3]) if found else None
-            got = source.tinted.get((name, kind, line))
-            # (A class's `tint` further down its body, or annotated: read as the editor showed it before, beyond the resolver.)
-            deep += got is not None and want is None and kind == 'class'
-            assert got == want or (want is None and kind == 'class'), (path, name, kind, line)
-            entries += 1
-            tinted += want is not None
-            missed += want is not None and (name, kind, line) not in by_table
-    assert entries > 5000 and tinted > 150 and missed <= tinted // 10 and deep <= tinted // 20, (entries, tinted, missed, deep)
-    print(f'{tinted} tinted of {entries} entries; {missed} of them the roster table misses; {deep} classes tinted further down their body')
+def test_the_symbol_table_reads_statements_not_lines():
+    """A `def` or an `import` inside a string, a keyword argument inside brackets and an `import` in a comment
+    are no entries; a header over two lines ends its definition at its body's end."""
+    text = ('s = """\ndef fake():\n    pass\nimport nothing\n"""\ndef real(a,\n         b):  # x\n    local = 1\n    return a\n'
+            'call(\n    def_like=1,\n)\nclass After:\n    pass\n# import prose\n')
+    rows, imports, stars, _ = table(text)
+    assert [(row[0], row[2], row[3], row[4], row[5], row[6], row[7]) for row in rows] == [
+        ('s', 'var', 0, 0, 0, 0, None), ('real', 'def', 5, 8, 0, 4, None), ('After', 'class', 12, 14, 0, 6, None)]
+    assert imports == {} and stars == []
 
 
 def test_what_the_symbol_table_holds():
@@ -1222,8 +999,7 @@ def test_what_the_symbol_table_holds():
         ('go', 'def', 23, 25, 0, 10, None),
         ('go.InFunction', 'class', 24, 25, 4, 10, 'go'),
     ], 'no entry for a local, an unpacked target, a keyword argument or what a class in a function assigns'
-    assert rows[3][8] == '    def area(self,' and table_by_oracle('x.py', text)[1] == imports
-    assert [row for row in table_by_oracle('x.py', text)[0] if row[1] != 'keyword'] == rows, 'the oracle reads the keyword argument as a variable'
+    assert rows[3][8] == '    def area(self,'
 
 
 TINTED = '''import os
@@ -1311,43 +1087,6 @@ def test_the_writer_edits_while_another_thread_reads_whole_file_facts():
     assert not failed, failed
 
 
-def _sites_one(path):
-    """(failure or None, sites) of one file; (None, None) when the oracle cannot scan it."""
-    from meltygui.code import melty_scan
-    text = path.read_text()
-    metadata = {}
-    try:
-        index = melty_scan.SourceSiteIndex(text, melty_scan.scan(text, site_metadata=metadata)[0], metadata)
-    except (SyntaxError, ValueError, RecursionError):
-        return None, None
-    source = Source(text)
-    source.ask(now=True)
-    assert source.land()
-    want = {tuple(key): (site.start_line - 1, site.start_column, site.end_line - 1, site.end_column, site.kind) for key, site in index.sites.items()}
-    got = {tuple(key): (line, column, last, end, kind) for line, column, last, end, kind, key in source.sites}
-    if got != want:
-        return (path, 'table'), 0
-    # A site is found on the lines it covers that have code (`at_line`).
-    lines = text.split('\n')
-    covered = {}
-    for line, column, last, end, kind, key in source.sites:
-        for row in range(line, last + (end != 0)):
-            covered.setdefault(row, set()).add(tuple(key))
-    for row, keys in covered.items():
-        found = {tuple(site.path) for site in index.at_line(row + 1)}
-        if not (found == keys or (not found and (not lines[row].strip() or lines[row].lstrip().startswith('#')))):
-            return (path, row), 0
-    return None, len(got)
-
-
-def test_the_statement_table_is_the_source_site_index_on_every_file_here():
-    """Every statement and compound header with its place, kind and key path: what
-    `melty_scan.SourceSiteIndex` (the breakpoint sites) holds, and the lines each site is found on."""
-    results = pmap(_sites_one, FILES)
-    assert [failure for failure, _ in results if failure] == []
-    counts = [sites for _, sites in results if sites is not None]
-    files, sites = len(counts), sum(counts)
-    assert files > 700 and sites > 150000, (files, sites)
 
 
 def test_what_a_site_is_keyed_by():
@@ -1376,47 +1115,36 @@ def test_what_a_site_is_keyed_by():
     assert source.sites[9][:4] == (8, 0, 8, 8) and source.sites[10][:4] == (9, 4, 9, 16), 'a compound statement is its header, colon included'
 
 
+SPANS = ['x = 1', '    total = compute(a, b)  # note', 'value: int = d["k=v"]', 'a == b', 'x += 1', 'f(key=1)', 'obj.attr = make()',
+         'first, second = pair', 'if ready:  # done = 1', 'return result', "s = 'a # b'", '    for i in range(n):', 'y = (z := 3)',
+         'live_view(value.shape)', 'h = x[1:2]  # [tint=(1, 0, 0)]', 'def f(a=1):', 'lambda q=2: q', 'x = {"a": 1}']
+
+
 def test_the_spans_the_live_value_overlays_read():
-    """`live_view_views` reads four spans off a line's text: where its code ends (`_code_end_col`), the
-    right-hand side of its assignment (`_rhs_span`), the name a value's box goes around (`_label_box_span`),
-    and the `live_view(..)` call token. The source has them from its tokens: the same on every line that
-    neither starts in a string nor holds a triple quote, except where the text scan read an operator or a
-    name inside a string or inside brackets."""
-    import re
-    from meltygui.editor import live_view_views as views
-    lines = ends = rights = wrong = labels = off = calls = 0
-    # (editor_model.py is always among them: its calls are the ones compared with `ast` below.)
-    for path in sorted({*sample(4), ROOT / 'meltygui/model/editor_model.py'}):
-        text = path.read_text()
-        rows = text.split('\n')
-        source = Source(text)
-        source.ask(now=True)
-        assert source.land()
-        states = list(source.native.states(0, len(rows)))
-        for line, start, end, right in source.spans(0, len(rows)):
-            if states[line] not in (0, 255) or '"""' in rows[line] or "'''" in rows[line] or not rows[line].isascii():
-                continue
-            lines += 1
-            ends += end == views._code_end_col(rows[line])
-            assert start == len(rows[line]) - len(rows[line].lstrip()) and end == views._code_end_col(rows[line]), (path, line)
-            if right is not None:
-                rights += 1
-                wrong += views._rhs_span(rows[line], 0) != right
-            names = set(re.findall(r'[A-Za-z_]\w*', rows[line][:end])) if line % 7 == 0 else ()
-            for name in names:
-                found = source.label(line, name)
-                if found is not None:
-                    labels += 1
-                    off += tuple(views._label_box_span(name, rows[line])) != found
-        if path.name == 'editor_model.py':
-            tree = ast.parse(text)
-            by_ast = {(node.lineno - 1, node.col_offset): (node.end_lineno - 1, node.end_col_offset) for node in ast.walk(tree) if isinstance(node, ast.Call)}
-            for line, column, last, end in source.closes(0, len(rows)):
-                calls += 1
-                assert by_ast[(line, column)] == (last, end), (path, line, column)
-    assert lines > 30000 and ends == lines and rights > 5000 and wrong * 50 <= rights and labels > 5000 and off * 50 <= labels and calls > 50, \
-        (lines, ends, rights, wrong, labels, off, calls)
-    print(f'{lines} lines end where the overlay reads it; {rights} right-hand sides, {wrong} read elsewhere; {labels} labels, {off} elsewhere; {calls} calls close where ast says')
+    """Per line: where its code starts and ends (a comment is not code), the right-hand side of its assignment
+    (none for a comparison, a keyword inside brackets or a header), the box of a name, and every call's close."""
+    source = Source('\n'.join(SPANS) + '\n')
+    source.ask(now=True)
+    assert source.land()
+    assert source.spans(0, len(SPANS)) == [
+        (0, 0, 5, (4, 5)), (1, 4, 25, (12, 25)), (2, 0, 21, (13, 21)), (3, 0, 6, None), (4, 0, 6, (5, 6)), (5, 0, 8, None),
+        (6, 0, 17, (11, 17)), (7, 0, 20, (16, 20)), (8, 0, 9, None), (9, 0, 13, None), (10, 0, 11, (4, 11)), (11, 4, 22, None),
+        (12, 0, 12, (4, 12)), (13, 0, 22, None), (14, 0, 10, (4, 10)), (15, 0, 11, None), (16, 0, 13, (9, 13)), (17, 0, 12, (4, 12))]
+    labels = {(1, 'total'): (4, 9), (1, 'compute'): (12, 19), (1, 'b'): (23, 24), (2, 'int'): (7, 10), (5, 'key'): (2, 5),
+              (6, 'obj.attr'): (4, 8), (6, 'make'): (11, 15), (7, 'second'): (7, 13), (8, 'ready'): (3, 8), (11, 'range'): (13, 18),
+              (12, 'z'): (5, 6), (13, 'value.shape'): (16, 21), (14, 'x'): (4, 5), (15, 'f'): (4, 5), (16, 'q'): (7, 8)}
+    assert {key: source.label(*key) for key in labels} == labels
+    assert source.label(8, 'done') is None and source.label(14, 'tint') is None, 'a name in a comment has no box'
+    assert source.closes(0, len(SPANS)) == [(1, 12, 1, 25), (5, 0, 5, 8), (6, 11, 6, 17), (11, 13, 11, 21), (13, 0, 13, 22)]
+    # Every call of a real file closes where `ast` closes it.
+    path = ROOT / 'meltygui/model/editor_model.py'
+    text = path.read_text()
+    source = Source(text)
+    source.ask(now=True)
+    assert source.land()
+    by_ast = {(node.lineno - 1, node.col_offset): (node.end_lineno - 1, node.end_col_offset) for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Call)}
+    calls = source.closes(0, text.count('\n') + 1)
+    assert len(calls) > 50 and all(by_ast[(line, column)] == (last, end) for line, column, last, end in calls)
     source = Source('value = compute(a, [b,\n    c])  # note = 1\nlive_view(value.shape)\nx: int = d["k=v"]\n')
     source.ask(now=True)
     assert source.land()
@@ -1425,69 +1153,46 @@ def test_the_spans_the_live_value_overlays_read():
     assert source.closes(0, 9) == [(0, 8, 1, 7), (2, 0, 2, 22)]
 
 
-def legacy_runs(text, state):
-    """The colour runs of one line by the legacy tokenizer (`_tokenize_from`), plain neighbours joined."""
-    joined = ('default', 'comment', 'string', 'string_doc', 'keyword', 'operator_word')
-    opener = None if state == 0 else (('"""', "'''")[(state - 1) % 2], ('string_doc', 'string', 'fstring')[(state - 1) // 2])
-    found, column = [], 0
-    for piece, kind in tools()._tokenize_from(text, opener):
-        if found and found[-1][2] == kind and kind in joined:
-            found[-1] = (found[-1][0], found[-1][1] + len(piece), kind)
-        else:
-            found.append((column, len(piece), kind))
-        column += len(piece)
-    return found
+RUNS = [
+    ('def area(self, scale=1.5):  # [tint=(0.1, 0.2, 0.3)]', 0,
+     [(0, 3, 'def'), (3, 1, 'default'), (4, 4, 'def_name'), (8, 1, 'default'), (9, 4, 'builtin_pseudo'), (13, 8, 'default'), (21, 3, 'number'), (24, 4, 'default'), (28, 8, 'comment'), (36, 15, 'color3'), (51, 1, 'comment')]),
+    ('x = f"{value!r:>{width}} {{literal}}" + rb\'\\x00\' + "\\N{BULLET}"', 0,
+     [(0, 4, 'default'), (4, 2, 'string'), (6, 1, 'fstring_delim'), (7, 5, 'default'), (12, 2, 'fstring_delim'), (14, 1, 'fstring_delim'), (15, 1, 'string'), (16, 1, 'fstring_delim'), (17, 5, 'default'), (22, 1, 'fstring_delim'), (23, 1, 'fstring_delim'), (24, 13, 'string'), (37, 3, 'default'), (40, 8, 'string'), (48, 3, 'default'), (51, 12, 'string')]),
+    ('@window(title="x")', 0,
+     [(0, 7, 'decorator'), (7, 1, 'default'), (8, 5, 'kwarg'), (13, 1, 'default'), (14, 3, 'string'), (17, 1, 'default')]),
+    ("color = '#ff00aa' if True and not None else 0x1F - 1e-3", 0,
+     [(0, 8, 'default'), (8, 9, 'colorhex'), (17, 1, 'default'), (18, 2, 'keyword'), (20, 1, 'default'), (21, 4, 'bool'), (25, 1, 'default'), (26, 3, 'operator_word'), (29, 1, 'default'), (30, 3, 'operator_word'), (33, 1, 'default'), (34, 4, 'keyword_const'), (38, 1, 'default'), (39, 4, 'keyword'), (43, 1, 'default'), (44, 4, 'number'), (48, 3, 'default'), (51, 4, 'number')]),
+    ('    return len(self.items) or é', 0,
+     [(0, 4, 'default'), (4, 6, 'keyword'), (10, 1, 'default'), (11, 3, 'builtin'), (14, 1, 'default'), (15, 4, 'builtin_pseudo'), (19, 8, 'default'), (27, 2, 'operator_word'), (29, 2, 'default')]),
+    ('still inside """ and after', 1,
+     [(0, 16, 'string_doc'), (16, 1, 'default'), (17, 3, 'operator_word'), (20, 6, 'default')]),
+    ("closing ''' then code(1)", 2,
+     [(0, 11, 'string_doc'), (11, 11, 'default'), (22, 1, 'number'), (23, 1, 'default')]),
+    ('async with lock: await go()', 0,
+     [(0, 5, 'keyword'), (5, 1, 'default'), (6, 4, 'keyword'), (10, 7, 'default'), (17, 5, 'keyword'), (22, 5, 'default')]),
+    ('\tprint(a, end="")', 0,
+     [(0, 1, 'default'), (1, 5, 'builtin'), (6, 4, 'default'), (10, 3, 'kwarg'), (13, 1, 'default'), (14, 2, 'string'), (16, 1, 'default')]),
+    ('x = "unclosed', 0,
+     [(0, 4, 'default'), (4, 9, 'string')]),
+    # (16: the line starts inside a call's parentheses, so `x =` names a keyword argument.)
+    ('x = "unclosed', 16,
+     [(0, 1, 'kwarg'), (1, 3, 'default'), (4, 9, 'string')]),
+]
 
 
-def plain(text, state):
-    """The native colour runs of one line as the legacy tokenizer names them: it has no kind for a keyword
-    argument's name (`kwarg`), which it paints as any other name (a builtin's as a builtin)."""
-    import builtins
+@pytest.mark.parametrize('row, state, want', RUNS)
+def test_colour_runs_of_a_line(row, state, want):
+    """(column, characters, kind) of every piece: names, keywords, numbers, f-string fields, escapes, hex
+    and tint colours in strings and comments, a line that starts inside a triple-quoted string or a call (`state`)."""
     from meltygui.model.source_model import runs
-    joined = ('default', 'comment', 'string', 'string_doc', 'keyword', 'operator_word')
-    found = []
-    for column, size, kind in runs(text, state):
-        if kind == 'kwarg':
-            kind = 'builtin' if hasattr(builtins, text[column:column + size]) and not text[column:column + size].startswith('_') else 'default'
-        if found and found[-1][2] == kind and kind in joined:
-            found[-1] = (found[-1][0], found[-1][1] + size, kind)
-        else:
-            found.append((column, size, kind))
-    return found
+    assert [tuple(run) for run in runs(row, state)] == want
 
 
-def test_colour_runs_and_string_states_agree_with_the_legacy_lexer_on_every_line_here():
-    from meltygui.model.source_model import runs
-    lines = 0
-    for path in FILES:
-        text = path.read_text()
-        rows = text.split('\n')
-        states = Source(text).native.states(0, len(rows))
-        legacy = [None] + [state for _, state in tools()._iter_newline_states(text)]
-        for line, row in enumerate(rows):
-            # (16 in a state: the line starts inside a call's parentheses, which only keyword arguments are told by.)
-            assert plain(row, states[line]) == legacy_runs(row, states[line] & 15), (path, line)
-            # The legacy lexer let an ordinary string run over its line's end; no file here has one that does.
-            assert legacy[line] is None or len(legacy[line][0]) == 1 or legacy_runs('', 0) == [] and LEGACY[states[line] & 15] == legacy[line], (path, line)
-            assert legacy[line] is not None or states[line] & 15 == 0, (path, line)
-        lines += len(rows)
-    assert lines > 100000
-
-
-def test_colour_runs_agree_with_the_legacy_tokenizer_on_mangled_lines():
-    from meltygui.model.source_model import runs
-    random.seed(21)
-    pieces = ['x', ' ', '"', "'", '"""', '#', '{', '}', 'f"', "rb'", '-', '1.5', '0', '(', ')', ', ', '=', 'def ', 'self', 'len', '@', '.', 'True',
-              '\\', '!r', ':', '\uf054', 'é', '# [a=1, b=(0, 0.5, 1.0)]', "'#ff00aa'", '0x1F', '1e-3', ' and ', 'N{', '\t']
-    rows = [row for row in SAMPLE.split('\n') if row.strip()]
-    for _ in range(6000):
-        row = random.choice(rows)
-        for _ in range(random.randint(1, 4)):
-            at = random.randint(0, len(row))
-            row = row[:at] + random.choice(pieces) + row[at + random.choice([0, 0, 1, 5]):]
-        for state in (0, random.randint(1, 6)):
-            assert plain(row, state) == legacy_runs(row, state), (row, state)
-            assert plain(row, state | 16) == legacy_runs(row, state), (row, state)
+def test_a_line_starts_inside_the_string_the_lines_before_left_open():
+    text = 's = """one\ntwo""" + f\'\'\'\n{x}\n\'\'\'\nr = 1\n'
+    states = list(Source(text).native.states(0, text.count('\n') + 1))
+    assert states == [0, 1, 6, 6, 0, 0]
+    assert [LEGACY[state & 15] for state in states] == [None, ('"""', 'string_doc'), ("\'\'\'", 'fstring'), ("\'\'\'", 'fstring'), None, None]
 
 
 def test_the_name_of_a_keyword_argument_is_its_own_kind_in_calls_only():
@@ -1537,7 +1242,7 @@ def test_the_thread_reads_the_newest_text_and_wakes_by_handle():
     source.ask('self', rows=rows)
     assert woken() and wakes.take() == [3] and source.land() and not source.land()
     assert (source.version, source.term, source.stamp) == (7, 'self', 1)
-    heads, spans, _, names, _, _ = oracle(SAMPLE)
+    heads, spans, _, names, _, _ = folds(Source(SAMPLE))
     assert landed(source, rows) == ([(head, head + span) for head, span in zip(heads, spans)], names)
     assert source.hits.on(0, 10 ** 6) == hits(SAMPLE, 'self') and source.defs == source.read()[2] and len(source.defs) > 20
     # A burst of edits is read once, after it rests: the newest request wins.
@@ -1636,7 +1341,7 @@ def test_dropping_a_source_ends_its_thread():
 def test_the_attributes_read_per_statement_are_those_of_the_whole_text():
     """The worker reads the attributes live modules lack one top-level statement at a time
     (`editor_model.chains`, kept per statement, put together by `lacking`): the same findings as one
-    reading of the whole text, which `attributes` is and which is compared with `check_source` above."""
+    reading of the whole text, which `attributes` is."""
     import sys
     import types
     from meltygui.model import editor_model
@@ -1665,15 +1370,16 @@ def test_the_attributes_read_per_statement_are_those_of_the_whole_text():
     assert each(text, module) == whole(text, module) == [
         (5, "module 'os' has no attribute 'nothing_here'"), (10, "module 'sys' has no attribute 'nowhere_at_all'"),
         (12, "module 'posixpath' has no attribute 'missing_one'"), (19, "module 'posixpath' has no attribute 'nope_again'")]
-    # Real files, against a running module that has every loaded top-level module under its name.
-    running = type('module', (), {name: found for name, found in list(sys.modules.items()) if '.' not in name and found is not None})
+    # Real files, against a running module whose every loaded top-level module is an empty one of its name:
+    # each attribute an imported module is asked for is lacking, so both readings have hundreds to agree on.
+    running = type('module', (), {name: types.ModuleType(name) for name in list(sys.modules) if '.' not in name})
     told = 0
     for path in sample(12):
         text = path.read_text()
         want = whole(text, running)
         assert each(text, running) == want, path
         told += len(want)
-    assert told > 3, told
+    assert told > 100, told
 
 
 def test_deleting_from_a_block_boundary_to_the_end_keeps_the_store_whole():

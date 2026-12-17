@@ -64,7 +64,7 @@ def generate_filter_stub(output_path: str = None) -> str:
         'This file is auto-generated to provide IDE autocomplete for',
         'dynamically created shader methods.',
         '',
-        'To regenerate: python -m shader_manager.stub_generator',
+        'Regenerate with python -m meltygui.graphics.stub_generator',
         '"""',
         '',
         'from typing import Optional, Dict, Any, Tuple, List',
@@ -223,7 +223,7 @@ def generate_filter_stub(output_path: str = None) -> str:
     #     '',
     # ])
 
-    stub_content = '\n'.join(lines)
+    stub_content = '\n'.join(line.rstrip() for line in lines).rstrip() + '\n'
 
     # Write to file if path provided
     if output_path:

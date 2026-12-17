@@ -1,8 +1,13 @@
 """Melty's shared application lifecycle driven by a UIKit display callback.
 
 UIKit owns the view, input delivery, suspension and presentation. This owner
-runs the same view, conversion, persistence and tile-cache lifecycles as a
-desktop surface without creating an OpenGL context or entering an event loop.
+runs the same session, persistence and tile-cache lifecycles as a desktop
+surface without creating an OpenGL context or entering an event loop.
+
+It hosts plain ImGui `@glfw_window` roots. A `@gui` root (`@os_window`) needs the
+retained raster, which draws with OpenGL (native/gui_prototype texture.rs) through
+a desktop `surface.impl`, and the iOS build compiles no `_gui_native`: that path
+has never run here (GUI_REQUIREMENTS.md, iOS: no Metal path yet).
 """
 from __future__ import annotations
 
@@ -93,8 +98,6 @@ class NativeApplication:
         Melty.backend = self.input
         self.cache = Melty.cache = self.renderer.create_tile_cache()
         TileCacheMasked.window_caches[self.cache] = self.request_frame
-        # Match desktop warm-up: collect two frames of geometry, then cache.
-        self.cache.enabled = False
         for fn, config in app._ROOTS:
             name = config['name']
             self._tabs.append(dict(
@@ -133,7 +136,6 @@ class NativeApplication:
         tab = self._tabs[index]
         if tab['cache'] is None:
             tab['cache'] = self.renderer.create_tile_cache()
-            tab['cache'].enabled = False
             TileCacheMasked.window_caches[tab['cache']] = self.request_frame
         self.__dict__.update(tab)
         self._selected_tab = index
@@ -222,8 +224,6 @@ class NativeApplication:
             self.input.update_keyboard()
             self.fps_counter.frame_finished(frame_started)
             self.frames += 1
-            if self.frames == 2:
-                self.cache.set_enabled(True)
             requested, _ = glfw_utils.take_surface_request(self, generation)
             return (self.frames < 3 or requested or glfw_utils._needs_render.is_set()
                     or self.input.has_pending_events or glfw_utils.frames_left > 0)
@@ -294,13 +294,11 @@ class NativeApplication:
 
         if self.started:
             release(FileWatch.stop)
-            # Melty.init warms autocomplete in an iOS executor. Stopping the
-            # file observer alone leaves its idle worker alive across reloads.
-            from meltygui.code.libcst_conversion import shutdown_jedi_pool
+            # The editor's first completion starts an iOS Jedi thread. Stopping
+            # the file observer alone leaves its idle worker alive across reloads.
+            from meltygui.code.completion import shutdown_jedi_pool
             release(shutdown_jedi_pool)
             release(save)
-            from meltygui.core.diagnostics.monitor_core import Monitor
-            release(Monitor.shutdown)
         self.closed = True
         if self.input is not None:
             release(self.input.close)

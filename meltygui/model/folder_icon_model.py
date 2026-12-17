@@ -1,14 +1,12 @@
-"""Desktop-entry artwork for filesystem paths: cached I/O, background decode, owned textures."""
+"""Desktop-entry artwork for a folder (the iOS app icon) and icon decoding into owned textures (titlebar buttons)."""
 import configparser
 import io
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import os
 from pathlib import Path
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import tempfile
 
@@ -19,14 +17,6 @@ from meltygui.core.graphics.gl_state import GLTexture, tight_unpack
 
 
 ICON_SIZE = 64  # Decode small previews; never upload full application artwork for an 18px row.
-
-
-@dataclass(frozen=True)
-class PathIcon:
-    """A path's icon presentation, independent of menu labels and row values."""
-    path: str
-    is_dir: bool = True
-    custom_icon: str | None = None
 
 
 def stamp(path):
@@ -259,64 +249,6 @@ def folder_icon_candidates(folder, probe, size=ICON_SIZE):
         yield desktop, value, path
 
 
-def repo_artwork_candidates(folder, probe, size=ICON_SIZE):
-    launchers = list(folder_icon_candidates(folder, probe, size))
-    for desktop, _, _ in launchers:
-        value = probe.config(desktop).get('Desktop Entry', 'X-HDR-Icon', fallback='').strip()
-        if value:
-            yield resolve_icon(value, folder, probe, size)
-    for _, _, path in launchers:
-        yield path
-    for name in ('icon', 'icons'):
-        directory = folder / name
-        if not probe.exists(directory):
-            continue
-        try:
-            paths = sorted((path for path in directory.iterdir()
-                            if path.suffix.lower() in {'.png', '.svg', '.webp', '.ico'}),
-                           key=lambda path: ('hdr' not in path.stem.lower(),
-                                             path.stem != folder.name, path.name))
-        except OSError:
-            continue
-        for path in paths:
-            if probe.exists(path):
-                yield path
-    # Web apps declare their own artwork; do not pick arbitrary static assets.
-    import json
-    for directory in (folder, folder / 'static', folder / 'public'):
-        for name in ('manifest.webmanifest', 'manifest.json'):
-            manifest = directory / name
-            if not probe.exists(manifest):
-                continue
-            try:
-                data = json.loads(manifest.read_text(encoding='utf-8'))
-            except (OSError, UnicodeError, ValueError):
-                continue
-            icons = data.get('icons', []) if isinstance(data, dict) else []
-            if not isinstance(icons, list):
-                continue
-            for icon in icons:
-                source = icon.get('src') if isinstance(icon, dict) else None
-                if not isinstance(source, str) or ':' in source or source.startswith('//'):
-                    continue
-                path = (directory / source.lstrip('/')).resolve()
-                if path.is_relative_to(folder.resolve()) and probe.exists(path):
-                    yield path
-
-
-def load_folder_icon(folder, size=ICON_SIZE):
-    """Prefer launcher artwork, then icon directories and local web manifests."""
-    probe = Probe()
-    for path in repo_artwork_candidates(folder, probe, size):
-        if path is None:
-            continue
-        try:
-            return decode_icon(path, size), probe.dependencies
-        except (OSError, ValueError, subprocess.SubprocessError, Image.DecompressionBombError):
-            continue
-    return None, probe.dependencies
-
-
 class FolderIconTexture(TextureId):
     def __init__(self, pixels):
         super().__init__(0x0DE1)  # GL_TEXTURE_2D metadata; allocation waits for the active renderer
@@ -356,124 +288,3 @@ class FolderIconTexture(TextureId):
                 renderer, self.pixels.width, self.pixels.height, self.pixels.data, self.pixels.format))
 
         return state.get('icon', create, lambda texture: renderer.delete_texture(texture.texture_id))
-
-
-class FolderIcons:
-    """A view owns its CPU results and context-local texture proxies."""
-    def __init__(self):
-        self.entries = {}
-        self.pending = {}
-        self.requested = set()
-        self.executor = None
-        self.closed = False
-        self.dirty = set()
-        self._watch_directories = None
-
-    def _ensure_tracking(self):
-        # Preserve decoded textures/futures when these methods hotswap onto
-        # an already-running cache created before event-driven freshness.
-        if 'dirty' not in self.__dict__:
-            self.dirty = set()
-            self._watch_directories = None
-
-    def retain(self, folders):
-        self._ensure_tracking()
-        from meltygui.model.file_location_model import FileLocation
-        requested = {path for path in folders if FileLocation.parse(path).local_path is not None}
-        if requested != self.requested:
-            self._watch_directories = None
-        self.requested = requested
-        self.dirty.intersection_update(requested)
-        for folder in self.entries.keys() - self.requested:
-            texture, _dependencies = self.entries.pop(folder)
-            if texture is not None:
-                texture.release()
-
-    def consume(self, folders):
-        self.closed = False
-        self.retain(folders)
-        for folder, future in list(self.pending.items()):
-            if not future.done():
-                continue
-            del self.pending[folder]
-            try:
-                pixels, dependencies = future.result()
-            except Exception:
-                pixels, dependencies = None, {}
-            if folder not in self.requested:
-                continue
-            if dependencies is None:  # Worker verified the existing result is current.
-                continue
-            self._watch_directories = None
-            old = self.entries.get(folder)
-            if old and old[0] is not None:
-                old[0].release()
-            self.entries[folder] = (FolderIconTexture(pixels) if pixels is not None else None, dependencies)
-
-    def get(self, folder):
-        entry = self.entries.get(folder)
-        return entry[0] if entry else None
-
-    def watch_directories(self):
-        self._ensure_tracking()
-        if self._watch_directories is not None:
-            return self._watch_directories
-        # A new path is watched at its parent until its worker reports its type.
-        # All existence/type probes belong to the loader, never the paint loop.
-        directories = {path.parent for path in self.requested - self.entries.keys()}
-        for folder, (_texture, dependencies) in self.entries.items():
-            if not dependencies:
-                directories.add(folder.parent)
-            for path, value in dependencies.items():
-                directory = path if value and stat.S_ISDIR(value[2]) else path.parent
-                directories.add(directory)
-        self._watch_directories = {str(path) for path in directories}
-        return self._watch_directories
-
-    def mark_dirty(self):
-        self._ensure_tracking()
-        self.dirty.update(self.requested)
-
-    def dispatch(self, wake, submit=None, check_stale=True):
-        self._ensure_tracking()
-        for folder in self.requested - self.pending.keys():
-            entry = self.entries.get(folder)
-            if entry is not None:
-                if check_stale:
-                    if all(stamp(path) == version for path, version in entry[1].items()):
-                        continue
-                elif folder not in self.dirty:
-                    continue
-            if submit is None:
-                if self.executor is None:
-                    self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='folder-icons')
-                submit = self.executor.submit
-            self.dirty.discard(folder)
-            future = (submit(refresh_folder_icon, folder, entry[1]) if entry is not None
-                      else submit(load_folder_icon, folder))
-            self.pending[folder] = future
-            future.add_done_callback(lambda _future: None if self.closed else wake())
-
-    def close(self):
-        self._ensure_tracking()
-        self.closed = True
-        for future in self.pending.values():
-            future.cancel()
-        if self.executor is not None:
-            self.executor.shutdown(wait=False, cancel_futures=True)
-            self.executor = None
-        self.pending.clear()
-        for texture, _dependencies in self.entries.values():
-            if texture is not None:
-                texture.release()
-        self.entries.clear()
-        self.requested.clear()
-        self.dirty.clear()
-        self._watch_directories = None
-
-
-def refresh_folder_icon(folder, dependencies):
-    """Filesystem events trigger freshness checks on the worker, before decode."""
-    if all(stamp(path) == version for path, version in dependencies.items()):
-        return None, None
-    return load_folder_icon(folder)

@@ -33,10 +33,6 @@ How the module becomes lifecycle code (`split`):
 - A meltygui app has no loop of its own: the hosting view calls its
   `@os_window` / `@glfw_window` functions directly, with its own size, and
   `meltygui.run` does nothing. Closing runs their `on_close`.
-- A legacy app, `@glfw_window` over `@render_func` (the code editor), is drawn as
-  it is standalone: its root is a Melty window, here pinned over the hosting
-  view instead of the OS window (`legacy_frame`, `draw_legacy`). The legacy
-  pipeline keeps its window coordinates, caches and layer pass; no bridge.
 - A thread whose target holds the loop is not started; its generator runs on
   the render thread. Other threads are real.
 - Windowing is imported from shims (`SHIMS`): GLFW, the ImGui context / frame /
@@ -90,8 +86,7 @@ module's hosted name (not '__main__'), style variables
 (rounding, padding) set on the style object are not applied, a window the app begins has no
 title bar and is not moved, resized or collapsed, one begun inside another is
 clipped by it, a window width of 0 is not fitted to its content, and in-place
-edits of a mutable first parameter are not reported as changed. A window function
-that is a legacy `@render_func` is a Melty window pinned over the view (`legacy_frame`): it draws above the host's own views.
+edits of a mutable first parameter are not reported as changed.
 """
 import ast
 import atexit
@@ -1095,65 +1090,12 @@ class Glfw(types.ModuleType):
         return value
 
 
-# Lever: what `@glfw_window(...)` says about the OS window; the rest decorates the root view.
-WINDOW_ONLY = ('width', 'height', 'app_id', 'app_name', 'on_close', 'settings')
-# app: (root, its value, its decoration, the surface it is on, width, height) of each hosted legacy root (`draw_legacy`).
-_legacy = {}
-
-
-def legacy_frame(function, app, decoration):
-    """The frame of a legacy `@render_func` root, as `@glfw_window` draws one standalone: a Melty
-    window pinned over the hosting view. Legacy views draw in window coordinates and finish in the
-    host's layer pass (menus, popovers, shadows), so the view itself only says where and how large;
-    `draw_legacy` draws the root after the host's own, every frame of the surface."""
-    kwargs = {name: value for name, value in decoration.items() if name not in WINDOW_ONLY}
-    value = kwargs.pop('value', None)       # the root's input value, as `@glfw_window(value=...)` gives it
-
-    def frame(draw_state, cache, values):
-        from meltygui.core.melty import Melty as Host
-        if not _legacy:
-            from meltygui.core.runtime import extensions
-            extensions.register('hosted_roots', draw_legacy)
-        if 'unique_name' not in kwargs and cache is not None and cache.stack:
-            # The root's identity is under the hosting view's: each instance has its own draw states,
-            # and with them the state objects injected into the root and every view below it.
-            kwargs['unique_name'] = f'{kwargs.get("name") or function.__name__} {cache.uniques[cache.current]}'
-        _legacy[app] = function, value, kwargs, Host.current_surface(), values['width'], values['height']
-    return frame
-
-
-def draw_legacy(surface):
-    """The legacy roots hosted on `surface`, each over its view (extension 'hosted_roots', app.py)."""
-    from meltygui.core.melty import Melty as Host
-    from meltygui.core.windowing.surface_frame import root_view_kwargs
-    for app, (function, value, kwargs, home, width, height) in tuple(_legacy.items()):
-        if home is not surface or not app.ready:
-            continue
-        fill = Host.root_fill, Host.root_fill_used
-        try:
-            corner = app.origin()
-            # The view is the root's whole window: no OS chrome to keep clear of.
-            Host.root_fill, Host.root_fill_used = (width, height, 0.), False
-            name = kwargs.get('name') or function.__name__
-            pinned = root_view_kwargs(name, **{'header_indent': 0., 'with_header_end': None,
-                                               'display_name': name, **kwargs})
-            pinned['window_pos'] = corner
-            pinned['initial'] = {'width': width, 'height': height, 'window_pos': corner}
-            function(value, **pinned)
-        except Exception:
-            app.fail()
-            if app.show is not None:
-                app.show()
-        finally:
-            Host.root_fill, Host.root_fill_used = fill
-
-
 # code object: (the view values it declares, its parameters that may be injected state). Every
 # instance of a file has the same window functions: their signature is read once.
 _plans = {}
 
 
-def window_frame(function, app=None, decoration=()):
+def window_frame(function):
     """How the hosting view calls a window function: `frame(draw_state, cache, values)`.
 
     The function gets what it declares of `width`, `height`, `draw_state` and
@@ -1162,8 +1104,6 @@ def window_frame(function, app=None, decoration=()):
     The size is read from `values`, the view's own kwargs: a draw_state attribute
     costs a native call (about 0.2 us each).
     """
-    if getattr(function, '__render_func__', False):
-        return legacy_frame(function, app, decoration)
     plan = _plans.get(function.__code__)
     if plan is None:
         declared = inspect.signature(function).parameters
@@ -1206,7 +1146,7 @@ class Melty(Shared):
         app = self._app
         if decoration.get('on_close'):
             app.exits.append(decoration['on_close'])
-        app.roots.append(window_frame(function, app, decoration))
+        app.roots.append(window_frame(function))
         return function
 
     glfw_window = os_window
@@ -1408,11 +1348,6 @@ def load_later(run):
     _loads.put(run)
 
 
-def nowhere():
-    """The corner of a view that draws straight into the host window: its coordinates are the host's."""
-    return 0., 0.
-
-
 class App:
     """One running instance of a module: its namespaces and what draws its frame."""
 
@@ -1439,9 +1374,7 @@ class App:
         self.children = 0       # child windows the app has open
         self.runs = 0           # its draws so far: a window's bookkeeping starts afresh with each (Imgui.begin)
         self.top = None         # its foreground draw list (Top), once it asked for one
-        # origin: the view's corner in the host window (a legacy root is pinned there, `draw_legacy`);
-        # shows: a popup or tooltip showed in this run (Imgui.begin_popup).
-        self.origin, self.shows = nowhere, False
+        self.shows = False     # a popup or tooltip showed in this run
 
     def extent(self):
         """The app's window size: the room the view's body is laid out in. For a view that wraps that is
@@ -1647,7 +1580,6 @@ class App:
         if self.timer is not None:
             self.timer.cancel()
         self.closing = True
-        _legacy.pop(self, None)
         # A loop waiting on another (join) ends on the pass after it.
         for _ in range(len(self.frames) + 1):
             self.step(stop=True)
@@ -1719,11 +1651,6 @@ def gui_module(path, *, background=True, live=None, **decoration):
             cache.on_retire(node, app.close)
             show, again = functools.partial(cache.wake, node), functools.partial(cache.wake_next, node)
             wake = functools.partial(cache.wake_if, node, app.probe)
-
-            def origin():
-                (left, top), (x, y) = cache.origin, cache.position(node)
-                return left + x, top + y
-            app.origin = origin
         app.follow = chosen.blocks if live is None else bool(live)
         app.start(args, wake, again, background and wake is not None, show)
 

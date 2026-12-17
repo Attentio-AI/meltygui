@@ -14,6 +14,7 @@ was computed for. A producer (a lint run, a search, a tint pass) builds a
 stale results stay on their text until fresh ones replace them. A set belongs
 to the one editor it was given to.
 """
+import enum
 from bisect import bisect_left
 from collections import namedtuple
 
@@ -214,16 +215,53 @@ def values(store, numbers):
     after their lines."""
     if store is None:
         return None
-    from meltygui.code.live_view import live_values_for
-    from meltygui.editor.live_view_views import _split_line_key, _inline_value_text
+    from meltygui.code.live_view import live_values_for, RerunHint
     marks = []
     for key, value in live_values_for(store).items():
-        name, number = _split_line_key(key[-1])
+        name, number = line_key(key[-1])
         line = numbers.line(number) if name is not None else None
         if line is not None:
-            marks.append((line, Mark('value', data=Value(name, _inline_value_text(value), value))))
+            marks.append((line, Mark('value', data=Value(name, None if isinstance(value, RerunHint) else label(value), value))))
     marks.sort(key=lambda item: item[0])
     return Marks(marks)
+
+
+def line_key(segment):
+    """(name, line) of a store key's `line:N#name` segment, (None, None) for any other."""
+    segment = str(segment)
+    if not segment.startswith('line:'):
+        return None, None
+    head, _, name = segment.partition('#')
+    try:
+        return name, int(head[5:])
+    except ValueError:
+        return name, 0
+
+
+def label(value, most=20):
+    """A live value as the text after its line: bool, int, float, str, enum
+    members and tuples of up to 4 of them; None for anything else. Lever:
+    `most` characters of a string (a repr of only that much: a captured
+    local may be a whole file)."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return 'True' if value else 'False'
+    if isinstance(value, enum.Enum):
+        return value.name
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return f'{value:.4g}'
+    if isinstance(value, str):
+        text = repr(value[:most + 1])
+        return text[:most] + '…' if len(text) > most else text
+    if isinstance(value, tuple) and len(value) <= 4:
+        parts = [None if isinstance(item, tuple) else label(item, most) for item in value]
+        if None in parts:
+            return None
+        return '(' + ', '.join(parts) + (',' if len(value) == 1 else '') + ')'
+    return None
 
 
 def breaks(lines, version=None):

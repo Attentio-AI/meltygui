@@ -1,12 +1,7 @@
 """The project roster (native/source/src/roster.rs, model/roster_model.py): the
 tables of a project's files, resolution and uses across them, what the editor
 takes from it (tints, lookup) and the events that keep it current.
-
-`symbol_roster.resolve` is the oracle for resolution on the files of this
-checkout, where its own tables are right: it reads lines by regex, so an
-"entry" or an "import" it finds in a string or inside brackets is none.
 """
-import bisect
 import os
 import threading
 import time
@@ -302,37 +297,31 @@ def test_analysis_shows_the_tints_of_other_files_and_follows_them(made):
         app.close()
 
 
-def test_a_pending_save_event_pushes_the_files_text(made, monkeypatch):
-    from meltygui.editor.pending_save import PendingSave
+def test_a_changed_file_pushes_its_text(made, monkeypatch):
+    from meltygui.model import roster_model
     roster, folder = made
     palette = str(folder / 'palette.py')
     texts = {palette: FILES['palette.py'].replace('(0.9, 0.5, 0.1)', '(0.0, 0.0, 1.0)')}
     asked = []
-    monkeypatch.setattr(PendingSave, 'current_file_text', classmethod(lambda cls, path, canonical_file=False: asked.append(threading.current_thread()) or texts.get(path)))
-    monkeypatch.setattr(roster, 'gather', lambda: None)
-    roster.listen()
-    try:
-        before = roster.generation(palette)
-        PendingSave._announce_change(types.SimpleNamespace(path=palette))
-        wait(lambda: roster.generation(palette) > before, 'the announced edit reaches the table')
-        assert roster.named('Ground')[0][5] == [0.0, 0.0, 1.0] and threading.current_thread() not in asked, 'the text is read on a pool thread, not where the event was announced'
-        # An edit dropped again is announced too: the text is what it is then, a newer generation.
-        texts[palette] = FILES['palette.py']
-        PendingSave._announce_change(types.SimpleNamespace(path=palette))
-        wait(lambda: roster.named('Ground')[0][5] == list(GROUND))
-        # Files that are not the project's, or no Python, are left alone.
-        count = len(asked)
-        PendingSave._announce_change(types.SimpleNamespace(path='/elsewhere/other.py'))
-        PendingSave._announce_change(types.SimpleNamespace(path=str(folder / 'notes.txt')))
-        wait(lambda: not roster.feeding)
-        assert len(asked) == count
-    finally:
-        PendingSave.unsubscribe(roster.changed)
+    monkeypatch.setattr(roster_model, 'text_of', lambda path: asked.append(threading.current_thread()) or texts.get(path))
+    before = roster.generation(palette)
+    roster.changed(types.SimpleNamespace(path=palette))
+    wait(lambda: roster.generation(palette) > before, 'the noted change reaches the table')
+    assert roster.named('Ground')[0][5] == [0.0, 0.0, 1.0] and threading.current_thread() not in asked, 'the text is read on a pool thread, not where the change was noted'
+    # A change back is noted too: the text is what it is then, a newer generation.
+    texts[palette] = FILES['palette.py']
+    roster.changed(palette)
+    wait(lambda: roster.named('Ground')[0][5] == list(GROUND))
+    # Files that are not the project's, or no Python, are left alone.
+    count = len(asked)
+    roster.changed('/elsewhere/other.py')
+    roster.changed(str(folder / 'notes.txt'))
+    wait(lambda: not roster.feeding)
+    assert len(asked) == count
 
 
 def test_one_roster_per_project_is_kept_by_the_runtime(tmp_path, monkeypatch):
     from meltygui.core.melty import Melty
-    from meltygui.editor.pending_save import PendingSave
     from meltygui.model import roster_model
     monkeypatch.setattr(Melty, 'rosters', {})
     folder = Path(os.path.realpath(tmp_path))
@@ -344,7 +333,6 @@ def test_one_roster_per_project_is_kept_by_the_runtime(tmp_path, monkeypatch):
         wait(lambda: roster.native.counts()[1] == 2, 'the project\'s files are gathered and read off the calling thread')
         assert roster.resolve(str(folder / 'two.py'), 'first')[:2] == (str(folder / 'one.py'), 'first')
     finally:
-        PendingSave.unsubscribe(roster.changed)
         roster.close()
 
 
@@ -400,58 +388,3 @@ def test_the_writer_edits_while_another_thread_asks_the_roster(made):
     roster.settle()
     assert roster.lookup(app, 198 + 8, 11) == (False, [(str(folder / 'pkg/shapes.py'), 4, 6, 6, False)])
     app.close()
-
-
-def test_resolution_agrees_with_the_python_roster_where_its_tables_are_right():
-    """On every eighth file of this checkout, without the guess (that hangs on every table at once: the
-    whole comparison is in the report). Where the Python roster resolves a chain through an entry and an
-    import that are real, the Rust roster resolves it to the same entry; where only Rust resolves, an
-    import led there that the Python roster does not follow (a re-export, a star import's imports)."""
-    import meltygui.code.symbol_roster as oracle
-    root = str(ROOT)
-    project = oracle.analysis_project(None, str(ROOT / 'meltygui/model/editor_model.py'))
-    if project.root != root:
-        pytest.skip('the checkout is not its own project here')
-    paths = oracle.universe_paths(project)
-    roster = Roster(root, project)
-    roster.gather()
-    roster.settle()
-    tables = {}
-
-    def real(path):
-        """(the dotted names, the import aliases) the Rust reader finds in a file."""
-        if path not in tables:
-            source = opened(Path(path))
-            tables[path] = {row[0] for row in source.table[0]}, {row[0] for row in source.table[1]}
-            source.close()
-        return tables[path]
-
-    same = more = noise = 0
-    try:
-        with oracle.pass_scope():
-            for path in paths[::8]:
-                table, text = oracle.table_for(path), oracle.file_text(path)
-                starts, seen = oracle._line_starts(text), set()
-                for start, _, chain in oracle.iter_chains(text):
-                    scope = table.scope_at(bisect.bisect_right(starts, start))
-                    scope = scope.qualname if scope is not None else None
-                    if (scope, chain) in seen:
-                        continue
-                    seen.add((scope, chain))
-                    want = oracle.resolve(path, chain, table, allow_fallback=False, scope=table.by_qualname.get(scope), project=project)
-                    want = (want.path, want.qualname) if want is not None else None
-                    got = (roster.resolve(path, chain, scope, False) or (None,))[:2]
-                    got = got if got[0] is not None else None
-                    first = chain.split('.')[0]
-                    if want == got:
-                        same += want is not None
-                    elif want is None:
-                        assert first in real(path)[1] or first not in real(path)[0], (path, scope, chain, got)
-                        more += 1
-                    else:
-                        wrong = want[1] not in real(want[0])[0] or (first in table.imports and first not in real(path)[1]) or (first in table.by_qualname and first not in real(path)[0])
-                        assert wrong, (path, scope, chain, want, got)
-                        noise += 1
-    finally:
-        roster.close()
-    assert same > 4000 and noise < same * .05 and more < same * .05, (same, more, noise)

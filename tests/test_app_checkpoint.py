@@ -36,9 +36,6 @@ def live_app(tmp_path, monkeypatch):
     monkeypatch.setattr(launch_override, '_state', dict(
         launch_override._state, path=launch_override.overrides_path(app_id),
         overrides={}, dirty=True))
-    # Pending source edits have their own disk-write integration test. This
-    # fixture represents an app whose editor has no queued source edits.
-    monkeypatch.setattr(app, '_flush_pending_saves', lambda: None)
     return app_id, session, values
 
 
@@ -89,13 +86,14 @@ def test_checkpoint_from_another_thread_fails_before_any_save(live_app):
     assert not app_settings.settings_path(app_id).exists()
 
 
-def test_failed_pending_save_does_not_publish_a_new_session(live_app, monkeypatch):
+def test_failed_class_save_does_not_publish_a_new_session(live_app, monkeypatch):
+    from meltygui.core.runtime import app_save
     app_id, _, _ = live_app
 
     def cannot_save():
         raise OSError('workspace is unavailable')
 
-    monkeypatch.setattr(app, '_flush_pending_saves', cannot_save)
+    monkeypatch.setattr(app_save, 'write', cannot_save)
     with pytest.raises(OSError, match='workspace is unavailable'):
         app.checkpoint()
     assert not app_session.session_path(app_id).exists()

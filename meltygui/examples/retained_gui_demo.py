@@ -1,4 +1,4 @@
-"""Window-owned Rust @gui experiment. Run tile_manager.py --rust-cache."""
+"""Window-owned Rust @gui experiment. Run examples/rust_example.py --retained."""
 from collections import Counter
 import meltygui_imgui as imgui
 

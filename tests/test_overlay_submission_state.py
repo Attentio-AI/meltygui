@@ -35,8 +35,7 @@ def submission(monkeypatch):
         _lcd_ok=False, _bind_style_context=lambda _: 0,
         _unbind_style_context=lambda _: None, _bind_text_mode=lambda: 10,
         _shader_handle=1, _attrib_location_tex=2, _attrib_proj_mtx=3,
-        _loc_atlas=4, _vao_handle=5, _vbo_handle=6, _elements_handle=7,
-        debug_static_mask=False, debug_overlay_mask=False)
+        _loc_atlas=4, _vao_handle=5, _vbo_handle=6, _elements_handle=7)
     state = {}
     gl.glBindTexture.side_effect = lambda target, texture: state.update(texture=texture)
     gl.glUniform1i.side_effect = lambda location, value: state.update({location: value})
@@ -73,21 +72,23 @@ def test_draw_lists_preserve_state_and_order_across_lists_and_invocations(submis
     assert draws[-1] == (10, 1, (6, 65, 30, 40), 0, 3)
 
 
-def test_channel_stencil_invalidates_scissor_without_losing_command_slices(submission):
+def test_channels_split_merged_commands_and_restore_stencil(submission):
     renderer, gl, state, draws, restore = submission
-    renderer._setup_channel_stencil = lambda *args: gl.glScissor(0, 0, 1, 1)
-    melty = SimpleNamespace(max_layer=100, registered_windows={}, root_draw_states={})
-    # One merged command straddles two channels. Both need the command's clip,
-    # even though it matches the previous channel's final clip.
+    gl.glIsEnabled.return_value = True
+    # One merged command straddles two channels: each channel draws its slice
+    # under the command's clip, without rebinding unchanged state.
     commands = draw_list(command(10), command(10))
     module.SplitOverlayRenderer._render_overlay_channels(
-        renderer, None, commands, [(1, 0, 2), (2, 2, 6)], melty)
+        renderer, None, commands, [(1, 0, 2), (2, 2, 6)])
     assert draws == [(10, 1, (6, 65, 30, 40), 0, 2),
                      (10, 1, (6, 65, 30, 40), 2, 3),
                      (10, 1, (6, 65, 30, 40), 3, 6)]
     assert gl.glBindTexture.call_count == 1
-    assert gl.glScissor.call_count == 4
+    assert gl.glScissor.call_count == 1
+    gl.glDisable.assert_any_call(gl.GL_STENCIL_TEST)
+    assert gl.glEnable.call_args.args == (gl.GL_STENCIL_TEST,)
     restore.assert_called_once_with(())
+    assert gl.glUseProgram.call_args.args == (99,)
 
 
 def test_shader_without_atlas_uniform_does_not_write_it(submission):

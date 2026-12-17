@@ -1,12 +1,10 @@
-"""Custom application titlebar (Toggles.Melty.enhanced_titlebar).
+"""Custom application titlebar (Toggles.Melty.enhanced_titlebar): the platform side.
 
 Removes the server-side decoration so the UI extends to the top of the
-display, draws the window controls as overlay-drawlist widgets in the top
-corners — WHICH of minimize / maximize / close, and on which side, follows
-the desktop's own title-bar button setting (titlebar_buttons.py, or
-Toggles.Melty.titlebar_button_layout; an OS window whose root meltygui window
-has a header hosts them inside that header, draw_header_controls) — and
-hands drag / edge-resize back to the window manager via
+display, lays out the window controls in the top corners (gui_titlebar.py
+paints and hits them) — WHICH of minimize / maximize / close, and on which
+side, follows the desktop's own title-bar button setting (titlebar_buttons.py,
+or Toggles.Melty.titlebar_button_layout) — and hands drag / edge-resize back to the window manager via
 _NET_WM_MOVERESIZE — so snapping, tiling and drag smoothness stay native.
 
 Backend support. X11 (and XWayland): everything above. Native Wayland:
@@ -28,7 +26,7 @@ The app settings cog remains in the content header with OS decorations,
 including on macOS; it does not require the move/resize integration.
 
 Everything here runs on the visualization thread inside the imgui frame
-(called from LSDStudio.render). The decoration attribute is synced live
+(gui_titlebar.draw, from surface_frame). The decoration attribute is synced live
 each frame, so flipping the toggle takes effect without a restart.
 """
 
@@ -197,7 +195,6 @@ def _begin_moveresize(window, direction, button=1):
 # ---------------------------------------------------------------------------
 
 _BTN_H = 30.0   # top_inset: chrome height to keep clear (buttons ≈ this)
-_pressed_button = None  # index armed by a press, fires on release inside
 
 # The drag strip participates in the normal input-handler pipeline as the
 # WORST-priority drag subscriber: on mouse-down the handler gives the drag
@@ -391,7 +388,7 @@ _XDG_EDGE = {
 def _wm_gestures_available():
     """Can the strip / edge zones hand a gesture to the window manager?
     X11: always (_NET_WM_MOVERESIZE). Wayland: once wayland_move found the
-    window's xdg_toplevel (LSDStudio attaches it after the input backend)."""
+    window's xdg_toplevel (attached after the input backend)."""
     return wayland_move.available() if _on_wayland() else True
 
 
@@ -569,12 +566,10 @@ def control_kinds():
 
 
 def settings_available():
-    """Whether the active OS window has settings to open: a
-    `@glfw_window(settings=...)` root (surface.settings, app.py). The
-    studio has no Surface, an app's child windows carry none."""
+    """The active @os_window offers its settings from the title bar."""
     from meltygui.core.melty import Melty
     surface = Melty.current_surface()
-    return surface is not None and getattr(surface, "settings", None) is not None
+    return surface is not None and getattr(surface, 'settings', None) is not None
 
 
 def _active_settings():
@@ -652,75 +647,8 @@ def _button_bands(buttons, disp_w):
     return left_edge, right_edge
 
 
-def chrome_insets():
-    """(left_px, right_px) the window controls take from the window's top
-    corners this frame — what a meltygui header drawn in the chrome row keeps
-    clear on each side (surface.root_view_kwargs: `header_indent` on the
-    left, a reserving `with_header_end` on the right). 0 for an empty side
-    or when neither custom chrome nor app settings are present."""
-    if not controls_enabled():
-        return 0.0, 0.0
-    left_kinds, right_kinds = control_kinds()
-    button_margin, button_gap, height, widths = _button_metrics()
-    maximized = (any(kind == "maximize" or (titlebar_buttons.system_button(kind) or {}).get("role") == "maximize" for kind in left_kinds + right_kinds)) and _maximized(_studio_window())
-    from meltygui.core.melty import Melty
-    settings_gap = Melty.px(_SETTINGS_GAP)
-
-    def group(kinds):
-        if not kinds:
-            return 0.0
-        return button_margin + sum(widths[_button_icon(k, maximized)] for k in kinds) \
-            + button_gap * len(kinds) + (settings_gap if "settings" in kinds and len(kinds) > 1 else 0.0)
-
-    return group(left_kinds), group(right_kinds)
-
-
-# Melty.frame_count of the frame whose root view hosted the controls
-# (draw_header_controls): paint_window_controls and draw_titlebar's button
-# hits stand down for it - the header painted and clicked them.
-_hosted_frame = -1
-
-
-def draw_header_controls(draw_state=None, **kwargs):
-    """The `with_header_end` of an OS window's root view (surface
-    .root_view_kwargs): the window controls painted INSIDE the root's meltygui
-    header, where a header's close button sits — the same flat_button paint
-    as _paint_buttons, in the root's own tile (an overlay paint under a
-    cached root tile was blitted over — the glyphs vanished, 09-12), hover
-    through the wrapper's repaint of a bounding-hovered view, clicks through
-    draw_state.on_action. In the flow it claims the RIGHT group's width, so
-    the wrapper right-aligns it under those buttons and clips the header
-    before them (draw_state.header_end_width); both groups are painted at
-    their corner rects (the root fills the surface, so window and surface
-    coordinates agree). The overlay path stands down for the frame
-    (_hosted_frame)."""
-    global _hosted_frame
-    from meltygui.core.melty import Melty
-    imgui.dummy(chrome_insets()[1], 0)
-    if draw_state is None or not controls_enabled():
-        return
-    window = _studio_window()
-    io = imgui.get_io()
-    buttons = _button_layout(io.display_size.x)
-    mx, my = io.mouse_pos.x, io.mouse_pos.y
-    over_button = next((i for i, (kind, icon, (x0, y0, x1, y1)) in enumerate(buttons)
-                        if x0 <= mx <= x1 and y0 <= my <= y1), None)
-    if not draw_state._bounding_hovered or Melty.on_drag:
-        over_button = None
-    _hosted_frame = Melty.frame_count
-    _paint_buttons(imgui.get_window_draw_list(), buttons, over_button)
-    for i, (kind, icon, (x0, y0, x1, y1)) in enumerate(buttons):
-        # Same delivery as flat_button's own click (priority_delta=4 over
-        # the body's registrations, the plain pointer over the button).
-        if draw_state.on_action("left_mouse_clicked", view_id=f"titlebar_button_{i}",
-                                rect=(x0, y0, x1, y1), priority_delta=4,
-                                cursor=mouse_cursor.ARROW) is not None:
-            _activate_button(kind, window)
-
-
 def _activate_button(kind, window):
-    """What a control does: minimize / maximize / close (the close deferred
-    to the merge window while pending state would be lost) / the desktop's
+    """What a control does: minimize / maximize / close / the desktop's
     left-drag-move toggle for this app (hypr_left_drag.toggle)."""
     system = titlebar_buttons.system_button(kind)
     if system is not None:
@@ -746,8 +674,6 @@ def _activate_button(kind, window):
         settings = _active_settings()
         if settings is not None:
             settings.request_open()
-    elif _close_blocked_by_merge():
-        pass        # merge window opened instead; app stays up
     else:
         _close_window(window)
 
@@ -764,65 +690,6 @@ def _studio_window():
     return window if glfw.is_native_window(window) or isinstance(window, ctypes._Pointer) else None
 
 
-def _main_window_ds():
-    """The Main Window's draw_state (draw_main) — the owner the controls'
-    flat-mask marks ride under. In an app (surface.py, no draw_main) the
-    surface's root meltygui window: with its header in the chrome row its
-    cached tile covers the corners, and an OWNERLESS mark never keeps a
-    blit from copying over the buttons. None before the root's first
-    frame."""
-    from meltygui.core.melty import Melty
-    registry = getattr(Melty, "draw_state_registry", None) or {}
-    main = next((d for d in registry.values() if getattr(d, "name", None) == "Main Window"), None)
-    if main is not None:
-        return main
-    roots = getattr(Melty, "root_draw_states", None) or {}
-    return next((d for entries in roots.values() for d in entries), None)
-
-
-_AUTO_MASK_OWNER = globals().get('_AUTO_MASK_OWNER', object())
-
-
-def paint_window_controls(draw_list, *, owner=_AUTO_MASK_OWNER):
-    """Paint the min/max/close controls — from draw_melty_windows, on the
-    MAIN WINDOW draw list's top channel just before Melty.end_frame, i.e.
-    BEFORE the capture/shadow passes (draw_titlebar keeps the hit logic).
-    That placement is the whole point: the shadow composite paints each
-    depth mark's drop shadow and lit rim INTO the framebuffer and the
-    overlay list renders after it, so buttons drawn there covered their own
-    rim with their background (the "rect in front of it" look). Painted
-    here they get composited exactly like a header's close button.
-
-    Each button also marks the FLAT mask at the top paint rank (owner: the
-    Main Window's draw_state — an ownerless mask rect never terminates the
-    mask build's parent walk), which is what keeps a cached window blitted
-    under the corner from copying over them, and what gives them their
-    depth for the shadow pass — the same mark a window gets."""
-    global _pressed_button
-    from meltygui.core.melty import Melty
-    from meltygui.core.runtime.toggles import shadow_depth_at
-    if _hosted_frame == Melty.frame_count or not controls_enabled():
-        return      # off, or the root's header painted them this frame (draw_header_controls)
-    io = imgui.get_io()
-    disp_w = io.display_size.x
-    mx, my = io.mouse_pos.x, io.mouse_pos.y
-    buttons = _button_layout(disp_w)
-    over_button = next((i for i, (kind, icon, (x0, y0, x1, y1)) in enumerate(buttons)
-                        if x0 <= mx <= x1 and y0 <= my <= y1), None)
-    # Top-most of everything painted: the highest paint rank + a little depth.
-    layer = Melty.nested_layer_max - 1
-    rank = shadow_depth_at(2, layer)
-    if owner is _AUTO_MASK_OWNER:
-        owner = _main_window_ds()
-    if Melty.cache is not None and owner is not None:
-        for i, (kind, icon, (x0, y0, x1, y1)) in enumerate(buttons):
-            Melty.cache.mask_mark_rect(owner, layer, rank, x0, y0, x1 - x0, y1 - y0,
-                                       f"titlebar_button_{i}", corner_radius=Melty.px(6.0))
-    if Melty.channels_split:
-        draw_list.channels_set_current(Melty.max_depth - 1)
-    _paint_buttons(draw_list, buttons, over_button)
-
-
 # Toggles.show_fps readout. Change the pill/text values to restyle it;
 # FPS_GAP is its distance from the right control group (or the window edge).
 FPS_GAP = 8.0
@@ -836,170 +703,11 @@ FPS_TEXT_COLOR = (0.42, 0.46, 0.42)
 FPS_LABEL_TEMPLATE = "0000 fps  000.0 ms"
 
 
-def paint_fps(overlay, chrome, frame_ms, fps, *, fps_only=False, presentation_ms=None):
-    """Toggles.show_fps: average active-render rate and the previous
-    frame's render-thread time, in a fixed-width pill right-aligned in the
-    titlebar strip before the right control group (the top-right corner of
-    a window without Melty chrome). Called by the root loop (Surface.frame)
-    on the overlay's top channel, after the body, Melty.end_frame and the
-    titlebar: it renders over the cached tiles' blits whatever the views'
-    caches did this frame. fps_only uses a compact uppercase readout for iOS."""
-    from meltygui.core.melty import Melty
-    from meltygui.core.styling.fonts import Font
-    io = imgui.get_io()
-    disp_w = io.display_size.x
-    right = disp_w
-    if (chrome and titlebar_enabled()) or settings_available():
-        buttons = _button_layout(disp_w)
-        right = _button_bands(buttons, disp_w)[1]
-    # Use the compact 14px mono face; the manager applies the display scale.
-    font = Melty.font_mgr.get(Font.JETBRAINS_MONO_14) if Melty.font_mgr else None
-    if font is not None:
-        imgui.push_font(font)
-    try:
-        # Prefer FPS + presentation timing over clipping the pill on a phone.
-        if presentation_ms is not None and not fps_only:
-            full_width = imgui.calc_text_size(FPS_LABEL_TEMPLATE + "  Present 000.0 ms").x
-            fps_only = full_width + Melty.px(2 * FPS_PAD_X + FPS_GAP) > right
-        label_template = "0000 FPS" if fps_only else FPS_LABEL_TEMPLATE
-        if presentation_ms is not None:
-            label_template += "  Present 000.0 ms"
-        slot = imgui.calc_text_size(label_template)
-        pad = Melty.px(FPS_PAD_X)
-        height = min(Melty.px(_BTN_H), slot.y + Melty.px(6.0))
-        x1 = right - Melty.px(FPS_GAP)
-        x0 = x1 - slot.x - 2 * pad
-        y0 = (Melty.px(_BTN_H) - height) * 0.5
-        text_y = y0 + (height - slot.y) * 0.5
-        color = (*FPS_TEXT_COLOR, 1.0)
-        overlay.add_rect_filled(x0, y0, x1, y0 + height, FPS_PILL_COLOR, rounding=Melty.px(6.0))
-        # Two right-aligned fields with fixed right edges: the ms field ends at
-        # the pill's padding, the fps field where the template's fps part ends.
-        fps_label = f"{min(fps, 9999.0):.0f} FPS" if fps_only else f"{min(fps, 9999.0):.0f} fps"
-        if fps_only and fps <= 0:
-            fps_label = "— FPS"  # No completed render to measure yet.
-        ms_label = f"{min(frame_ms, 999.9):.1f} ms"
-        fps_right = x0 + pad + imgui.calc_text_size(label_template.split("  ")[0]).x
-        overlay.add_text(fps_right - imgui.calc_text_size(fps_label).x, text_y, color, fps_label)
-        if not fps_only:
-            ms_right = fps_right + imgui.calc_text_size("  000.0 ms").x
-            overlay.add_text(ms_right - imgui.calc_text_size(ms_label).x, text_y, color, ms_label)
-        if presentation_ms is not None:
-            latency_label = "Present — ms" if presentation_ms < 0 else f"Present {min(presentation_ms, 999.9):.1f} ms"
-            overlay.add_text(x1 - pad - imgui.calc_text_size(latency_label).x, text_y, color, latency_label)
-    finally:
-        if font is not None:
-            imgui.pop_font()
-
-
-def _paint_buttons(dl, buttons, over_button):
-    """The controls (`buttons` = _button_layout's list), each painted EXACTLY like a window header's
-    close button (draw_header_end): the same flat_button call — colour
-    (9, 1, 1), glyph + px(15) by glyph + px(8), rounded, theme-mixed glyph,
-    hover brightening, a depth mark for the shadow pass (drop shadow + lit
-    rim) — run under Toggles.Melty.melty_window_tint set in the style
-    manager, the way a header runs under its window's tint (that tint is
-    what make_color_rgb mixes the colour against). The previous tint is
-    restored afterwards."""
-    from meltygui.view.header_view import flat_button
-    from meltygui.core.cache.tile_marks import add_shadow
-    from meltygui.core.melty import Melty
-    from meltygui.core.runtime.toggles import Toggles
-    # The header close button's colour (draw_header_end).
-    # [tint=(0.9, 0.15, 0.15)]
-    close_color = (9, 1, 1)
-    # The move toggle while left-drag move is OFF for this app: the
-    # hyprbars button's fade — the glyph this grey (text_color, the
-    # full-range bypass) on a disc this much darker (tint_value; 0.16 lit).
-    # [tint=(0.9, 0.15, 0.15)]
-    move_off_glyph = (0.4, 0.4, 0.4)
-    # [tint=(0.9, 0.15, 0.15)]
-    move_off_disc_value = 0.06
-    # The settings cog is the APP's button, not the window's: no disc and
-    # no shadow at rest, a neutral glyph this grey (text_color, the
-    # full-range bypass), and hovered a faint neutral disc (settings_color
-    # at settings_hover_alpha) with the glyph brightened.
-    # [tint=(0.9, 0.15, 0.15)]
-    settings_glyph = (0.72, 0.75, 0.8)
-    # [tint=(0.9, 0.15, 0.15)]
-    settings_glyph_hover = (0.98, 0.98, 1.0)
-    # [tint=(0.9, 0.15, 0.15)]
-    settings_color = (1, 1, 1)
-    # [tint=(0.9, 0.15, 0.15)]
-    settings_hover_alpha = 0.35
-    style_manager = Melty.style_manager
-    previous_tint = style_manager.get_tint() if style_manager is not None else None
-    chrome_tint = Toggles.Melty.melty_window_tint
-    if style_manager is not None and chrome_tint and len(chrome_tint) >= 3:
-        style_manager.set_imgui_tint(*chrome_tint[:4])
-    try:
-        for i, (kind, icon, (x0, y0, x1, y1)) in enumerate(buttons):
-            hovered = over_button == i
-            if kind == "settings":
-                flat_button(icon, None, view_id=f"titlebar_button_{i}",
-                            width=x1 - x0, height=y1 - y0, pos=(x0, y0),
-                            hovered=hovered, layout=False, draw_list=dl, shadow=False,
-                            color=settings_color, alpha=settings_hover_alpha if hovered else 0.0,
-                            text_color=settings_glyph_hover if hovered else settings_glyph)
-                continue
-            # The header close's own lift over its surface (+2 over the
-            # flat-mask mark paint_window_controls stamped for the button).
-            add_shadow((x0, y0, x1 - x0, y1 - y0), corner_radius=Melty.px(6.0), clip=False,
-                       layer=Melty.nested_layer_max - 1, depth=2)
-            system = titlebar_buttons.system_button(kind)
-            faded = (kind == "move" or (system and system["state"] == "left_drag_move")) and not hypr_left_drag.enabled()
-            artwork = icon.startswith("/")
-            flat_button("" if artwork else icon, None, view_id=f"titlebar_button_{i}",
-                        width=x1 - x0, height=y1 - y0, pos=(x0, y0),
-                        hovered=hovered, layout=False, draw_list=dl,
-                        color=close_color,
-                        **({"text_color": move_off_glyph, "tint_value": move_off_disc_value}
-                           if faded else {}))
-            if artwork:
-                texture = titlebar_buttons.artwork_texture(icon)
-                if texture is not None:
-                    size = imgui.get_font_size()
-                    ratio = size / max(texture.pixels.width, texture.pixels.height)
-                    w, h = texture.pixels.width * ratio, texture.pixels.height * ratio
-                    x, y = (x0 + x1 - w) / 2, (y0 + y1 - h) / 2
-                    dl.add_image(int(texture), (x, y), (x + w, y + h),
-                                 col=(1, 1, 1, 0.4 if faded else 1))
-    finally:
-        if style_manager is not None and previous_tint is not None:
-            style_manager.set_imgui_tint(*previous_tint)
-
-
-def _close_blocked_by_merge():
-    """True when quitting would lose pending state: some file has BOTH pending
-    edits and unmerged external drift (PendingSave.needs_merge). Instead of
-    closing, surface the merge window — the manual merge is the only way that
-    state resolves — with as much as possible already staged (its Auto-merge
-    run over every drifted file) and the conflicts that are left flashed;
-    Ctrl+M then applies. Errors never block the close."""
-    try:
-        from meltygui.editor.pending_save import PendingSave
-        if not PendingSave.needs_merge():
-            return False
-        from meltygui.core.runtime.extensions import get, call
-        from meltygui.core.diagnostics.notifications import notify
-        if get('conflicts_open') is None:
-            notify('External changes conflict with pending edits; save or discard them before closing.', tint=(1.0, 0.7, 0.2))
-            return True
-        call('conflicts_open', auto_merge=True)
-        notify("Unmerged external changes — merge before closing "
-               "(Ctrl+M applies the staged merge)", tint=(1.0, 0.7, 0.2))
-        from meltygui.core.windowing.glfw_utils import request_render
-        request_render()
-        return True
-    except Exception:
-        return False
-
-
 def _close_window(window):
     """The close button's action. Flags the loop to exit and wakes it, so
     the should_close check runs right after THIS frame instead of on the
     next input event (the loop parks in glfw.wait_events). The surface
-    itself is hidden by the loop's exit path (LSDStudio._run_visualization's
+    itself is hidden by the loop's exit path (the run loop's
     finally) BEFORE the seconds-long teardown — never here, mid-frame: the
     frame that fires this still swaps, and swapping onto a surface GLFW has
     just unmapped is what the compositor-close callback path never does."""
@@ -1031,167 +739,6 @@ def _draw_native_background_move(window):
         _wm_move_started = _begin_wm_move(window)
 
 
-def draw_titlebar(window):
-    """Per-frame entry point — call inside the imgui frame on the viz thread.
-
-    Handles decoration sync, the top-right window controls' hit logic
-    (their paint is paint_window_controls, earlier in the frame), the top
-    drag strip (double-click = maximize unless
-    Toggles.Melty.disable_double_click_maximize; with Toggles.Melty.move_drag_anywhere
-    an unclaimed left-drag anywhere moves too), edge/corner resize and the
-    right-drag resize. The WM gestures go through _NET_WM_MOVERESIZE on X11
-    and wayland_move (xdg_toplevel.move/resize) on Wayland.
-    """
-    global _pressed_button, _wm_move_started, _rdrag
-    from meltygui.core.melty import Melty
-
-    custom_titlebar = sync_decoration(window)
-    if not custom_titlebar:
-        if sys.platform == 'darwin':
-            _draw_native_background_move(window)
-        else:
-            _wm_move_started = False
-        _rdrag = None
-        if _hosted_frame == Melty.frame_count or not settings_available():
-            _pressed_button = None
-            return
-
-    from meltygui.core.runtime.toggles import Toggles
-
-    io = imgui.get_io()
-    disp_w, disp_h = io.display_size.x, io.display_size.y
-    mx, my = io.mouse_pos.x, io.mouse_pos.y
-    maximized = custom_titlebar and _maximized(window)
-    if custom_titlebar:
-        sync_window_geometry(window)
-        sync_input_region(window)
-    # The strip and edge gestures hand the drag to the window manager
-    # (_begin_wm_move / _begin_wm_resize) - on Wayland only once wayland_move
-    # is ready. The right-drag resize is app-driven (set_window_size) and
-    # runs on both; on Wayland it reads the surface relative pointer and
-    # always grabs the bottom-right corner (the top-left is pinned).
-    gestures = custom_titlebar and _wm_gestures_available()
-
-    # --- the control buttons in the top corners, per the desktop's setup --
-    # (titlebar_buttons: re-read while frames render, if a changed desktop
-    # setting lands without a restart; the focus hook re-reads too)
-    if custom_titlebar:
-        titlebar_buttons.refresh_if_stale(Toggles.Melty.titlebar_button_refresh_s)
-        hypr_left_drag.refresh_if_stale(Toggles.Melty.titlebar_button_refresh_s)
-    buttons = _button_layout(disp_w, maximized)
-    strip_left, strip_right = _button_bands(buttons, disp_w)
-
-    over_button = None
-    for i, (kind, icon, (x0, y0, x1, y1)) in enumerate(buttons):
-        if x0 <= mx <= x1 and y0 <= my <= y1:
-            over_button = i
-            break
-
-    # --- edge/corner resize (skip while maximized) -------------------------
-    border = float(Toggles.Melty.resize_border)
-    corner = float(Toggles.Melty.resize_corner)
-    edge = None
-    if gestures and not maximized and over_button is None:
-        edge = _edge_at(mx, my, disp_w, disp_h, border, corner)
-    if edge is not None:
-        mouse_cursor.request(_EDGE_CURSOR[edge])
-        if imgui.is_mouse_clicked(0) and _begin_wm_resize(window, edge):
-            return
-
-    # --- buttons: arm on press, fire on release inside ---------------------
-    # (a root header hosting the controls clicks them itself -
-    # draw_header_controls - so only the strip / anywhere gating hits
-    # over_button on such a frame)
-    hosted = _hosted_frame == Melty.frame_count
-    if hosted:
-        _pressed_button = None
-    elif over_button is not None and imgui.is_mouse_clicked(0):
-        _pressed_button = over_button
-    if _pressed_button is not None and imgui.is_mouse_released(0):
-        if over_button == _pressed_button and _pressed_button < len(buttons):
-            _activate_button(buttons[_pressed_button][0], window)
-        _pressed_button = None
-
-    # Native decorations own movement and resizing; the app cog above
-    # still uses the same paint and click path on every backend.
-    if not custom_titlebar:
-        return
-
-    # --- drag strip along the top edge -------------------------------------
-    # Register as the lowest-priority drag subscriber while the cursor is in
-    # the strip; the handler's down-capture means a view that uses
-    # click-and-drag always wins, and the strip only sees the drag when
-    # nothing else claimed it. Clean clicks are untouched (dragged fires
-    # only past the handler's drag threshold). Double-click = maximize,
-    # same lowest-priority rule.
-    # drag_anywhere_enabled (Toggles.Melty.move_drag_anywhere, gated by the
-    # desktop's left-drag-move toggle where it exists) widens the drag (not
-    # the double-click) to the whole window at the same worst priority: even
-    # a drag nobody else claimed - bare background - moves the OS window.
-    # Toggles.Melty.disable_double_click_maximize drops the double-click
-    # subscription entirely, so the click reaches the view under the cursor.
-    # Both the strip and the right-drag resize below subscribe NON-BLOCKING:
-    # a closable meltygui window is an event blocker (core_render registers
-    # `blocker=closable`) and a meltygui app's root IS such a window, pinned
-    # over the whole surface — a plain subscription at worst priority sat
-    # behind that blocker and was dropped before dispatch (the app's left /
-    # right drags never reached the OS chrome; the studio's roots leave its
-    # background bare, which is why they worked there). A non_blocking
-    # subscription survives the blocker pass and still resolves LAST, so a
-    # view that claims the drag keeps winning (input_handler: the
-    # non-blocking chain stops at the first blocking subscriber).
-    strip_h = float(Toggles.Melty.drag_strip_height)
-    in_strip = my <= strip_h and strip_left <= mx < strip_right
-    strip_double_click = in_strip and not Toggles.Melty.disable_double_click_maximize
-    anywhere = drag_anywhere_enabled() and over_button is None
-    if gestures and edge is None and (in_strip or anywhere):
-        # Move pointer only where the strip would actually get the drag
-        # (cursor_gate): bare background, never over a view that claims it.
-        Melty.event_handler.register_hovered(
-            _STRIP_ID,
-            ["non_blocking_left_mouse_dragged", "non_blocking_left_mouse_double_clicked"]
-            if strip_double_click else ["non_blocking_left_mouse_dragged"],
-            priority=_STRIP_PRIORITY,
-            cursor=mouse_cursor.MOVE if Toggles.Melty.window_move_cursor else None,
-            cursor_gate="left_mouse_dragged")
-    strip_events = (getattr(Melty, "events", None) or {}).get(_STRIP_ID, {})
-    if _wm_move_started and not Melty.event_handler.is_down("left_mouse"):
-        _wm_move_started = False  # synthetic release landed - re-arm
-    if "non_blocking_left_mouse_double_clicked" in strip_events \
-            and not Toggles.Melty.disable_double_click_maximize:
-        _toggle_maximize(window)
-    elif not _wm_move_started and _move_dragged(Melty.event_handler, strip_events):
-        _wm_move_started = True
-        if _begin_wm_move(window):
-            return
-
-    # --- right-drag resize, anywhere in the window -------------------------
-    # Same worst-priority pattern as the strip, but over the WHOLE window:
-    # any view that actually uses a right drag (view orbits, meltygui window
-    # resize) captures it first, and plain right-CLICKS are untouched
-    # (dragged only fires past the handler's drag threshold, so context
-    # menus keep working). The drag is a cursor-driven drag of the OS
-    # window's OWN frame edges through the edge physics (os_frame.queue_drag
-    # → the roots' frame passes): the bottom-right corner, or the top-left
-    # on a DOUBLE right-drag (press-press-drag - the meltygui windows' rule),
-    # decided at the press for the whole gesture. The screen's work area is
-    # the wall; an edge blocked there grows the window on the other side,
-    # just like a meltygui window's edge against the display.
-    if not maximized and over_button is None and edge is None:
-        Melty.event_handler.register_hovered(
-            _RESIZE_ID, ["non_blocking_right_mouse_dragged", "non_blocking_right_mouse_double_dragged"],
-            priority=_STRIP_PRIORITY)
-    # (the drag events themselves are consumed by poll_os_window_drag at
-    # the frame's START - before the root windows solve - so the OS edge
-    # moves in the same frame the hand did)
-    from meltygui.core.windowing import os_frame
-    if _rdrag is not None and os_frame.available():
-        mouse_cursor.request(_EDGE_CURSOR[_CORNER[_rdrag["index"]]])
-
-    # The buttons themselves are painted earlier in the frame, in the main
-    # window draw list (paint_window_controls) - see there for why.
-
-
 # (x edge, y edge) of a right drag, 0 = left / top: the corner whose cursor it shows.
 _CORNER = {(0, 0): _SIZE_TOPLEFT, (1, 0): _SIZE_TOPRIGHT, (0, 1): _SIZE_BOTTOMLEFT, (1, 1): _SIZE_BOTTOMRIGHT}
 
@@ -1209,13 +756,12 @@ def _corner(handler):
 
 
 def poll_os_window_drag():
-    """Frame START (draw_melty_windows, right after os_frame.begin_frame):
+    """Frame START (surface_frame, right after os_frame.begin_frame):
     turn this frame's right-drag events on the background (_RESIZE_ID,
-    registered by draw_titlebar) into cursor-driven drags of the OS
+    registered by gui_titlebar.gestures) into cursor-driven drags of the OS
     window's frame edges — os_frame.queue_drag with the drag total's
-    per-frame increment — so the first root window's pass solves them in
-    THIS frame. Polled at the end of the frame (draw_titlebar runs after
-    the meltygui windows and os_frame.flush) the drag landed a frame late."""
+    per-frame increment — so the root's pass solves them in THIS frame.
+    Polled at the end of the frame the drag landed a frame late."""
     global _rdrag
     from meltygui.core.melty import Melty
     handler = getattr(Melty, "event_handler", None)
@@ -1279,7 +825,7 @@ def _maximized(window):
     EVERY toplevel at map, to stop clients drawing their own decorations
     (XDGShell.cpp, "this forces apps to not draw CSD"), and never clears
     it — so GLFW read the studio as maximized for its whole life there:
-    inset 0, no edge zones, and draw_titlebar never registered the
+    inset 0, no edge zones, and the titlebar never registered the
     background right-drag (09-09, "right-drag does nothing on
     Hyprland"). There the feed's own flag is the truth: Hyprland's
     `fullscreen == 1` (the maximize fullscreen mode) on the studio's
@@ -1583,7 +1129,7 @@ def fit_offset(rect, size, area, inset):
 
 
 def apply_pending_surface_size(window):
-    """LSDStudio's loop, before process_inputs: apply the queued resize so
+    """The frame loop, before process_inputs: apply the queued resize so
     this frame lays out at the new size. Returns the size applied."""
     global _pending_surface_size, _pending_surface_offset, _frame_surface_offset
     global _pending_surface_wait, _pending_surface_fit
@@ -1613,7 +1159,7 @@ def apply_pending_surface_size(window):
             and _pending_surface_wait < PENDING_SURFACE_WAIT_FRAMES):
         # Hyprland resizes the box only through its IPC, addressed by the
         # window handle the feed reports - before its first poll (the
-        # launch restore, LSDStudio's create-window path) nothing can be
+        # launch restore, the create-window path) nothing can be
         # sent, so the request holds for the next frame. Applying it now
         # spent it on a bare glfw.set_window_size Hyprland ignores.
         _pending_surface_wait += 1
@@ -1674,7 +1220,7 @@ _last_stamped_size = globals().get("_last_stamped_size")
 
 
 def on_surface_resized(window, width, height):
-    """LSDStudio's framebuffer-size callback hook. With the window geometry
+    """The framebuffer-size callback hook. With the window geometry
     inset to the content, a compositor configure (interactive resize from
     the edge zones, un-maximize, tiling) names a GEOMETRY size — GLFW makes
     the SURFACE that size, which would shrink the content by twice the
@@ -1700,7 +1246,7 @@ def on_surface_resized(window, width, height):
         return None
     if _self_resize:
         # Our resize (the right-drag, a compensation): the geometry rides in
-        # the SAME commit as the new buffer. If from draw_titlebar a frame
+        # the SAME commit as the new buffer. If from the titlebar a frame
         # later it lagged one drag step behind - Mutter pushed the window
         # up against a stale rect (jitter) and the last step's growth never
         # got the push (a gap at the top).
@@ -1730,7 +1276,7 @@ def sync_window_geometry(window, size=None):
     """Wayland: keep xdg_surface.set_window_geometry on the CONTENT rect
     (the surface minus the shadow margin), the whole surface without one —
     re-marshalled only when it changes. From on_surface_resized with the
-    new size (same commit as the buffer), and per frame from draw_titlebar
+    new size (same commit as the buffer), and per frame from gui_titlebar.draw
     as the catch-all (margin toggled, maximize state)."""
     global _geometry_applied
     if not _on_wayland() or not wayland_move.geometry_available():

@@ -13,8 +13,7 @@ import pytest
 import OpenGL.GL as gl
 
 from meltygui.core.graphics.gl_state import GLState
-from meltygui.view.voxel_view import voxel_pass
-from meltygui.view.voxel_view import _axis_edges
+from meltygui.core.graphics.tensor_core import _axis_edges, voxel_pass
 
 
 @pytest.fixture

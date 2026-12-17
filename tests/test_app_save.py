@@ -34,7 +34,6 @@ def live(monkeypatch):
     monkeypatch.setattr(app, '_state', dict(app._state, failed=False, session=session, app_id=APP))
     monkeypatch.setattr(app, '_ROOTS', [])
     monkeypatch.setattr(glfw_utils, '_render_thread_id', threading.get_ident())
-    monkeypatch.setattr(app, '_flush_pending_saves', lambda: None)
     return session
 
 

@@ -3,16 +3,14 @@ import inspect
 import sys
 import types
 from pathlib import Path
-from unittest.mock import Mock
-
 import pytest
 
-from meltygui.code.file_converters import _recompile, _recompile_module, stamp_module_baseline
+from meltygui.code.hotswap import _recompile_module, stamp_module_baseline
 from meltygui.core.definition_hotswap import patch_function
 from meltygui.core.melty import Melty
 
 
-SOURCE = '''from meltygui.core.core_render import render_func
+SOURCE = '''from meltygui import gui
 from meltygui.core.conversion.dict_conversion import DictConversion
 VALUE = "initial"
 class FeatureState(DictConversion):
@@ -28,7 +26,7 @@ class FeatureState(DictConversion):
     @staticmethod
     def configured():
         return VALUE
-@render_func(tint=(0.2, 0.4, 0.6))
+@gui
 def draw_relocation_test(input_value: str, state: FeatureState = None):
     return False, (VALUE, state)
 def plain():
@@ -38,7 +36,6 @@ def plain():
 
 @pytest.fixture
 def load_modules(tmp_path, monkeypatch):
-    monkeypatch.setattr(Melty, 'cache', Mock())
     monkeypatch.setattr(Melty, 'relocated_functions', {})
     names = []
 
@@ -97,7 +94,6 @@ def test_relocation_preserves_identity_globals_and_subsequent_edits(load_modules
     assert plain() == 'destination'
     assert inspect.unwrap(wrapper).__globals__ is vars(destination)
     assert inspect.unwrap(wrapper).__annotations__['state'] is state_type
-    assert Melty.render_funcs_by_name['draw_relocation_test'] is wrapper
 
     # A module edit at the NEW path changes the old references, including an
     # already-bound method, while keeping the injected state class canonical.
@@ -113,11 +109,10 @@ def test_relocation_preserves_identity_globals_and_subsequent_edits(load_modules
     assert _recompile_module(original, original_aliases, original.__file__) is None
     assert plain() == 'edited'
 
-    span = '''@render_func(tint=(0.2, 0.4, 0.6))
-def draw_relocation_test(input_value: str, state: FeatureState = None):
-    return True, (VALUE + " span", state)
-'''
-    assert _recompile(wrapper, span, destination.__file__) is None
+    # A body edit of the decorated view lands on the one live wrapper.
+    body = changed.replace('return False, (VALUE, state)', 'return True, (VALUE + " span", state)')
+    assert _recompile_module(destination, body, destination.__file__) is None
+    assert original.draw_relocation_test is destination.draw_relocation_test is wrapper
     assert inspect.unwrap(wrapper)('value', state) == (True, ('edited span', state))
     assert state.held == 'live'
 
@@ -144,12 +139,12 @@ collect = make()
     assert held(4) == ('old', [1, 2, 3, 4])
 
 
-def test_relocation_refreshes_existing_imports_and_injection_closure(load_modules):
+def test_relocation_refreshes_existing_imports_and_annotations(load_modules):
     original = load_modules('relocation_source')
     destination = load_modules('relocation_target')
     consumer = load_modules('relocation_consumer', '''from relocation_target import FeatureState, draw_relocation_test
-from meltygui.core.core_render import render_func
-@render_func(tint=(0.1, 0.2, 0.3))
+from meltygui import gui
+@gui
 def consumer_view(input_value: str, state: FeatureState = None):
     return False, state
 ''')
@@ -158,12 +153,6 @@ def consumer_view(input_value: str, state: FeatureState = None):
     assert consumer.FeatureState is state_type
     assert consumer.draw_relocation_test is original.draw_relocation_test
     assert inspect.unwrap(consumer.consumer_view).__annotations__['state'] is state_type
-    cells = dict(zip(consumer.consumer_view.__code__.co_freevars,
-                     (c.cell_contents for c in consumer.consumer_view.__closure__)))
-    assert dict(cells['_default_plan'])['state'] is state_type
-    helper = cells['_auto_state_params']
-    helper_plan = inspect.getclosurevars(helper).nonlocals['_default_plan']
-    assert dict(helper_plan)['state'] is state_type
 
 
 def test_relocated_definition_runtime_error_rolls_back(load_modules):
@@ -225,7 +214,7 @@ class Files(dict):
 
 
 def test_mapping_base_change_rolls_back_without_losing_instances():
-    from meltygui.code.file_converters import _snapshot_class, _hotswap_class
+    from meltygui.code.hotswap import _snapshot_class, _hotswap_class
     class Methods:
         def read(self):
             return self["held"]
@@ -242,8 +231,7 @@ def test_mapping_base_change_rolls_back_without_losing_instances():
     assert held["held"] == "value" and not hasattr(held, "read")
 
 
-def test_class_only_hotswap_binds_methods_and_wrappers_to_live_module(load_modules):
-    from meltygui.code.file_converters import _recompile_class
+def test_class_edit_binds_methods_and_wrappers_to_live_module(load_modules):
     source = '''import functools
 from meltygui.core.runtime.lifecycle import module_is_live
 VALUE = "first"
@@ -265,9 +253,11 @@ class State:
 '''
     module = load_modules('class_namespace_test', source)
     held = module.State()
-    class_source = source[source.index('class State:'):]
-    assert _recompile_class(module.State, class_source, module.__file__) is None
+    live_class = module.State
+    edited = source.replace('    def value(self):\n        return VALUE\n', '    def value(self):\n        return VALUE + "!"\n')
+    assert _recompile_module(module, edited, module.__file__) is None
+    assert module.State is live_class
     module.VALUE = "changed"
     assert held.read() == ("changed", True)
-    assert held.value == "changed"
+    assert held.value == "changed!"
     assert held.namespace() is vars(module)

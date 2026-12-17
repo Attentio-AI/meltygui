@@ -292,27 +292,6 @@ def present(width: int, height: int) -> bool:
     return True
 
 
-def read_presented(x: int, y: int, width: int, height: int):
-    """What a screenshot reads from the back buffer, for a window that has none (it presents float
-    buffers): the rect of the scene as linear light with straight alpha, rows bottom up, as a
-    (height, width, 4) float32 array, as bright and as wide as it was drawn. None for every other
-    window: read GL_BACK."""
-    backend = _float_backend()
-    window = backend.get_current_context() if backend is not None else None
-    if not getattr(window, "float", False) or not _STATE["fbo"]:
-        return None
-    import numpy as np
-    gl.glBindFramebuffer(gl.GL_READ_FRAMEBUFFER, int(_STATE["fbo"]))
-    gl.glReadBuffer(gl.GL_COLOR_ATTACHMENT0)
-    data = gl.glReadPixels(int(x), int(y), int(width), int(height), gl.GL_RGBA, gl.GL_FLOAT)
-    gl.glBindFramebuffer(gl.GL_READ_FRAMEBUFFER, 0)
-    pixels = np.frombuffer(data, dtype=np.float32) if isinstance(data, bytes) else np.asarray(data, dtype=np.float32)
-    pixels = pixels.reshape(int(height), int(width), 4)
-    alpha = np.clip(pixels[..., 3:], 0.0, 1.0)
-    straight = np.where(alpha > 0.0, pixels[..., :3] / np.maximum(alpha, 1e-6), 0.0)
-    return np.concatenate([straight, alpha], -1)
-
-
 def shutdown() -> None:
     if is_gl_thread():
         _release()

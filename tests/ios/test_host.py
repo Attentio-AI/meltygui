@@ -80,21 +80,6 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual((self.target / 'app_packages/cached.py').read_text(), 'value = 2\n')
         self.assertFalse(list(self.target.rglob('*.pyc')))
 
-    def test_packaging_keeps_render_index_without_importing_views(self):
-        toolkit = self.packages / 'meltygui'
-        discovery = toolkit / 'core/runtime/public_exports.py'
-        discovery.parent.mkdir(parents=True)
-        shutil.copy2(ROOT.parents[1] / 'core/runtime/public_exports.py', discovery)
-        view = toolkit / 'view/example.py'
-        view.parent.mkdir()
-        for name in ('draw_first', 'draw_replacement'):
-            view.write_text(f'from meltygui import render_func\n@render_func\ndef {name}(): pass\n'
-                            'raise AssertionError("must not import views while packaging")\n')
-            bundle.prepare(self.config, self.target, signing_allowed=False)
-            index = self.target / 'app_packages/meltygui/_render_exports.json'
-            self.assertEqual(json.loads(index.read_text()), {name: ['meltygui.view.example', name]})
-        self.assertFalse((toolkit / '_render_exports.json').exists())
-
     def test_mismatched_runtime_fails_before_modifying_bundle(self):
         sentinel = self.target / 'host/keep.txt'
         sentinel.parent.mkdir()

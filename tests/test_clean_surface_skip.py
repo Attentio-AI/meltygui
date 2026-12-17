@@ -1,17 +1,14 @@
 """An OS window nothing asked to redraw skips its frame (Surface.wants_frame):
 render requests belong to the window whose frame or GLFW callback made them,
-unattributable ones and reported edits to every window, by-object
-invalidations reach every window's cache, and a skipped parent's child
-windows stay open."""
+unattributable ones and reported edits to every window, and a full
+invalidation wakes every other window."""
 import threading
-from types import SimpleNamespace
 
 import pytest
 
 import meltygui.core.windowing.glfw_utils as glfw_utils
 from meltygui.core.cache.tile_cache import TileCacheMasked
 from meltygui.core.melty import Melty
-from meltygui.core.runtime import app
 
 
 class Window:
@@ -78,63 +75,18 @@ def test_request_for_another_window_restores_the_scope(windows, monkeypatch):
     assert _requested(second) and not _requested(first)
 
 
-def test_skipped_parent_keeps_its_child_window(monkeypatch):
-    monkeypatch.setattr(Melty, 'app_tick', 11)
-    child = SimpleNamespace(closed=False, stale=False)
-    skipped = SimpleNamespace(tick=10, surface=child, parent_surface=SimpleNamespace(drawn_tick=10))
-    monkeypatch.setattr(Melty, 'surface_windows', {'picker': skipped})
-    app._close_stale_children()
-    assert child.closed is False
-    skipped.parent_surface.drawn_tick = 11             # the parent drew and made no call
-    app._close_stale_children()
-    assert child.closed is True and child.stale is True
 
 
-def test_child_request_differs_by_identity_and_plain_equality():
-    value = {'rows': [1, 2]}
-    callback = lambda: None
-    req = SimpleNamespace(passed_value=value, kwargs={'name': 'picker', 'on_pick': callback, 'size': (3, 4)})
-    same = {'name': 'picker', 'on_pick': callback, 'size': (3, 4)}
-    assert not Melty.surface_request_differs(req, value, same)
-    assert Melty.surface_request_differs(req, {'rows': [1, 2]}, same)          # another object
-    assert Melty.surface_request_differs(req, value, same | {'size': (3, 5)})
-    assert Melty.surface_request_differs(req, value, same | {'on_pick': lambda: None})
-    assert Melty.surface_request_differs(req, value, {'name': 'picker'})
-
-
-def test_late_echo_of_the_childs_edit_keeps_its_latest_value(monkeypatch):
-    """The child window draws without its parent, from its stored call. The
-    parent handing back an edit ticks later must not undo what was typed
-    since; a value of the parent's own replaces the child's."""
-    from meltygui.state.new_core_model import DrawState
-    monkeypatch.setattr(Melty, 'surface_windows', {})
-    monkeypatch.setattr(Melty, 'surface_requests', [])
-    monkeypatch.setattr(glfw_utils, 'request_surface_render', lambda surface: asked.append(surface))
-    asked = []
-    draw_state, kwargs = DrawState(), {'window_size': (520, 300)}
-    req = Melty.surface_window_request('log', 'log', '', kwargs, draw_state)
-    req.surface = child = SimpleNamespace(closed=False)
-    for typed in ('c', 'ch', 'chi'):                   # three child frames, no parent frame
-        req.input_value = typed
-        req.unechoed.append(typed)
-    Melty.surface_window_request('log', 'log', 'c', kwargs, draw_state)      # the parent catches up
-    assert req.input_value == 'chi' and asked == []
-    Melty.surface_window_request('log', 'log', 'chi', kwargs, draw_state)
-    assert req.input_value == 'chi' and req.unechoed == [] and asked == []
-    Melty.surface_window_request('log', 'log', 'cleared by the parent', kwargs, draw_state)
-    assert req.input_value == 'cleared by the parent' and asked == [child]
-
-
-def test_object_invalidation_reaches_the_other_windows_cache(monkeypatch):
+def test_invalidate_all_wakes_every_other_window(monkeypatch):
+    import meltygui.core.cache.tile_cache as tile_cache
     drawing, other, unrelated = (TileCacheMasked() for _ in range(3))
-    asked = []
+    asked, rendered = [], []
+    monkeypatch.setattr(tile_cache, 'request_render', lambda: rendered.append(True))
     monkeypatch.setattr(TileCacheMasked, 'window_caches', {
         drawing: lambda: asked.append('drawing'), other: lambda: asked.append('other'),
         unrelated: lambda: asked.append('unrelated')})
-    model = SimpleNamespace()
-    other.py_id_to_keys[f'{id(model)}.text'] = {'view_key'}
-    invalidated = []
-    monkeypatch.setattr(other, 'invalidate', lambda key, **kwargs: invalidated.append(key))
-    drawing.invalidate_by_obj(model, 'text')
-    assert invalidated == ['view_key']
-    assert asked == ['other']
+    drawing.invalidate_all()
+    assert asked == ['other', 'unrelated']
+    assert len(rendered) == 3                            # this window, and each other one once
+    drawing.invalidate_all(other_windows=False)
+    assert asked == ['other', 'unrelated'] and len(rendered) == 4

@@ -619,7 +619,7 @@ class FontManager:
         MUST run between frames — outside imgui.new_frame()/render() — since
         it replaces the atlas the in-flight draw data would reference. Every
         previously returned handle is dangling afterwards, so callers that
-        cached one (Melty.large_font, LSDStudio.fa_font) have to re-`get` it.
+        cached one (Melty.large_font) have to re-`get` it.
         """
         scale = float(scale)
         pixel_scale = self.pixel_scale if pixel_scale is None else float(pixel_scale)
@@ -974,11 +974,6 @@ class FontManager:
         (`_stand_in`); while booting, None for a face the atlas has no size
         of, whose bake holds the frame (`_seed`). A failed font sits in
         _handles as None and never re-queues."""
-        from meltygui.core.melty import Melty
-        from meltygui.core.runtime.toggles import Toggles
-        if (Toggles.dynamic_styles and Melty.font_style_stack
-                and isinstance(font, (Font, FontSpec))):
-            font = self.styled_font(font, Melty.font_style_stack[-1])
         return self._get(font)
 
     def _get(self, font):
@@ -1060,10 +1055,11 @@ class FontManager:
         group = _GROUP_OF.get(font) or _FACE_GROUPS.get(font) or (font,)
         base = group[0]
         spec = base if isinstance(base, FontSpec) else base.value
-        from meltygui.core.styling.style import evaluate_font_style
+        # context: (size, weight, size_absolute, weight_absolute); a size or weight that is not absolute adds to the font's own.
         if context[:4] == (0.0, 0.0, False, False):
             return font
-        size, weight = evaluate_font_style(context, spec.size, spec.weight)
+        size = context[0] if context[2] else spec.size + context[0]
+        weight = context[1] if context[3] else spec.weight + context[1]
         size = round(2 * max(self.MIN_SIZE, min(96.0, size))) / 2
         weight = max(100, min(900, weight))
         available = _native_faces(spec.path, spec.weight)

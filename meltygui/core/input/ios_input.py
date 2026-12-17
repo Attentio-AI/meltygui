@@ -13,7 +13,7 @@ import time
 
 import meltygui_imgui as imgui
 
-from meltygui.core.input.input_handler import input_tap, set_button_probe, parse_event_name
+from meltygui.core.input.input_handler import input_tap, set_button_probe
 from meltygui.core.windowing import window_constants as codes
 
 
@@ -49,7 +49,6 @@ class IOSInput:
         self._keyboard_visible = None
         self._key_inputs = {}
         self._frame_cursor = self.window.cursor_pos
-        self._body_action_hits = ()
         self._button_probe = self.button_really_down
         set_button_probe(self._button_probe)
         for imgui_name, native_name in _IMGUI_KEYS.items():
@@ -336,22 +335,6 @@ class IOSInput:
     def pump(self):
         """Refresh held input and return this frame's target animation time."""
         self._set_modifiers(self._modifiers)
-        touch = self.handler._touch_input
-        origin = next(((x, y) for kind, x, y, _, _velocity in touch.events if kind == 'begin'), None) if touch else None
-        if origin is None:
-            self._refresh_touch_targets()
-        else:
-            # A fast swipe can begin and leave a pane between two frames.
-            # Resolve its capture at contact-down, not the final sample.
-            pointer = self.io.mouse_pos
-            hover_ids = getattr(self.melty, 'bvh_hover_ids', None)
-            self.io.mouse_pos = origin
-            self.melty.bvh_hover_ids = {id(view) for view in self.melty.bvh_query(*origin)}
-            try:
-                self._refresh_touch_targets()
-            finally:
-                self.io.mouse_pos = pointer
-                self.melty.bvh_hover_ids = hover_ids
         if self.window.primary_touch is not None or self.melty._keys_down:
             self._stamp()
         # Advance inertia on display times, not variable Python dispatch times.
@@ -359,74 +342,10 @@ class IOSInput:
         if self._last_presentation is not None:
             return self._last_presentation + self._native_clock_offset
 
-    def _refresh_touch_targets(self):
-        """Re-hit cached body actions before dispatching a new native touch.
-
-        UIKit has no hover frame before a finger lands. The previous render's
-        subscriptions therefore describe the previous contact, even though
-        begin_frame has already hit-tested this contact against the live BVH.
-        Named body actions and declared parameters can be re-hit separately;
-        retain the remaining merged window-chrome subscriptions and captures.
-        """
-        hits = tuple(self.melty.bvh_query(*self.io.mouse_pos))
-        previous, self._body_action_hits = self._body_action_hits, hits
-        if not self._touch_pressed:
-            return
-        # The BVH can retain old tab/conditional-child geometry. Only revive
-        # controls whose pixels survived the last render (including a cached
-        # ancestor's snapshot); a replaced branch must not steal the tap.
-        hits = tuple(view for view in hits if self.melty.cache._pixels_preserved(view))
-        views, descendants = {}, set()
-        for current, roots in ((True, hits), (False, previous)):
-            pending = list(roots)
-            while pending:
-                view = pending.pop()
-                if id(view) in views:
-                    continue
-                views[id(view)] = view
-                for child in (*view._children.values(), *view._view_children.values()):
-                    if (child is not None and child is not view
-                            and getattr(child._wrapper, 'fast_host', False)):
-                        if current:
-                            descendants.add(id(child))
-                        pending.append(child)
-        stale, parameters = set(), {}
-        for view in views.values():
-            names = getattr(view._wrapper, '__params__', ())
-            parameters[view._tile_id] = {
-                parse_event_name(name)[:2] for name in names if name in view._kwargs}
-            record = view._body_actions
-            if record:
-                stale.update(f'{view._tile_id}_{action[0]}' for action in record[1]
-                             if action[0] is not None)
-        handler = self.handler
-        handler._hovered[:] = [
-            (identity, priority, subscriptions - parameters.get(identity, set()))
-            for identity, priority, subscriptions in handler._hovered if identity not in stale]
-        for identity in stale:
-            handler._view_cursor.pop(identity, None)
-        # Retain queued edges, previous hover, blockers and drag captures. A
-        # begin_frame() here would discard the touch we are about to deliver.
-        roots = [view for view in hits if id(view) not in descendants]
-        if not roots:
-            return
-        # _register_action selects the debug overlay channel even with debug
-        # drawing off. Normal begin_frame splits it after input dispatch, so
-        # give this input-only replay a temporary split and merge it back.
-        overlay = imgui.get_overlay_draw_list()
-        overlay.channels_split(self.melty.max_layer)
-        try:
-            for view in roots:
-                view.replay_body_actions()
-        finally:
-            overlay.channels_merge()
-
     def update_keyboard(self, visible=None):
-        """Call after drawing, when the app has resolved its text-focus owner."""
+        """Call after drawing: the keyboard follows ImGui's text-input request."""
         if visible is None:
-            focused = self.melty.text_focused_ds
-            visible = bool((focused is not None and focused._kwargs.get('editable', True))
-                           or self.io.want_text_input)
+            visible = bool(self.io.want_text_input)
         if bool(visible) != self._keyboard_visible:
             self.backend.set_keyboard_visible(visible)
             self._keyboard_visible = bool(visible)

@@ -3,10 +3,10 @@
 The lexing is the session's `Source` (Rust): `Source.states` says which
 string a line starts inside, `runs(line, state)` what the line's text is
 made of. Nothing is kept per line here but a cache of the runs by line text.
-The colours themselves and the edit helpers are still in `text_editor.py`,
-which is slow to import (it pulls libcst): `warm` loads it on a thread and
-the editor paints plain text until `ready()`. `tools()` is the blocking
-import for edit commands.
+The colours themselves and the edit helpers are in `python.py`: `warm` loads
+it on a thread with the undo manager and the importable names, and the editor
+paints plain text until `ready()`. `tools()` is the blocking import for edit
+commands.
 """
 import threading
 from bisect import bisect_right
@@ -18,14 +18,14 @@ _loaded = threading.Event()
 _started = False
 # Lever: cached token lists (one per distinct line text and string state).
 TOKEN_CACHE = 20000
-# A string state (`Source.states`) as the legacy string and comment helpers know it.
+# A string state (`Source.states`) as the string and comment helpers in python.py know it.
 LEGACY = (None, ('"""', 'string_doc'), ("'''", 'string_doc'), ('"""', 'string'), ("'''", 'string'),
           ('"""', 'fstring'), ("'''", 'fstring'))
 
 
 def tools():
-    """The legacy helper module; blocks on the first call until imported."""
-    import meltygui.editor.text_editor as module
+    """The Python text helpers (python.py); blocks on the first call until imported."""
+    import meltygui.editor.python as module
     _loaded.set()
     return module
 
@@ -110,7 +110,7 @@ class Syntax:
         return self.source.native.states(line, 1)[0]
 
     def legacy(self, line):
-        """The state of `line` as the legacy string and comment helpers take it."""
+        """The state of `line` as the string and comment helpers in python.py take it."""
         state = self.state(line)
         return LEGACY[state & 15] if state != 255 and state & 15 < len(LEGACY) else None
 

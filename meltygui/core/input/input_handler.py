@@ -153,11 +153,11 @@ def set_button_probe(fn):
 # Orchestrator record/replay funnel. Every REAL input reaches the handler
 # through the feed_* methods below (the GLFW backend's callbacks and its
 # per-frame cursor sample), so this one tap taps the whole stream: the
-# Orchestrator (view/playback/orchestrator.py) registers
+# Orchestrator (core/automation/orchestration_core.py) registers
 # `fn(kind, *args) -> bool` here - it records the event while a recording is
 # armed, and returns True to CONSUME the real event while a replay is
 # driving (the mute that keeps a stray real click from corrupting the replay).
-# The key/char callbacks in event_backends.py call the input tap for the
+# The key/char callbacks in pynput_backend.py call the input tap for the
 # events that bypass the handler (Melty.frame_key_events and imgui events).
 # Module-level and hotswap-surviving, same shape as _BUTTON_PROBE.
 _INPUT_TAP: dict = globals().get("_INPUT_TAP") or {"fn": None}

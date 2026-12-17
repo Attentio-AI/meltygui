@@ -39,7 +39,6 @@ def test_file_icon_uses_square_metrics_and_standard_close_is_preserved(monkeypat
     monkeypatch.setattr(titlebar, 'control_kinds', lambda: layout)
     close = Mock()
     monkeypatch.setattr(titlebar, '_close_window', close)
-    monkeypatch.setattr(titlebar, '_close_blocked_by_merge', lambda: False)
     imgui.new_frame()
     rendered = titlebar._button_layout(800, maximized=False)
     assert rendered[0][1] == '/tmp/custom-symbolic.svg'

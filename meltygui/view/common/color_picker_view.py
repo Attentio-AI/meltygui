@@ -39,7 +39,7 @@ view that is passed nothing starts from, is filled up from `START` and returned 
 
 The channels are `draw_float` (value_view.py), and the colours of the boxes are its `look(tint)`.
 The colour maths is hdr_color.py (`srgb_plus_linear`, `wide_square_linear`, `srgb_extension_coords`) and
-model/color_model.py (`_srgb_plus_pick`, `_srgb_plus_marker`), shared with the `@render_func` picker.
+model/color_model.py (`_srgb_plus_pick`, `_srgb_plus_marker`).
 Try it: examples/gui_color.py.
 """
 import colorsys

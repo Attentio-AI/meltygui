@@ -1,29 +1,11 @@
-"""Production voxel views have no demo side effects or shared error state."""
-import subprocess
-import sys
+"""Each voxel view's CUDA render error lives on its own state object."""
 from types import SimpleNamespace
-
-from meltygui.state.voxel_state import VoxelState
-
-
-def test_importing_tensor_views_creates_no_demo_hosts_or_windows():
-    result = subprocess.run([sys.executable, '-c', '''
-import sys
-from meltygui.core.melty import Melty
-before = (dict(Melty.render_hosts), dict(Melty.registered_windows))
-from meltygui import draw_voxels, draw_line_graph
-assert (Melty.render_hosts, Melty.registered_windows) == before
-assert draw_voxels.__module__ == 'meltygui.view.voxel_view'
-assert 'meltygui.tensor.voxel_playground' not in sys.modules
-assert 'meltygui.core.graphics.graph_core' not in sys.modules
-'''], close_fds=False, capture_output=True, text=True, timeout=60)
-    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_cuda_errors_belong_to_each_view_and_clear_on_recovery(monkeypatch):
     from meltygui.model import cuda_buffer_model
-    from meltygui.view import voxel_view
-    from meltygui.view import voxel_cuda_view as cuda_march
+    from meltygui.core.graphics import tensor_core
+    from meltygui.core.graphics import cuda_march_core as cuda_march
 
     class Resources:
         error = None
@@ -34,7 +16,7 @@ def test_cuda_errors_belong_to_each_view_and_clear_on_recovery(monkeypatch):
             return create()
 
     resources = Resources()
-    first, second = VoxelState(), VoxelState()
+    first, second = SimpleNamespace(cuda_error=None), SimpleNamespace(cuda_error=None)
     volume = SimpleNamespace(view=SimpleNamespace(device='cuda:0'), shape=(2, 3, 4),
                              nf=None, norm=None, _vol_key=1)
     texture = SimpleNamespace(cuda=lambda device: object())
@@ -44,13 +26,13 @@ def test_cuda_errors_belong_to_each_view_and_clear_on_recovery(monkeypatch):
     # Error ownership is independent of an installed CUDA driver or hardware.
     monkeypatch.setattr(cuda_buffer_model, 'empty_image_buffer', lambda *args: object())
     monkeypatch.setattr(cuda_buffer_model, 'parameter_buffer', lambda *args: object())
-    monkeypatch.setattr(voxel_view, 'print_stack_trace', lambda: None)
-    monkeypatch.setattr(voxel_view, '_upload_cuda_image', lambda *args: image)
+    monkeypatch.setattr(tensor_core.traceback, 'print_exc', lambda: None)
+    monkeypatch.setattr(tensor_core, '_upload_cuda_image', lambda *args: image)
     monkeypatch.setattr(cuda_march, 'build_mip', lambda *args, **kwargs: object())
     monkeypatch.setattr(cuda_march, 'march', lambda *args, **kwargs: None)
 
     def render(state):
-        return voxel_view._cuda_render(resources, volume, 8, 8, state,
+        return tensor_core._cuda_render(resources, volume, 8, 8, state,
             lut_texture=texture, shade=[0.0] * 16, **camera)
 
     resources.error = 'first volume failed'

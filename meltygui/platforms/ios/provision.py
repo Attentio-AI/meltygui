@@ -5,7 +5,7 @@ import argparse
 from collections import deque
 import fcntl
 import hashlib
-from importlib.metadata import distribution, PackageNotFoundError
+from importlib.metadata import distribution
 from html.parser import HTMLParser
 import json
 import os
@@ -755,16 +755,13 @@ def ensure_configuration(root, build, config, *, cache_root=None, refresh_local=
         records = _source_records(config)
         sources = {canonicalize_name(item['name']): item['source'] for item in records if item.get('source')}
         preferred = {canonicalize_name(item['name']): item['version'] for item in records}
-        for name in ('meltygui', 'meltygui-pro'):
-            if name not in sources:
-                try:
-                    direct = json.loads(distribution(name).read_text('direct_url.json') or '{}')
-                    if direct.get('url', '').startswith('file:'):
-                        source = Path(unquote(urlparse(direct['url']).path))
-                        if (source / 'pyproject.toml').is_file():
-                            sources[name] = str(source)
-                except PackageNotFoundError:
-                    pass
+        if 'meltygui' not in sources:
+            # A checkout install builds the device wheel from its own source.
+            direct = json.loads(distribution('meltygui').read_text('direct_url.json') or '{}')
+            if direct.get('url', '').startswith('file:'):
+                source = Path(unquote(urlparse(direct['url']).path))
+                if (source / 'pyproject.toml').is_file():
+                    sources['meltygui'] = str(source)
         tools = None
         source_inputs = {}
 

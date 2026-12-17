@@ -94,11 +94,16 @@ def test_shape_change_recreates_composite(cuda_state):
 
 @needs_cuda
 @pytest.mark.parametrize('source_device', range(torch.cuda.device_count()))
-def test_tensor_on_each_device_gets_moved(cuda_state, source_device):
-    """A tensor living on a different GPU than the interop (GL) device is
-    moved by torch first — never a raw cross-device memcpy_dtod (no peer
-    access between 4090s; the raw copy is a driver fault)."""
+def test_texture_never_stages_a_remote_volume(cuda_state, source_device, monkeypatch):
+    from meltygui.core.graphics.cuda_context_core import current_device_index
+    display = current_device_index()
     t = torch.full((2, 2, 2), 3.0, dtype=torch.float32, device=f"cuda:{source_device}")
+    if torch.cuda.get_device_properties(t.device).uuid != torch.cuda.get_device_properties(display).uuid:
+        monkeypatch.setattr(t, 'to', lambda *a, **kw: pytest.fail("attempted to move a volume"))
+        with pytest.raises(ValueError, match="tensor was not copied"):
+            tensor_to_texture(cuda_state, "vx", t, version=1)
+        assert cuda_state.peek("vx") is None
+        return
     tex = tensor_to_texture(cuda_state, "vx", t, version=1)
     assert tex is not None
     assert _readback(tex).min() == 3.0
@@ -110,82 +115,15 @@ def test_fallback_gates(cuda_state):
     assert tensor_to_texture(cuda_state, "v", cpu, version=1) is None
     ints = torch.zeros(2, 2, 2, dtype=torch.int32).cuda()
     assert tensor_to_texture(cuda_state, "v", ints, version=1) is None
-    # Non-contiguous is fine - made contiguous (a device-local copy) first.
-    noncontig = torch.zeros(4, 4, 4).cuda().permute(2, 1, 0)
-    assert tensor_to_texture(cuda_state, "vnc", noncontig, version=1) is not None
 
 
 @needs_cuda
-def test_voxel_view_preserves_cuda_source_and_reuses_volume(gl_context):
-    from test_render_func_integration import _init_melty, _tick_frame
-    from conftest import begin_frame, end_frame
-    from meltygui.view.voxel_view import draw_voxels
-    from meltygui.core.graphics.tensor_core import _voxels_cleanup
-
-    runtime = _init_melty()
-    source = torch.rand(4, 5, 6).cuda()
-    states, resources = [], []
-
-    def frame():
-        _tick_frame(runtime)
-        begin_frame()
-        try:
-            changed, value, draw_state = draw_voxels(
-                source, name="CUDA volume", width=200, height=160,
-                x_dim=2, y_dim=1, z_dim=0,
-                name_size=0, num_size=0, draw_plane=False, draw_shading=False,
-                show_bg=False, with_header=None, show_header=False, shadow=False,
-                use_cache=False, return_extras=True)
-            assert not changed
-            assert value is source
-            states.append(draw_state.misc["gl_state"])
-            resources.append(states[-1].peek("cuda_view"))
-            assert draw_state.misc["voxel_state"].cuda_error is None
-            return draw_state
-        finally:
-            end_frame()
-
-    frame()
-    draw_state = frame()
-    assert states[0] is states[1]
-    assert resources[0] is resources[1]
-    assert resources[0].view.data_ptr() == source.data_ptr()
-    # The image lands in the interop texture, or in the pinned-host one where
-    # CUDA cannot reach this GL context (texture_model._upload_cuda_image).
-    image_key = next(key for key in ("cuda_image_interop", "cuda_image")
-                     if states[0].peek(key) is not None)
-
-    # An edit in the new feature module preserves camera edits, view identity,
-    # injected state and GPU allocations; changed source defaults still apply.
-    from pathlib import Path
-    from meltygui.view import voxel_view
-    from meltygui.code.file_converters import _recompile_module, stamp_module_baseline
-    path = Path(voxel_view.__file__)
-    original = path.read_text()
-    stamp_module_baseline(voxel_view, original)
-    draw_state.spin = 1.123
-    local_state = draw_state.misc["voxel_state"]
-    output = states[0].peek("cuda_out")
-    image = states[0].peek(image_key)
-    try:
-        assert _recompile_module(voxel_view, original.replace('tilt=0.283', 'tilt=0.383'),
-                                 str(path)) is None
-        assert voxel_view.draw_voxels is draw_voxels
-        assert frame() is draw_state
-        assert draw_state.spin == 1.123
-        assert draw_state.tilt == 0.383
-        assert draw_state.misc["voxel_state"] is local_state
-        assert states[-1] is states[0]
-        # Hotswap's live-value capture may republish the tensor; its generation
-        # correctly refreshes the lightweight adapter without copying storage.
-        assert resources[-1].view.data_ptr() == source.data_ptr()
-        assert states[0].peek("cuda_out") is output
-        assert states[0].peek(image_key) is image
-    finally:
-        assert _recompile_module(voxel_view, original, str(path)) is None
-    _voxels_cleanup(draw_state)
-    assert not states[0]._resources
-    GLState.flush_deletes()
+def test_texture_never_stages_a_strided_volume(cuda_state, monkeypatch):
+    t = torch.zeros(4, 4, 4, device="cuda").permute(2, 1, 0)
+    monkeypatch.setattr(t, "contiguous", lambda: pytest.fail("attempted to repack a volume"))
+    with pytest.raises(ValueError, match="tensor was not copied"):
+        tensor_to_texture(cuda_state, "vnc", t, version=1)
+    assert cuda_state.peek("vnc") is None
 
 
 @needs_cuda
@@ -389,12 +327,10 @@ def test_none_version_uploads_once(cuda_state):
 @needs_cuda
 def test_interop_hotswap_preserves_runtime_allocations_and_updates_queued_cleanup(cuda_state):
     from pathlib import Path
-    from test_render_func_integration import _init_melty
-    from meltygui.code.file_converters import _recompile_module, stamp_module_baseline
+    from meltygui.code.hotswap import _recompile_module, stamp_module_baseline
     from meltygui.core.graphics import cuda_interop_core, cuda_context_core
     from meltygui.model import cuda_texture_model
 
-    _init_melty()
     tensor = torch.ones(2, 2, 2, device='cuda')
     texture = tensor_to_texture(cuda_state, 'hot interop', tensor, 1)
     owner = cuda_state.peek('hot interop')
