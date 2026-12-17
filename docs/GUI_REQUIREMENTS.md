@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-16 (Lukas)  The [radio group](GUI_WIDGET_INTERFACES.md#three-reference-designs) should work as a loop over buttons that returns the selected value. When the caller accepts the edit, the marker should move without another pointer event or an explicit `cache.wake_next` in the view.
+
 2026-12-16 (Lukas)  Review [reference designs](GUI_WIDGET_INTERFACES.md#three-reference-designs) for radio buttons, tabs and the menu bar before the implementation wave. Build the widget playground on `draw_tiles` with editable inputs, independent sizing, relative styles, nested and floating instances, empty and extreme values, live returns and implementation source.
 
 2026-12-16 (Lukas)  Use the [shared parameter vocabulary](GUI_WIDGET_INTERFACES.md#parameter-vocabulary) when designing widget interfaces. The same name carries the same meaning across views.
