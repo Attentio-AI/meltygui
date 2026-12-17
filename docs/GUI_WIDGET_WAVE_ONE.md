@@ -171,6 +171,19 @@ Reserve an agent desktop when starting the interactive check and release
 it when done. Use A1 through F1, then A2 through F2 and A3 through F3
 for the separate quiet timing pass. Run implementation work in parallel.
 
+## First independent run, December 17
+
+[Results and runnable examples for all six submissions](GUI_WIDGET_FIRST_RUN.md)
+
+| Assignment | Experiment | Hub agent |
+| --- | --- | --- |
+| A2 | `size-content` | `cde7fabf-f3c6-49e3-ae5f-b350fcf26f1c` |
+| B1 | `text-lines` | `fa866125-e62f-44eb-875c-ab37468d67a6` |
+| C1 | `number-drag` | `07700b57-0401-4ae7-ab2c-435a9b3e4523` |
+| D1 | `progress-fill` | `e2f8356a-3b87-4c45-a464-b9d598a57f12` |
+| E1 | `choice-value` | `4d274895-4bd2-4013-99ce-4c2a7facb910` |
+| F3 | `list-press` | `e3d6d960-f17f-467d-955e-3c88a442951a` |
+
 ## Pilot notes
 
 A1 ran as `1683dd61-b1f3-4517-b748-1036d55ab6ed` and F2 as
