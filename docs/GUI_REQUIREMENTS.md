@@ -470,6 +470,38 @@ rust is finally fast enough"). Current numbers:
   views are covered, which `@render_func` lacked: a right click shows the
   inner view's options, a separator, then the outer view's. The design is
   being brainstormed; nothing is built. (11-17)
+- **Experiment: right click any view to inspect and edit its inputs in code**
+  (2026-12-16, an experiment request, nothing decided). Lukas asked for three
+  independent prototypes of one framework change, each in a worktree of its
+  own, with no production change and no integration, compared afterwards on
+  the same unchanged app, [examples/inspect_inputs.py](../examples/inspect_inputs.py).
+  As briefed to this worktree:
+  - Any ordinary `@gui` view can be right clicked to inspect and edit its
+    actual input properties in code.
+  - One registration at module level,
+    `meltygui.inspection_gui(draw_inspection_popover_fintents)`; the argument
+    is a standard `@gui` function `def draw_inspection_popover_fintents(input_value: dict)`
+    that uses `meltygui.rust.draw_any(input_value)`.
+  - The framework manages placement, lifetime, right release against drag and
+    the combination with menus, using the standard Melty context menu rendering.
+  - What is passed is a mutable dict like `Source.tree`, with real writes back
+    to the determining code, and edits show live.
+  - The existing automatic differentiation is generalized to reach derived
+    inputs through helpers.
+  - Identity is preserved for independent equal values, shared uses, nested
+    views and ordinary direct call arguments; broad coverage without app
+    annotations, fixture special cases or changes to callers.
+  - Zero extra overhead on the normal path is the target, also with an
+    inspector registered; measured before and after, including 512 views,
+    idle, and the cost of opening.
+
+  The variation of this worktree (`meltygui-inspect-menu`) is menu-owned: the
+  standard context menu itself hosts the live inspection section, with the
+  registered view as its content beside the ordinary actions, and the source
+  and the differentiation are resolved from the hit call when the menu asks.
+  What was built, measured and left open:
+  [Inspection in the context menu](GUI_PROTOTYPE.md#inspection-in-the-context-menu).
+  The other two are `meltygui-inspect-owner` and `meltygui-inspect-surface`.
   - The direction "seems reasonable": the decorator only registers the items
     for the view function, a right click walks from the hit view up its
     parents, and the menu is an `@gui` popup view. (11-17)

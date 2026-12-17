@@ -3,6 +3,7 @@ import inspect
 import linecache
 from bisect import bisect_left
 from dataclasses import dataclass
+from functools import partial as _partial
 from itertools import pairwise
 from numbers import Real
 from opcode import opmap
@@ -37,14 +38,16 @@ class _Delta:
     contribution: bool = False
 
 
-def _source(fn, *, partial=False):
+def _source(fn, *, partial=False, lines=None):
+    """`lines`: the text the code was compiled from, from a caller that keeps it (input_trace.py)."""
     from meltygui.model.source_model import Source
 
     code = fn.__code__
     first = code.co_firstlineno
     last = max(end or 0 for _, end, _, _ in code.co_positions())
-    linecache.checkcache(code.co_filename)
-    lines = linecache.getlines(code.co_filename, fn.__globals__)[first-1:last]
+    if lines is None:
+        linecache.checkcache(code.co_filename)
+        lines = linecache.getlines(code.co_filename, fn.__globals__)[first-1:last]
     if not lines:
         raise OSError(f"No source for {fn.__qualname__}")
     text = "".join(lines)
@@ -319,12 +322,16 @@ def _untraced(name, namespace):
 
 
 class _Compiler:
-    def __init__(self, draw, per_item, helpers, visual, automatic):
+    def __init__(self, draw, per_item, helpers, visual, automatic, *, folder=None, lines=None, constants=None):
+        """Without `draw` there is no drawing root: every function compiled is a helper read for what
+        it returns, beside `folder` (input_trace.py). `lines(fn)` gives the text a function was compiled
+        from; `constants(fn, text, taken)` the spans of the numbers written in it that are inputs."""
         self.automatic = automatic
         self.visual = visual
         self.sources = []
-        self.root = _function(draw)
-        self.folder = Path(self.root.__code__.co_filename).parent
+        self.root = _function(draw) if draw is not None else None
+        self.folder = folder or Path(self.root.__code__.co_filename).parent
+        self.lines, self.constants = lines, constants
         self.per_item = per_item
         self.helpers = helpers
         self.bodies = {}
@@ -347,7 +354,7 @@ class _Compiler:
                 raise ValueError(f"Recursive layout helper {fn.__qualname__}")
             return self.bodies[key]
         self.bodies[key] = None
-        text, body, statements, calls, reads, safe = _source(fn)
+        text, body, statements, calls, reads, safe = _source(fn, lines=self.lines(fn) if self.lines else None)
         helpers = {}
         if self.automatic:
             from meltygui.core.styling.layout_style import _CALLS
@@ -427,6 +434,12 @@ class _Compiler:
             else:
                 trace.replace(start, end, f"__layout_read({name!r}, {text[start:end].decode()})")
 
+        if self.constants is not None:
+            # A number written in the slice is an input like a read is: the submission's hook seeds it.
+            for start, end in self.constants(fn, text, graph.sites):
+                if any(a <= start and end <= b for a, b in graph.expanded):
+                    trace.wrap(start, end, "__layout_constant(", f", {start}, {end})")
+
         if self.visual:
             # Margins need the flow and shared sizes. A terminal paint coordinate
             # is an observation only for margins, but can be a resize input in a probe.
@@ -502,6 +515,7 @@ class _Submission:
         self.offsets = offsets
         self.measure = None
         self.before = None
+        self.constant = None        # (fn, value, start, end) -> the seed of a number written in `fn`
         if offsets is None:
             from meltygui_imgui.layout import Recorder
 
@@ -629,6 +643,8 @@ class _Submission:
         if not live:
             namespace.update(__layout_read=read, __layout_field=self.field, __layout_opaque=opaque,
                              __layout_store=self.store)
+            if self.constant is not None:
+                namespace["__layout_constant"] = _partial(self.constant, fn)
         for name, (_, child) in body.calls.items():
             if live and self.measure is None and child.placement is None and child.fn not in self.per_item:
                 continue

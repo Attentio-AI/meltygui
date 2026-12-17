@@ -93,6 +93,7 @@ class ImGuiInput:
         # become a click: where it began and how far the pointer has gone from there.
         self.menu = None
         self.root = None
+        self.body = None            # the root view's function when the root is immediate (inspection.py)
         self.right = None
 
     def character(self, codepoint):
@@ -367,7 +368,7 @@ class ImGuiInput:
                 focus.escape(self.keys)
         if inputs:
             self.deliver(position, buttons, old, wheel, modifiers, scrolled)
-        if context_menu.MENUS:
+        if context_menu.WATCH:
             self.right_click(position, buttons)
         if self.keys:
             self.keys.clear()

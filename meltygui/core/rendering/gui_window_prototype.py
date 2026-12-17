@@ -97,6 +97,7 @@ class _GuiWindow:
             # An immediate root is no view of the graph: the router adds its context menu by name.
             # (A cached root is found like any view: '' names no menu.)
             router.root = '' if options.get('use_cache', True) else _renderer_name(func)
+            router.body = None if options.get('use_cache', True) else func      # (set once: an inspection watches its code)
         self.native.begin_frame(scope=scope, width=width, cache=self.cache)
         try:
             if self.cache.inputs or self.cache.focus.stack:
@@ -146,6 +147,8 @@ class _GuiWindow:
             if self.input_backend is not None:
                 self.input_backend.gui_character_callback = None
                 self.input_backend = None
+            if self.cache.imgui_input.menu is not None:
+                self.cache.imgui_input.menu.close()         # an inspection stops watching its view's body
             self.cache.close()
             self.cache.request_frame = None
             self.native.clear()

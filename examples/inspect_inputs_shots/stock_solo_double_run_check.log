@@ -1,0 +1,13 @@
+== stock
+package /tmp/inspect-menu/base/meltygui/__init__.py
+doubles while opening []
+solo Lead doubles while picking [{'channel Lead': 2}]
+== worktree, nothing registered
+package /home/lukas/Desktop/meltygui-inspect-menu/meltygui/__init__.py
+doubles while opening []
+solo Lead doubles while picking [{'channel Lead': 2}]
+== worktree, a view registered
+package /home/lukas/Desktop/meltygui-inspect-menu/meltygui/__init__.py
+doubles while opening []
+solo Lead doubles while picking [{'channel Lead': 2}]
+done

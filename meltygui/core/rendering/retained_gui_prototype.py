@@ -236,6 +236,8 @@ class RetainedGui:
         self.request_frame = None
         # Node to when (time.monotonic) its view last ran more than once in a frame: `_doubles` marks it.
         self.doubled = {}
+        # (frame, id of the value) of the in-place edit last told to the views of its value (`_propagate`).
+        self.told = None
         # Node to the callback its view registered with on_retire().
         self.retiring = {}
         self.root_ids = set()
@@ -1086,7 +1088,20 @@ class RetainedGui:
         # passes the new one where it belongs. Two views of an equal number or text share no model.
         self.geometry.frozen.clear()
         if _same(self.graph.result(node, False)[1], input_value):
-            self.graph.invalidate(_alias(input_value), exclude=node)
+            if self.hosted and self.paced and self.told == (self.since, id(input_value)):
+                # A view that hands on the edit a view it called made in this frame (`return child(value)`):
+                # the views of the value were told when it was made. One that ran since runs in the next
+                # frame, not again in this one: no body runs twice in a frame.
+                ran, since = self.executor.ran_since, self.since
+                for other, (given, _) in tuple(self.invocations.items()):
+                    if given is input_value and other != node:
+                        if ran(other, since):
+                            self.wake_next(other)
+                        else:
+                            self.graph.invalidate_node(other)
+            else:
+                self.graph.invalidate(_alias(input_value), exclude=node)
+                self.told = (self.since, id(input_value))
         if input_value is ABSENT:
             # The view owns its value, so no caller passes the edit back to it: it runs once more
             # by itself, for a body that drew before it knew (an ImGui button with its value as label).

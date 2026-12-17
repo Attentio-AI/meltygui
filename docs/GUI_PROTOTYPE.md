@@ -444,6 +444,73 @@ ever replaced). Closing a menu that was opened inside a popup which takes no
 keys closes that popup too: a defect of the popup rules, not of the menu
 (`52bf7426ee1f`).
 
+### Inspection in the context menu
+
+An experiment (2026-12-16, worktree `meltygui-inspect-menu`, one of three variations: here the
+menu owns it). `meltygui.inspection_gui(view)` at module level registers an `@gui` view of a dict.
+A right click on any view then shows that view as the first section of the standard menu, drawing
+the arguments of the call that drew the clicked view; an edit there is written into the code that
+determines the argument, and the app shows it in the same or the next frame.
+
+```python
+@gui(width=None, height=None)
+def draw_inputs(input_value: dict):
+    return draw_any(input_value, expand=1, width=None, height=None)
+
+meltygui.inspection_gui(draw_inputs)
+```
+
+| | |
+| --- | --- |
+| The menu | `click` adds an `Inspection` to the `Menu`; `draw_context_menu(inspect=)` calls the registered view above the options and asks for a popup that fits it (`wanted`). With options around the view it is their menu, a popup of the innermost view that has any; with none it is the inspection alone, declared by the surface like the menu of an immediate root. A view that uses the right click itself keeps it, and a right drag opens nothing. |
+| The call, on demand | Nothing is recorded while no menu is open. `Inspection` watches the clicked view's body with `sys.monitoring` (one code object, `PY_START`) and has the view and the views around it run again; when the body begins, the Python stack is the path to it, and `input_trace.capture` keeps it. Under an immediate root the root's body is watched too, so the views run where it calls them. Closing the menu removes the watch. |
+| Where a value comes from | `input_trace.trace` reads the argument's expression in the caller's frame: a literal, a class or module field, an item of a dict, a parameter (followed into the caller's frame), a local (to what assigns it), a helper that only hands a value on. No property is run. |
+| Computed arguments | `Derived`: the expression is run once more on a layout tape (`Replay`), every number it reads a seed and every helper beside the app the layout tracer's instrumented copy (`layout_trace._Compiler`, now also for a helper read for what it returns, with the numbers written in it as seeds). The seeds are the inputs; a written result is solved for the first field that moves it, by the tape's own finite replay. A replay that does not give the value the view was called with is not used. |
+| The dict | `Inputs` (model/inputs_model.py), a `dict`: `{parameter: value}`, after a computed argument its expression as a key (`'boost(Mix.gain)'`) holding what it is computed from, then the call around it (`'channels()'`), read when opened. `where(key)` is the file and line a write changes. |
+| A write | A class field goes through `Source(cls).tree` (which puts it on the live class), a module name through the file's tree and the module, a literal by a splice of the file and a recompile of the one function that holds it (`recode`: same function objects, new code). `@save` classes kept in a pickle are written live only. |
+| Revert | After the first write the menu has one more option of its own: it writes back what every place written through this menu held before. |
+
+Measured on a reserved desktop (Ryzen 9 7950X, CPython 3.12, hidden window; `tests/benchmark_gui_redraw.py
+--trees 5:4,2:512 --hot --frames 600`, three interleaved rounds, mean ms): 512 views redrawn 3.91, 3.75,
+4.35 before, 4.09, 3.57, 5.26 after and 3.58, 4.23, 3.86 with a view registered; an unchanged frame 0.148,
+0.145, 0.162 / 0.153, 0.139, 0.198 / 0.139, 0.157, 0.147. The rounds differ by more than the variants do.
+`tests/benchmark_gui_inspection.py` (median ms, three runs agree to 3%): an idle frame 0.0247 with and
+without a registered view, the pointer moving 0.120 both; the frame that opens a menu 0.36 with options
+only, 1.24 with the inspection (13.9 for the first menu of the process: the tracer is imported and the
+file read), then 0.44 for the frame it is resized in; an idle frame with the menu open 0.029; a frame in
+which the inspected view runs 0.19 against 0.12 closed; a write 0.14 (a field, solved) and 0.16 (a literal).
+Two more rounds after the change to `_propagate` (same commands): 512 views redrawn 3.72, 3.99 before,
+4.14, 3.92 after and 3.71, 4.13 with a view registered; an unchanged frame 0.141, 0.149 / 0.160, 0.146 /
+0.143, 0.158; idle 0.0257 without and 0.0249 with a registered view; the first menu of the process 7.6
+in that run (8 to 14 over the runs).
+
+Limits: the first menu of a process takes more than a frame. A value whose source is not found
+(passed by the host, bound by a loop or an unpacking, a property) is shown and ignores a write, and
+looks like any other row. A literal inside a closure is written to the file and runs from the next
+launch. Decorator arguments (`@gui(height=50)`) and parameter defaults are not shown. A helper is
+followed where it is a plain function in the app's own folder. An inspection whose menu is the
+surface's (no options around the view) closes a popup the view is in.
+
+Double runs, kept apart. (1) Stock, not changed here: picking an option runs the clicked view twice in
+that frame (the red mark, briefly). It is the same with nothing registered and with a view
+registered, and opening a menu runs nothing twice in any of the three
+(`examples/inspect_inputs_shots/stock_solo_double_run_check.py`, its log beside it). (2) Stock, fixed
+here because every edit in the inspection showed it: a view that returns its child's edit of the
+same value (`return draw_any(input_value)`, the registered view of the example) ran that child twice
+in the frame of the edit. `RetainedGui._propagate` now tells the views of a value once a frame; a view
+that hands the edit on has the ones that already ran run in the next frame
+(`examples/inspect_inputs_shots/baseline_double_render_repro.py` is the pair of views on stock). (3) The
+inspection's own, fixed: a write ran the views again in the frame it was made in, also when one of
+them had already run in it (the view that lost the pointer's focus to the menu runs once for that, and
+under an immediate root the app's view ran before the root's body): the pass is the next frame's then
+(`Inspection.rerun`).
+
+The menu follows the inspection: its body measures the registered view in each run, paints the
+options under what it measured and has the menu declared again at that size
+(context_menu_view.py, `shown` and `wanted`), so a branch opened or shut and the `Revert` option
+move the options at once, whichever press it was.
+Tests: [test_gui_inspection.py](../tests/test_gui_inspection.py), [test_input_trace.py](../tests/test_input_trace.py).
+
 ### Default views: `draw_any`
 
 `draw_any` draws a value with the view registered for it and is called like that view. A value
@@ -1170,6 +1237,7 @@ resolved in full.
 | Input events (`event`) | [event.py](../meltygui/core/input/event.py) (the vocabulary), `deliver` in [gui_imgui_input.py](../meltygui/core/rendering/gui_imgui_input.py) (the routing), `run_node` in [executor.rs](../native/gui_prototype/src/executor.rs) (injection and clearing); [tests](../tests/test_gui_event.py) |
 | Keyboard focus and temporary popups | [focus.py](../meltygui/core/input/focus.py); the `popup` branch and `_fit` in [retained_gui_prototype.py](../meltygui/core/rendering/retained_gui_prototype.py); [example](../examples/gui_popups.py), [tests](../tests/test_gui_focus.py) |
 | Context menus (`@context_menu`) | [context_menu.py](../meltygui/core/input/context_menu.py) (the decorator, the walk, whose popup it is), `right_click` in [gui_imgui_input.py](../meltygui/core/rendering/gui_imgui_input.py), `AFTER` / `followed` in [gui_prototype.py](../meltygui/core/rendering/gui_prototype.py), [context_menu_view.py](../meltygui/view/common/context_menu_view.py) (the menu, the arguments of a pick); [examples/gui_context_menu.py](../examples/gui_context_menu.py), [test_gui_context_menu.py](../tests/test_gui_context_menu.py) |
+| Inspection in the menu (`inspection_gui`) | [inspection.py](../meltygui/core/input/inspection.py) (the registration, the watch, the writes' reruns, Revert), [input_trace.py](../meltygui/core/styling/input_trace.py) (the stack, origins, the tape replay, the recompile), [inputs_model.py](../meltygui/model/inputs_model.py) (the dict), `inspect=` in [context_menu_view.py](../meltygui/view/common/context_menu_view.py); [examples/inspect_inputs.py](../examples/inspect_inputs.py) (run `examples/inspect_inputs_disposable.py`), [test_gui_inspection.py](../tests/test_gui_inspection.py), [test_input_trace.py](../tests/test_input_trace.py), [benchmark_gui_inspection.py](../tests/benchmark_gui_inspection.py) |
 | Wake from native threads | [wake.rs](../native/gui_prototype/src/wake.rs), `waker` / `drain_wakes` / `close_wakes` / `park` in [glfw_utils.py](../meltygui/core/windowing/glfw_utils.py), `poke` in [window_api.py](../meltygui/core/windowing/window_api.py) |
 | Largest user so far | the [native editor](NATIVE_EDITOR.md): [editor_view.py](../meltygui/view/common/editor_view.py) |
 | Default views | [gui_any.py](../meltygui/core/rendering/gui_any.py) (`draw_any`, `is_default_for`), [keyed.py](../meltygui/core/rendering/keyed.py) (`Keyed`, `keyed_as`), [value_view.py](../meltygui/view/common/value_view.py), [dict_view.py](../meltygui/view/common/dict_view.py); tests [routing and rows](../tests/test_gui_any.py), [views](../tests/test_gui_any_view.py) |

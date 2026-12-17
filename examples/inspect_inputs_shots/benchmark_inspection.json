@@ -1,0 +1,18 @@
+{
+  "without idle": 0.0257,
+  "without hover": 0.1192,
+  "registered idle": 0.0249,
+  "registered hover": 0.1191,
+  "options only open": 1.1883,
+  "options only settle": 0.236,
+  "open cold": 7.6479,
+  "open cold settle": 0.7663,
+  "open warm": 1.2749,
+  "open warm settle": 0.4479,
+  "options only open warm": 0.3641,
+  "watching idle": 0.0309,
+  "watching, the view runs": 0.19,
+  "closed, the view runs": 0.1207,
+  "write a solved field": 0.1385,
+  "write a literal": 0.1722
+}

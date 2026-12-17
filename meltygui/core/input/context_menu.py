@@ -31,17 +31,24 @@ Where things are, and how to change them:
 An immediate view (`use_cache=False`) has no place in the graph and so no menu, with one exception:
 the root of a window. Its options come last, and the surface declares the menu when no cached view
 under the pointer has one (`ImGuiInput.root`, gui_window_prototype.py).
+
+`INSPECT` is the view `inspection_gui` registered (core/input/inspection.py): the menu's first
+section is then that view, drawing the arguments of the view that was clicked. A view with no
+options around it has a menu of that section alone, which the surface declares like the menu of an
+immediate root. `WATCH` is what the router tests each frame: a menu or an inspection exists.
 """
 from meltygui.core.input.event import RIGHT
 from meltygui.core.rendering.gui_prototype import AFTER, _renderer_name
 
 # view name (`_renderer_name`) -> {label: function}
 MENUS = {}
+INSPECT = None      # the view of `inspection_gui`, or None
+WATCH = False       # whether a right click can open anything: the router's one test a frame
 
 
 class Menu:
     """The open context menu of one surface (`ImGuiInput.menu`)."""
-    __slots__ = ('node', 'sections', 'left', 'top', 'width', 'height', 'fresh')
+    __slots__ = ('node', 'sections', 'left', 'top', 'width', 'height', 'fresh', 'inspection')
 
     def __init__(self, node, sections, left, top, width, height):
         self.node = node                    # the view it is a popup of; 0: the surface, for an immediate root
@@ -49,6 +56,11 @@ class Menu:
         self.left, self.top = left, top     # where it opened, in that view's coordinates
         self.width, self.height = width, height
         self.fresh = True                   # until it was declared once: the popup's open event
+        self.inspection = None              # the `Inspection` of the view that was clicked (inspection.py)
+
+    def close(self):
+        if self.inspection is not None:
+            self.inspection.close()
 
 
 def check(options):
@@ -74,6 +86,7 @@ def context_menu(options):
         name = _renderer_name(view.__gui_definition__[0])
         MENUS[name] = options
         AFTER[name] = attached(name)
+        globals()['WATCH'] = True
         return view
     return register
 
@@ -128,14 +141,22 @@ def click(cache, hit, position):
     options = MENUS.get(router.root)
     if options:
         sections.append((0, options))
-    if not sections:
+    inspected = hit if INSPECT is not None and hit in records else 0
+    if not sections and not inspected:
         return
-    target = sections[0][0]
+    # With no options around it the menu is the inspection alone, and the surface's to declare.
+    target = sections[0][0] if sections else 0
     if target:
         left, top = router.local(target, position)
     else:
         left, top = position[0] - cache.origin[0], position[1] - cache.origin[1]
+    if router.menu is not None:
+        router.menu.close()
     router.menu = Menu(target, sections, left, top, *extent(sections))
+    if inspected:
+        # Its call site is read now, on demand: the view and the views around it run again in this frame.
+        from meltygui.core.input.inspection import Inspection
+        router.menu.inspection = Inspection(cache, inspected)
     # A menu opens on the release, so the press that closed the last one may open the next.
     cache.focus.shut.clear()
     if target:
@@ -152,11 +173,20 @@ def show(cache, node):
     if menu is None or menu.node != node:
         return
     from meltygui.view.common.context_menu_view import draw_context_menu, extent
+    inspection = menu.inspection
+    inputs = inspection.inputs() if inspection is not None else None
     if menu.fresh:
+        if not menu.sections and not inputs:
+            router.menu = None              # nothing to show: no options, and no call with arguments
+            return menu.close()
         # Measured where it is declared: with the font in force there (`style(font_size=...)`).
-        menu.width, menu.height = extent(menu.sections)
+        menu.width, menu.height = extent(menu.sections, inputs)
     _, _, state = draw_context_menu(menu.sections, name='context menu', popup=menu.fresh, return_extras=True,
-                                    left=menu.left, top=menu.top, width=menu.width, height=menu.height)
+                                    inspect=inputs, left=menu.left, top=menu.top, width=menu.width, height=menu.height)
     menu.fresh = False
-    if state is None and router.menu is menu:
-        router.menu = None                  # it closed: a pick, Escape or a press outside
+    if state is None:
+        if router.menu is menu:
+            router.menu = None              # it closed: a pick, Escape or a press outside
+            menu.close()
+    # (An inspection measures itself in the menu's body, which writes `menu.width` / `menu.height` and
+    # has this run again: context_menu_view.py.)
