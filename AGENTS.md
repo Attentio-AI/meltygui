@@ -89,12 +89,18 @@ Lukas asks for one explicitly.
 **`@save` is what the framework is built around** (2026-12-09). Lukas: "It's
 meant to feel like python and lisp had a gui baby." An app's state is a class
 with no instance: `@save` keeps its attributes between runs in a pickle beside
-its module, and `@save(to_code=True)` keeps them in the class's own source. A
-value edited in the running app, in any view (`draw_any(Look)`), is written back
-into the code as a literal where it stands, and an edit to the source hotswaps
-into the live class: the code and the data it holds are one thing, edited from
-either side. What an app keeps is a field of a `@save` class; a constant meant
-to be tuned by hand while the app runs is a `@save(to_code=True)` class.
+its module, and `@save(to_code=True)` keeps them in the class's own source.
+For a constant you tune while the app runs, use `@save(to_code=True)`.
+A change in the UI writes the literal where it stands. An edit in the
+source hotswaps into the live class. The code and the data it holds are
+one thing, edited from either side.
+
+**A `draw_any` inspector for settings or style presets.** Give each preset
+its own `@save(to_code=True)` class. Create `dusk = Source(Dusk)` once.
+Call `draw_any(dusk.tree)` or simply `draw_any(dusk)` in the inspector.
+Wrap the preview in `with style(Dusk):`. The [same fields](docs/DESIGN.md#start-with-the-interfaces)
+drive both. Adding a field to the class adds its control.
+
 `to_code` "is meant as an alternative to editing code in a text editor. It's
 inherently unsafe and meant to be": it writes where the class's source is, a
 wheel's site-packages included, and is not to be made safer. The

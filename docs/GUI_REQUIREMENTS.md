@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  For a [`draw_any` inspector for style presets](DESIGN.md#start-with-the-interfaces), give each preset its own `@save(to_code=True)` class. Create `dusk = Source(Dusk)` once, call `draw_any(dusk.tree)` and apply `style(Dusk)` to the preview.
+
 2026-12-17 (Lukas)  Adopt [Essential](ESSENTIAL.md) for ongoing `@gui` work. Carry forward current experiments with their comparisons intact. Leave legacy apps for a separate decision.
 
 2026-12-17 (Lukas)  When a [button press finishes a field edit](GUI_VIEW_GUIDE.md#controls-on-one-line), a replacement such as Reset wins. A step such as +1 adjusts the value just committed. If the field reports no edit, use the caller’s value as the starting point.

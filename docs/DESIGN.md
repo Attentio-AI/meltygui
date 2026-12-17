@@ -14,30 +14,37 @@ For instance, you want to tune the spacing in a running inspector and see
 all its controls respond. Here is the caller in Melty today.
 
 ```python
-from meltygui import os_window, save, style
-from meltygui.rust import draw_any, style_editor
+from meltygui import Source, columns, os_window, save, style
+from meltygui.rust import draw_any
 
 
-class Look:
+@save(to_code=True)
+class Dusk:
     margin = 2
+    background = (0.12, 0.04, 0.18)
+
+
+dusk = Source(Dusk)
 
 
 @save
 class Camera:
-    settings = {"Exposure": 0.5, "Tracking": True}
+    settings = {"Exposure": 0.5, "Aperture": 2.8}
 
 
 @os_window
 def inspector():
-    style_editor(Look)
-    with style(Look):
-        draw_any(Camera.settings, expand=1)
+    with columns(("Style", "Camera")) as panes:
+        with panes.cell("Style"):
+            draw_any(dusk.tree)
+        with panes.cell("Camera"), style(Dusk):
+            draw_any(Camera.settings, expand=1)
 ```
 
-Drag the margin. The editor stays outside the style it changes. Add
-`font_size = 2` to `Look`. How many calls did you have to change? Both
-the editor and the drawing already use the same class. To keep literal
-edits in the class's own source, decorate `Look` with `@save(to_code=True)`.
+Drag the margin. The camera controls move and the inspector stays put.
+Look at the literal in `Dusk` after the drag. Now add `font_size = 2`
+to the class and run the example again. How many calls did you change?
+`draw_any` edits the class's source and `style` reads the same live class.
 
 **Try the next call from memory.** If you know
 `changed, enabled = draw_bool(enabled)`, can you write the equivalent for a
