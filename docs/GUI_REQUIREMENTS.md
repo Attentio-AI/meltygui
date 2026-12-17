@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-17 (Lukas)  Keep selection inline in `draw_tabs` so the press and its effect are readable together.
+
 2026-12-17 (Lukas)  Publish [`draw_tabs`](GUI_VIEW_GUIDE.md#tabs) in MeltyGUI. Show selection through the tab background alone. Keep the label color unchanged and omit the underline.
 
 2026-12-17 (Lukas)  For a [`draw_any` inspector for style presets](DESIGN.md#start-with-the-interfaces), give each preset its own `@save(to_code=True)` class. Create `dusk = Source(Dusk)` once, call `draw_any(dusk)` and apply `style(Dusk)` to the preview.

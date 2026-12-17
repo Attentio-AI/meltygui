@@ -39,19 +39,6 @@ def draw_tab(input_value: str, selected=False, width=0.0, height=0.0, canvas=Non
     return pressed, input_value
 
 
-def select_many(selection, choice, shift):
-    if not shift:
-        only = [choice]
-        if selection == only:
-            return False
-        selection[:] = only
-    elif choice in selection:
-        selection.remove(choice)
-    else:
-        selection.append(choice)
-    return True
-
-
 def fit(choices, width):
     """In a single fixed row, leave short tabs intact and divide the remaining space among long ones."""
     widths = [imgui.core._box_text(text).x + 2 * INSET for text, _ in choices]
@@ -93,8 +80,17 @@ def draw_tabs(input_value: object = None, options=(), label=str, width=0.0, heig
                                    width=wide, height=tall, return_extras=True)
         if not pressed:
             continue
-        if multiple:
-            changed = select_many(value, choice, tab.shift)
-        elif not selected:
-            changed, value = True, choice
+        if not multiple:
+            if selected:
+                continue
+            value = choice
+        elif not tab.shift:
+            if selected and len(value) == 1:
+                continue
+            value[:] = [choice]
+        elif selected:
+            value.remove(choice)
+        else:
+            value.append(choice)
+        changed = True
     return changed, value

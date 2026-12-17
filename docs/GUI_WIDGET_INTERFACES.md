@@ -48,8 +48,7 @@ now holds no paths. A subsequent click still edits a list.
 
 The tab under the pointer reads Shift at press time. Its transient
 `shift` parameter reaches the strip through `return_extras=True`. The strip
-returns the chosen value for a single selection. For multiple selection,
-`select_many` edits the caller's list in place.
+handles the press inline, returning one value or editing the caller's list in place.
 Giving every tab the mutable list caused duplicate renders in the first
 sketch. Each tab now receives just its title and selected state.
 Only the background changes on selection. The style in the caller changes
