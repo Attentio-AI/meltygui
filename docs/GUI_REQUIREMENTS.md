@@ -737,6 +737,13 @@ rust is finally fast enough"). Current numbers:
   only `@render_func` views. (11-25)
 - **Rust routes, Python draws.** The value views (`draw_int`, `draw_float`,
   `draw_bool`, `draw_str`) are small Python `@gui` functions. (11-07)
+- **Bounded numbers**: "I want to drag a number, reverse at its bound, or
+  type an exact value." `draw_float(x, min_value=-2.0, max_value=4.0,
+  speed=0.01)` and `draw_int` alike (`speed` per pixel); a drag held past a
+  bound counts again from the bound, so turning back moves the value at once.
+  `draw_int_slider` and `draw_float_slider` are bounded tracks: a press sets
+  the value under the pointer, a double click types one. A typed value is held
+  to the bounds. (12-17)
 - **`draw_collection` draws anything keyed.** It began as dicts only, then:
   "Anything that looks like a dict should be renderable with draw_collection."
   (11-12)

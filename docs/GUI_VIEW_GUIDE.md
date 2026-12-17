@@ -1022,7 +1022,7 @@ What is there already:
 
 | Need | Use |
 | --- | --- |
-| A bool, number or line of text to edit | `draw_bool`, `draw_int`, `draw_float`, `draw_str` from `meltygui.rust` |
+| A bool, number or line of text to edit | `draw_bool`, `draw_int`, `draw_float`, `draw_str` from `meltygui.rust`; bounded numbers take `min_value`, `max_value` and `speed`, a track is `draw_int_slider` / `draw_float_slider` |
 | Any value, nested dicts and lists, dataclasses | `meltygui.rust.draw_any(value, name=...)`; a view of your own for a type, a key name or a shape is `@is_default_for(...)` above `@gui` |
 | Code or long text | `draw_editor(Source(path))`, from `meltygui.rust` ([NATIVE_EDITOR.md](NATIVE_EDITOR.md#using-draw_editor)) |
 | Editable properties, settings or code as a tree | `draw_any(source)` for the file, `draw_any(source["Knobs"])` for one branch after loading ([example](../examples/gui_editor_tree.py)) |

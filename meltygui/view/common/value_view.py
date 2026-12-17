@@ -4,7 +4,11 @@
 
 - `draw_bool`: a chip; a press flips it.
 - `draw_int`, `draw_float`: drag sideways to change the number, click to type one. Enter takes what was
-  typed, Escape drops it, so does leaving the field with something that is no number.
+  typed, Escape drops it, so does leaving the field with something that is no number. `min_value` and
+  `max_value` bound it (a drag held past a bound turns back the moment the pointer does), `speed` is
+  what one pixel of drag adds.
+- `draw_int_slider`, `draw_float_slider`: a track from `min_value` to `max_value`; a press puts the
+  value under the pointer and a drag follows it, a double click types one.
 - `draw_str`: click to type; every keystroke is returned, Escape brings back the text it started with.
 - `draw_none` and `draw_value` (whatever has no view of its own): read only.
 - An enum's view is its own file (enum_view.py), a colour's too (color_picker_view.py).
@@ -28,6 +32,7 @@ unless its caller gives a height, so it follows a font rule (`style(font_size=..
 value views out in rows measures them with `row()` in its body; `ROW` is that height at the UI
 font, for code with no frame to measure in.
 """
+import math
 import reprlib
 import threading
 from collections import namedtuple
@@ -275,11 +280,27 @@ def draw_bool(input_value: bool, editable=True, width=0.0, height=0.0, canvas=No
     return flipped, value
 
 
-def number(value, tint, shown, step, editable, width, height, cache, draw_state, field, start, event):
+def clamp(value, low, high):
+    """`value` held inside `low` and `high`; a bound that is None does not hold."""
+    if high is not None and value > high:
+        value = high
+    if low is not None and value < low:
+        value = low
+    return value
+
+
+def places(step):
+    """Decimals that show a multiple of `step` without float noise (0.01 -> 3)."""
+    step = abs(step)
+    return max(0, math.ceil(-math.log10(step)) + 1) if 0. < step < 1. else 0
+
+
+def number(value, tint, shown, moved, low, high, editable, width, height, cache, draw_state, field, start, event):
     """The body `draw_int` and `draw_float` share: returns the value after this run's input, of the
-    type it came in. `shown(value)` is its text, `step(start)` what one notch of a drag adds to a
-    value that started at `start`. `field` is the typing session, `start` the value a held press
-    began at."""
+    type it came in. `shown(value)` is its text, `moved(base, pixels)` the value a drag of `pixels`
+    makes of `base`. `field` is the typing session, `start` a held press: (the value it counts from,
+    the `total_dx` it counts from). A drag past `low` or `high` moves `start` to the bound and to the
+    pointer, so turning back moves the value at once."""
     kind = type(value)
     was = field
     began = start
@@ -290,7 +311,7 @@ def number(value, tint, shown, step, editable, width, height, cache, draw_state,
     def take():
         """The number typed, or the value as it was."""
         try:
-            return kind(field.text.strip())
+            return kind(clamp(kind(field.text.strip()), low, high))
         except ValueError:
             return value
 
@@ -306,9 +327,13 @@ def number(value, tint, shown, step, editable, width, height, cache, draw_state,
         field.pointer(event)
     elif editable:
         if event.left_mouse_down():
-            start = value
+            start = (value, 0.)
         if event.left_mouse_drag() and start is not None:
-            value = kind(start + int(event.total_dx / NOTCH) * step(start))
+            base, at = start
+            free = moved(base, event.total_dx - at)
+            value = kind(clamp(free, low, high))
+            if value != free:
+                start = (value, event.total_dx)     # held at the bound: count again from here
         if event.left_mouse_clicked():
             field = Field(repr(value), node)    # a click: type the number
         if event.left_mouse_up():
@@ -337,25 +362,120 @@ def number(value, tint, shown, step, editable, width, height, cache, draw_state,
 
 @is_default_for(int)
 @gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field', 'start'), height=None)
-def draw_int(input_value: int, editable=True, field=None, start=None, width=0.0, height=0.0, canvas=None,
-             draw_state=None, cache=None, event=None):
-    """A whole number: drag sideways to change it, click to type it."""
+def draw_int(input_value: int, editable=True, min_value=None, max_value=None, speed=None, field=None, start=None,
+             width=0.0, height=0.0, canvas=None, draw_state=None, cache=None, event=None):
+    """A whole number: drag sideways to change it (one per NOTCH pixels, or `speed` per pixel), click
+    to type it."""
     warm()
     height = high(height, canvas)
-    value = number(input_value, INT, str, lambda start: 1, editable, width, height, cache, draw_state, field, start,
-                   event)
+    rate = 1. / NOTCH if speed is None else speed
+    value = number(input_value, INT, str, lambda base, pixels: base + int(pixels * rate), min_value, max_value,
+                   editable, width, height, cache, draw_state, field, start, event)
     return value != input_value, value
 
 
 @is_default_for(float)
 @gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field', 'start'), height=None)
-def draw_float(input_value: float, editable=True, field=None, start=None, width=0.0, height=0.0, canvas=None,
-               draw_state=None, cache=None, event=None):
-    """A number: drag sideways to change it by hundredths of what it was, click to type it."""
+def draw_float(input_value: float, editable=True, min_value=None, max_value=None, speed=None, field=None,
+               start=None, width=0.0, height=0.0, canvas=None, draw_state=None, cache=None, event=None):
+    """A number: drag sideways to change it by hundredths of what it was (or `speed` per pixel),
+    click to type it."""
     warm()
     height = high(height, canvas)
-    value = number(input_value, FLOAT, lambda value: format(value, DIGITS), lambda start: max(abs(start), 1.0) * FINE,
+    if speed is None:
+        moved = lambda base, pixels: base + int(pixels / NOTCH) * max(abs(base), 1.) * FINE
+    else:
+        digits = places(speed)
+        moved = lambda base, pixels: round(base + pixels * speed, digits)
+    value = number(input_value, FLOAT, lambda value: format(value, DIGITS), moved, min_value, max_value,
                    editable, width, height, cache, draw_state, field, start, event)
+    return value != input_value, value
+
+
+def slider(value, tint, shown, low, high, editable, width, height, cache, draw_state, field, event):
+    """The body `draw_int_slider` and `draw_float_slider` share: a track from `low` to `high`. A press
+    puts the value under the pointer and a drag follows it (past an end it holds there, and turns
+    back with the pointer); a double click types a value. Returns the value of the type it came in."""
+    kind = type(value)
+    was = field
+    node = cache.current
+    if field is not None and field.node != node:
+        field = None
+    low, high = min(low, high), max(low, high)
+    span = high - low
+    room = max(width - 2. * PAD, 1.)            # the track's pixels: PAD at each end reaches a bound
+
+    def at(x):
+        """The value under `x` pixels into the view."""
+        free = low + clamp((x - PAD) / room, 0., 1.) * span
+        return kind(round(free)) if isinstance(value, int) else kind(round(free, places(span / room)))
+
+    def take():
+        try:
+            return kind(clamp(kind(field.text.strip()), low, high))
+        except ValueError:
+            return value
+
+    pressed = event.keys()
+    text = event.text()
+    event.reach(0.0, 0.0, width if editable else 0.0, height)
+    if event.focus_lost() and field is not None:
+        value = take()
+        field = None
+    if editable and field is not None:
+        field.pointer(event)
+    elif editable:
+        if event.left_mouse_double_clicked():
+            field = Field(repr(value), node)    # a double click: type the number
+        elif event.left_mouse_down() or event.left_mouse_drag():
+            value = at(event.x)
+    if field is not None and (pressed or text):
+        done = field.typed(pressed, text)
+        if done == 'take':
+            value = take()
+        if done is not None:
+            field = None
+    if field is not was:
+        draw_state.field = field
+    table = look(tint)
+    draw_list = imgui.get_window_draw_list()
+    y = box(draw_list, table, width, height)
+    if field is not None:
+        field.paint(draw_list, table, width, height, y)
+        return value
+    # Lever: the filled part of the track and its grab.
+    grab = PAD + clamp((value - low) / span if span else 0., 0., 1.) * room
+    draw_list.add_rect_filled(0., 0., grab, height, table.select, ROUND)
+    draw_list.add_rect_filled(grab - 1., 2., grab + 1., height - 2., table.caret, 1.)
+    label = shown(value)
+    x = max(PAD, (width - imgui.core._box_text(label).x) * .5)
+    draw_list.push_clip_rect(0.0, 0.0, width - PAD, height, True)
+    draw_list.add_text(x, y, table.text, label)
+    draw_list.pop_clip_rect()
+    return value
+
+
+@gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field',), height=None)
+def draw_int_slider(input_value: int, min_value=0, max_value=100, editable=True, field=None, width=0.0, height=0.0,
+                    canvas=None, draw_state=None, cache=None, event=None):
+    """A whole number on a track from `min_value` to `max_value`: press or drag to set it, double
+    click to type it."""
+    warm()
+    height = high(height, canvas)
+    value = slider(input_value, INT, str, min_value, max_value, editable, width, height, cache, draw_state, field,
+                   event)
+    return value != input_value, value
+
+
+@gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field',), height=None)
+def draw_float_slider(input_value: float, min_value=0.0, max_value=1.0, editable=True, field=None, width=0.0,
+                      height=0.0, canvas=None, draw_state=None, cache=None, event=None):
+    """A number on a track from `min_value` to `max_value`: press or drag to set it, double click to
+    type it."""
+    warm()
+    height = high(height, canvas)
+    value = slider(input_value, FLOAT, lambda value: format(value, DIGITS), min_value, max_value, editable, width,
+                   height, cache, draw_state, field, event)
     return value != input_value, value
 
 

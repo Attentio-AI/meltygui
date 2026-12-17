@@ -396,3 +396,92 @@ def test_what_cannot_be_written_is_read_only_and_a_dict_inside_it_is_not(show):
         host.click(*field(row))
     assert data['pair'] == (True, None, {'on': True}) and data['pair'][2] is inner
     assert data['proxy']['on'] is False
+
+
+@pytest.fixture
+def number():
+    """`number(view, value, **arguments)`: a host drawing a number view 220 wide in its corner."""
+    hosts = []
+
+    def make(view, value, **arguments):
+        hosts.append(Host(view, input_value=value, name='number', left=0., top=0., width=220., height=22.,
+                          **arguments))
+        return hosts[-1]
+    yield make
+    for host in hosts:
+        host.close()
+
+
+def test_a_bounded_drag_holds_at_its_bound_and_turns_back_at_once(number):
+    from meltygui.rust import draw_float
+    host = number(draw_float, 1.0, min_value=-2.0, max_value=4.0, speed=0.01)
+    host.frame((50, 10), True)
+    host.frame((90, 10), True)
+    assert value(host) == pytest.approx(1.4)
+    host.frame((600, 10), True)                                # far past the top
+    assert value(host) == 4.0
+    host.frame((590, 10), True)                                # ten pixels back: off the bound at once
+    assert value(host) == pytest.approx(3.9)
+    host.frame((-2000, 10), True)
+    assert value(host) == -2.0
+    host.frame((-1980, 10), True)
+    host.frame((-1980, 10), False)
+    assert value(host) == pytest.approx(-1.8) and repr(value(host)) == '-1.8'
+
+
+def test_a_bounded_int_drag_and_a_typed_value_outside_the_bounds(number):
+    from meltygui.rust import draw_int
+    host = number(draw_int, 2, min_value=-2, max_value=4, speed=.25)
+    drag(host, 50, 58)                                         # two steps of four pixels
+    assert value(host) == 4 and type(value(host)) is int
+    drag(host, 50, 30)
+    assert value(host) == -1
+    host.click(60, 10)
+    host.frame(text='-9')
+    host.frame(keys=[ENTER])
+    assert value(host) == -2, 'typed past a bound: the bound'
+
+
+@pytest.mark.parametrize('name, low, high, kind', [('draw_int_slider', -2, 4, int),
+                                                   ('draw_float_slider', -2.0, 4.0, float)])
+def test_a_slider_follows_the_pointer_and_holds_at_its_ends(number, name, low, high, kind):
+    import meltygui.rust
+    host = number(getattr(meltygui.rust, name), low, min_value=low, max_value=high)
+    host.frame((110, 10), True)                                # the middle of the track
+    assert value(host) == pytest.approx(1.0, abs=.05) and type(value(host)) is kind
+    host.frame((900, 10), True)
+    assert value(host) == high
+    host.frame((-300, 10), True)
+    assert value(host) == low
+    host.frame((-300, 10), False)
+    host.click(110, 10)
+    host.frame((110, 10), True)                                # the second press: type
+    host.frame((110, 10), False)
+    host.frame(text='3')
+    host.frame(keys=[ENTER])
+    assert value(host) == 3 and type(value(host)) is kind
+    host.frame((110, 10), True)
+    host.frame((110, 10), False)
+    host.frame((110, 10), True)
+    host.frame((110, 10), False)
+    host.frame(text='99')
+    host.frame(keys=[ENTER])
+    assert value(host) == high
+
+
+@pytest.mark.parametrize('name', ['draw_int_slider', 'draw_float_slider', 'draw_int', 'draw_float'])
+def test_a_number_view_draws_with_no_value_and_with_an_empty_range(name):
+    import meltygui.rust
+    view = getattr(meltygui.rust, name)
+    bare = Host(view, name='bare', left=0., top=0., width=120., height=22.)
+    try:
+        assert bare.result[0] is False
+        flat = Host(view, input_value=1, min_value=1, max_value=1, name='flat', left=0., top=0., width=120.,
+                    height=22.)
+        flat.frame((60, 10), True)
+        flat.frame((90, 10), True)
+        flat.frame((90, 10), False)
+        assert flat.arguments['input_value'] == 1
+        flat.close()
+    finally:
+        bare.close()
