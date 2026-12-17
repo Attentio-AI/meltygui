@@ -1,5 +1,7 @@
 # Rust `@gui`: requirements and design decisions
 
+2026-12-16 (Lukas)  In [views that support multiple selection](GUI_WIDGET_INTERFACES.md#single-and-multiple-selection), passing a list as `input_value` selects that mode, even for an empty list. `choices=` holds the available values in either mode.
+
 2026-12-16 (Lukas)  Use `choices=` for the available values in selection views. Design the [widget interfaces](GUI_WIDGET_INTERFACES.md) before comparing implementations. Build reusable views in layers so authors can compose them from memory and style their parts.
 
 2026-12-16 (Lukas)  Separate relative styling, layout understanding and placement, differentiation and source discovery, and live editing in the [three implementation comparisons](GUI_STYLING_REIMPLEMENTATION.md). Put all additional framework usage in `~/Desktop/relative-styles` and point the same callers at each experimental worktree.

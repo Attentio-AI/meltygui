@@ -1,8 +1,8 @@
 # Widget interfaces you can write from memory
 
 **16 December 2026. Interface review before implementation.** Lukas chose
-`choices=` for selection views. The rest of this page compares existing calls
-and proposals. The [public view guide](GUI_VIEW_GUIDE.md#12-public-views-publish-what-you-build-use-what-exists)
+`choices=` for available values and a list as the input for multiple
+selection. This page compares existing calls and proposals. The [public view guide](GUI_VIEW_GUIDE.md#12-public-views-publish-what-you-build-use-what-exists)
 and [published names](../meltygui/rust.py) describe what runs today.
 
 ## Picking a value
@@ -32,9 +32,9 @@ changed, scale = draw_radio(scale, choices={"Half": 0.5, "Full": 1.0})
 changed, panel = draw_list(panel, choices=panels, label=title)
 ```
 
-Return the selected object. Two different paths can have the same basename.
-An empty collection or a filtered-out selection leaves the input unchanged.
-The caller can pass `None` for no selection. A dropdown also understands
+For single selection, return the selected object. Two different paths can
+have the same basename. Empty choices or a filtered-out selection leave
+the input unchanged. Pass `None` for no single selection. A dropdown also understands
 nested dictionaries as submenus. The shared calls above use flat choices.
 
 **Proposed return behavior.** For a single selection, picking the current
@@ -42,25 +42,34 @@ value returns `(False, input_value)`. The present dropdown reports a pick
 even on the current value. Check callers that rely on that event before
 changing it. A button or a menu command can fire repeatedly.
 
-### Multiple tabs
+### Single and multiple selection
 
-The [old tab bar](../meltygui/view/tab_view.py) took selected tabs as a list.
-Lukas's April 2 brief used `input_value` and `collection` and asked for
-Shift to toggle membership. The [old dropdown](../meltygui/view/dropdown_view.py)
-used `collection` too. The December Cleanslate sketch uses one current tab
-and `choices=`. Keep the latter spelling across the family.
+**Decided.** For a view that supports both modes, the type of `input_value`
+determines the mode. Pass one value for single selection or a list for
+multiple selection. Both `[]` and `["Code"]` are multiple selections.
+`choices=` can be a list in either mode.
 
 ```python
-changed, tab = draw_tabs(tab, choices=tabs)
-changed, selected_tabs = draw_tabs(selected_tabs, choices=tabs)
+@save
+class Workspace:
+    tab = "Code"
+    selected_tabs = ["Code"]
+    selected_files = []
+
+
+changed, Workspace.tab = draw_tabs(Workspace.tab, choices=tabs, name="current")
+changed, Workspace.selected_tabs = draw_tabs(Workspace.selected_tabs, choices=tabs, name="compare")
+changed, Workspace.selected_files = draw_list(Workspace.selected_files, choices=files)
 ```
 
-**Open for review.** I'd try a single value for one selection and a list for
-multiple selections in tabs and lists. An ordinary click replaces the
-selection. Shift toggles one member. Preserve the caller's list in place,
-including when it becomes empty. The cost is that a list itself is ambiguous
-as a single choice. If we need to select list objects, the alternative is a
-separate multi-select call. Radio buttons edit one value.
+Edit the caller's list in place and return that same list. Clearing it keeps
+the view in multi-select mode. Report a change only when the selection
+changes. To select a list as one item, use a stable key for the choice and
+look up the list by that key.
+
+**Proposed gestures for tabs and lists.** A click replaces the selection.
+Shift-click toggles one member, as in the [old tab bar](../meltygui/view/tab_view.py)
+and Lukas's April 2 brief. Radio buttons still select one value.
 
 ### Editing the collection itself
 
