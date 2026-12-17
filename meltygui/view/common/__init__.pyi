@@ -9,8 +9,16 @@ from . import enum_view as enum_view
 from . import error_view as error_view
 from . import function_view as function_view
 from . import icon_picker_view as icon_picker_view
+from . import job_view as job_view
 from . import layout_inspector_view as layout_inspector_view
+from . import log_view as log_view
+from . import pager_view as pager_view
+from . import progress_view as progress_view
+from . import queue_view as queue_view
+from . import search_box_view as search_box_view
+from . import stepper_view as stepper_view
 from . import style_editor_view as style_editor_view
+from . import text_view as text_view
 from . import texture_view as texture_view
 from . import tiles_view as tiles_view
 from . import value_view as value_view
