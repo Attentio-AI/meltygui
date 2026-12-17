@@ -524,7 +524,7 @@ class RetainedGui:
         font_here = getattr(self.imgui, 'style_font', None) or int
 
         @wraps(func)
-        def wrapper(input_value=ABSENT, /, *more, **kwargs):
+        def wrapper(input_value=ABSENT, /, *more, _before=None, **kwargs):
             if more:
                 bind_positional(func, names, first, more, kwargs)
             elif input_value is ABSENT and first in kwargs:
@@ -564,7 +564,7 @@ class RetainedGui:
             outcome = declared.declare(parent, renderer_id, keyed, key, kwargs.get('name', decoration_name),
                                        stamp,
                                        (scope is None or scope[0].owner != parent) and not (telling and parent in telling),
-                                       True,       # unbound: no host places the view itself
+                                       _before is None,
                                        not geometry.frozen, self.auto_layout, input_value, kwargs,
                                        geometry.bindings)
             kind = type(outcome)
@@ -888,6 +888,11 @@ class RetainedGui:
             changed, value, w, h, pull = graph.conclude(node)
             if pull is not None:
                 x, y, right, bottom = pull
+            if _before is not None:
+                # Let the preceding field use the measured width before placing this image.
+                _before(w)
+                x, y = imgui.get_cursor_screen_pos()
+                geometry.put(node, (x, y, w, h))
             if popup:
                 self.focus.ran(identity_handle)
             if graphics:

@@ -1171,6 +1171,24 @@ class GuiGeometry:
                 graph.remove(frame[0])
 
 
+def beside(field, value, action, label, *, gap=4., min_field=1.):
+    """Fill up to a wrapped control. Return both ordinary results in reading order."""
+    import meltygui_imgui as imgui
+    edit = None
+
+    def before(wrapped):
+        nonlocal edit
+        available = imgui.get_content_region_available_width()
+        room = available - gap - wrapped
+        if room >= min_field:
+            edit = field(value, width=room)
+            imgui.same_line(spacing=gap)
+        else:
+            edit = field(value, width=available)
+
+    end = action(label, width=None, _before=before)
+    return edit, end
+
 def columns(keys, *, key='columns', sizes=None, mins=None, maxes=None, fixed=None, padding=4.):
     from meltygui.core.rendering.gui_prototype import _window
     window=_window.get()

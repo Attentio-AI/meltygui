@@ -38,6 +38,7 @@ from meltygui.hdr_color import HDR as HDR
 from meltygui.hdr_color import PERCEPTUAL as PERCEPTUAL
 from meltygui.hdr_color import SRGB as SRGB
 from meltygui.hdr_color import SRGB_PLUS as SRGB_PLUS
+from meltygui.core.rendering.gui_layout_prototype import beside as beside
 from meltygui.core.rendering.gui_layout_prototype import columns as columns
 from meltygui.core.rendering.gui_layout_prototype import rows as rows
 from meltygui.model.source_model import Source as Source

@@ -33,6 +33,7 @@ from meltygui.hdr_color import SRGB_PLUS
 
 # Public views have their own table in meltygui.rust.
 _LAZY_EXPORTS = {
+    'beside': ('meltygui.core.rendering.gui_layout_prototype', 'beside'),
     'columns': ('meltygui.core.rendering.gui_layout_prototype', 'columns'),
     'rows': ('meltygui.core.rendering.gui_layout_prototype', 'rows'),
     'Source': ('meltygui.model.source_model', 'Source'),
