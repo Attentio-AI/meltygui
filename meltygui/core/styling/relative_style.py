@@ -252,7 +252,7 @@ from contextvars import ContextVar
 from threading import get_ident
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
-from meltygui.core.styling import class_style, effect as effects, style_calls
+from meltygui.core.styling import class_style, effect as effects, local_style, style_calls
 from meltygui.core.styling.class_style import MISSING
 from meltygui.core.styling.style_table import EMPTY
 
@@ -396,8 +396,33 @@ def _shift(amount):
     return rule
 
 
+class _Kept:
+    """What local_style.py asks of this file: the rule of an offset, and the arguments of a rule."""
+    shift = staticmethod(lambda amount: _shift(amount))
+    arguments = staticmethod(lambda rule: _arguments(rule))
+
+
+def _local(value, level, convert):
+    """A property as one layer of local_style.py: a rule, an offset, or the stops of a list."""
+    name = {corners: 'radius', colour: 'background', _sides: 'margin', _width: 'outline'}[convert]
+    if callable(value):
+        named(value)
+        return local_style.alone(name, kept(value), _Kept)
+    if not isinstance(value, list):
+        return local_style.alone(name, convert(value), _Kept)
+    if not value:
+        raise TypeError(f'{name} needs at least one stop')
+    for stop in value:
+        if callable(stop):
+            named(stop)
+    return local_style.alone(name, local_style.Stops([kept(stop) if callable(stop) else convert(stop) for stop in value],
+                                                     kept(level) if callable(level) else level), _Kept)
+
+
 def _fills(value, level, convert):
     """A literal offsets the original value. Only a rule can compound at each level."""
+    if local_style.LOCAL:
+        return _local(value, level, convert)
     if callable(value):
         named(value)
         return kept(value)
@@ -635,7 +660,8 @@ def recheck(rule, levels, node):
     is another one, the views drawn with the old ones run again (`Levels.turn`)."""
     binding = sys.modules.get('meltygui_imgui')
     changed = getattr(binding, 'style_changed', None)
-    if changed is not None and changed(rule):
+    # (No context yet: a style opened before the first window. The binding reads the frame count of one.)
+    if changed is not None and binding.get_current_context() is not None and changed(rule):
         for surface in SURFACES:
             surface.turn(rule, node if surface is levels else 0)
 
@@ -924,6 +950,8 @@ def _layer(name, outer, inner):
         return inner if outer is None else outer
     if name not in SHAPES:
         return inner  # FontRun carries font offsets across scopes.
+    if local_style.LOCAL:
+        return local_style.layer(name, outer, inner, _Kept)
     add = getattr(inner, '_offset', None) if callable(inner) else inner
     base = getattr(outer, '_offset', None) if callable(outer) else outer
     if base is not None and add is not None:
@@ -1030,7 +1058,9 @@ def recorder(base):
     """The binding's DrawCapture, told its style as each run begins."""
     cascades = hasattr(base, 'cascaded')    # meltygui-imgui 2.0.14: the fills a view writes take the margin
     rescrolls = hasattr(base, 'rescroll')   # its containers are found where a view that scrolls draws them
-    measured = hasattr(getattr(sys.modules.get('meltygui_imgui'), 'core', None), '_layout_commit')
+    # The measured layout (layout_style.py: source analysis, a solver, a second run) is off under local styles.
+    measured = (hasattr(getattr(sys.modules.get('meltygui_imgui'), 'core', None), '_layout_commit')
+                and not local_style.LOCAL)
     class Capture(base):
         levels = None       # the Levels of its surface, held weakly and called to read it: a recorder keeps no surface
         node = 0
@@ -1473,8 +1503,9 @@ class Levels:
                 result = _layer(kind, rule, result)
                 if pushed:
                     result = _layer(kind, (pushed.get(node) or NOTHING).get(kind), result)
-                if callable(result) and not hasattr(result, '_offset') and not hasattr(result, '_palette'):
-                    return result
+                if (callable(result) and not hasattr(result, '_offset') and not hasattr(result, '_palette')
+                        and not local_style.LOCAL):
+                    return result       # (a local layer reads the ones around it: every scope up to the root counts)
             else:
                 if rule is None and pushed:
                     rule = (pushed.get(node) or NOTHING).get(kind)
