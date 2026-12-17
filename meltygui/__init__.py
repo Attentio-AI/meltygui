@@ -39,11 +39,15 @@ _LAZY_EXPORTS = {
     'gui': ('meltygui.core.rendering.gui_prototype', 'gui'),
     'os_window': ('meltygui.core.rendering.gui_prototype', 'os_window'),
     'context_menu': ('meltygui.core.input.context_menu', 'context_menu'),
-    'style': ('meltygui.core.styling.relative_style', 'style'),
+    'style': ('meltygui.core.styling.layers', 'style'),
     'inspect_layout': ('meltygui.core.styling.layout_inspector', 'inspect_layout'),
     'effect': ('meltygui.core.styling.effect', 'effect'),
     'gui_module': ('meltygui.core.rendering.gui_module', 'gui_module'),
 }
+
+
+if os.environ.get('MELTY_STYLE') == 'stock':
+    _LAZY_EXPORTS['style'] = ('meltygui.core.styling.relative_style', 'style')
 
 
 def __getattr__(name):

@@ -20,8 +20,11 @@ from meltygui.core.rendering.gui_prototype import (
     _bind_native, _new_native, _renderer_name, _check_position_arguments, ABSENT, VIEWS, positional, bind_positional)
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
-from meltygui.core.styling import relative_style
+from meltygui.core.styling import layers, relative_style
 from meltygui.core.rendering.keyed import KeyPath
+
+# Which engine draws relative styles (core/styling/layers.py: `ON`): the layered contexts, or the stock Levels.
+styling = layers if layers.ON else relative_style
 
 
 def _same(a, b):
@@ -216,7 +219,7 @@ class RetainedGui:
         self.captures = {}
         # The relative styles of this surface (`@style`, core/styling/relative_style.py): it makes the
         # captures, which hand their draw lists to it, and moves a tint with its level.
-        self.levels = relative_style.Levels(self)
+        self.levels = layers.Styles(self) if layers.ON else relative_style.Levels(self)
         self.states = {}
         self.backgrounds = {}
         self.texture_refs = {}
@@ -387,7 +390,7 @@ class RetainedGui:
         # The font an immediate root's `@style` gives, for the text its body draws.
         if self.levels.classes:
             self.levels.classes.pop(0, None)
-        lettered = bool(relative_style.STYLES) and self.levels.enter()
+        lettered = bool(styling.STYLES) and self.levels.enter()
         try:
             yield self
         except BaseException:
@@ -403,7 +406,7 @@ class RetainedGui:
             if lettered:
                 self.levels.leave()
             self.frame_roots = None
-            if relative_style.EDITS[0] != self.levels.edits and self.request_frame:
+            if styling.EDITS[0] != self.levels.edits and self.request_frame:
                 # A rule was written since this frame's input pass began: the next frame is its.
                 self.request_frame()
             if self.due:
@@ -522,6 +525,7 @@ class RetainedGui:
         telling = levels.telling
         # The binding's number for the font in force where a view is called (0 with a binding that has none).
         font_here = getattr(self.imgui, 'style_font', None) or int
+        layered, context_stamp, root_context, now = layers.ON, layers.STAMP, layers.ROOT, layers.NOW
 
         @wraps(func)
         def wrapper(input_value=ABSENT, /, *more, **kwargs):
@@ -547,11 +551,15 @@ class RetainedGui:
                 keyed, key = decoration_keyed, decoration_key
             parent = stack[-1] if stack else 0
             geometry, graph = self.geometry, self.graph
+            if layered and now[0].spaces:
+                # Under a margin the view is placed by its leading sides, before its place is read (layers.py: `Styles.lead`).
+                levels.lead(kwargs)
             # The font in force at this call, and the epoch of what runs every view, are part of
             # what was remembered for it: under another one nothing remembered applies, and the
             # view runs again (below).
             around = self.atlas + font_here()
-            stamp = around + generation[0]
+            # The style context in force is one more thing a call is remembered under (layers.py: `STAMP`).
+            stamp = (around + generation[0]) ^ context_stamp[0]
             # One native crossing resolves the identity and, for a call whose
             # keyword arguments, flow position and state geometry match the
             # remembered resolution, declares the view again. A child under an
@@ -784,10 +792,16 @@ class RetainedGui:
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
             pending, dirty = flags & 1, flags & 2
-            if relative_style.OPEN[0] or self.levels.pushed:
+            if layered:
+                # The context in force is this view's from here on, as an argument is (layers.py: `Styles.call`).
+                if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
+                        and levels.call(node, around)):
+                    graph.invalidate_node(node)
+                    dirty = True
+            elif relative_style.OPEN[0] or self.levels.pushed:
                 # A style pushed around this call (`with style(...)`) is this view's from here on.
                 if self.levels.tell(node, parent): dirty = True
-            if levels.lettered.get(node) != around and levels.letter(node, around):
+            if not layered and levels.lettered.get(node) != around and levels.letter(node, around):
                 # Another font is in force around this call than the view was drawn under, or
                 # every view runs again (`epoch`).
                 graph.invalidate_node(node)
@@ -1042,7 +1056,7 @@ class RetainedGui:
         background = tuple(tint) + ((1.,) if len(tint) == 3 else ())
         if len(background) != 4 or any(not math.isfinite(c) for c in background) or not 0 <= background[3] <= 1:
             raise ValueError('prototype tint must be RGB or RGBA: an extended sRGB colour, alpha in 0..1')
-        return self.levels.tint(background) if relative_style.STYLES or self.levels.blocks else background
+        return self.levels.tint(background) if styling.STYLES or self.levels.blocks else background
 
     def _commit_regions(self, node):
         # Hit regions staged by the body replace the previous execution's.
@@ -1057,6 +1071,12 @@ class RetainedGui:
         if geometry.frames:
             geometry.captured(node)
         if resized:
+            # A scroll view skips ordinary child resizes. When a wrapping child
+            # ran alone, its caller still placed the next row at the old height.
+            if old_height != height and self.invocations[node][1].get('height', 0) is None:
+                parent = self.graph.parent(node)
+                if parent and parent not in self.stack and self.graph.is_scrollable(parent) and not self.graph.is_portal(node):
+                    self.wake_next(parent)
             self.layout_log.append((self.declarations[node].func.__name__, node,
                                     (old_width, old_height), (width, height)))
             if self.request_frame:
@@ -1346,6 +1366,8 @@ class RetainedGui:
             self.levels.lettered.pop(node, None)
             self.levels.classes.pop(node, None)
             self.levels.changed.discard(node)
+            if layers.ON:
+                self.levels.retire(node)
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""
