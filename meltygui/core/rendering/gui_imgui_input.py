@@ -219,7 +219,7 @@ class ImGuiInput:
                         and context_menu.nearer(cache, target, self.grab)):
                     self.grab = None        # a view with a menu is nearer than the one that asked: the click is the menu's
             if 0 in pressed:
-                cache.focus.take(self.owner(target, KEYS))
+                cache.focus.take(self.owner(target, KEYS), target)
             if scrolled:
                 node = self.owner(target, SCROLL)
                 if node is not None:
@@ -367,7 +367,7 @@ class ImGuiInput:
                 focus.escape(self.keys)
         if inputs:
             self.deliver(position, buttons, old, wheel, modifiers, scrolled)
-        if context_menu.MENUS:
+        if context_menu.MENUS or context_menu.inspection.VIEW:
             self.right_click(position, buttons)
         if self.keys:
             self.keys.clear()

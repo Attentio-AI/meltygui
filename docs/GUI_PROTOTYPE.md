@@ -444,407 +444,68 @@ ever replaced). Closing a menu that was opened inside a popup which takes no
 keys closes that popup too: a defect of the popup rules, not of the menu
 (`52bf7426ee1f`).
 
-### Default views: `draw_any`
+### Inspection (experiment `inspect-surface`, 2026-12-16)
 
-`draw_any` draws a value with the view registered for it and is called like that view. A value
-that is read by keys goes to `draw_collection`, which draws every item the same way; such a value
-among them is a branch that a press opens.
+`meltygui.inspection_gui(view)`, once at module level, makes every `@gui` view
+answer a right click with its inputs: `view` is an ordinary `@gui` function of
+a dict, drawn as a pane beside the context menu
+([inspection.py](../meltygui/core/input/inspection.py)). The dict is an
+`Inputs` ([inputs_model.py](../meltygui/model/inputs_model.py)): what the
+caller passes, by parameter, and a write goes to the code that determines the
+value and shows live. Try [inspect_inputs.py](../examples/inspect_inputs.py)
+and [inspect_surface_rows.py](../examples/inspect_surface_rows.py).
 
-What is read by keys is decided by type, in [keyed.py](../meltygui/core/rendering/keyed.py): a dict
-and anything with `keys`, `__getitem__` and `__len__` (a mapping proxy, `UserDict`, `ChainMap`, an
-h5py group, a DataFrame), a list, a tuple and a deque by index, a dataclass and a named tuple by
-their fields, a `SimpleNamespace` and a `DictConversion` by their attributes. A type's `Keyed` is
-four functions (`keys`, `get`, `put`, `count`) and is all `draw_collection` knows of it; without a
-`put` (a mapping proxy, a frozen dataclass) its values are read only. Plain tuples are rebuilt
-on edit up to the nearest writable parent or returned to the caller. Another type is one
-registration, by type or by name:
-
-```python
-from meltygui.rust import keyed_as
-
-keyed_as('Module', keys=lambda module: [name for name, _ in module.named_children()], get=getattr)
-```
-
-A view registered for the type, a shape or the name still wins over `draw_collection`.
-The code of a `Source` is such a value: `draw_any(source.tree)` draws it as keys and values, and an
-edit there is a splice of the text ([Native editor](NATIVE_EDITOR.md#sourcetree-the-code-as-keys-and-values)).
-
-```python
-from meltygui.rust import Shaped, draw_any, is_default_for
-
-@is_default_for('tint', Shaped(tuple, (3,), float))     # a name and a shape; a type works the same
-@gui(listen=())
-def swatch(input_value: tuple, width=0., height=0.):
-    ...
-
-changed, settings = draw_any(settings, name='settings', expand=2, left=8, top=40, width=420, height=600)
-```
-
-The public names are in `meltygui.rust` ([rust.py](../meltygui/rust.py)): `draw_any`,
-`is_default_for`, `Shaped`, `Keyed`, `keyed_as`, `draw_collection` and the value views. Importing it loads nothing; a
-name is loaded from its module when it is first asked for.
-
-`@is_default_for` goes above `@gui` and takes types, names and `Shaped` patterns in any mix. The
-most specific registration wins: the name the value is drawn under (`name=`, or its key in a dict),
-then its shape, then its type and base classes, then `Keyed` (every type that is read by keys),
-then `object`. A string also matches a type by its `__name__`, for
-types the registering module should not import. A later registration replaces an earlier one, so
-an app overrides a built in view. The built in ones are `draw_bool`, `draw_int`, `draw_float`,
-`draw_str`, `draw_none` and `draw_value` (a bounded `repr` for the rest) in
-[value_view.py](../meltygui/view/common/value_view.py), and `draw_collection` in
-[dict_view.py](../meltygui/view/common/dict_view.py). Each module's docstring says how to change it.
-
-Cost (`tests/benchmark_gui_any.py`, hidden window, no swap, 2026-11-12): routing a value takes about
-0.1 us. A dict's frame does not depend on its size, 1,000 against 1,000,000 entries: idle 0.2 ms,
-a wheel step 0.5 ms, a fling of 30 rows a frame 1.1 ms, dragging a number 0.4 ms, a typed character
-0.4 to 0.5 ms, opening a branch 1.2 ms. The frame a dict is first shown in lists its keys: 1.5 ms at
-1,000 entries, 2.5 ms at 100,000, 15 to 18 ms at 1,000,000.
-
-Not there yet: rows of different heights, sets, add / delete / reorder,
-search, undo of an edit. (An enum is `draw_enum`, [enum_view.py](../meltygui/view/common/enum_view.py); a colour `draw_color`.) `meltygui.draw_any` is still the legacy one.
-Every row keeps its view state once it was shown, about 1.5 to 3 KB a row (see the known issues).
-
-### Results from other threads
-
-A view whose background result arrived asks for another run. The injected
-`cache` offers two ways, and nothing else of it is safe off the render thread:
-
-```python
-node = cache.current
-wake = lambda: cache.wake(node)        # for a Python thread
-handle, token = cache.waker(node)      # for a native thread that never takes the interpreter lock
-```
-
-`cache.waker` returns a C handle and a token. The native thread calls the handle
-with the token; that queues the token and rouses the window system's event wait
-(`window_api.poke`: GLFW's empty event, the native Wayland wake socket). The
-frame loop turns queued tokens into `cache.wake(node)` in `app.run`,
-`NativeApp.frame` and `cache.flush()`. The queue is `Wakes` in
-[wake.rs](../native/gui_prototype/src/wake.rs); the Python side is `waker`,
-`drain_wakes` and `close_wakes` in `core/windowing/glfw_utils.py`. A Python
-worker that computes between frames must also give way to them:
-`glfw_utils.park()` between pieces of well under a millisecond
-([why](NATIVE_EDITOR.md#rules)).
-
-A model that is read as a plain value (`errors=analysis.errors`) is read in
-its caller's body, so it is the caller that has to run again when a worker
-swaps the value. `Readers`
-([gui_readers.py](../meltygui/core/rendering/gui_readers.py)) does that for
-any model: `readers.note()` in the getter records the view whose body is
-running, `readers.wake()` (thread safe) runs every recorded view again;
-called from a view's body (a source landed in the run tells its models), a
-reader that runs or ran in this frame runs in the next (`wake_next`). A
-host that runs its root on every frame has nothing recorded and gets a frame
-request, as before. Without it a cached root keeps passing the value it read
-on its last run ([test_gui_readers.py](../tests/test_gui_readers.py)).
-
-### Relative layout
-
-The [style guide](GUI_STYLING.md#measured-relative-margins) covers the
-current interface. See the [design direction](GUI_STYLING_REVIEW.md#design-direction)
-for what should survive an edit and the [evidence](GUI_STYLING_EVIDENCE.md)
-for what currently does.
-The [automatic differentiation walkthrough](GUI_LAYOUT_AD.md) follows
-one submission from source reads through directional queries, independent
-inputs and a verified placement. The [experiment plan](GUI_STYLING_EXPERIMENTS.md)
-records which stages are still unverified on ordinary screens.
-
-**Ownership and movement.** In the ImGui binding, `visual_hierarchy.h`
-groups original paint by containment, alignment, repetition and whitespace.
-The first submission starts from an empty tree. On a changed batch the
-grouping pass uses previous neighbors to resolve ambiguous breaks.
-`Tree::update` skips identical submissions. When geometry changes,
-`Partition::memory` adjusts a split threshold using the previous immediate
-owners of two representative leaves. Different rows can share a section
-even when those owners differ. This explains how a rigid translation
-can trigger a new split. See the [paired controls](GUI_STYLING_EVIDENCE.md#history-and-grouping)
-before changing how the hierarchy uses history.
-`visual_paint.h` resolves distinct boundaries per side. The same tree can
-suggest that a chart belongs to a row without telling us whether moving
-the row will grow its panel.
-
-**Measured placement.** [Layout.draw](../meltygui/core/styling/layout_style.py)
-selects the path for a retained scope. The entry point is
-[`_draw_layout`](../meltygui/core/styling/relative_style.py). With the
-measurement binding available, it can run for a margin on a capture that
-is not itself scrolling. An ImGui child inside it may still scroll.
-
-- Native rules handle ordinary supported margins and provide the fallback.
-  Existing fills still supply the levels for relative colors and radii.
-- For eligible Python bodies, [the tracer](../meltygui/core/styling/layout_trace.py)
-  uses [Rust Source](../native/source/src/layout.rs) to trace geometry through
-  helpers and decisions. It prepares a plan and records the executed path.
-  The binding’s `layout.h` and `layout.py` answer questions about edge movement
-  without calling the application again. A change of branch can require a new
-  recording. The retained plan does not cache all possible branches.
-- [Children](../meltygui/core/styling/layout_children.py) observes selected
-  cursor reads, length contributions, wrapping edges and column partitions
-  inside child windows and hosted apps. This path shares allocation checks
-  with the retained solver. It recognizes specific source expressions and
-  can miss an equivalent calculation written through another helper.
-
-**Reading a placement result.** Trace the route before interpreting
-`capture.layout.applied`.
-
-| Entry | What happens |
+| | |
 | --- | --- |
-| [Embedded frame loop](../meltygui/core/rendering/gui_module.py) | `Layout.draw` gives the app the scope for this call. The hosted view calls `Layout.hosted`, which runs `Children.hosted`. `Children.draw` sets `applied` when it records rows or partitions. |
-| Direct body naming `begin_child` with the row binding | `Children.direct` tries to compile local measurements. Unsupported bodies draw normally. |
-| Other eligible retained body | The general plan needs a nonempty list or tuple argument, traceable source and supported painting calls. It records, selects adjustments and tries to commit the recording or reuse a checked placement. |
-| Explicit inverse experiment | [The solver probe](GUI_STYLING.md#infer-a-placement-from-a-visual-group) asks for a particular geometric change. Track the objective, usable input directions, fit and replay separately. |
+| Whose it is | The surface's. Nothing is recorded per view, no body is wrapped and the clicked view is not run again: `context_menu.click` adds a row per view that has inputs (`inspection.rows`) and the menu is declared by the surface (`Menu.node` 0, the path of an immediate root's menu). `Focus.over` names the view it was opened on, so a popup around the click stays open. |
+| Where a call is | `site`: the code of the view around it, read with `ast` from the `Source` file's text; of several calls to one view the one whose literals agree with what the view was last passed (`RetainedGui.invocations`), then the one in the same place among its siblings (`records`). |
+| What an input is | `Scope.read` follows the argument back without running app code: literals, names assigned above, the parameters of the view around it (to its own caller), class and module attributes and the keys below them, arithmetic, a plain helper's body. The rest is `UNKNOWN`: the row shows what the view holds. |
+| A write | A `Literal` is spliced into its file (`File.splice`) and the running function's `def` alone is compiled and swapped in place; a `Field` is set live and spliced where the code assigns it (a pickled `@save` field is only set). Then every view runs once more, where its caller declares it, by the path of a written style rule (`relative_style.EDITS`). |
+| A derived number | Solved on the layout tape of the binding (`Recorder`, [GUI_LAYOUT_AD.md](GUI_LAYOUT_AD.md)): each numeric place is a seed, the step is replayed, so a product is exact and a clamp is skipped. Where the code cannot be read (a loop's variable) `Row.push` moves a place and measures what the app's next frames do: a secant over real frames. |
 
-In the hosted readout, an unset flag at the last frame does not say
-whether the general solver could fit a supplied set of equations. The
-positive control exercises recognized rows. Conversely, a set flag alone
-does not verify that the enclosing paint, clip and hit regions agree.
+Cost and what was measured: `tests/benchmark_gui_inspection.py`. With a view
+registered a frame pays the router's look at the right button, as with any
+`@context_menu`; with none, one truth test. Tests:
+[test_gui_inspection.py](../tests/test_gui_inspection.py).
 
-**When reuse goes wrong.** [`_matches`](../meltygui/core/styling/layout_inverse.py)
-checks the root, shallow argument signature and recorded numeric fields.
-An unchanged outer item can take a different branch or acquire a new nested
-row. Offsets keyed by site and object can then miss their target. A body
-rerun can still reuse its recording. Compare the same intermediate input
-against a fresh recording. Distinguish this from grouping history and from
-native scrollbars responding to the previous frame's content.
+Limits: a helper with a loop is not read; a closure's literal is written but
+not swapped in; a row that cannot be written ignores the edit (the field snaps
+back); a dynamic call (`view = default_for(value)`) has no site; undo is the
+editor's (a write is an edit from outside).
 
-[Layout relations](../meltygui/core/styling/layout_relations.py) join records
-within a window to the objects supplying measurements. An index addresses an
-element for one submission. The inspector and solvers query only the needed
-differences and directions. [Exploration](../meltygui/core/styling/layout_basis.py)
-uses QR and singular values to identify independent responses. The
-[inverse solver](../meltygui/core/styling/layout_inverse.py) and joint
-margin path use `Fit` to select adjustments and replay the requested change.
-[Axis checks](../meltygui/core/styling/layout_axes.py) validate the remaining
-space before signed gaps are added, preserving deliberate overlaps.
+Double runs, kept apart (the red mark; counted per frame with
+`Executor.end_frame` on stock `a1c61e1f` and here, 2026-12-16):
+- Stock, gone here: a pick in a view's menu (`Solo`) runs that view twice in
+  the frame of the press. The surface's menu runs no view to close.
+- Stock, fixed here in the framework (`RetainedGui._propagate`): a view that
+  returns its child's `(changed, value)` of a dict edited in place (`return
+  draw_any(input_value)`, the shape of the examples' popover) had
+  `draw_collection` run twice in each frame of a drag. The view around the
+  one that made an edit only passes it on: the others were told when it was
+  made, and the one that made it runs in the next frame, not again in this one.
+- Of the inspection, fixed: a solved number read back with the rounding of
+  the place that was moved (77.71670000005 for 77.7167), which was another
+  input for the field being dragged and ran it a second time. `Row.read`
+  answers the number as it was written while the code agrees with it.
+- Left: none in the scripted frames of the test host, and none logged in a
+  real window over an open, three drags (a result, a result with its sources
+  open, a helper's constant), two branches opened and a pick.
 
-**Limits of verification.** Native `layout_commit` updates recorded items and
-vertices on the recording frame. Later submissions apply verified offsets to
-the drawing calculations. Paint bounds, allocation, hit bounds and clipping
-can differ. Clip pushes are missing from the tape, and cache validation can
-miss Boolean branches. Check pixels and input in addition to record equality.
-See [shared tests](../tests/test_layout_relations.py) and the
-[gauntlet](DEVELOPMENT.md#the-imgui-layout-gauntlet).
+The pane and the window: the pane is placed by the flow, where it stands when
+it opens (`inspection.pane`). A popup placed by `left=` / `top=` is fitted into
+the surface each time it is declared anew, which moved a pane that had grown
+(a branch opened after an edit) up over the menu's rows, so that the next
+click landed on a row of the menu. It grows downwards now and the window grows
+with it, as for any wrapping popup. A key that is longer than the pane's key
+column is cut to fit it (`inspection.fitting`, `level=boost(..`), a place's
+label in the middle (`Look.me..['space']`); the bare parameter name reads and
+writes the same row.
 
-### Class styles
-
-A class supplies the raw inputs of a style. A block keeps its normalized
-snapshot until the next push, so changing the class inside a block leaves the
-current push and pop paired. A decorator records the class with its style row.
-The native frame queue watches class namespaces on CPython 3.12 and later.
-The callback only queues a token. On the render thread, `class_style.py`
-compares inputs and marks affected blocks or decorated subtrees for redraw.
-On 3.11 this comparison takes place at the start of an existing frame.
-
-### Relative fonts: `style(font_size=...)`, `style(weight=...)`
-
-A font is relative to the font around it ([the interface](GUI_VIEW_GUIDE.md#10-drawing),
-[what was decided](GUI_REQUIREMENTS.md#18-styling)). It is a property of
-[relative_style.py](../meltygui/core/styling/relative_style.py) like `margin`: a rule or a
-number above a view or around a part of a body, found by `Levels.rule`, told to the
-view's recorder as each run begins (`DrawCapture.refont`) and again where a block opens
-or closes in a body (`fonts`, `font_open`, `font_close`). How it reaches the text:
-
-- **Views, blocks and pushes set the layout font.** The binding's `FontRun` keeps the
-  written and styled font at each push. The existing layout path still measures with it.
-- **Opaque fills set the drawing font.** In `relative_style.h`, `Style::step` keeps
-  the font for each fill only when relative rules or stops are active. It uses the same
-  parent as colour and radius. `ImDrawList::AddText` shares the colour lookup with
-  `Style::text`, preserves the authored offset and scales the selected font at the UI scale.
-  `RetainedCapture::seat` also checks the font under a child. A changed fill can therefore
-  redraw a cached label even when its colour and rectangle stayed the same.
-- **Flow text and margins share a width.** `TextEx` resolves the font at the item's
-  origin before measuring. For wrapped text, `Style::wrap` applies the same horizontal
-  insets as `RetainedCapture::cascade`. ImGui advances the cursor once and owns the
-  resulting item and hit rectangles. If the text extends past the box, the cascade
-  expands the drawn bottom, keeping the original bounds for containment and font
-  selection. Only margins add extra height after layout. No prior painted size is
-  fed back as a new constraint. Explicit draw-list coordinates and custom widget
-  geometry stay under the caller's control.
-- **Box labels** use the binding's private `_box_text` measurement before
-  laying out a control. It projects the same font steps from the view's
-  enclosing fill that `Style::step` will use for the box. Collections keep
-  one pitch across all rows using the deepest open branch, independent of
-  scroll position. Segmented controls reserve the larger width of each
-  label in its selected and unselected states so selection leaves hit areas
-  in place. Explicit clipping boundaries still apply.
-  The retained graph includes margin growth in content height before
-  computing the scroll limit. If an old vertical offset is past that limit,
-  the executor corrects it after measurement and requests the newly visible
-  rows once on the next frame.
-- **Which font an answer names** is the host's: `FontManager.tell` gives the binding the
-  fonts of the atlas after each bake (`set_style_fonts`: font, family, authored size,
-  weight), and `FontManager.sized(family, size, weight)` is asked once per bake for a
-  size that is not in it. It is `styled_font`: the nearest half point and native face,
-  icons merged at their authored ratio.
-- **A size that is not baked** is queued like any font (`_get`) and baked beside the
-  frames; until then a stand-in draws its text from the nearest baked size of the same
-  face (below). The bake runs every view again, as it did before (how: the epoch, below).
-  The sizes a first frame asked for are in the app's font hint, so the next launch has
-  one size of each of their faces and weights at boot and bakes the rest beside it.
-- **The font around a view is part of its call**, in every app, with a style or none.
-  The wrapper of every view call reads the font in force there as a number
-  (`imgui.style_font()`: the family, size and weight as written and as styled) and adds
-  it to the stamp the remembered declaration is compared by (`RetainedGui.gui`,
-  `around` and `stamp`). Under the same font the call is finished natively as before;
-  under another one nothing remembered applies, the view's recorder is told
-  (`Levels.letter`, `DrawCapture.around`) and the view runs again, inside its caller's
-  run. So a view whose rule has the outer font as its `parent`, and a view under a font
-  its caller pushes with `imgui.push_font`, follow that font, and a view whose font did
-  not change does not run. The binding keeps its last answer while the font is the same
-  (`font_here`), so the read is 34 ns a call.
-- **A view run alone** begins with the font that was around its last call (kept as
-  family, size and weight, since a bake replaces the fonts), with or without a rule of
-  its own: ImGui has the host's font there, not the caller's. The binding is told the
-  fonts of each bake at once (`FontManager._bake`, `RetainedGui._renew`), so every font
-  of the atlas has a number from the first frame on.
-- **An immediate root** (`use_cache=False`) is no view, so nothing records its text.
-  The font its `@style` gives is pushed for its body as the host's tree begins
-  (`Levels.enter`, the binding's `open_style_font`), and so is a block in that body
-  (`style.push` outside a view). `FontLoose` tracks fills for the lifetime of a relative
-  font scope there. A font the body pushes under it keeps its offset, and
-  the views called there begin with it. The first such push of an app with no other
-  style gives the views recorders that take a style (`Levels.loose`).
-- **The first frame of a lone block.** A view whose body pushes the app's first style
-  still has the binding's own recorder in that run; `Levels.push` tells it the block's
-  fonts all the same, so the sizes are asked for in the first frame, which a surface
-  holds while one is of a face or weight with no baked size.
-- **A rule that reads a live value** is asked again where it comes into force
-  (`recheck`); when it answers anew the views drawn with it run again (`Levels.turn`).
-- **What runs every view counts an epoch** under a host with a tree: a bake (the packets
-  hold glyphs of the old atlas) and a rule written since they ran. Both used to mark
-  every view, which then ran in the frame's input pass, ahead of the tree, where a
-  caller with a new value, size or font for a view ran it a second time. Now no view is
-  marked: `RetainedGui._renew` counts `epoch`, which is part of every call's `around`
-  like the font, so each view runs where the tree declares it, with the views inside
-  it, once. A view the frame's input ran since the epoch began (`drawn`,
-  `Executor.ran_since`) has the new atlas and rules and is left alone; the views it
-  called were declared in that run and ran with it. Both are looked at where the input
-  pass begins (`_take_later`; a host with no input pass: where its tree begins). A host
-  with no tree marks every view as before (`flush`, `Levels.refresh`).
-- **A source edit that lands inside a frame is the next frame's** for what already ran.
-  An edit can land after the input pass or in the tree (an editor that saves in a body,
-  a tool). A rule written then is not looked at until the next frame's input pass
-  begins (`RetainedGui.marked`; `frame` asks for that frame), and a view whose code
-  was replaced and that already ran in this frame runs in the next
-  (`RetainedGui._edited`, `wake_next`); one that has not run yet runs now, as before.
-  So no body runs twice in the frame of an edit: once before the edit as it was, once
-  in the next frame as edited. The recorders an app's first style block asks for
-  (`Levels.held`) are swapped at the same place, where the next frame's input pass
-  begins, so a view that frame's input runs has one and the tree leaves it alone.
-- **A worker's wake that lands after its view ran in the frame is the next frame's.** A
-  `cache.wake` from a thread (a file read, a lookup, a reading's C waker) is served by the
-  frame's next flush; one for a view that already ran since the input pass goes to
-  `wake_next` there (`RetainedGui.flush`), so a fast worker does not run it twice. A host
-  without an input pass (the legacy bridge) never serves `wake_next`: there it runs at once.
-- **A frame that resizes the window runs its views with the tree.** The input pass's flush
-  ran a view that is woken every frame (one holding a live widget, `ImGuiInput.active`) at
-  the old size, and the tree then ran its caller for the new size and the view again. With
-  a new window size and no button pressed or released since the last sample,
-  `process_host_input` leaves the flush out and answers True, and the host leaves its own
-  out too (`_GuiWindow.draw`): what the input woke runs where the tree declares it, once. A
-  press or release in such a frame still runs in the input pass.
-- **The common views lay out from the line** of the font they are drawn with:
-  `row()` in [value_view.py](../meltygui/view/common/value_view.py), `pitch()` in
-  [dict_view.py](../meltygui/view/common/dict_view.py). `ROW` there is that row at the
-  UI font, for sizes worked out with no font in force. A view called in a body has its
-  own font, which a rule can make another than the body's (`lambda parent: parent + 2`):
-  `row(1)` is the row of a value view called here and `pitch(1)` that of a dict called
-  here (`imgui.style_font_inside`, which asks the rule ahead). A dict's row is as high
-  as the larger of its key's line and its value view's.
-- **A size or weight out of range is the nearest in range**, written or answered: 4 to
-  96 points, 100 to 900. `scalar` takes any number and the binding clamps where the
-  font comes into force (`FontRun`), so the two forms cannot differ.
-- **Limits.** A bake costs the whole atlas again (see the numbers in the requirements).
-  A dict's rows are all one height, so a value view that pushes a larger font in its
-  body, or has a `@style` of its own, is cut at the row. A popup is measured where it is
-  declared, with the font there (a context menu, a dropdown's list: its width; the
-  list's height follows the list's font). A view that ran in a frame before a source
-  edit landed in it is drawn as edited one frame later.
-
-### Levels: `style(level=...)` and `style(font=...)`
-
-The typeface is relative like the size, and a list for `font`, `font_size` or `weight` is stops
-that text sits on at a place ([the interface](GUI_VIEW_GUIDE.md#10-drawing),
-[what was decided](GUI_REQUIREMENTS.md#18-styling)). It rides on the relative fonts above:
-the same recorder calls, the same stack of font levels, the same stamp of a view call.
-
-- **A font level carries the place and the family.** `FontLevel` in the binding's
-  `relative_style.h` holds the family, size and weight as written and as styled, and the
-  place. A view's rules are `FontRules`: one `FontRule` each for sizes, weights, faces and
-  places, each a rule, a given value or stops (a list interned by `stops_keep`).
-- **A view beginning or an opaque fill moves the place**, `FontRun::entered`: to the number its style gives,
-  else to what its `level` rule makes of the place around it, else one stop on. The place is
-  held to the longest list. Then each property with stops reads them at the place
-  (`font_stop`: linear between two stops, the nearer one for a family), and each with a rule
-  or a number does what it did. A block opens the same way without the step (`font_open`), and
-  a `push_font` keeps the place (`FontRun::push`).
-- **A family is a number.** The `Font` members that are no icon merge are numbered first
-  (`_FAMILIES` in [fonts.py](../meltygui/core/styling/fonts.py)), the names an app wrote after
-  them (`_NAMED`). `relative_style.faced` turns a name into its number where the style is
-  written and `found` drops one with no font where the binding is told; `facing` wraps a face
-  rule so it is given and answers names. `FontManager.sized(family, size, weight)` gives the
-  font as before; for a named family `styled_font` picks the nearest face of the family's file
-  table.
-- **A pushed font of another typeface keeps it.** `FontManager.tell` passes the typeface of
-  each member family (`_KIN`, by file); `FontRun::push` gives a pushed font the family around
-  it only when it is of the typeface the code wrote around it, so the code font and the icons
-  stay what they are under stops.
-- **Where a name comes from.** `fonts.family(name)`: a shipped family (`_SHIPPED`), else a
-  `Named`. Its lookup is a thread (`melty-font-lookup`, `Named.seek`) that takes the name as
-  a file path and else runs `fc-list` for the family (`listed`, a `posix_spawn` with the full
-  path), and makes the table of weight to file from the faces that are fonts (`lookup`,
-  `faces_of`, `readable`). Lookups are let go with the boot bake (`seek` from
-  `FontManager.prewarm`, after `expect` read the hint; a host that bakes without it: the
-  first frame that asks), and a name written after that is looked up at once. The answer
-  waits in `_ANSWERS` and is taken on the render thread between frames
-  (`FontManager._answered`, from `flush_pending` and `expect`); a new answer counts as a rule
-  edit, so the views run once with it. No lookup runs on the render thread. A frame that drew
-  with a name still looked up adds it to `_WANTED`, which `waiting()` reports, so a first
-  frame is held like one whose fonts are not baked.
-- **The hint carries the table.** A named face is one token in the font hint:
-  `face:<name>@<size>@<weight>@<weight>=<file>,...` (`_pack` escapes it). `expect` gives a
-  `Named` that table when each of its files is a font (`readable`), and a name that has its
-  table is not looked up: a warm launch starts no thread and no process. Any other token
-  leaves the name to its lookup. A hint from before has no such token and loads as it did; an
-  older meltygui skips the token.
-- **A new size draws at once.** A font asked for that is not baked is queued and
-  answered with a stand-in (`FontManager._stand_in`, the binding's `font_stand_in`): the
-  letters of the nearest baked size of its face (any face when none is, once the first frame
-  is on screen: `FontManager.booting`, ended by `app._first_frame_presented`), scaled to its size,
-  with the advances, ascent and line height of the real font, so layout does not move when it
-  arrives. After the frame, `Melty.post_frame` calls `FontManager.dispatch` (GL and native
-  hosts alike): one `Bake` of the
-  atlas with the new fonts, filled, packed and hinted (FreeType, `imgui.set_freetype` with
-  freetype-py's library) on a thread, into a `FontAtlas` of its own. The first frame after it
-  ends takes it in `flush_pending`: the renderer (GL or Metal) uploads it as one byte of coverage a texel
-  over frames, 8 MB a frame (`stage_font_texture`), then `_FontAtlas.adopt` swaps it in, the
-  bake count moves and every view runs once. Fonts asked for while a bake runs go in the next.
-  The shaders draw a glyph that is not one atlas row a pixel (a stand-in's, or text under
-  `set_window_font_scale`) grey, the mean of
-  its three stripes (`overlay_renderer.py`, `texture.rs`). A size no view asked for in the
-  last `Toggles.Fonts.variant_idle_bakes` bakes leaves at the next one. Before the first frame
-  no text changes style: a face with no baked size holds the frame (`waiting`) for a bake of
-  one size of it between frames (`FontManager._seed`), and `prewarm` bakes one size of each face
-  in the hint before it. A face (`FontManager._face`) is a font file, a weight its own, with the
-  glyph ranges and icons it bakes with: the editor's mono has box drawing and icons, mono 14 not; every other size stands in,
-  pixelated, and bakes beside the launch. Nothing is written to disk.
-- **A file that is no font never reaches the atlas**, whose build ends the app on one.
-  `readable(path)` reads the table directory for what stb_truetype needs (a known beginning,
-  `cmap`, `head`, `hhea`, `hmtx`, and `glyf` with `loca` or `CFF `), once per change of the
-  file (its mtime and size). It is asked where a name is looked up, where the hint is read,
-  and before each bake for the faces of every named family (`FontManager._lost`): a family
-  with a file that is gone or something else leaves the atlas and is looked up again, and
-  its text keeps the family around it until that answers, and after if nothing is found.
-- **What runs.** The place is part of the font a view call is stamped with
-  (`imgui.style_font()` hashes it), so a view runs again when the place or family around it
-  is another and not otherwise. A rule that answers anew runs the views drawn with it
-  (`Levels.turn`); one of them that the frame's input already ran is left for the next frame
-  (`wake_next`), and so is a view whose font around changed after the input ran it
-  (`Levels.letter`) or that is called under a block that changed after the input ran it
-  (`Levels.again`, with the views inside it), so no body runs twice in a frame.
-- **Limits.** No fontconfig on macOS and iOS: a system name has no font there and draws with
-  the family around it; a file path works everywhere. A collection gives its first font, a
-  variable font its default instance, italics cannot be chosen. A new place between stops is
-  a new size, which bakes the whole atlas (the numbers are in the requirements).
+Still open: a pane opened with more rows than the window has room for
+(branches left open from before, in a window made smaller since) is cut at the
+window's edge, and the wheel does not reach the rest: a `max_height` cuts a
+wrapping view, it does not scroll it. The window that grew for the pane keeps
+its size.
 
 ## Design decisions
 

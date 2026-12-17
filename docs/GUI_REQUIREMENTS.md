@@ -520,6 +520,54 @@ rust is finally fast enough"). Current numbers:
       the root's menu over empty space, a note in the scrolled list, and a
       menu at the bottom edge moved up to stay on the surface. A right drag
       and a press outside were checked by the tests only.
+- **Right click any view to inspect and edit its inputs in code: an experiment,
+  not a decision** (2026-12-16). Lukas asked for three independent prototypes
+  of one framework change, each in a worktree of its own, with no production
+  change and no integration; he compares and reviews them. The request as the
+  launch brief passed it on (his own words were not handed down):
+  - Any ordinary `@gui` view can be right clicked to inspect and edit its
+    actual input properties in code.
+  - One registration at module level,
+    `meltygui.inspection_gui(draw_inspection_popover_fintents)`. The argument
+    is a standard `@gui` function of a dict that uses
+    `meltygui.rust.draw_any(input_value)`.
+  - The framework manages placement, lifetime, right release against right
+    drag, and the combination with the menu, using the standard Melty context
+    menu rendering.
+  - The view is passed a mutable dict like `Source.tree`, with real writes
+    back to the determining code, and edits show live.
+  - The existing automatic differentiation is generalized to reach derived
+    inputs through helpers.
+  - The identity of independent equal values, shared uses, nested views and
+    ordinary direct call arguments is preserved. Broad coverage, without app
+    annotations, fixture special cases or changes to callers.
+  - The target is zero extra overhead on the normal path, also with the
+    inspector registered. Measured before and after, with the 512 view case,
+    idle, and the cost of opening.
+  - All three run the same [examples/inspect_inputs.py](../examples/inspect_inputs.py)
+    unchanged, and keep the baseline runnable.
+  - This worktree (`inspect-surface`) is the surface-owned variation: a
+    transient inspection session on the surface, fed by the right click's hit
+    path and rendered through the standard context menu without running the
+    target again to host it, with source dependencies and sensitivities
+    reconstructed on demand from what is already recorded. What was built and
+    measured: [Inspection](GUI_PROTOTYPE.md#inspection-experiment-inspect-surface-2026-12-16).
+  - Decided while building, his to overrule: a key is the parameter's name
+    for a literal and the argument as the call spells it otherwise
+    (`level=boost(Mix.gain)`); the pane opens with the menu for the innermost
+    view and another view's row is pressed, not hovered; a pickled `@save`
+    field is set live and its code left; a press inside a popup no longer
+    closes it when the keyboard leaves it (`Focus.take`).
+  - During the lead agent’s live review (2026-12-16; an outside app, a
+    helper traced across a nested view, a contributing field edited): the red
+    double render on the pane while dragging, long expression labels clipped
+    in a narrow window, and the pane closed once when `level from` was
+    clicked after the result was edited. Done for them, his to overrule: a
+    view that returns its child's in-place edit no longer runs that child
+    twice in the frame (`RetainedGui._propagate`, a framework change beyond
+    the inspection); a key is cut to the pane's key column with `..`; the
+    pane keeps its place while it is open and grows downwards, the window
+    with it.
     - Open: an immediate view other than the root has no menu, and the
       root's options are given `cache` only; a decorator taken off by a
       source edit leaves its options until restart; closing a menu opened

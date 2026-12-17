@@ -16,7 +16,8 @@ Nobody keeps an open flag. The rules, all in this file:
   the parent. The press that closed a popup cannot open it again, so a press
   on its anchor toggles.
 - Escape closes the innermost one and is not delivered as a key.
-- The keyboard leaving a popup that held it closes that popup.
+- The keyboard leaving a popup that held it closes that popup, unless a press on
+  that popup moved it (the inputs pane: a field edited, then a row without one).
 - Closing gives the keyboard back to the view that had it at the opening,
   when it is still inside the popup, and runs the declaring view again.
 - `cache.focus.close()` in a popup's body closes it (a pick was made).
@@ -48,6 +49,9 @@ class Focus:
         self.shut = set()          # handles the current press closed: it cannot open them again
         self.closed = {}           # handle -> node of a popup just closed, until its declaring view ran (`result`)
         self.dropped = False       # the keyboard's owner was retired, not replaced
+        # The view a popup the surface declares was opened on (core/input/inspection.py), and that
+        # popup's node: it counts as below the view, so a popup around the click stays open. 0: none.
+        self.over = self.link = 0
 
     def inside(self, node, root):
         """Whether `node` is `root` or below it; a popup is below the view that declared it."""
@@ -55,15 +59,18 @@ class Focus:
         while node:
             if node == root:
                 return True
-            node = graph.parent(node) if graph.contains(node) else 0
+            above = graph.parent(node) if graph.contains(node) else 0
+            # (A popup of the surface is below the view it was opened on.)
+            node = above or (self.over if self.over and self.link == node else 0)
         return False
 
     def within(self, node):
         """Whether the keyboard is with `node`, a view in it or a popup opened from it."""
         return self.keyboard is not None and self.inside(self.keyboard, node)
 
-    def take(self, node):
-        """Move the keyboard to `node` (None releases it). A popup that held it and does not hold `node` closes."""
+    def take(self, node, hit=None):
+        """Move the keyboard to `node` (None releases it). A popup that held it and does not hold `node`
+        closes, unless the press that moves it is on that popup (`hit`): a press inside closes nothing."""
         old = self.keyboard
         if node == old:
             return
@@ -74,6 +81,8 @@ class Focus:
         if old is not None:
             for at, popup in enumerate(self.stack):
                 if self.inside(old, popup.node) and not self.inside(node, popup.node):
+                    if hit is not None and self.inside(hit, popup.node):
+                        continue
                     self.shed(at)
                     break
 
@@ -95,9 +104,11 @@ class Focus:
         if handle in self.open:
             self.open[handle].node = node
             return
+        if not parent and self.over:
+            self.link = node           # the surface's popup: `inside` goes on from it to the view it was opened on
         # Only a chain of popups is open: one that does not hold the new one closes.
         for at, popup in enumerate(self.stack):
-            if not self.inside(parent, popup.node):
+            if not self.inside(parent or self.over, popup.node):
                 self.shed(at)
                 break
         popup = self.open[handle] = Popup(handle, node, parent, self.keyboard)

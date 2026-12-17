@@ -32,6 +32,7 @@ An immediate view (`use_cache=False`) has no place in the graph and so no menu, 
 the root of a window. Its options come last, and the surface declares the menu when no cached view
 under the pointer has one (`ImGuiInput.root`, gui_window_prototype.py).
 """
+from meltygui.core.input import inspection
 from meltygui.core.input.event import RIGHT
 from meltygui.core.rendering.gui_prototype import AFTER, _renderer_name
 
@@ -128,9 +129,16 @@ def click(cache, hit, position):
     options = MENUS.get(router.root)
     if options:
         sections.append((0, options))
+    # With `meltygui.inspection_gui` the views that have inputs are rows too, and the menu is the
+    # surface's (core/input/inspection.py): it needs no view to run again to host it.
+    inspected = inspection.rows(cache, hit) if inspection.VIEW else None
+    if inspected:
+        sections.append((inspection.SECTION, inspected))
     if not sections:
         return
-    target = sections[0][0]
+    target = 0 if inspected else sections[0][0]
+    # (The view the surface's menu was opened on: a popup that holds it stays open with the menu.)
+    cache.focus.over = hit if inspected else 0
     if target:
         left, top = router.local(target, position)
     else:
@@ -160,3 +168,4 @@ def show(cache, node):
     menu.fresh = False
     if state is None and router.menu is menu:
         router.menu = None                  # it closed: a pick, Escape or a press outside
+        cache.focus.over = cache.focus.link = 0

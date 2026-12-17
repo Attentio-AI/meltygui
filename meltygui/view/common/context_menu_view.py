@@ -16,7 +16,8 @@ import traceback
 import meltygui_imgui as imgui
 
 import meltygui.core.windowing.window_constants as glfw
-from meltygui.core.input import mouse_cursor
+from meltygui.core.input import inspection, mouse_cursor
+from meltygui.core.input.inspection import Inspect
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common import choice_view
 from meltygui.view.common.choice_view import MORE, options
@@ -24,6 +25,7 @@ from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, loo
 
 TINT = SLATE                    # the tint the menu's colours are made from
 GAP = 7.0                       # height of the line between two views' options
+MARK = 2.0                      # width of the bar on the row whose inputs the pane shows
 
 
 def rows(sections):
@@ -85,16 +87,23 @@ def call(action, cache, node):
     return action(**arguments)
 
 
-@gui(cursor=mouse_cursor.HAND, no_save=('index',))
-def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw_state=None, cache=None, event=None):
+@gui(cursor=mouse_cursor.HAND, no_save=('index', 'inspect', 'shown'))
+def draw_context_menu(input_value: list, index=None, inspect=None, shown=None, width=0.0, height=0.0, draw_state=None,
+                      cache=None, event=None):
     """The menu of `input_value`, the sections [(view, {label: option})], innermost view first.
     A pick, here or in a submenu, runs its function for its view (`call`), then that view and the
-    ones around it run again (the function may have changed what they show), and the menu closes."""
+    ones around it run again (the function may have changed what they show), and the menu closes.
+    A row that is an `Inspect` (core/input/inspection.py) shows that view's inputs in a pane
+    beside the menu: the innermost one's from the first frame (`inspect`, the row whose pane it
+    is), another's when its row is pressed (or Enter, Right). The other rows leave it open."""
     found, _ = rows(input_value)
     if index is None:               # just opened: `index` is not saved, and nothing is selected yet
         index = -1
+    if inspect is None:
+        inspect = next((at for at, row in enumerate(found) if row[3].__class__ is Inspect), -1) if inspection.VIEW else -1
     chosen = False                  # Enter or a press: the selected row is picked, or its submenu opens
     opened = False                  # Right, or the pointer came to the row: only its submenu opens
+    keyed = False                   # Right
     # The keyboard. Asking for the keys is what gives the open menu the keyboard.
     for key, mods in event.keys():
         if key == glfw.KEY_DOWN:
@@ -104,7 +113,7 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
         elif key in (glfw.KEY_ENTER, glfw.KEY_KP_ENTER):
             chosen = True
         elif key == glfw.KEY_RIGHT:
-            opened = True
+            opened = keyed = True
     # The pointer: the row it moves over is selected, a press picks it.
     pressed = event.left_mouse_down()
     if pressed or event.mouse_moved():
@@ -120,7 +129,11 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
     owner = 0                       # the view whose option the selected row is
     if index >= 0:
         top, owner, _, option = found[index]
-        if isinstance(option, dict):
+        if option.__class__ is Inspect:
+            if chosen or keyed:
+                # A press, Enter or Right, not the pointer passing: the way to the pane may cross this row.
+                inspect, shown = index, None
+        elif isinstance(option, dict):
             # The selected row's submenu, beside it: it returns the function picked in it, at any depth.
             # Another row selected: this call is not made, and it closes.
             across, down = choice_view.extent(option)
@@ -142,13 +155,21 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
         last = node
         if at == index:
             draw_list.add_rect_filled(0.0, y, width, y + line, table.select, ROUND)
+        elif at == inspect:
+            draw_list.add_rect_filled(0.0, y, MARK, y + line, table.dim, 0.0)       # the view the pane shows
     more = width - PAD - imgui.core._box_text(MORE).x
     draw_list.push_clip_rect(0.0, 0.0, width - PAD, height, True)
     for y, _, label, option in found:
         draw_list.add_text(PAD, y + text_y, table.text, label)
-        if isinstance(option, dict):
+        if isinstance(option, dict) or option.__class__ is Inspect:
             draw_list.add_text(more, y + text_y, table.dim, MORE)
     draw_list.pop_clip_rect()
+    draw_state.inspect = inspect
+    if inspect >= 0 and inspection.VIEW:
+        # The pane of the inspected view, beside the menu. Opened once: after Escape it stays shut
+        # until its row is asked again.
+        draw_state.shown = inspect
+        inspection.pane(found[inspect][3], inspect, shown != inspect, width, height, cache)
     if not picked:
         return
     cache.focus.close()             # the keyboard returns to whoever had it

@@ -195,6 +195,9 @@ class RetainedGui:
         # Those, from the input pass until the host's tree has run (`frame`): the ones no caller ran are woken
         # then. `since` is Executor.runs at that input pass; `hosted`: a host declares through `frame`.
         self.due, self.since, self.hosted = [], 0, False
+        # The in-place edits propagated in this frame (`_propagate`): the value's alias -> the view that
+        # made it, and under None the frame (`since`) they are of.
+        self.told = {}
         # The host runs an input pass every frame (`_take_later`), the only place `later` is served: a host
         # without one (the legacy bridge) would never run a view whose wake waits there.
         self.paced = False
@@ -1086,7 +1089,24 @@ class RetainedGui:
         # passes the new one where it belongs. Two views of an equal number or text share no model.
         self.geometry.frozen.clear()
         if _same(self.graph.result(node, False)[1], input_value):
-            self.graph.invalidate(_alias(input_value), exclude=node)
+            alias = _alias(input_value)
+            told = self.told
+            if told and told.get(None) != self.since:
+                told.clear()                # another frame's
+            made = told.get(alias)
+            parent = self.graph.parent
+            around = made
+            while around and around != node:
+                around = parent(around) if around in self.records else 0
+            if made and around and self.hosted and self.paced:
+                # The view around the one that made this edit returns it as its own (`return
+                # draw_any(value)`): the other views of the value were told when it was made, and the
+                # one that made it has drawn it. It runs once more in the next frame (the view around
+                # it may have edited the value too), never a second time in this one.
+                self.wake_next(made)
+            else:
+                told[None], told[alias] = self.since, node
+                self.graph.invalidate(alias, exclude=node)
         if input_value is ABSENT:
             # The view owns its value, so no caller passes the edit back to it: it runs once more
             # by itself, for a body that drew before it knew (an ImGui button with its value as label).
