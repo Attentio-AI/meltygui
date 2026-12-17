@@ -5,6 +5,10 @@
 selection. This page compares existing calls and proposals. The [public view guide](GUI_VIEW_GUIDE.md#12-public-views-publish-what-you-build-use-what-exists)
 and [published names](../meltygui/rust.py) describe what runs today.
 
+See the [widget survey](GUI_WIDGET_SURVEY.md) for the current catalog and
+proposed build order, and [six caller sketches](GUI_WIDGET_CALLERS.md) for
+the applications behind those proposals.
+
 ## Three reference designs
 
 **For review.** Run these from the MeltyGUI checkout in separate processes.
