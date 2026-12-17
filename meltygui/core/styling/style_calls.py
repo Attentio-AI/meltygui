@@ -59,7 +59,6 @@ FIRST = weakref.WeakKeyDictionary()     # view -> the name of its first paramete
 BODIES = weakref.WeakSet()              # the bodies of the public views: a surface's binding of one is not a view to see
 BARE = []                               # the style of a block that only holds a table, made on first use
 RELATIVE = None                         # relative_style.py, which gives itself as it loads (it imports this file)
-MISSING = object()
 
 
 class Step:
@@ -359,7 +358,6 @@ def row_of(start, below, steps, step):
         if kept is None:
             kept = below['calls'] = {}
         key = (steps, step)
-        below['owned'] = True           # (`Levels.push`: when this block is another one, its views are told anew)
         row = kept.get(key)
     if row is None:
         relative = RELATIVE
@@ -373,8 +371,7 @@ def row_of(start, below, steps, step):
 def one(cache, target, start, steps, step, walk, args, kwargs):
     """Call a view of the graph that rows name: its row is handed to the engine for this one
     call (`Levels.calling`, taken in `Levels.tell`), and the table inside it is in force while
-    it runs. For collection paths and shapes, compare the replacement and row with the last run.
-    The same object can now match a different selector."""
+    it runs. A collection path or shape can change its match even for the same object."""
     levels, stack = cache.levels, cache.stack
     if stack:
         parent = stack[-1]
@@ -390,21 +387,9 @@ def one(cache, target, start, steps, step, walk, args, kwargs):
             if address not in levels.checked:
                 RELATIVE.recheck(rule, levels, parent)
                 levels.checked.add(address)
-    forced = False
-    if walk and parent:
-        scope, last = cache.captures.get(parent), MISSING
-        current = (step.view, row['key'] if row is not None else None)
-        if scope.__class__ is levels.kind:
-            if scope.walked is None:
-                scope.walked = []
-            at, walks = len(scope.walked), scope.walks
-            scope.walked.append(current)
-            if walks is not None and at < len(walks):
-                last = walks[at]
-        if last != current:
-            forced = parent not in levels.telling
-            if forced:
-                levels.telling.add(parent)
+    forced = walk and parent and parent not in levels.telling
+    if forced:
+        levels.telling.add(parent)
     inside = TABLE.get() if row is None else row['inside']
     opened = RELATIVE.OPEN
     if row is not None:

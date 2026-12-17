@@ -559,6 +559,8 @@ class RetainedGui:
             # view runs again (below).
             around = self.atlas + font_here()
             stamp = around + generation[0]
+            if levels.stacks and (blocks := levels.stacks.get(parent)):
+                stamp |= blocks[-1]['stamp']
             # One native crossing resolves the identity and, for a call whose
             # keyword arguments, flow position and state geometry match the
             # remembered resolution, declares the view again. A child under an

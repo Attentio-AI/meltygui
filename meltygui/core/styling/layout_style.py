@@ -1,6 +1,5 @@
 """Connect relative margins to measured sibling flow inside a retained view."""
-from bisect import bisect_right
-from itertools import count, pairwise
+from itertools import count
 
 import numpy as np
 
@@ -12,14 +11,8 @@ from meltygui.core.styling.layout_axes import (
     members,
     spacing,
 )
-from meltygui.core.styling.layout_inverse import (
-    Fit,
-    _matches,
-    _owners,
-    _Placement,
-    leading,
-)
-from meltygui.core.styling.layout_relations import CHECKED, ITEMS, TOL, Direction, Rates
+from meltygui.core.styling.layout_inverse import Fit, _matches, _owners
+from meltygui.core.styling.layout_relations import CHECKED, TOL, Direction, Rates
 
 # Automatic tracing is restricted to plain drawing code. In particular a
 # dual number must never escape through a model write or a nested view.
@@ -60,143 +53,6 @@ def entry_points(run, visual):
         imgui.set_cursor_screen_pos((x + run.tape.seed(labels[0], 0), y + run.tape.seed(labels[1], 0)))
 
     return enter
-
-
-def _project(probe, targets, axis):
-    """One directional query per distinct source, independent of the row count."""
-    tape, visual = probe.tape, probe.visual
-    records = tape.records
-    end = axis + 2
-    if records[-1].values[axis] + TOL < records[targets[-1]].values[end]:
-        return
-    faces = set(targets)
-    panels = [i for i, r in enumerate(records) if r.kind == "fill" and i not in faces
-              and r.values[axis] <= records[targets[0]].values[axis]
-              and r.values[end] >= records[targets[-1]].values[end]]
-    # Query just relative strides and sizes together. Materialize all the
-    # rectangles only once, when verifying a proposed joint movement.
-    sources = dict(visual.measurements.repeated(targets))
-    directions = {source: {label: 1 for _, uses in active for _, label in uses}
-                  for source, active in sources.items()}
-    measures = {a: ((a, axis), (b, axis)) for a, b in pairwise((*targets, len(records)-1))}
-    measures.update({("size", i): ((i, axis), (i, end)) for i in (*targets, *panels)})
-    rates = Rates(tape, measures, directions)
-    flows, summaries, shared = [], [], []
-    wrapping = set()
-    for source, active in sources.items():
-        if any(rates[("size", i), source] != 0 for i in targets):
-            continue
-        gains = [rates[i, source] for i in targets]
-        if None in gains:
-            continue
-        sizes = {i: v for i in panels if (v := rates[("size", i), source]) != 0}
-        if None in sizes.values():
-            continue
-        wrapping.update(sizes)
-        if any(gains):
-            if sizes:
-                shared.append((source, active, gains))
-            else:
-                flows.append((source, active, gains))
-        elif sizes:
-            from meltygui.core.styling.layout_trace import _Delta
-
-            scale = len(active) if isinstance(source, _Delta) and source.contribution else next(iter(sizes.values()))
-            summaries.append((source, active, scale))
-    for flow in shared:
-        yield *flow, None, wrapping
-    # A separately computed total and the row stride can have independent
-    # sources. Couple them by their measured effects, never by equal literals.
-    for flow in flows:
-        for summary in summaries or (None,):
-            yield *flow, summary, wrapping
-
-
-def _verify(records, predicted, axis, targets, amounts, wrapping):
-    """Check the joint solution, including prepainted backgrounds and hit rectangles."""
-    end = axis+2
-    starts = [records[i].values[axis] for i in targets]
-    ends = [records[i].values[end] for i in targets]
-    pushes = [0.]
-    for front, back in amounts:
-        pushes.append(pushes[-1] + front + back)
-    faces = set(targets)
-    for i, (before, after) in enumerate(zip(records, predicted, strict=True)):
-        if before.kind not in CHECKED:
-            continue
-        box = before.values
-        if None in after.values:
-            return False
-        motion = [b - a for a, b in zip(box, after.values, strict=True)]
-        if abs(motion[1-axis]) > TOL or abs(motion[3-axis]) > TOL:
-            return False
-        if box[axis] <= starts[0] and box[end] >= ends[-1] and i not in faces:
-            expected = pushes[-1] if i in wrapping else 0.
-            if abs(motion[axis]) > TOL or abs(motion[end] - expected) > TOL:
-                return False
-            continue
-        n = bisect_right(starts, box[axis] + TOL) - 1
-        near = far = pushes[n] + amounts[n][0] if n >= 0 else 0.
-        if n >= 0 and before.kind in ITEMS and box[end] > ends[n] + 1:
-            far = pushes[n+1]
-        if abs(motion[axis] - near) > TOL or abs(motion[end] - far) > TOL:
-            return False
-    cursor = predicted[-1].values[axis]
-    return cursor is not None and abs(cursor - records[-1].values[axis] - pushes[-1]) < TOL
-
-
-def _options(visual, active, amounts):
-    if not amounts[0][0]:
-        yield None, None, spacing(amounts)
-        return
-    # Before the first row there is no preceding gap. Probe the row entry
-    # and account separately for helpers used to size a surrounding panel.
-    first = active[0][0]
-    for (fn, token), labels in visual.starts.items():
-        if token != first or not labels:
-            continue
-        for summary in (None, *(site for site, _ in active[0][1])):
-            yield fn, summary, [b for _, b in amounts]
-
-
-def _place(probe, targets, axis, amounts, columns):
-    visual, tape = probe.visual, probe.tape
-    for source, active, gains, panel, wrapping in columns:
-        for entry, summary, gaps in _options(visual, active, amounts):
-            offsets, shifts, entries = {}, {}, ({}, {})
-            for (token, uses), gain, gap, (front, _) in zip(active, gains, gaps, amounts, strict=True):
-                if not gain:
-                    break
-                if entry and front:
-                    labels = visual.starts.get((entry, token))
-                    if not labels:
-                        break
-                    entries[axis][entry, token] = shifts[labels[axis]] = front
-                for site, label in uses:
-                    change = (gap + (front if site == summary else 0.)) / gain
-                    if change:
-                        offsets.setdefault(site, {})[token] = (visual.owners[token], change)
-                        shifts[label] = change
-            else:
-                if panel:
-                    _, contributions, scale = panel
-                    change = sum(a + b for a, b in amounts) / scale
-                    for token, uses in contributions:
-                        for site, label in uses:
-                            offsets.setdefault(site, {})[token] = (visual.owners[token], change)
-                            shifts[label] = change
-                point = tape.at(**shifts)
-                predicted = point.records
-                if not _verify(tape.records, predicted, axis, targets, amounts, wrapping):
-                    continue
-                # Multiple inputs can move precisely the same gap. Apply one
-                # verified offset in source order, never their sum.
-                changes = {visual.names[source]: amounts}
-                if panel:
-                    changes[visual.names[panel[0]]] = amounts
-                return _Placement(visual.root, visual.signature, visual.fields, offsets, changes,
-                                  predicted, leading(entries), point)
-    return None
 
 
 def _directions(sources, gaps, *, separate=False):
@@ -359,8 +215,7 @@ class Layout:
         self.plan = None
         self.probe = None
         self.applied = None
-        self.selection = self.request = None
-        self.columns = ()
+        self.request = None
         self.skipped = False
 
     def _solution(self, scope):
@@ -368,24 +223,9 @@ class Layout:
         groups = imgui.core._layout_margins(scope, probe.visual.elements.leaves)
         if self.request != groups:
             self.request, self.applied = groups, None
-            family, sequences = families(groups, probe.tape.records)
-            # A flow-only fit must not push a previously pinned edge out of
-            # the viewport. Check independent extent reads before trying it.
-            if family is not None and len(sequences) == 1 and probe.visual.dimensions:
-                axis, targets, _, panel = sequences[0]
-                if Budget.find(probe.tape, probe.visual.dimensions, axis, targets, panel):
-                    family = None
-            if family is not None and len(sequences) <= 1:
-                axis, targets, amounts = family
-                if self.selection != (axis, targets):
-                    self.columns = tuple(_project(probe, targets, axis))
-                    self.selection = (axis, targets)
-                self.applied = _place(probe, targets, axis, amounts, self.columns)
-            if self.applied is None and sequences:
-                joint = _joint(probe, sequences)
-                if joint:
-                    axis, self.applied = joint
-                    self.selection = axis, None
+            sequences = families(groups, probe.tape.records)
+            if sequences and (joint := _joint(probe, sequences)):
+                self.axis, self.applied = joint
         return self.applied
 
     def hosted(self, scope, app, *args):
@@ -453,12 +293,11 @@ class Layout:
             imgui.core._layout_take(scope, -1)
             probe, result = plan._record((), args)
             self.probe = probe
-            self.applied = self.selection = self.request = None
-            self.columns = ()
+            self.applied = self.request = None
             if probe.visual.uses and probe.visual.elements.leaves:
                 self._solution(scope)
             if self.applied is not None and imgui.core._layout_commit(
-                    scope, self.selection[0], self.applied.records):
+                    scope, self.axis, self.applied.records):
                 return _plain(result, args, self.applied)
             # A capture that cannot be repositioned uses ordinary layout on
             # the next requested frame. Never execute a body twice in one frame.
@@ -468,5 +307,5 @@ class Layout:
         placement = self._solution(scope)
         if placement is None:
             return fn(**args)
-        imgui.core._layout_take(scope, self.selection[0])
+        imgui.core._layout_take(scope, self.axis)
         return plan.place(placement, **args)

@@ -1283,6 +1283,45 @@ def test_the_first_push_of_an_app_runs_no_view_twice_in_a_frame(rules, monkeypat
         cache.close()
 
 
+def test_cached_calls_exchange_same_count_blocks(rules, monkeypatch):
+    import meltygui_imgui as imgui
+    from conftest import _ensure_gl_context
+    from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+    from meltygui.core.runtime.toggles import Toggles
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
+    _ensure_gl_context()
+    cache = RetainedGui(calibration=False)
+    cache.melty_colors()
+    nodes = {}
+    warm, cool = style(background=0.1), style(background=0.3)
+
+    @cache.gui(width=20, height=20)
+    def chip(input_value: int):
+        nodes[input_value] = cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0.2, 0.2, 0.2, 1.0))
+
+    @cache.gui(width=100, height=40)
+    def card(input_value: bool):
+        a, b = (2, 1) if input_value else (1, 2)
+        with warm:
+            chip(a, key=a, left=a * 25, top=10)
+        with cool:
+            chip(b, key=b, left=b * 25, top=10)
+
+    try:
+        for flip in (False, False, False, True, False):
+            cache._take_later()
+            cache.flush()
+            with cache.frame():
+                card(flip)
+            cache.flush()
+            assert not cache.executor.end_frame()
+            for key in (1, 2):
+                actual = pixels(cache, nodes[key], 20, 20)[10, 10, :3]
+                numpy.testing.assert_allclose(actual, light(0.3 if key == 1 + flip else 0.5), atol=0.02)
+    finally:
+        cache.close()
+
 def test_a_view_is_told_when_the_push_around_its_call_comes_or_goes(rules, monkeypatch):
     """The call of the view inside is the same in every run, so it is finished natively and never
     reaches the wrapper that tells it: a body that pushes another number of styles than in its last
@@ -1874,6 +1913,39 @@ while True:
     assert any(base.size == 50 and len(group) == 2 and group[1].size == 14 * 50 / 18
                for base, group in host.fonts._variant_groups.items())
 
+
+def test_nested_type_blocks_preserve_the_new_difference(rules, typeface):
+    from meltygui import gui, imgui
+    from meltygui.core.melty import Melty
+    from meltygui.core.styling.fonts import family
+
+    pairs = []
+
+    def pair():
+        parent = imgui.get_font_size()
+        small = Melty.font_mgr.sized(family("DejaVu Sans"), 12, 400)
+        if small is not None:
+            imgui.push_font(small)
+            pairs.append((parent, imgui.get_font_size()))
+            imgui.pop_font()
+
+    @gui
+    def text():
+        RAN.append("text")
+        pairs.clear()
+        pair()
+        with style(font_size=6):
+            pair()
+        with style(font_size=lambda parent, delta: parent + (delta - 2 if delta else 6)):
+            pair()
+            with style(font_size=2):
+                pair()
+        pair()
+
+    host = typeface(lambda: text(width=200, height=140))
+    host.settle()
+    assert pairs == [(18, 12), (24, 18), (24, 16), (26, 18), (18, 12)]
+    assert host.step() == []
 
 def test_a_font_rule_a_block_and_a_number_reach_the_text(rules, typeface):
     """All four forms in one app: a rule above a view (each view 1 smaller than the view around

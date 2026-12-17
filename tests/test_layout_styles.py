@@ -218,6 +218,36 @@ def test_guest_local_measurements_and_live_rows(tmp_path, top, bottom, nested):
         host.close()
 
 
+def test_guest_helper_width_uses_the_same_clip_and_scroll(tmp_path):
+    from meltygui import gui_module
+
+    path = tmp_path / "helper.py"
+    path.write_text(GUEST.replace("width = imgui.get_content_region_available().x", "width = measure()")
+                    .replace("def card(row):", "def measure():\n    return imgui.get_content_region_available().x\n\ndef card(row):"))
+    guest = gui_module(path, background=False, live=False)
+
+    def app():
+        with style(margin=[0, (0, 5, 0, 3)]):
+            guest(reverse=False, name="guest", left=0, top=0, width=430, height=250)
+
+    host = Host(app)
+    try:
+        module = next(iter(host.cache.bindings.values())).state.app
+        ns = module.namespace
+        assert module.error is None
+        assert ns["geometry"][:2] == [("a", 11, 11, 41), ("b", 49, 49, 76)]
+        host.click(70, 46)
+        assert not ns["pressed"]
+        host.click(70, 50)
+        assert ns["pressed"] == ["b"]
+        assert ns["scroll"][-2:] == [175, 51]
+        host.frame(position=(70, 65), wheel=-8)
+        host.frame(position=(70, 65))
+        host.click(70, 102)
+        assert ns["pressed"] == ["b", "d"]
+    finally:
+        host.close()
+
 @pytest.mark.parametrize("boxes", [False, True])
 def test_negative_margin_gives_the_overlapping_hit_to_the_next_row(tmp_path, boxes):
     from meltygui import gui_module
@@ -287,6 +317,59 @@ while True:
     finally:
         host.close()
 
+
+@pytest.mark.parametrize("step, expected", [(0, 12), (1, 6), (2, 12), (3, -6)])
+def test_split_gap(step, expected):
+    gaps = []
+
+    def clear(parent, delta):
+        left, top, right, bottom = parent + delta
+        return left, top, 0, 0
+
+    def stretch(parent, delta):
+        left, top, right, bottom = parent + delta
+        return left * (2 if step == 2 else -1), top * (2 if step == 2 else -1), right, bottom
+
+    @gui(height=None)
+    def pair():
+        imgui.push_style_var(imgui.STYLE_ITEM_SPACING, (12, 12))
+        with style(margin=clear if step else 0):
+            with style(margin=stretch if step > 1 else 0):
+                imgui.dummy(20, 20)
+                end = imgui.get_item_rect_max()
+                down = imgui.get_cursor_screen_pos().y - end.y
+                imgui.same_line()
+                gaps.append((imgui.get_cursor_screen_pos().x - end.x, down))
+                imgui.dummy(20, 20)
+        imgui.pop_style_var()
+
+    host = Host(lambda: pair(width=190))
+    try:
+        assert gaps == [(expected, expected)]
+    finally:
+        host.close()
+
+
+def test_view_stop_keeps_the_speaker_with_text():
+    positions = []
+
+    @gui(height=None)
+    def note(input_value: str):
+        imgui.text("Title")
+        end = imgui.get_item_rect_max().y
+        imgui.text_wrapped(input_value)
+        positions.append(imgui.get_item_rect_min().y - end)
+
+    def app():
+        note("First", name="plain", width=120)
+        with style(margin=[(0, 0, 0, 12), 0]):
+            note("Second", name="styled", width=120)
+
+    host = Host(app)
+    try:
+        assert positions[0] == positions[1]
+    finally:
+        host.close()
 
 def test_internal_rows_in_ordinary_child_keep_native_values():
     frames = []
@@ -765,8 +848,9 @@ def test_ordinary_style_moves_literal_advance_without_ast(monkeypatch, top):
         node, scope = scope_of(host, simple.__gui_definition__[0])
         assert not calls
         assert scope.layout.applied
-        assert scope.layout.applied.changes == {"dummy.height": ((top, 7),)*3}
-        assert next(r.values[1] for r in scope.layout.applied.records if r.kind == "fill") == top
+        assert set(scope.layout.applied.changes) == {"dummy.height"}
+        starts = [r.values[1] for r in scope.layout.applied.records if r.kind == "fill"]
+        assert starts == pytest.approx([top + i * (48 + 4 + top + 7) for i in range(3)])
         height = host.cache.graph.rect(node)[3]
         assert not host.cache.later
         for _ in range(2):

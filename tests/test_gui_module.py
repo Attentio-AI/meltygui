@@ -142,6 +142,22 @@ while True:
     window.close()
 
 
+def test_hosted_required_state_belongs_to_each_window():
+    from meltygui.core.rendering.gui_module import window_frame
+
+    class Cursor:
+        index = 0
+
+    def root(cursor: Cursor, history: list, disabled: list = None):
+        cursor.index += 1
+        history.append(cursor.index)
+        return tuple(history), disabled
+
+    first, second = window_frame(root), window_frame(root)
+    assert first(None, None, {}) == ((1,), None)
+    assert first(None, None, {}) == ((1, 2), None)
+    assert second(None, None, {}) == ((1,), None)
+
 def test_meltygui_app_window_function_is_the_frame(monkeypatch, tmp_path):
     from meltygui.core.runtime.app import _root_body
     path = tmp_path / 'melty_app.py'

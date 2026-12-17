@@ -196,10 +196,8 @@ Where things are, and how to change them:
   keep the open ones per view (`Levels.stacks`); the binding is told the rules of the rest of the
   run (`DrawCapture.rules`). A view called meanwhile is told them as it is declared (`Levels.tell`,
   from the view wrapper of RetainedGui) and finds them in `Levels.rule` after its own `@style`.
-  An unchanged child call never reaches that wrapper, so a body's pushes are kept in order per
-  run (`Levels.fresh`, last run in `Levels.spans`) with the views called under each (`called`):
-  a push whose rules differ from the same push of the last run tells them itself (`Levels.push`),
-  and a body whose number of pushes changed runs once more in full (`Levels.telling`).
+  Each declaration carries the active block stamp. Changing it resolves the call
+  again, including the renderer and state of a swapped view.
   Outside any view (an immediate root) they wait in `LOOSE` for the views called there.
 - `Levels`: what one surface (a RetainedGui) keeps. `capture` makes the recorder of a view: its
   `begin_view` tells the binding the rule and the tint of the run, its `end_view` runs the views
@@ -249,6 +247,7 @@ import math
 import sys
 import weakref
 from contextvars import ContextVar
+from itertools import count
 from threading import get_ident
 
 from meltygui.core.rendering.gui_prototype import _renderer_name
@@ -297,6 +296,7 @@ LOOSE = ContextVar('loose_styles', default=())
 FONT = 0xFFFFFFFF    # the bits of a view call's `around` that are the font there (Levels.letter)
 ROOT = []
 DEEPEST = 64            # pushes outside a view before one is taken for a push that is never popped
+_BLOCKS = count(1 << 64, 1 << 64)  # high half of the native declaration generation
 # How many pushed styles are on, everywhere: 0 costs a view call nothing (RetainedGui's wrapper).
 OPEN = [0]
 # A weak reference to the Levels `running` found last.
@@ -399,7 +399,9 @@ def _shift(amount):
 def _fills(value, level, convert):
     """A literal offsets the original value. Only a rule can compound at each level."""
     if callable(value):
-        named(value)
+        names = named(value)
+        if convert is _sides and names and 'delta' in names and set(names) <= {'parent', 'delta'}:
+            return _gap((channels(value, convert),))
         return kept(value)
     if not isinstance(value, list):
         amount = convert(value)
@@ -918,6 +920,25 @@ def _plus(a, b):
     return a + b
 
 
+def _gap(layers):
+    """Resolve facing sides, then give ImGui only the change to its spacing."""
+    def resolve(parent, _written):
+        value = _written
+        for layer in layers:
+            if callable(layer):
+                answer = layer(parent, value - parent)
+                if answer is None:
+                    return None
+                value = parent * 0 + answer
+            else:
+                value = value + layer
+        return value - _written
+
+    rule = kept(resolve)
+    rule._gap = layers
+    return rule
+
+
 def _layer(name, outer, inner):
     """Sum explicit offsets once. A rule supplies a result instead of an offset."""
     if outer is None or inner is None:
@@ -931,6 +952,9 @@ def _layer(name, outer, inner):
         return total if name in ('margin', 'outline') else _shift(total)
     if add is not None and not (any(add) if isinstance(add, tuple) else add):
         return outer
+    if name == 'margin' and (base is not None or hasattr(outer, '_gap')) and (
+            add is not None or hasattr(inner, '_gap')):
+        return _gap(getattr(outer, '_gap', (outer,)) + getattr(inner, '_gap', (inner,)))
     # A list selects a new offset at each level. Fold surrounding literals
     # into the stops when the scope opens, never once per shape.
     amount, sequence = (base, inner) if base is not None else (add, outer)
@@ -943,9 +967,7 @@ def _layer(name, outer, inner):
 
 def over(below, pushed):
     """The row of a pushed style: each property its own, or the one of the push under it. `key`
-    is all of them, which tells two rows apart. `called` are the views called under it
-    (`Levels.tell`), kept from run to run (`Levels.push`); `opened`: it is a font of its own in
-    the run that pushed it (`Levels.push`), which ends with it.
+    is all of them, which tells two rows apart. `opened` pairs the binding's font push and pop.
     `inside` is the table in force under it, which it puts in force (style_calls.py: `put`): the
     one around it, or what its own `inside` makes of that one. `before` is the one around it, for
     its end, and `asked` the rule and the table it was asked with, to ask again (`Levels.reask`).
@@ -961,7 +983,7 @@ def over(below, pushed):
     # For the fills of the block and the views called in it, not for what those call (`begin_view`).
     row['effect'] = below.get('effect') if pushed.effect is None else pushed.effect
     row['key'] = tuple(row.values())
-    row['by'], row['called'], row['opened'] = pushed, set(), False
+    row['by'], row['opened'] = pushed, False
     row['before'], row['asked'] = around, (pushed.inside, around) if callable(pushed.inside) else None
     row['under'] = below        # (`Levels.push`: the same style over the same row under the same table is the same row)
     return row
@@ -1063,8 +1085,6 @@ def recorder(base):
         looks_run = None    # the looks told in its last run, each as it was told: what moves with no body run (`Levels.move`)
         inside = EMPTY      # the table in force for what it draws (`Levels.table`)
         ran = EMPTY         # the one its last run began under
-        walked = None       # the rows of the views this run called for items of its value, in order (style_calls.py:
-        walks = None        # `walk`), and those of its last run: a call whose row is another one is told anew
         tabled = None       # the rule of its own @style that answered it, and the table it was asked with
         before = None       # the table that was in force as its run began, while it runs
 
@@ -1077,8 +1097,6 @@ def recorder(base):
                 decoration.read(levels, self.node)
             if self.node in levels.fresh:
                 levels.close(self.node, False)
-            if levels.telling and self.node in levels.telling:
-                levels.full.add(self.node)
             if self.edits != EDITS[0]:
                 self.radius = levels.rule(self.node, self.name, 'radius')
                 if self.radius is not None and not hasattr(levels.owner.imgui, 'STYLE_RADIUS'):
@@ -1152,9 +1170,6 @@ def recorder(base):
                 # call that is as it was is finished without being asked. So each is told anew, once.
                 self.ran = self.inside
                 levels.telling.add(self.node)
-                levels.full.add(self.node)
-            if self.walked is not None or self.walks is not None:
-                self.walks, self.walked = self.walked, None
             if self.inside is not style_calls.TABLE.get():
                 # Its body runs under its own table, wherever it runs from: called, or alone.
                 self.before = style_calls.TABLE.get()
@@ -1215,7 +1230,7 @@ def recorder(base):
             if self.hierarchy:
                 levels.owner.imgui.core._show_hierarchy(self, True)
 
-            if measured and margin is not None and not self.scrolling:
+            if measured and margin is not None and not self.scrolling and (callable(margin) or any(margin)):
                 return self._draw_layout
             self.layout = None
 
@@ -1240,7 +1255,7 @@ def recorder(base):
             levels = self.levels()
             if self.looks_run is not None or self.node in levels.moving or self.node in levels.glass:
                 levels.moved(self)
-            if self.node in levels.fresh or self.node in levels.spans or (levels.full and self.node in levels.full):
+            if self.node in levels.fresh or self.node in levels.spans or self.node in levels.telling:
                 levels.close(self.node, True)
             if self.before is not None:
                 style_calls.put(self.before)
@@ -1261,7 +1276,7 @@ def recorder(base):
 
 class Levels:
     """The relative styles of one surface's views (RetainedGui.levels)."""
-    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'full', 'fresh', 'spans', 'held',
+    __slots__ = ('owner', 'edits', 'kind', 'stacks', 'pushed', 'blocks', 'spacing', 'telling', 'fresh', 'spans', 'held',
                  'lettered', 'asking', 'calling', 'moving', 'programs', 'live', 'thread', 'glass', 'backdrops', 'demote',
                  'next_trim', 'checked', 'classes', 'changed', '__weakref__')
 
@@ -1279,16 +1294,9 @@ class Levels:
         self.pushed = {}        # view -> the row that was on top where it was called
         self.blocks = set()     # views whose body pushed a style under no @style: styled, as written
         self.spacing = set()    # those of them that pushed only margins: no colour of theirs is styled
-        # A view called under a pushed style is told it in RetainedGui's wrapper (`tell`), which an
-        # unchanged call does not reach: it is finished natively. So the pushes of a body are kept
-        # in order, each with the views called under it, and a push that has other rules than the
-        # same one of the last run tells those views itself (`push`).
-        self.fresh = {}         # running view -> the rows it has pushed in this run, in order
-        self.spans = {}         # view -> the rows of its last finished run
-        # Where that order cannot be relied on (a body pushed more or fewer styles than in its last
-        # run, or pushes outside any view: 0), the views called there take the whole wrapper for a run.
-        self.telling = set()
-        self.full = set()       # the views of `telling` whose run began so: all they call is told anew
+        self.fresh = {}     # rows in the current run
+        self.spans = {}     # last run, for live rules and row reuse only
+        self.telling = set()  # parents whose children must compare scopes at declaration
         # The font in force where each view was last called, by the binding's number for it
         # (`style_font`, read by RetainedGui's wrapper, with RetainedGui.atlas above it): a view
         # called under another one runs again (`letter`).
@@ -1322,7 +1330,7 @@ class Levels:
         self.classes.clear()
         self.changed.clear()
         for kept in (self.stacks, self.pushed, self.fresh, self.spans, self.moving, self.lettered,
-                     self.blocks, self.spacing, self.telling, self.full, self.asking, self.programs,
+                     self.blocks, self.spacing, self.telling, self.asking, self.programs,
                      self.glass, self.backdrops, self.demote):
             kept.clear()
         self.calling = self.owner = None
@@ -1644,13 +1652,9 @@ class Levels:
         if stack is None:
             stack = self.stacks[node] = []
         below = stack[-1] if stack else NOTHING
-        # The same push of the last run, by its place in the body: the views called under that one
-        # are called under this one, and told here when its rules are other ones.
-        rows = self.fresh.get(node)
-        if rows is None:
-            rows = self.fresh[node] = []
+        rows = self.fresh.setdefault(node, [])
         last = self.spans.get(node, ())
-        old = last[len(rows)] if len(rows) < len(last) and node not in self.full else None
+        old = last[len(rows)] if len(rows) < len(last) else None
         if (old is not None and old['by'] is pushed and old.get('under') is below and old['before'] is style_calls.TABLE.get()
                 and (old['asked'] is None or style_calls.answer(*old['asked']) is old['inside'])):
             # The very style, over the row and under the table it was pushed over in the last run: its row
@@ -1661,23 +1665,7 @@ class Levels:
                 style_calls.put(row['inside'])
         else:
             row = over(below, pushed)
-            if old is not None:
-                row['called'] = called = old['called']
-                row['owned'] = old.get('owned')
-                if old.get('key') == row['key']:
-                    pass
-                elif row['owned'] or old.get('inside') is not row['inside']:
-                    # Views called under it have rows of their own from a table (`called`), or its table is
-                    # another one and they may get some: every view this body calls from here on is told anew.
-                    self.telling.add(node)
-                    self.full.add(node)
-                else:
-                    for child in tuple(called):
-                        if child in owner.records and child in self.pushed:
-                            self.pushed[child] = row
-                            self.again(child)
-                        else:
-                            called.discard(child)
+            row['stamp'] = old['stamp'] if old is not None and old['key'] == row['key'] else next(_BLOCKS)
         stack.append(row)
         rows.append(row)
         OPEN[0] += 1
@@ -1820,10 +1808,7 @@ class Levels:
             scope.lettered = told
 
     def close(self, node, ended):
-        """A view's run begins or has ended: the styles its body left pushed are over. Ended, its
-        pushes are kept for the next run to compare with. A body that pushed more or fewer than in
-        its last run called views under other pushes than they were told: it runs once more, in the
-        next frame, with all it calls told anew."""
+        """Retain the rows for live rules and for reusing identical block stamps."""
         stack = self.stacks.pop(node, None)
         if stack:
             OPEN[0] -= len(stack)
@@ -1832,12 +1817,6 @@ class Levels:
         rows = self.fresh.pop(node, ())
         if not ended:
             return
-        if node in self.full:
-            self.full.discard(node)
-            self.telling.discard(node)
-        elif len(rows) != len(self.spans.get(node, ())):
-            self.telling.add(node)
-            self.owner.wake_next(node)
         if rows:
             self.spans[node] = rows
             if any(row.get('asked') for row in rows):
@@ -1845,6 +1824,7 @@ class Levels:
                 self.live = True
         else:
             self.spans.pop(node, None)
+        self.telling.discard(node)
 
     def tell(self, node, parent):
         """A view is called (RetainedGui's wrapper, while a style is pushed anywhere or a view was
@@ -1867,7 +1847,6 @@ class Levels:
                 return False
             del self.pushed[node]
         else:
-            row['called'].add(node)
             self.pushed[node] = row
             if old is not None and old.get('key') == row['key']:
                 return False

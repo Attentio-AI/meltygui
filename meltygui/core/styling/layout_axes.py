@@ -41,25 +41,18 @@ def families(groups, records):
     by_parent = {}
     for i, (_, parent, _) in enumerate(groups):
         by_parent.setdefault(parent, []).append(i)
-    leaves = [i for i in range(len(groups)) if i not in by_parent]
-
-    def sequence(indices):
-        peers = {groups[i][0]: groups[i][2] for i in indices}
-        if len(peers) == len(indices):
-            return _sequence(peers, records)
-
-    single = sequence(leaves) if len({groups[i][1] for i in leaves}) == 1 else None
     result = []
     for parent, siblings in by_parent.items():
         if len(siblings) < 2:
             continue
-        family = single if siblings == leaves else sequence(siblings)
+        peers = {groups[i][0]: groups[i][2] for i in siblings}
+        family = _sequence(peers, records) if len(peers) == len(siblings) else None
         if family is not None:
             panel = groups[parent][0] if parent >= 0 else None
             if panel in family[1] or (panel is not None and records[panel].kind != "fill"):
                 panel = None
             result.append((*family, panel))
-    return single, result
+    return result
 
 
 def spacing(amounts):

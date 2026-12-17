@@ -1158,7 +1158,7 @@ def window_frame(function, app=None, decoration=()):
 
     The function gets what it declares of `width`, `height`, `draw_state` and
     `cache` from the hosting view, and a state object of its own for each
-    parameter annotated with a DictConversion class (not saved with the session).
+    required class parameter or DictConversion (not saved with the session).
     The size is read from `values`, the view's own kwargs: a draw_state attribute
     costs a native call (about 0.2 us each).
     """
@@ -1168,8 +1168,8 @@ def window_frame(function, app=None, decoration=()):
     if plan is None:
         declared = inspect.signature(function).parameters
         wants = tuple(name for name in ('width', 'height', 'draw_state', 'cache') if name in declared)
-        states = tuple(name for name, parameter in declared.items()
-                       if parameter.default is None and parameter.annotation is not parameter.empty)
+        states = tuple((name, p.default is p.empty) for name, p in declared.items()
+                       if name not in wants and p.default in (None, p.empty) and p.annotation is not p.empty)
         plan = _plans[function.__code__] = (wants, states)
     wants, states = plan
     fixed = {}
@@ -1177,8 +1177,11 @@ def window_frame(function, app=None, decoration=()):
         from meltygui.core.conversion.dict_conversion import DictConversion
         from meltygui.core.rendering.injected_state import parameter_annotations
         annotations = parameter_annotations(function)
-        fixed = {name: annotations[name]() for name in states
-                 if inspect.isclass(annotations.get(name)) and issubclass(annotations[name], DictConversion)}
+        from meltygui.core.rendering.gui_prototype import constructor
+        for name, required in states:
+            kind = constructor(annotations.get(name))
+            if kind and (required or issubclass(kind, DictConversion)):
+                fixed[name] = kind()
     if not fixed and not wants:
         return lambda draw_state, cache, values: function()
     if not fixed and wants == ('width', 'height'):
