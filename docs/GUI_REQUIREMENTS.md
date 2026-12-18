@@ -83,6 +83,9 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-09-18** — Follow the [tensor contract](TENSOR_RENDERING_REQUIREMENTS.md).
   Keep both renderers viable. Raymarch on the tensor's GPU. Transport
   only the resulting image. An unsupported path reports a local failure.
+- **2026-12-17** — Load fonts asynchronously. Font loading must not add
+  to app launch time. This replaces the font decisions of 2026-12-07 and
+  2026-12-09.
 
 ## Color and styling
 

@@ -23,7 +23,7 @@ platform. `Melty` in `melty.py` owns the shared runtime state. Views live in
 | `styling/` | Relative styles and fonts. `relative_style.py`, `style_table.py`, `style_calls.py`, `effect.py`, `fonts.py`, the `layout_*.py` measurement modules |
 | `cache/` | Drawing caches and invalidation. `tile_cache.py`, `tile_marks.py`, `invalidation_tracker.py` |
 | `conversion/` | Persistence of plain objects. `dict_conversion.py`, `load_save_v2.py`, `missing_saved_class.py` |
-| `graphics/` | GL, Metal and CUDA. `gl_state.py`, `scene_target.py`, `shader_func.py`, `tensor_core.py`, `cuda_march_core.py`, `metal_renderer.py`, `metal_tiles.py`, `screenshot.py`, `wayland_color.py` |
+| `graphics/` | GL, Metal and CUDA. `gl_state.py`, `scene_target.py`, `shader_func.py`, `tensor_core.py`, `cuda_march_core.py`, `metal_renderer.py`, `metal_tiles.py`, `wayland_color.py` |
 | `files/` | `workspace_paths.py` and `ios_file_observer.py` |
 | `diagnostics/` | `notifications.py`, `fps_counter.py`, `gpu_frame_timer.py`, `perf_trace.py`, `resize_trace.py` |
 | `automation/` | Agent access to a running app. `mcp_eval.py` (run code on the render thread), `mcp_hotswap.py` (hotswap a source file), [input recording and replay](../../docs/INPUT_RECORDING.md) in `input_recording_core.py` and `input_replay.py` |

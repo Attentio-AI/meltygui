@@ -77,9 +77,10 @@ Each axis is independent. `@gui` fills both by default.
 axis they are the room available. `canvas.width` and `canvas.height`
 give the original request. Wrap follows cursor movement. Draw-list shapes
 need a matching `imgui.dummy(w, h)`. Measure text in the font that draws
-it. Keep geometry local to the view. A child follows flow on any axis
-where `left` or `top` is omitted or explicitly `None`. An explicit position
-is relative to the parent's content origin.
+it. Keep geometry local to the view. A child that has never had a
+position follows flow. One that was placed or was a window keeps that
+position while `left` and `top` are omitted. Pass `None` to return that
+axis to flow. An explicit position is relative to the parent's content origin.
 
 ## Public views
 

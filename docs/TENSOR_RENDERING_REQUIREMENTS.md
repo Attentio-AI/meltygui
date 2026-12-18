@@ -32,7 +32,8 @@ Bound drawing allocations to the output image and the marcher's
 auxiliaries, such as the LUT, shading parameters, coarse traversal data
 and floor map. User-requested transforms such as averaging or sorting
 can produce a result on the tensor's own GPU once per setting change.
-Keep those operations out of the frame loop.
+Keep those operations out of the frame loop. A buffer shared from
+another process is transformed in its owning interpreter.
 
 ## Across processes and GPUs
 

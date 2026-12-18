@@ -64,8 +64,10 @@ Use canonical imports and update callers together. [Definition relocation](melty
 preserves functions, classes, callbacks and injected metadata across
 source edits. Preserve live values when source defaults are unchanged.
 [Saved-name mappings](meltygui/core/module_map.json) translate earlier
-session identifiers on load. Keep source navigation on the real imports
-and leave out compatibility modules.
+session identifiers on load. They cover saved classes. A view's own
+state is keyed by its module and name, so give a moved view `state_id=`
+to keep it. Keep source navigation on the real imports and leave out
+compatibility modules.
 
 Verify two readers of one model, edits from either side, cleanup,
 persistence, source navigation and hotswap as applicable. A move is

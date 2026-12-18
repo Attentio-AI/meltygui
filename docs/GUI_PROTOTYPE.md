@@ -32,8 +32,9 @@ The [native host](../native/gui_prototype/README.md) keeps one state
 per identity. Its fixed core and declared parameters describe the
 view. A passed value wins while present. Omitted values can live in the
 view. Persistent geometry and selection can outlive a capture. Retire
-drawing resources when the owner disappears. Do not discard saved
-state just because a tab or branch was hidden.
+drawing resources when the owner disappears. A hidden tab or branch
+keeps its state for the session. A save keeps only the views declared
+when it is written.
 
 Use `initial=` once on floating windows. A live argument overrides saved
 geometry. Returning to ordinary flow must clear the floating placement.
