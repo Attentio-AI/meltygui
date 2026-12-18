@@ -1928,7 +1928,7 @@ def test_a_margin_is_a_number_four_sides_or_a_rule():
 @pytest.mark.style_internal
 def test_a_margin_rule_may_name_kind_and_depth():
     """A margin rule written for which elements take it, kept apart for compatibility
-    (GUI_STYLING_REIMPLEMENTATION.md): which elements take it is the rule's to say."""
+    with the current margin API (docs/GUI_STYLING.md#levels-and-margins)."""
     style(margin=lambda parent, kind, depth: parent + 4.0 if kind == 'box' and depth < 2 else None)
 
 
@@ -2337,16 +2337,31 @@ def typeface(monkeypatch):
     import weakref
 
     import meltygui_imgui as imgui
+    from OpenGL import GL as gl
     from conftest import _ensure_gl_context
     from editor_host import Host
+    from meltygui.core.graphics.overlay_renderer import SplitOverlayRenderer
     from meltygui.core.melty import Melty
     from meltygui.core.styling import fonts
     _, glfw_impl = _ensure_gl_context()
-    # The binding's renderer uploads a bake whole when it is taken (Melty's: over frames).
-    impl = SimpleNamespace(stage_font_texture=lambda job: True, drop_font_texture=lambda job: None,
-                           take_font_texture=lambda job: glfw_impl.refresh_font_texture(),
-                           refresh_font_texture=glfw_impl.refresh_font_texture)
     io = imgui.get_io()
+
+    def refresh():
+        # Upload coverage as Melty does; the stock test renderer expands it to RGBA.
+        atlas = io.fonts
+        pixels, width, height = atlas.alpha(), atlas.texture_width, atlas.texture_height
+        if not len(pixels):
+            width, height, pixels = atlas.get_tex_data_as_alpha8()
+        texture = SplitOverlayRenderer._coverage_texture(width, height)
+        SplitOverlayRenderer._upload_rows(texture, pixels, width, 0, height)
+        if glfw_impl._font_texture is not None:
+            gl.glDeleteTextures([glfw_impl._font_texture])
+        atlas.texture_id = glfw_impl._font_texture = texture
+        atlas.clear_tex_data()
+
+    # Upload a bake whole when it is taken (Melty uploads it over frames).
+    impl = SimpleNamespace(stage_font_texture=lambda job: True, drop_font_texture=lambda job: None,
+                           take_font_texture=lambda job: refresh(), refresh_font_texture=refresh)
     manager = fonts.FontManager(io)
     manager.prewarm()
     impl.refresh_font_texture()
@@ -3477,6 +3492,7 @@ def drawn(part):
 
 def known(*names):
     """The lookups of `names` have answered (each on a thread of its own): the next frame takes them."""
+    import threading
     import time
     from meltygui.core.styling import fonts
     for name in names:
@@ -3484,7 +3500,10 @@ def known(*names):
         deadline = time.monotonic() + 5.0
         while number >= 0 and fonts._NAMED[number].faces is None and all(named is not fonts._NAMED[number] for named, _ in tuple(fonts._ANSWERS)):
             assert time.monotonic() < deadline, name
-            time.sleep(0.0005)
+            for worker in threading.enumerate():
+                if (worker.name == 'melty-font-lookup' and
+                        getattr(getattr(worker, '_target', None), '__self__', None) is fonts._NAMED[number]):
+                    worker.join(max(0.0, deadline - time.monotonic()))
 
 
 def deep_body(input_value=1):
