@@ -17,16 +17,19 @@ import time
 
 from meltygui.core.rendering.gui_size import FILL, FILL_FROM, UNBOUNDED, canvas as _canvas
 from meltygui.core.rendering.gui_prototype import (
-    _bind_native, _new_native, _renderer_name, _check_position_arguments, ABSENT, VIEWS, positional, bind_positional)
+    _bind_native, _new_native, _renderer_name, _check_position_arguments, ABSENT, FILLED, VIEWS, positional, bind_positional)
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
 
 
+_SCALARS = (str, int, float, bool, type(None))
+
+
 def _same(a, b):
     """Cheap argument semantics: exact primitives by value, objects by identity."""
-    return a is b or (type(a) is type(b) and type(a) in (str, int, float, bool, type(None)) and a == b)
+    return a is b or (type(a) is type(b) and type(a) in _SCALARS and a == b)
 
 
 # Lever: the longest string still treated as a path. A longer one is a value
@@ -40,6 +43,15 @@ def _alias(value):
         return 'path:' + str(value)
     # A view that was passed nothing is tracked with the ones passed None, as when both were None.
     return f'object:{id(None if value is ABSENT else value)}'
+
+
+def _references(value, arguments, keys):
+    """Aliases for the primary input and caller-supplied data, without traversing containers."""
+    refs = [_alias(value)]
+    for name in keys:
+        if name not in FILLED and type(obj := arguments[name]) not in _SCALARS:
+            refs.append(_alias(obj))
+    return refs
 
 
 # Absent tint, distinct from every caller value including None.
@@ -281,7 +293,7 @@ class RetainedGui:
         return self.stack[-1]
 
     def associate(self, value, node=None):
-        self.graph.associate(node or self.current, _alias(value), value)
+        self.graph.associate(node or self.current, _alias(value), ABSENT if value is None else value)
 
     def invalidate(self, value):
         """Objects, paths, functions and returned native drawstates are aliases."""
@@ -289,9 +301,25 @@ class RetainedGui:
         definition = value.__dict__.get('__gui_definition__') if isinstance(value, FunctionType) else None
         if definition is not None:
             value = definition[0]
-        count = self.graph.invalidate(_alias(value))
+        count = self._invalidate(value)
         if count and self.request_frame:
             self.request_frame()
+        return count
+
+    def _invalidate(self, value, sender=0):
+        """Outside a frame the graph can mark every reader in one call."""
+        alias = _alias(value)
+        if not self.paced or (not sender and not self.stack and self.frame_roots is None):
+            return self.graph.invalidate(alias, sender)
+        count = 0
+        for peer in self.graph.peers(alias):
+            if peer == sender:
+                continue
+            if peer in self.stack or self.executor.ran_since(peer, self.since):
+                self.wake_next(peer)
+            else:
+                self.graph.invalidate_node(peer)
+            count += 1
         return count
 
     def invalidate_id(self, unique):
@@ -794,32 +822,37 @@ class RetainedGui:
                 dirty = True
             invocations = self.invocations
             previous = invocations.get(node)
-            if previous is None:
-                invocations[node] = input_value, arguments
-                self.caller_keys[node] = caller_keys
-            else:
+            if previous is not None:
                 old_input, old_args = previous
+                # The graph accepts the other arguments immediately, but keeps the input until delivery.
+                if pending:
+                    input_value = old_input
                 new_input = old_input is not input_value
                 # Identity/scalar checks only; an unchanged memoized declaration
                 # passes the very same arguments dictionary.
-                if ((new_input and not pending and not _same(old_input, input_value)
+                if ((new_input and not _same(old_input, input_value)
                      and not _same(graph.result(node, False)[1], input_value))
                         or (old_args is not arguments and (old_args.keys() != arguments.keys()
                             or any(not _same(old_args[k], v) for k, v in arguments.items()
                                    if k not in PLACED)))):
                     # A second run for fresh arguments would overwrite an undelivered edit.
                     # A caller can also normalize the value after the input pass.
-                    if ((new_input or pending) and not dirty and self.hosted and self.paced
-                            and self.executor.ran_since(node, self.since)):
+                    if pending or (new_input and not dirty and self.hosted and self.paced
+                                   and self.executor.ran_since(node, self.since)):
                         self.wake_next(node)
                     else:
                         graph.invalidate_node(node)
                         dirty = True
-                if new_input and not pending:
-                    graph.dissociate(node, _alias(old_input))
-                if new_input or old_args is not arguments:
-                    invocations[node] = input_value, arguments
-                    self.caller_keys[node] = caller_keys
+            # A remembered call (including a new placement) keeps all its other data arguments.
+            if previous is None or new_input or kind is not list:
+                graph.set_inputs(node, _references(input_value, arguments, caller_keys))
+            elif isinstance(input_value, (str, Path)):
+                # A path-like object's text can change while its identity stays the same.
+                graph.associate(node, _alias(input_value))
+            if previous is None or new_input or old_args is not arguments:
+                invocations[node] = input_value, arguments
+                self.caller_keys[node] = caller_keys
+                if previous is not None:
                     self.executor.set_caller_keys(node, caller_keys)
             if node not in self.records:
                 self.uniques[node] = binding.unique
@@ -859,10 +892,6 @@ class RetainedGui:
                 dirty = True
             if popup:
                 self.focus.push(identity_handle, node, parent)
-            # Identity aliases remain registered until replacement or retirement.
-            # Path-like values can supply changing text, so resolve those again.
-            if previous is None or previous[0] is not input_value or isinstance(input_value, (str, Path)):
-                self.associate(input_value, node)
             visible = flags & 8
             if portal or geometry.cell_scope is not None or geometry.bindings or node in geometry.windows:
                 geometry.bind(node, parent, portal=portal)
@@ -1074,16 +1103,9 @@ class RetainedGui:
             self.wake_next(node)
             return
         if _same(self.graph.result(node, False)[1], input_value):
-            if type(input_value) in (str, int, float, bool, type(None)):
+            if type(input_value) in _SCALARS:
                 return
-            for peer in self.graph.peers(_alias(input_value)):
-                if peer == node:
-                    continue
-                # A parent still declaring this child has not finished its run yet.
-                if self.paced and (peer in self.stack or self.executor.ran_since(peer, self.since)):
-                    self.wake_next(peer)
-                else:
-                    self.graph.invalidate_node(peer)
+            self._invalidate(input_value, node)
         if self.request_frame:
             self.request_frame()
 

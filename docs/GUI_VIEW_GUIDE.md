@@ -282,12 +282,15 @@ or an explicit wake can run the body. Numbers, strings and booleans compare
 by value. Keep other arguments stable by identity. Rebuilding the same
 list or callback on every call can keep a view busy.
 
-Returning `(True, obj)` covers an in-place edit by the view. When other
-code changes an ordinary object in place outside the views that show
-it, call `cache.invalidate(obj)` there. Source and other observable
-models wake their own readers. Avoid blanket invalidation and cache
-overrides. Show failures locally in a `melty_window=True` error view,
-leaving the rest usable.
+Return `(True, obj)` when a view edits its input in place. When other
+code mutates an ordinary object, call `cache.invalidate(obj)` there.
+Both reach views in that cache that receive the object directly, even
+as a secondary argument like `options=records`. For a change inside a
+plain container, invalidate the container passed to the view.
+
+`Source` and [LiveDict](APPS.md#share-a-computed-result) wake their own
+readers. Avoid blanket invalidation and cache overrides. Show failures
+locally in a `melty_window=True` error view, leaving the rest usable.
 
 ## Threads and slow work
 

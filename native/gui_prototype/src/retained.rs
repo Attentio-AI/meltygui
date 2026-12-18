@@ -51,8 +51,8 @@ struct Node {
     layout_changes: u64,
     z: u64,
     executions: u64,
-    aliases: Vec<String>,
-    anchors: Vec<Py<PyAny>>,
+    // Arguments are held by the call. An explicit association owns its anchor until retirement.
+    aliases: Vec<(String, Option<Py<PyAny>>)>,
 }
 
 fn scalar(value: &Bound<'_, PyAny>) -> bool {
@@ -135,6 +135,13 @@ pub struct RetainedGraph {
     // Views whose drawing moved what they laid out (a margin's containers), each with its capture
     // (`cascade`): `remap` says where a layout rectangle is drawn, `unmap` what is drawn at a point.
     cascades: HashMap<u64, Cascade>,
+}
+
+fn unlink(aliases: &mut HashMap<String, HashSet<u64>>, id: u64, key: &str) {
+    if let Some(ids) = aliases.get_mut(key) {
+        ids.remove(&id);
+        if ids.is_empty() { aliases.remove(key); }
+    }
 }
 
 impl RetainedGraph {
@@ -221,13 +228,8 @@ impl RetainedGraph {
                 self.remove_node(py, child)?;
             }
             self.identities.bind(py).del_item(n.identity)?;
-            for alias in n.aliases {
-                if let Some(ids) = self.aliases.get_mut(&alias) {
-                    ids.remove(&id);
-                    if ids.is_empty() {
-                        self.aliases.remove(&alias);
-                    }
-                }
+            for (alias, _) in n.aliases {
+                unlink(&mut self.aliases, id, &alias);
             }
             self.retired.push(id);
         }
@@ -443,7 +445,6 @@ impl RetainedGraph {
                     z: self.rank,
                     executions: 0,
                     aliases: vec![],
-                    anchors: vec![],
                 },
             );
             id
@@ -862,28 +863,25 @@ impl RetainedGraph {
     }
     /// Caller-bound nodes the graph dirtied since the last call.
     fn take_woken(&mut self) -> Vec<u64> { std::mem::take(&mut self.woken) }
-    fn associate(&mut self, id: u64, key: String, anchor: Py<PyAny>) {
-        if let Some(n) = self.nodes.get_mut(&id) {
-            if !n.aliases.contains(&key) {
-                n.aliases.push(key.clone());
-                n.anchors.push(anchor);
-                self.aliases.entry(key).or_default().insert(id);
-            }
+    #[pyo3(signature = (id, key, anchor=None))]
+    fn associate(&mut self, id: u64, key: String, anchor: Option<Py<PyAny>>) {
+        let Some(n) = self.nodes.get_mut(&id) else { return };
+        if let Some((_, held)) = n.aliases.iter_mut().find(|(alias, _)| *alias == key) {
+            if held.is_none() { *held = anchor; }
+        } else {
+            n.aliases.push((key.clone(), anchor));
+            self.aliases.entry(key).or_default().insert(id);
         }
     }
-    fn dissociate(&mut self, id: u64, key: &str) {
-        if let Some(n) = self.nodes.get_mut(&id) {
-            if let Some(index) = n.aliases.iter().position(|a| a == key) {
-                n.aliases.remove(index);
-                n.anchors.remove(index);
-            }
-        }
-        if let Some(ids) = self.aliases.get_mut(key) {
-            ids.remove(&id);
-            if ids.is_empty() {
-                self.aliases.remove(key);
-            }
-        }
+    /// Replace the call's dependencies, keeping explicit associations for the life of the view.
+    fn set_inputs(&mut self, id: u64, keys: Vec<String>) {
+        let Some(n) = self.nodes.get_mut(&id) else { return };
+        n.aliases.retain(|(key, anchor)| {
+            if anchor.is_some() || keys.contains(key) { return true; }
+            unlink(&mut self.aliases, id, key);
+            false
+        });
+        for key in keys { self.associate(id, key, None); }
     }
     fn peers(&self, key: &str) -> Vec<u64> {
         self.aliases.get(key).into_iter().flatten().copied().collect()
@@ -1145,8 +1143,8 @@ impl RetainedGraph {
             visit.call(&n.caller_input)?;
             visit.call(&n.kwargs)?;
             visit.call(&n.value)?;
-            for a in &n.anchors {
-                visit.call(a)?;
+            for (_, anchor) in &n.aliases {
+                if let Some(a) = anchor { visit.call(a)?; }
             }
         }
         Ok(())

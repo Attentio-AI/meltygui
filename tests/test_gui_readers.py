@@ -74,6 +74,30 @@ def test_a_swap_made_while_its_reader_runs_runs_it_on_the_next_frame_not_twice_i
         host.close()
 
 
+def test_invalidating_an_argument_after_drawing_it_updates_the_next_frame_once():
+    options, seen = [31, 49], []
+
+    @gui(height=30)
+    def reader(input_value, options=()):
+        seen.append(options[0])
+
+    @gui
+    def root(input_value=None, cache=None):
+        reader(49, options=options)
+        options[0] = 72
+        cache.invalidate(options)
+
+    host = Host(root, width=300, height=100)
+    try:
+        assert seen == [31] and not host.cache.executor.end_frame()
+        host.frame()
+        assert seen == [31, 72] and not host.cache.executor.end_frame()
+        host.frame()
+        assert seen == [31, 72]
+    finally:
+        host.close()
+
+
 def test_a_workers_wake_served_after_its_reader_ran_in_the_frame_runs_it_on_the_next_not_twice_in_this_one():
     model, ran = Model(), []
 

@@ -268,7 +268,8 @@ impl Declarations {
             if clean && flags & 3 != 0 && flags & 4 != 0 && nodes.is_visible(py, node) { flags |= 8; }
             drop(nodes);
             let previous_node = std::mem::replace(&mut slot.node, node);
-            let previous_input = slot.input.replace(input.unbind());
+            // An input offered during delivery has not been accepted by the graph.
+            let previous_input = if flags & 1 != 0 { slot.input.take() } else { slot.input.replace(input.unbind()) };
             // Finish here: an unchanged child, or a dirty one this table can
             // hand straight to the executor (no pending edit, no frozen views).
             let dirty = flags & 2 != 0;

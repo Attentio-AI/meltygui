@@ -63,7 +63,12 @@ contains open questions. A promising prototype alone does not settle them.
   computed answers. Reading a key subscribes the view. Writing through
   the mapping invalidates affected reads automatically. `LiveDict` and
   `computed` supersede the prototype names `Folder` and `files`.
-  Plain Python objects keep their existing invalidation rules.
+- **2026-12-18** — Invalidation follows a mutable object passed directly
+  to a view in any data argument, including `options=`. This supersedes
+  tracking only the primary input. An in-place edit returned by another
+  view and an explicit `cache.invalidate(obj)` reach the same consumers.
+  Replacing or dropping an argument ends that dependency unless the
+  view still receives the object elsewhere.
 - **2026-12-09** — An app's state is a class with no instance. `@save`
   keeps values between runs. `@save(to_code=True)` makes the defining
   source the store for tunable constants, including in installed packages.
