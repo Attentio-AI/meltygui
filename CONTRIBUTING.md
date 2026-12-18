@@ -1,233 +1,86 @@
 # Contributing to MeltyGUI
 
-Start with the [two interfaces](docs/DESIGN.md#start-with-the-interfaces).
-Sketch the interaction someone will use every day and write the Python
-they should be able to remember tomorrow. Try the whole interaction early
-enough that you can still change either design.
-
-Views are `@gui` functions. The [view guide](docs/GUI_VIEW_GUIDE.md) covers
-the current API and the contract every view keeps. Keep the caller simple by
-exposing data as Python values and letting the framework supply state and
-events. This makes views and models reusable and keeps the next revision local.
-
-This guide describes the intended design. A function's current location is not
-proof that it follows the design. See [known architecture gaps](docs/ARCHITECTURE_DEBT.md)
-for concrete examples, [Development](docs/DEVELOPMENT.md) for setup and checks,
-and [Building an app](docs/APPS.md) for the application API.
-
-## The boundary to preserve
-
-Views are local. Their behavior comes from the value, parameters, events and
-state supplied to them. They should be usable in another app or another part of
-the same app without discovering a global host, registering a worker or
-depending on a particular window.
-
-Locality protects reuse. Walking ancestors to discover an app/root model makes
-the intervening graph and that app's particular model schema part of the view's
-implicit contract. That graph differs across views and applications; the farther
-the view reaches, the fewer places its assumptions usually hold. Access through
-`draw_state` does not remove that dependency.
-
-Parent and sibling access can instead depend on a small, repeatable local data
-shape. Three dimension pickers that coordinate noncolliding axis selections are
-one such shape: the same relationship occurs in many places. Each picker is less
-independent than a view that knows nothing about its neighbors, but the
-coordinated behavior is still broadly reusable. A caller should be able to reuse
-it by calling the picker a few times in a loop.
-
-Judge which data shape the view assumes, where that shape can be reused, and how
-much plumbing callers need. Local parent/sibling coordination is allowed; do not
-move it into a model or core solely to satisfy a mechanical reading of the rules
-and make callers rebuild that coordination themselves.
-
-`Melty` owns shared runtime coordination. `@gui` and the rest of core inject
-the dependencies and manage the lifecycle. Core exists to keep that plumbing
-reusable and independent of the particular view. If a feature needs the same
-plumbing that another feature already wrote, improve the shared mechanism.
-
-Models make stateful things behave like Python values. A directory, process or
-data source may need special handling underneath, but the view should work with a
-dictionary, a primitive or a specific renderable type. Editing the value must keep
-the connection to the underlying state.
+Start with the [gesture and the Python call](docs/DESIGN.md#start-with-the-interfaces).
+Use the [view guide](docs/GUI_VIEW_GUIDE.md) for caller behavior and
+[development](docs/DEVELOPMENT.md) for builds and checks. The
+[decisions](docs/GUI_REQUIREMENTS.md) cover intent where implementation
+and design still differ.
 
 ## Files and ownership
 
-| Location | Owns | Examples |
-|---|---|---|
-| `view/common/<thing>_view.py` | Public `@gui` views and their presentation helpers | Buttons, dropdowns, the editor, tiles |
-| `model/<feature>_model.py` | Value adapters, domain operations, loading and applying edits | `Source`, tensor slicing, a dict-like metadata store |
-| `state/<feature>_state.py` | Explicit state objects and their helpers | Selection, expanded rows, per-view interaction state |
-| `core/` | Injection, dispatch, shared runtime ownership and lifecycle | `melty.py`, `rendering/gui_prototype.py`, caches, events, conversion, window and backend integration |
-| `examples/` | Sample data, demo composition and standalone sample apps | `gui_todo.py` and the other `gui_*.py` apps |
+Keep a new feature [beside its first caller](docs/APPS.md#designing-a-feature).
+When another caller needs it, move the shared part to its owner.
 
-Use singular `view`, `model` and `state`. Views are functions grouped in feature
-files, **not Python view classes**. A feature does not need all three files. A
-model, state type or view can serve multiple features. Give the shared concept a
-clear name instead of copying it into each feature.
+| Location | Responsibility |
+| --- | --- |
+| `meltygui/view/common/<thing>_view.py` | Plain `@gui` functions and local presentation helpers |
+| `meltygui/model/<thing>_model.py` | Data adapters, operations, stateful I/O and edits exposed through Python values |
+| `meltygui/state/<thing>_state.py` | Explicit state and helpers. Initialize fields in `__init__`. |
+| [Core](meltygui/core/README.md) | Shared injection, dispatch, conversion, events, caches, windowing and lifetimes |
+| [Examples](examples/) | Runnable callers. Library code stays independent of demos. |
 
-Core is grouped by responsibility, with input and events in `core/input/`,
-`@gui` dispatch and injection in `core/rendering/`, conversion in
-`core/conversion/`, and similarly named folders for the other runtime systems.
-Keep `melty.py` as the main entry point and place new support modules in the
-appropriate [core folder](meltygui/core/README.md). A feature's local views and
-models still belong outside core.
+Each feature needs only the relevant files. GPU use alone does not make
+a feature part of core. Avoid view classes and catch-all modules. For a
+public view, run `.venv/bin/python stubs.py` after changing its signature,
+docstring or location. Clients import through `meltygui.rust`.
 
-Classify by responsibility, not by difficulty, imports or a `draw_` prefix:
+## Locality and reuse
 
-- A stateful model still belongs in `model/`; having state does not make it a
-  `state/` module. The model owns the value's meaning and how edits affect it.
-- Per-view state is an instance supplied to the view. Shared registries, focus,
-  scheduling and lifecycle belong in core, with runtime ownership in Melty.
-- A dispatch wrapper such as `draw_any` is core plumbing even though it draws.
-  A small presentation helper remains view code even without `@gui`.
-- GPU work is not automatically core. Tensor transformations are feature model
-  work; presentation passes belong with rendering; shared context, resource and
-  synchronization machinery belong in core. Review these separately.
-- Examples and assets are legitimate directories. Reusable library code must not
-  import a demo module to obtain its data types or drawing helpers.
+A view should work in a different window or app with the same supplied
+value. Several dimension pickers can coordinate over a small shared set
+of axes. Traversing to a particular app's root model couples all intervening
+views to its schema. Judge reuse and caller boilerplate. Avoid hidden host,
+focus, cache and singleton lookups. Keep model edits connected to their
+underlying store. Preserve specialized types, such as a texture proxy that
+owns a lazy GPU allocation.
 
-Avoid new catch-all modules such as `utils`, `playground` or `new_*` for feature
-implementations. Keep public exports available through `meltygui` and
-`meltygui.rust`. Internal code uses the canonical modules. Use explicit imports
-and descriptive names.
+Use existing Melty controls and draw-list primitives. Put local constants
+near the drawing code. Use `Tint` on dynamic backgrounds and full
+`Toggles` chains for shared settings. Keep overlay input and lifetime with
+the responsible runtime owner.
 
-## Models that look like values
+## Lifetime
 
-Preserve the ordinary behavior of the represented datatype. A dict-like adapter
-should be usable through normal mapping reads and in-place edits. A typed
-primitive should still support the corresponding comparisons, indexing or string
-operations. Do not introduce a large feature controller that every view must
-understand.
+- Share model data deliberately and keep interaction state independent.
+  Consume background results before drawing. Dispatch afterwards. A
+  worker wakes the relevant [readers](docs/GUI_PROTOTYPE.md#results-from-other-threads).
+  No idle polling, blanket invalidation or forced live rendering to hide a
+  stale dependency.
+- Keep window lifecycles active each frame. Pass `open_requested` to
+  lifecycles that use it. Compare the native backends. Ordinary
+  `@gui` popups take an opening event. See [windows](docs/GUI_VIEW_GUIDE.md#windows-and-popups).
+- Keep GL and `ShaderRegistry` on the render thread. Release resources
+  on retirement and close. Capture only on demand, wake the owner once
+  and keep allocations, extra copies, GPU waits and resource retention
+  out of the ordinary drawing path.
+- Use mtime, generation or identity to detect stale data. Never compare
+  whole files for this. Use a full executable path, `close_fds=False`,
+  and omit `cwd`, `preexec_fn` and `start_new_session`. Follow existing
+  `posix_spawn` patterns. Never fork the running app.
 
-[TensorDim and TensorDims](meltygui/model/tensor_model.py) and
-[Lut](meltygui/model/lut_model.py) illustrate typed primitives. They behave as
-`int`, `tuple` and `str`, while their distinct types select suitable views. A
-view must return the specialized type after an edit, or later frames will fall
-back to a generic primitive view.
+## Moving code
 
-[FileMetaProxy](meltygui/models/file_meta.py) illustrates the dict-like shape and
-stable identity of a stateful store. Its current placement and shared-service
-coupling are still migration work. These examples demonstrate specific aspects
-of the pattern, not blanket approval of their surrounding modules.
+Use canonical imports and update callers together. [Definition relocation](meltygui/core/definition_hotswap.py)
+preserves functions, classes, callbacks and injected metadata across
+source edits. Preserve live values when source defaults are unchanged.
+[Saved-name mappings](meltygui/core/module_map.json) translate earlier
+session identifiers on load. Keep source navigation on the real imports
+and leave out compatibility modules.
 
-External state alone does not require a host running each frame. For example,
-[TextureId](meltygui/model/texture_model.py) looks like an integer texture ID
-while owning lazy, context-specific GPU allocations, and
-[LutPalette](meltygui/model/lut_model.py) exposes ordinary dictionary and list
-edits and supplies those proxies.
+Verify two readers of one model, edits from either side, cleanup,
+persistence, source navigation and hotswap as applicable. A move is
+incomplete if a view still discovers its state through a mixed module.
 
-Keep feature operations in the model and shared injection/invalidation in core.
-A view may edit its supplied model through its public interface; it should not
-implement file I/O, process management or synchronization protocols itself.
+## Known boundaries
 
-## View contract
-
-The rules are in the view guide, in [the contract of a view](docs/GUI_VIEW_GUIDE.md#2-the-contract-of-a-view),
-[state](docs/GUI_VIEW_GUIDE.md#5-state) and [input](docs/GUI_VIEW_GUIDE.md#6-input).
-Two more come from how core works.
-
-- Use automatic invalidation. Do not repaint or invalidate everything every
-  frame to hide a stale dependency.
-- Importing a model type or a pure helper is normal. Looking up a host, focus
-  owner, mutable cache or singleton service inside the function is a dependency
-  that still needs to be supplied through the framework.
-
-If the framework cannot inject what the view needs, or cannot invalidate or
-hotswap correctly, report and fix that framework gap. Do not hide it with a global
-lookup, blanket cache disable, per-frame invalidation or a restart requirement.
-
-### Drawing and style
-
-Use Melty windowing and existing controls such as `draw_button` and
-`draw_dropdown`. Draw custom controls with draw-list primitives inside the
-view's own bounds. [draw_bool](meltygui/view/common/value_view.py) illustrates
-typed input, injected events, draw-list drawing and the changed/value contract.
-Older comments or incidental shortcuts in existing implementations do not
-override this guide.
-
-Put local constants where the function's editor will find them, usually near its
-top, and use the existing tint metadata conventions. Shared settings live in
-`Toggles`, accessed through fully spelled-out attribute chains. Do not alias
-settings namespaces or use string-based `getattr` fallbacks. `Toggles` and `Tint`
-are the existing configuration/style mechanisms; they are not a reason to hide
-changing feature state in globals.
-
-Use `Tint` functions for text and other content on dynamic backgrounds. Fixed
-design colours can be literal RGB tuples in the function. Keep icons as literal
-f-strings, give variables descriptive names, and write comments that explain how
-to change the code at the relevant point.
-
-The same drawing, naming and style rules apply to raw-imgui overlays. Their input
-and lifecycle integration belongs to the responsible core mechanism.
-
-## Lifecycle, resources and background work
-
-Make ownership explicit: distinguish the shared data source, each view's state,
-and any disposable runtime resources. Two views of the same model should share
-data deliberately and keep their local interaction state independent.
-
-- Consume completed background work before drawing and dispatch requested work
-  afterwards. Keep long-running work and worker ownership out of view bodies.
-- Call nested and native window lifecycles every frame, passing `open_requested`.
-  Do not create a window only in the click branch. Both backends must behave alike.
-- Keep GL operations on the render thread; `ShaderRegistry` is not thread safe.
-  A conversion path that runs without imgui or on a worker must not assume a GL
-  context. Register cleanup with the existing lifecycle so held resources and
-  references are released when their owner closes.
-- Detect stale data using mtime, generations or identity as appropriate. Never
-  hash or compare whole file contents merely to detect staleness.
-- Preserve the framework's subprocess contract: full-path executables,
-  `close_fds=False`, and no `cwd`, `preexec_fn` or `start_new_session` on
-  `subprocess` calls. Follow the existing `posix_spawn` pattern where session or
-  PTY setup is required; do not fork the running application.
-
-## Reorganizing existing code
-
-Start by identifying the value contract, state owners, views and lifecycle
-hooks. Move pure presentation, model operations and state types to their
-feature files and keep shared integration in core. Preserve behavior while
-separating ownership. A file move alone does not complete this work if the view
-still reaches back into a mixed module for its state and implementation.
-
-Source edits must hotswap wherever the definitions live, including core. Preserve
-existing function/class identities, held model values, callbacks and live state;
-an unchanged source default must not overwrite its runtime value. Changes to a
-source default should still take effect through the hotswap machinery.
-
-Use the existing relocation support rather than feature-specific adoption code:
-
-- [Definition relocation](meltygui/core/definition_hotswap.py) handles definitions
-  moved between modules, including consumers and injected-state metadata.
-- Imports use current canonical modules. Update affected `@gui` callers
-  when moving code. Do not add legacy import hooks,
-  forwarding modules or compatibility exports; no external import compatibility
-  is required at this stage. Public `meltygui.rust.draw_*` exports remain the app API.
-- [Saved-name mappings](meltygui/core/module_map.json) translate older serialized
-  identifiers when loading sessions. This is separate from Python imports;
-  source navigation resolves the actual import path.
-
-Preserve unrelated work and application/session data. The
-[architecture gaps](docs/ARCHITECTURE_DEBT.md) record deferred areas.
-
-## What to include in a contribution
-
-For an interaction, [try the next edit](docs/DESIGN.md#try-the-next-edit).
-A useful way to show what changed is to follow one gesture through a limit
-and back, then show the caller that makes it possible.
-
-Explain the concrete behavior, where the value and state live, and which existing
-core mechanism supplies the view's dependencies. For a structural change, show
-the before/after ownership and any remaining mixed responsibilities.
-
-Validate the contracts affected by the change: mutable identity and edit
-propagation, typed-value routing, independent view state, cached event delivery,
-resource cleanup, saved values and live hotswap. Use focused tests that exercise
-behavior, then broader checks when the shared surface warrants them. State which
-GPU or backend paths were exercised; do not imply CPU/import checks validate
-CUDA/GL behavior.
-
-Verify changed UI behavior in an isolated app instance with its own session and
-save paths. Follow the desktop-reservation instructions on Lukas's machine.
-Setup, commands and release validation are in [Development](docs/DEVELOPMENT.md).
-New runtime code must import through `meltygui` and work without the original
-latent-descent checkout or `sys.path` modifications.
+- [FileMetaProxy](meltygui/models/file_meta.py) still owns persistence
+  workers. Moving them requires cooperative shutdown across hotswap.
+  Folder tints use [tint_model.py](meltygui/model/tint_model.py).
+- The [editor](docs/NATIVE_EDITOR.md) shares models and background facts.
+  When checking hotswap, verify all interested readers receive the update,
+  including analysis and code dictionaries.
+- The [volume renderers](docs/TENSOR_RENDERING_REQUIREMENTS.md) remain
+  available underneath the desktop engine. The public tensor view is open.
+  The [iOS host](meltygui/platforms/ios/README.md) runs plain ImGui.
+- For current behavior check [the code and focused tests](docs/repo-map.md).
+  Report remaining gaps and measured backend coverage explicitly.

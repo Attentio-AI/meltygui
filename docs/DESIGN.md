@@ -1,6 +1,15 @@
 # Designing Melty
 
-Imagine using the tool every day for six months. What can you do in two
+> “I can write the code I want and the world wraps around it to show me the
+> visualization I need.” — Lukas
+
+Imagine tuning a parameter in a PyTorch expression and seeing where its
+derivative changes sign in a volume. Which values would you want to keep
+in view as you move? How much extra Python should you need to write?
+That question motivates Melty. The [tensor contract](TENSOR_RENDERING_REQUIREMENTS.md)
+describes what the renderer has to preserve.
+
+Now picture the hundredth use. What can you do in two
 seconds? What can you discover in thirty?
 
 The person using a Melty app can also shape it. A gesture that takes a little
@@ -11,7 +20,8 @@ goes for a Python interface you can type from memory.
 
 Sketch what the person does and write the code you wish you could call.
 For instance, you want to tune the spacing in a running inspector and see
-all its controls respond. Here is the caller in Melty today.
+all its controls respond. Try this in a scratch file. Editing the
+preset writes back to that file.
 
 ```python
 from meltygui import Source, columns, os_window, save, style
@@ -61,12 +71,11 @@ leaves the field exactly the space that remains. A later call cannot ask
 an earlier one to leave room. We accept that limitation. If the field runs
 first, its return value might even decide whether the button exists.
 
-This is why we declined a `with row():` or `with flow():` wrapper that
-collects controls before deciding where they go. For example, when a
-style enlarges just the labels in `draw_tabs`, the strip can measure a
-label in one font and draw it in another. Investigate that mismatch
-with the original loop intact. The view author should be able to follow
-each call without reasoning about a second layout pass.
+A wrapper such as `with row():` or `with flow():` that collects calls and
+then decides their placement would change this mental model. We declined
+that approach. When a style changes only a tab label, for example, a
+branch in the parent can measure text in a different font. Complex
+branches can have limits. Keep the original loop usable.
 
 Putting the button first is a preference for writing views. A style author works at the
 level of the whole arrangement. The style system must work with the view
@@ -87,14 +96,10 @@ one place, the rule that interprets it easy to find and the call visible
 where it is used. When two real uses want the same behavior, you have
 evidence for what to share. See [feature ownership](APPS.md#designing-a-feature).
 
-## Design the tool
+## What a relative style should preserve
 
-The author decides which relationships to keep, exaggerate or replace.
-Give them simple, consistent rules for what participates in an edit.
-A stack of overlapping cards might be exactly what they were looking for.
-Test whether the intended card takes the click, the drag stays active
-and the author can reverse it or make another edit. A particular design
-can have a minimum gap. The styling tool should let its author change it.
+These are design goals. See [relative styles](GUI_STYLING.md) for the
+behavior of the current engine.
 
 ### What a rule sees
 
@@ -123,35 +128,10 @@ useful approximation. Reverse the drag and check the displaced edges
 as well as the label. Moving an edge and editing the code that defines
 a shared minimum are separate choices.
 
-These are [design goals for styling](GUI_STYLING_REVIEW.md#local-style-rules).
-The [author guide](GUI_STYLING.md) describes what works today.
-
-## What does the limit make possible?
-
-- **Color.** Drag a channel above white, adjust a second channel and come
-  back. Keeping the full HDR value lets you explore the highlight again.
-- **Layout.** Drag a divider until a pane reaches its minimum. Connected
-  edges can carry the motion into the next pane. [Reverse the drag](WINDOW_COLLISION_COLUMNS.md#sticky-reversal)
-  and watch the displaced edges retrace their movement.
-- **Code.** Tune a literal in a [source-backed class](GUI_VIEW_GUIDE.md#5-state).
-  The running control and the Python definition give you two places to edit
-  the same value.
-
-### A design exercise
-
-You're dragging a spacing slider. Halfway through its range the cards can
-no longer fit. You have a week to make this interaction extraordinary.
-What do you build?
-
-Imagine continuing horizontally to ask for more space. Move vertically to
-steer how much the panel grows and how much padding the cards give up.
-Stop at a surprising arrangement. Could you grab one card to keep its width
-while the others yield? Could the slider remember the relationship you just
-demonstrated and replay it at a different window size?
-
-These are [experiments to explore](GUI_STYLING_TRIALS.md#how-far-can-one-style-edit-travel).
-The design question applies anywhere. Which decisions could the person
-make while seeing the consequences?
+A 12 px gap between siblings is measured once. Each sibling starts with
+6 px. Remove the first share and double the second. The gap is still
+12 px. Now clear the second share. If the result is zero, the system
+remembered the relationship through the edit.
 
 ## Try the next edit
 

@@ -1,80 +1,46 @@
 # Input recording and replay
 
-Record what a user did in a MeltyGUI app; replay it against a fresh instance from
-outside, through the `hyprland-desktop` MCP server. Recording needs only
-MeltyGUI. Replay needs the MCP server and is run by melty-admin.
-
 ## Record
 
-| How | When |
-|---|---|
-| `MELTY_RECORD_INPUT=1` (or `=/path/file.input.jsonl`) | one launch, from the first frame |
-| `Toggles.InputRecording.record_on_launch = True` | every launch: crash reproduction, analytics |
+Start an app with `MELTY_RECORD_INPUT=1` or set the variable to a
+`.input.jsonl` path for one launch. `Toggles.InputRecording.record_on_launch`
+enables recurring launch recordings. Recording stops on exit.
+Set `Toggles.InputRecording.record_typed_text = False` to exclude typed
+text. Use a private test document.
 
-The app has no Record or Stop control. A launch recording runs until the app exits.
-
-Files land in `~/.cache/meltygui/input_recordings/` (newest
-`Toggles.InputRecording.keep_recordings` kept). A file is JSON lines, flushed as
-it is written, so the session that crashed is on disk up to the crash; the
-format is documented at the top of
-[input_recording_model.py](../meltygui/model/input_recording_model.py).
-`Toggles.InputRecording.record_typed_text = False` keeps typed text out.
+The default folder is `~/.cache/meltygui/input_recordings/`. The newest
+`Toggles.InputRecording.keep_recordings` files remain. The observer queues
+input and a writer thread flushes JSON lines. See the [format and step
+compiler](../meltygui/model/input_recording_model.py) and
+[launch wiring](../meltygui/core/automation/input_recording_core.py).
 
 ## Replay
 
-The front end is melty-admin's **Integration Tests** page and runner
-(`melty-admin/docs/INTEGRATION_TESTS.md`): **Record** there opens the editor on
-fresh state with `MELTY_RECORD_INPUT` set, and the session becomes the case
-`recording.<name>`, replayed on a reserved agent desktop with the suite's
-isolation, video and run history. MeltyGUI's part is knowing the recording:
+Inspect the compiled steps without driving a desktop:
+
+```sh
+.venv/bin/python -m meltygui.core.automation.input_replay /path/to/recording.input.jsonl
+```
+
+Replay against the same starting document and geometry on a reserved
+agent desktop. Isolate XDG config, data, cache and state for both runs.
+Use the [transport contract](../meltygui/core/automation/input_replay.py)
+with `find_window(title)` and `call(tool, **arguments)`.
 
 ```python
 from meltygui.model.input_recording_model import InputRecording, compile_steps
 from meltygui.core.automation.input_replay import replay_steps
-recording = InputRecording.load(path)
-result = await replay_steps(desktop, compile_steps(recording.events), recording.windows())
+
+
+async def replay(desktop, path):
+    rec = InputRecording.load(path)
+    return await replay_steps(desktop, compile_steps(rec.events), rec.windows())
 ```
-
-`desktop` is any transport with `find_window(title)` and `call(tool, **arguments)`
-(the module docstring has the contract; melty-admin's is
-`melty_integration/recorded.py`). `python -m meltygui.core.automation.input_replay
-RECORDING` prints the compiled steps and needs no server.
-
-A replay only reproduces a session that starts where the recording started:
-launch both on the same document with empty `XDG_STATE_HOME`, `XDG_CACHE_HOME`,
-`XDG_CONFIG_HOME` and `XDG_DATA_HOME`, which is what the page's Record does.
-
-How a step is made reliable: each OS window is found by its title and resized to
-the recorded content size; a click on a control that published its text
-(`Melty.effect_hook("button", ..., text=label)`)
-is placed by OCR within 120 px of the recorded point, and falls back to the
-recorded point when OCR cannot read it. Everything else replays by coordinate.
-No `@gui` control publishes its text yet, so every click replays by coordinate.
-
-## Where the code lives
-
-| File | Owns |
-|---|---|
-| `core/input/input_handler.py` | `add_input_observer`: passive listeners on the one input funnel |
-| `core/melty.py` | `Melty.input_recorder`; `Melty.effect_hook` fans out to `effect_listeners` |
-| `model/input_recording_model.py` | `InputRecorder` (queue + writer thread), `InputRecording`, `compile_steps` (pure) |
-| `core/automation/input_recording_core.py` | wiring: window probe, Toggles, record on launch and stop on exit (called by `core/runtime/app.py`) |
-| `core/automation/input_replay.py` | recording -> MCP `batch` steps, sent over any transport; never imported by the app |
-
-## Frame cost
-
-The observer list is empty unless a recording runs: idle cost is one truthiness
-check per input event (0.09 µs). While recording, an event costs a tuple and a
-`SimpleQueue.put` on the input callback (1.0 µs measured, with at most one cursor
-sample per frame: about 0.01 % of the 8.3 ms budget); JSON encoding and file
-writes happen on the writer thread. Replay and OCR run in another process.
 
 ## Known limits
 
-- Bare cursor travel is not replayed, so hover-only UI (tooltips, hover menus)
-  is not reproduced. Space-mouse axes are not recorded.
-- Replay coordinates assume the compositor's window geometry is the content
-  (true for the native Wayland backend, verified). The GLFW backend is unverified.
-- One MCP wheel notch is 1.5 scroll units here (`SCROLL_UNITS_PER_NOTCH`).
-- A replay reports only whether every step ran; the end state is for the
-  test (or the video) to judge.
+Windows are identified by title and resized to the recorded content size.
+Expect coordinate-based clicks in `@gui`. Labels can help only if a
+control published them. Bare pointer travel and SpaceMouse axes are
+absent. Check the final state separately from step completion. Confirm
+coordinate mapping on the backend under test.

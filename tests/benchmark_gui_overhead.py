@@ -2,7 +2,7 @@
 
 CPU: .venv/bin/python tests/benchmark_gui_overhead.py --json-out /tmp/gui-cpu.json
 GL: run with --graphics on a reserved agent desktop. No runtime changes or waits
-outside this benchmark. See docs/GUI_OVERHEAD_BENCHMARK.md for interpretation.
+outside this benchmark. See docs/DEVELOPMENT.md#measure-the-workload for interpretation.
 """
 import argparse
 import ctypes

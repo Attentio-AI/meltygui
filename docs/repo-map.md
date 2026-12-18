@@ -1,6 +1,31 @@
-# Finding code in MeltyGUI
+# Where to look
+
+## Code map
+
+Paths in the table are relative to `meltygui/` unless they start with
+`native/`. See the [core directory map](../meltygui/core/README.md) for
+the frame sequence and [Contributing](../CONTRIBUTING.md) for ownership.
+
+| To work on | Start in |
+|---|---|
+| A view | `view/common/<thing>_view.py`, then run `stubs.py` |
+| `@gui` and `@os_window` | `core/rendering/gui_prototype.py`, `core/rendering/retained_gui_prototype.py`, `native/gui_prototype/src/` |
+| Rows, columns and tiles | `core/rendering/gui_layout_prototype.py`, `core/layout/edge_constraints.py`, `view/common/tiles_view.py` |
+| `@save` and saved sessions | `core/runtime/app_save.py`, `core/runtime/app_session.py`, `core/conversion/load_save_v2.py` |
+| `Source` and `Source.tree` | `model/source_model.py`, `model/source_file_model.py`, `model/tree_model.py`, `native/source/src/` |
+| The code editor | `view/common/editor_view.py`, `editor/editor.py`, `editor/keys.py`, `editor/suggest.py`, `model/editor_model.py` |
+| Live editing and hotswap | `core/definition_hotswap.py`, `code/hotswap.py`, `core/automation/mcp_hotswap.py` |
+| Relative styles | `core/styling/relative_style.py`, `core/styling/style_table.py`, `view/common/style_editor_view.py` |
+| Colour and HDR | `hdr_color.py`, `view/common/color_picker_view.py`, `model/display_model.py`, `core/graphics/wayland_color.py` |
+| Tensors and volumes | `core/graphics/tensor_core.py`, `core/graphics/cuda_march_core.py`, `model/tensor_model.py`, `model/cuda_texture_model.py` |
+| Textures | `model/texture_model.py`, `view/common/texture_view.py`, `graphics/` |
+| Input recording and agent access | `model/input_recording_model.py`, `core/automation/` |
+| Windows and platforms | `core/windowing/`, `core/windowing/backends/`, `core/runtime/native_app.py`, `platforms/ios/` |
 
 ## Chat symptoms
+
+Enable `Toggles.developer_mode = True` when looking for the red
+double-render marker. With diagnostics off, use body counts.
 
 These `@gui` cases come from MeltyGUI Hub conversations. Match the trigger first,
 then search the linked file for the symbol. Run the test with the file and
@@ -32,6 +57,5 @@ then search the linked file for the symbol. Run the test with the file and
 | Saving one value rewrites comments or formatting | [app_save.py](../meltygui/core/runtime/app_save.py) `places` selects changed spans. Check `Coded.write` if the value outgrows its line. | [test_app_save.py](../tests/test_app_save.py) `keeps_the_layout_and_the_comments` |
 
 For the intended behavior, see [window collisions](WINDOW_COLLISION_COLUMNS.md),
-[the native editor](NATIVE_EDITOR.md), [styling](GUI_STYLING.md) and
-[the view guide](GUI_VIEW_GUIDE.md). The [structure map](STRUCTURE_MAP.md)
-shows where each part of the package lives.
+[the native editor](NATIVE_EDITOR.md), [styling](GUI_STYLING.md) and the [view guide](GUI_VIEW_GUIDE.md). See
+[development](DEVELOPMENT.md) for checks.

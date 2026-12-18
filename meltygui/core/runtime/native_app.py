@@ -7,7 +7,7 @@ surface without creating an OpenGL context or entering an event loop.
 It hosts plain ImGui `@glfw_window` roots. A `@gui` root (`@os_window`) needs the
 retained raster, which draws with OpenGL (native/gui_prototype texture.rs) through
 a desktop `surface.impl`, and the iOS build compiles no `_gui_native`: that path
-has never run here (GUI_REQUIREMENTS.md, iOS: no Metal path yet).
+has never run here (meltygui/platforms/ios/README.md).
 """
 from __future__ import annotations
 

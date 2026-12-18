@@ -5,7 +5,7 @@
 The parameters are a dict the view keeps as its state (`arguments`), drawn by `draw_any`: each
 starts at its default, else at what its annotation builds (`int` gives 0), else at None. The
 button calls the function with them, in this view's run: it is for a call that returns at once,
-slow work belongs on a thread (docs/GUI_VIEW_GUIDE.md, section 11). The view returns
+slow work belongs on a thread (docs/GUI_VIEW_GUIDE.md#threads-and-slow-work). The view returns
 `(True, function)` in the run of a call that succeeded and keeps what it returned as `result`;
 a call that raised shows its error in a floating window and prints the traceback.
 

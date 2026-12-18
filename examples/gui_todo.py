@@ -1,4 +1,4 @@
-"""A to-do list: the worked example of docs/GUI_VIEW_GUIDE.md.
+"""A to-do list demonstrating custom popup input, explicit positions and worker wakeups.
 
     .venv/bin/python examples/gui_todo.py
 

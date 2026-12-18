@@ -1,6 +1,6 @@
 """Attribute the matched @gui workload without editing production modules.
 
-See docs/GUI_OVERHEAD_PROFILING.md. GPU runs require a reserved agent desktop.
+See docs/DEVELOPMENT.md#measure-the-workload. GPU runs require a reserved agent desktop.
 """
 import argparse
 import ast

@@ -1,6 +1,6 @@
 """What a style holds for the things drawn inside it: the table of `style(inside=...)`, whose
 paths pick a thing by what it is and what it is in, and `style(view=...)`, which swaps the
-function that draws it. Section 18 of docs/GUI_REQUIREMENTS.md covers both views and plain
+function that draws it. The selector guide in docs/GUI_STYLING.md covers both views and plain
 functions. The baseline cases draw the same views with no table. Run on a reserved desktop:
 
     .venv/bin/pytest tests/test_style_inside.py

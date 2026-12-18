@@ -1,49 +1,19 @@
 # MeltyGUI
 
-Melty runs views on one engine, `@gui`. Open the editor
-and its property pane on a throwaway copy of the example program.
+MeltyGUI turns Python values into interactive views. Edit a number in a
+property pane and watch its literal change in the editor. Both views use
+the same object.
 
-```sh
-.venv/bin/python examples/gui_editor_tree.py
-```
+The goal is to give ordinary PyTorch code the same immediacy. **How does
+this tensor change with respect to a parameter, an axis or another
+tensor?** The volume renderers are here. A public `@gui` tensor view is
+still [work to do](docs/TENSOR_RENDERING_REQUIREMENTS.md).
 
-Drag **SCALE** on the right and watch the number change in the code. Edit
-**STEPS** in the code, then open **ACCENT** and pick a colour brighter than
-white. Both panes edit one [Source](docs/NATIVE_EDITOR.md).
+## Try it
 
-[Continue a widget or styling trial](docs/ESSENTIAL.md#continuing-an-experiment)
-or see the [Essential comparison](docs/ESSENTIAL.md) for what changed,
-what stayed and how the two builds performed.
-
-## Getting started
-
-[Set up a checkout](docs/DEVELOPMENT.md#setup) with the Rust view host and
-Source extension. A regular wheel builds both for the target interpreter.
-The desktop renderer uses OpenGL. The library also retains the OpenGL and
-CUDA volume rendering code for PyTorch work. The old tensor controls used
-the retired view system.
-
-## Build an app
-
-[Building an app](docs/APPS.md) starts with a value, a view and a window.
-See [Designing a feature](docs/APPS.md#designing-a-feature) for how to turn
-a gesture and a few lines of calling code into a working first version.
-
-For `@gui`, the [styling guide](docs/GUI_STYLING.md) walks through an editable
-dictionary, a view swap that keeps state and two overlapping glass lenses.
-The [relative styling design](docs/GUI_STYLING_REVIEW.md) explores how
-developers can reshape their own tools while using them. The
-[24-study review](docs/GUI_STYLING_EVIDENCE.md) covers layout changes,
-interaction, and the limits of the 192-screen audit.
-The [experiment priorities](docs/GUI_STYLING_TRIALS.md#experiment-priorities)
-start with the [live editing loop](docs/GUI_STYLING_TRIALS.md#live-editing-loop)
-from code to the UI and back. Follow [one opening chat row](docs/GUI_LAYOUT_AD.md#one-half-open-chat)
-to see how measurements help [diagnose a layout change](docs/GUI_STYLING_EXPERIMENTS.md).
-
-Browse [experiment ideas](docs/EXPERIMENT_IDEAS.md) from Hub chats and see
-what earlier trials left open.
-
-## One source, two editors
+[Set up the checkout](docs/DEVELOPMENT.md#setup), then save this as
+`settings.py` and run it with the environment's Python. It edits an
+in-memory example. Try changing `gain` from each side, then drag the divider.
 
 ```python
 import meltygui
@@ -62,12 +32,27 @@ def settings(split: list):
         split[:] = panes.sizes()
 ```
 
-[Build a view](docs/GUI_VIEW_GUIDE.md) to add your own controls.
-[Designing Melty](docs/DESIGN.md) explains the design and the
-[structure map](docs/STRUCTURE_MAP.md) shows where the code lives.
+For a file-backed example, run `.venv/bin/python examples/gui_editor_tree.py`.
+It opens a disposable copy. Edit **STEPS** in the code, drag **SCALE** in
+the property pane and choose an **ACCENT** brighter than white.
+
+## Find what you need
+
+| I want to… | Start here |
+| --- | --- |
+| Build my first app | [A number and a live result](docs/APPS.md) |
+| Write or reuse a view | [View guide](docs/GUI_VIEW_GUIDE.md) |
+| Understand Melty's design | [Design principles](docs/DESIGN.md) and [decisions](docs/GUI_REQUIREMENTS.md) |
+| Edit code and inspect values | [Source and the editor](docs/NATIVE_EDITOR.md) |
+| Change the look of an existing view | [Relative styles](docs/GUI_STYLING.md) and [HDR](docs/HDR_PORTABILITY.md) |
+| Understand dragging and resizing | [Windows and shared edges](docs/WINDOW_COLLISION_COLUMNS.md) |
+| Diagnose a bug | [Code and test map](docs/repo-map.md) and [input replay](docs/INPUT_RECORDING.md) |
+| Change the framework | [Contributing](CONTRIBUTING.md), [runtime](docs/GUI_PROTOTYPE.md) and [development](docs/DEVELOPMENT.md) |
+| Explore an open question | [Experiments](docs/EXPERIMENT_IDEAS.md) |
+| Prepare a distribution | [Support wheels](docs/SUPPORT_WHEELS.md) and [publishing](docs/PUBLISHING.md) |
 
 ## License
 
-MeltyGUI is licensed under [Apache 2.0](LICENSE). Bundled third-party code and
-assets retain their own licenses. The separate commercial IDE is not part of
-this distribution.
+MeltyGUI is licensed under [Apache 2.0](LICENSE). Bundled third-party code
+and [assets](meltygui/resources/THIRD_PARTY_NOTICES.md) retain their own
+licenses. The commercial IDE is distributed separately.

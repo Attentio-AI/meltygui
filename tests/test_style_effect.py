@@ -1,6 +1,6 @@
 """Effects: a fragment shader as a style. `effect('glsl body', name=value, ...)` used as
 `style(effect=...)`, drawn in place of each fill under the style; one given `reach=` is drawn
-under the fill that far out. Section 18 of docs/GUI_REQUIREMENTS.md describes the effects.
+under the fill that far out. The effects section of docs/GUI_STYLING.md describes the effects.
 The baseline cases draw the same layouts with no effect. Run on a reserved desktop:
 
     .venv/bin/pytest tests/test_style_effect.py

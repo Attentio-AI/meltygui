@@ -26,10 +26,8 @@ are not saved. A class in its body is saved with it (`Look.Editor.tab_width`).
                            Each value that changed is written over its default, as a literal,
                            where it stands: the layout and the comments around it stay.
 
-A pickle is read where the class is decorated, so the values are there for the lines below it. It
-costs one small file read during the import (0.03 ms for tile-view's layout, and 0.6 ms for the
-process's first `import pickle`: docs/GUI_REQUIREMENTS.md, section 6); what its values are
-instances of has to be defined above the class. A field the class has no longer
+A pickle is read where the class is decorated, so the values are there for the lines below it. This
+reads one small file during import. Define the types of saved values above the class. A field the class has no longer
 is dropped, a new one keeps its default. A file that does not load is moved aside
 (`Tiles.pkl.broken-<time>`) and said on stderr: the app starts from its defaults and the next
 save does not overwrite the evidence.

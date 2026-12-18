@@ -14,7 +14,7 @@ root-only redraw (gui_parent). --tables adds each of those under a `style(inside
 (`TABLES`): run it apart from the plain timing, since a table that names things by type instruments
 every view of the process. Heights must stay whole pixels (512 divided by fanout per level),
 otherwise raw and retained snapping differ. CPU submission time only; GPU
-completion is outside the timer. See docs/GUI_REDRAW_FAST_PATHS.md.
+completion is outside the timer. See docs/DEVELOPMENT.md#measure-the-workload.
 """
 import argparse
 import cProfile
