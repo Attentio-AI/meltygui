@@ -1,4 +1,4 @@
-"""Folder ownership, live paths and the readers of shared computations."""
+"""LiveDict ownership, live paths and the readers of shared computations."""
 import gc
 import pickle
 import weakref
@@ -6,16 +6,16 @@ import weakref
 import pytest
 from editor_host import Host
 
-from meltygui import Folder, gui
+from meltygui import LiveDict, gui
 from meltygui.rust import draw_any, draw_button
 from meltygui.view.common.dict_view import Tree
 
 
 def test_held_path_and_held_views():
-    root = Folder({"a": {"b": {"id": 31}}})
+    root = LiveDict({"a": {"b": {"id": 31}}})
     held = root["a"]["b"]
     keys, values, items = held.keys(), held.values(), held.items()
-    ids = held.files(lambda jobs, _: list(values))
+    ids = held.computed(lambda jobs, _: list(values))
     assert ids[0] == (31,)
     root["a"] = 0
     assert not held and not ids[0] and not keys
@@ -32,7 +32,7 @@ def test_held_path_and_held_views():
 
 def test_ownership():
     original = {"id": 31, "tags": ["one", {"nested": [5]}]}
-    data = Folder({"a": original})
+    data = LiveDict({"a": original})
     data["b"] = original
     original["tags"][1]["nested"].append(6)
     original["id"] = 72
@@ -53,39 +53,39 @@ def test_ownership():
 
 
 def test_derived_ownership_and_purity():
-    data = Folder({"n": 1})
+    data = LiveDict({"n": 1})
     result = [{"numbers": [1]}]
-    values = data.files(lambda d, q: result)
+    values = data.computed(lambda d, q: result)
     held = values["key"]
     result[0]["numbers"].append(2)
     assert values["key"] is held and held[0]["numbers"] == (1,)
     with pytest.raises(TypeError):
         held[0]["numbers"] = ()
     with pytest.raises(TypeError):
-        data.files(lambda d, q: object())[0]
+        data.computed(lambda d, q: object())[0]
     with pytest.raises(RuntimeError):
-        data.files(lambda d, q: d.update(n=2))[0]
+        data.computed(lambda d, q: d.update(n=2))[0]
     assert data["n"] == 1
     data["n"] = 3
     assert data["n"] == 3
 
 
 def test_nested_hits_misses_and_unrelated_writes():
-    root = Folder({"a": {"n": 1}, "b": {}})
-    other = Folder()
+    root = LiveDict({"a": {"n": 1}, "b": {}})
+    other = LiveDict()
     calls = []
 
     def inner(data, key):
         calls.append("inner")
         return data["a"][key] + other.get(key, 0)
 
-    numbers = root.files(inner)
+    numbers = root.computed(inner)
 
     def outer(data, key):
         calls.append("outer")
         return numbers[key] * 2
 
-    twice = root.files(outer)
+    twice = root.computed(outer)
     assert numbers["n"] == 1 and twice["n"] == 2
     root["b"]["n"] = 3
     root["a"]["z"] = 4
@@ -98,8 +98,8 @@ def test_nested_hits_misses_and_unrelated_writes():
 
 
 def test_failed_read_in_outer():
-    data = Folder()
-    numbers = data.files(lambda d, k: d[k])
+    data = LiveDict()
+    numbers = data.computed(lambda d, k: d[k])
 
     def read(d, k):
         try:
@@ -107,45 +107,45 @@ def test_failed_read_in_outer():
         except KeyError:
             return -1
 
-    maybe = data.files(read)
+    maybe = data.computed(read)
     assert maybe["x"] == -1
     data["x"] = 4
     assert maybe["x"] == 4
 
 
 def test_presence_and_order_are_independent_of_values():
-    data = Folder({"a": 1})
+    data = LiveDict({"a": 1})
     calls = []
 
-    def layout(folder, key):
+    def layout(source, key):
         calls.append(key)
-        return key in folder, list(folder.keys())
+        return key in source, list(source.keys())
 
-    files = data.files(layout)
-    assert files is data.files(layout)
-    assert files["a"] == (True, ("a",))
+    answers = data.computed(layout)
+    assert answers is data.computed(layout)
+    assert answers["a"] == (True, ("a",))
     data["a"] = 2
-    assert files["a"] == (True, ("a",)) and calls == ["a"]
+    assert answers["a"] == (True, ("a",)) and calls == ["a"]
     data["b"] = 3
-    assert files["a"] == (True, ("a", "b"))
+    assert answers["a"] == (True, ("a", "b"))
     del data["a"]
-    assert files["a"] == (False, ("b",))
+    assert answers["a"] == (False, ("b",))
 
 
 def test_eviction_keeps_outer_and_live_snapshots_current():
-    source = Folder({"record": {"id": 31}})
-    inner = source.files(lambda d, key: d["record"]["id"] + key)
-    outer = Folder().files(lambda d, key: inner[key])
+    source = LiveDict({"record": {"id": 31}})
+    inner = source.computed(lambda d, key: d["record"]["id"] + key)
+    outer = LiveDict().computed(lambda d, key: inner[key])
     assert outer[0] == 31
     for i in range(1, 20):
         assert inner[i] == 31 + i
-    snapshot = source.files(lambda d, k: d[k])["record"]
+    snapshot = source.computed(lambda d, k: d[k])["record"]
     source["record"]["id"] = 72
     assert snapshot["id"] == 31 and outer[0] == 72
 
 
 def test_bounded_lifetime():
-    data = Folder({"jobs": {}})
+    data = LiveDict({"jobs": {}})
     held = weakref.ref(data["jobs"])
     del data["jobs"]
     gc.collect()
@@ -157,17 +157,17 @@ def test_bounded_lifetime():
         return k
 
     for i in range(16):
-        assert data.files(compute)[i] == i
-    assert data.files(compute)[15] == 15
-    assert data.files(compute)[0] == 0
+        assert data.computed(compute)[i] == i
+    assert data.computed(compute)[15] == 15
+    assert data.computed(compute)[0] == 0
     assert len(calls) == 17
 
 
 def test_direct_and_derived_readers():
-    data = Folder({"a": 31, "b": 49})
-    selected = Folder({"key": "a"})
-    numbers = data.files(lambda d, key: d[key])
-    result = data.files(lambda d, key: numbers[key])
+    data = LiveDict({"a": 31, "b": 49})
+    selected = LiveDict({"key": "a"})
+    numbers = data.computed(lambda d, key: d[key])
+    result = data.computed(lambda d, key: numbers[key])
     assert result["a"] == 31
     seen = []
 
@@ -201,14 +201,14 @@ def test_direct_and_derived_readers():
 
 
 def test_edit_from_sibling_and_clear():
-    root = Folder({"slot": {"id": 31}})
+    root = LiveDict({"slot": {"id": 31}})
     held = root["slot"]
-    files = held.files(lambda d, k: d.get(k))
+    answers = held.computed(lambda d, k: d.get(k))
     seen = []
 
     @gui
     def read(input_value=None):
-        seen.append(files["id"])
+        seen.append(answers["id"])
 
     @gui
     def edit(input_value=None):
@@ -225,7 +225,7 @@ def test_edit_from_sibling_and_clear():
         host.frame()
         assert seen == [31, 72] and not host.cache.executor.end_frame()
         with pytest.raises(RuntimeError):
-            root.files(lambda d, k: d.clear())[0]
+            root.computed(lambda d, k: d.clear())[0]
         root.clear()
         host.frame()
         assert not held and seen == [31, 72, None]
@@ -237,7 +237,7 @@ def test_edit_from_sibling_and_clear():
 
 
 def test_unchanged_writes_and_type_changes():
-    data = Folder({"id": 31, "row": (31, "Alpha"), "metadata": {"n": 2}})
+    data = LiveDict({"id": 31, "row": (31, "Alpha"), "metadata": {"n": 2}})
     seen = []
 
     @gui
@@ -268,28 +268,28 @@ def find(data, query):
 
 
 def test_many_matches():
-    data = Folder(records())
-    files = data.files(find)
+    data = LiveDict(records())
+    answers = data.computed(find)
     for query in ("j", "jo", "job", "job ", "job z"):
-        result = files[query]
+        result = answers[query]
         assert len(result) == 9998
-        assert result is files[query]
+        assert result is answers[query]
 
 
 def test_two_finders():
-    jobs = Folder(records())
+    jobs = LiveDict(records())
     calls = []
 
     def search(data, query):
         calls.append(query)
         return find(data, query)
 
-    files = jobs.files(search)
+    answers = jobs.computed(search)
     visible = {}
 
     @gui
     def finder(input_value=None, side=0):
-        visible[side] = files["alpha"]
+        visible[side] = answers["alpha"]
         number, label = visible[side][0]
         if draw_button(label)[0]:
             return True, number
@@ -323,8 +323,8 @@ def test_two_finders():
 
 
 def test_save_keeps_data_without_readers_or_cached_functions():
-    data = Folder({"part": {"cost": 10, "rows": [{"n": 2}]}})
-    result = data.files(lambda d, k: d["part"][k])
+    data = LiveDict({"part": {"cost": 10, "rows": [{"n": 2}]}})
+    result = data.computed(lambda d, k: d["part"][k])
     assert result["cost"] == 10
     new = pickle.loads(pickle.dumps(data))
     assert new["part"]["rows"][0]["n"] == 2
@@ -333,7 +333,7 @@ def test_save_keeps_data_without_readers_or_cached_functions():
 
 
 def test_inspector_follows_a_reordered_branch_even_with_the_same_keys():
-    data = Folder({"records": {"a": 1, "b": 2}})
+    data = LiveDict({"records": {"a": 1, "b": 2}})
     tree = Tree()
 
     def keys():

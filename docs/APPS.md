@@ -53,17 +53,17 @@ under the window name. A new key gets its default. Keep app data such as
 
 ## Share a computed result
 
-Use a `Folder` when several views read changing data. Write through the
-folder and Melty wakes the views that read the affected values. A plain
-lookup like `stock["Gears"]` needs no setup beyond the folder itself.
+Use a `LiveDict` when several views read changing data. Write through the
+mapping and Melty wakes the views that read the affected values. A plain
+lookup like `stock["Gears"]` needs no setup beyond the mapping itself.
 
 ```python
-from meltygui import Folder, gui, imgui
+from meltygui import LiveDict, gui, imgui
 
-stock = Folder({"Gears": 5, "Belts": 3})
+stock = LiveDict({"Gears": 5, "Belts": 3})
 
 
-@stock.files
+@stock.computed
 def order(parts, target):
     return {name: target - n for name, n in parts.items() if n < target}
 
@@ -76,19 +76,19 @@ def summary(input_value: int):
 
 Call `summary(10)` in a window. Set `stock["Gears"] = 8` from another
 view and the total changes from 12 to 9. Any view reading `order[10]`
-shares that calculation. You can also write `order = stock.files(fn)`.
+shares that calculation. You can also write `order = stock.computed(fn)`.
 Read the answer inside the view each time it runs. An answer you keep
-is a snapshot. A nested folder you keep follows its path across edits.
+is a snapshot. A nested mapping you keep follows its path across edits.
 
-- **Data.** A folder copies its inputs. Nested dictionaries stay editable.
+- **Data.** A `LiveDict` copies its inputs. Nested dictionaries stay editable.
   Lists become tuples. Dictionaries in sequences and all computed results
   are read-only. Replace a sequence through its owning key. Keys can be
   strings, bytes, integers, `None` or tuples of these. Values can also
   include floats and booleans. Unsupported objects raise `TypeError`.
-  A normal `@save` class can keep a folder across launches.
+  A normal `@save` class can keep a `LiveDict` across launches.
 - **Work.** Use fast, pure functions on the render thread. Read changing
-  inputs through folders or pass them in the lookup key. Melty cannot
-  observe ordinary globals. A folder keeps eight recent answers across its
+  inputs through `LiveDict` or pass them in the lookup key. Melty cannot
+  observe ordinary globals. A `LiveDict` keeps eight recent answers across its
   functions. An uncached lookup runs the whole function.
 
 ## Designing a feature

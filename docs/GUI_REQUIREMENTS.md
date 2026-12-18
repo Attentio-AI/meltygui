@@ -59,11 +59,11 @@ contains open questions. A promising prototype alone does not settle them.
 ## State and source
 
 - **2026-12-18** — Most `@gui` views should need no cache of their own.
-  [Folder](APPS.md#share-a-computed-result) owns the data and shares
+  [LiveDict](APPS.md#share-a-computed-result) owns the data and shares
   computed answers. Reading a key subscribes the view. Writing through
-  the folder invalidates affected reads automatically. This supersedes
-  the prototype-only direction of 2026-12-17. Plain Python objects keep
-  their existing invalidation rules.
+  the mapping invalidates affected reads automatically. `LiveDict` and
+  `computed` supersede the prototype names `Folder` and `files`.
+  Plain Python objects keep their existing invalidation rules.
 - **2026-12-09** — An app's state is a class with no instance. `@save`
   keeps values between runs. `@save(to_code=True)` makes the defining
   source the store for tunable constants, including in installed packages.

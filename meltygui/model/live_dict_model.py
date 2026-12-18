@@ -1,7 +1,7 @@
 """Owned application data for retained views, on the render thread.
 
-    jobs = Folder({0: (31, "Alpha"), 1: (49, "Beta")})
-    matches = jobs.files(find)           # find(jobs, query) returns ordinary data
+    jobs = LiveDict({0: (31, "Alpha"), 1: (49, "Beta")})
+    matches = jobs.computed(find)        # find(jobs, query) returns ordinary data
     rows = matches[query]                # a snapshot, read in the view
     jobs[0] = (72, "Alpha")              # wakes readers, including readers of hits
 
@@ -9,7 +9,7 @@ Use plain dicts for editable branches. Lists become tuples. Dicts inside sequenc
 and computed answers are read-only snapshots. Replace these through the owning
 key. Keys are strings, bytes, integers, None or tuples of these. Leaves may
 also be floats and bools. Supply acyclic data and pure synchronous computations
-whose changing inputs are Folder reads and their key.
+whose changing inputs are LiveDict reads and their key.
 """
 from collections import OrderedDict
 from collections.abc import ItemsView, MutableMapping, ValuesView
@@ -24,7 +24,7 @@ from meltygui.core.rendering.keyed import LiveKeys, keyed_as
 
 # Key order, scans, membership and the inspector's nested row order change independently.
 _KEYS, _VALUES, _HAS, _SHAPE = object(), object(), object(), object()
-_reading = ContextVar("folder_reads", default=None)
+_reading = ContextVar("live_dict_reads", default=None)
 _views = WeakKeyDictionary()
 _LIMIT = 8
 _ATOMS = (str, int, float, bytes, bool, type(None))
@@ -35,7 +35,7 @@ def _key(key):
         for part in key:
             _key(part)
     elif type(key) not in (str, int, bytes, type(None)):
-        raise TypeError(f"Unsupported Folder key {type(key).__name__}")
+        raise TypeError(f"Unsupported LiveDict key {type(key).__name__}")
     return key
 
 
@@ -52,14 +52,14 @@ def _copy(value, editable=False):
             return value
     if kind in (list, tuple):
         return tuple(map(_copy, value))
-    if kind in (dict, MappingProxyType, Folder):
+    if kind in (dict, MappingProxyType, LiveDict):
         data = {_key(k): _copy(v, editable) for k, v in value.items()}
         return data if editable else MappingProxyType(data)
-    raise TypeError(f"Unsupported Folder value {kind.__name__}")
+    raise TypeError(f"Unsupported LiveDict value {kind.__name__}")
 
 
 def _plain(value):
-    if type(value) in (Folder, MappingProxyType):
+    if type(value) in (LiveDict, MappingProxyType):
         return {k: _plain(v) for k, v in value.items()}
     if type(value) is tuple:
         return tuple(map(_plain, value))
@@ -69,7 +69,7 @@ def _plain(value):
 def _same(old, new):
     if old is new:
         return True
-    if isinstance(old, Folder):
+    if isinstance(old, LiveDict):
         old = old._data
     if type(old) is not type(new):
         return False
@@ -117,12 +117,12 @@ def _subscribe(reads):
             active.add(read)
 
 
-class _Files:
-    def __init__(self, folder, compute):
-        self.folder, self.compute = folder, compute
+class _Computed:
+    def __init__(self, data, compute):
+        self.data, self.compute = data, compute
 
     def __getitem__(self, key):
-        cache = self.folder._answers
+        cache = self.data._answers
         name = self, _key(key)
         cached = cache.get(name)
         if cached is not None:
@@ -134,7 +134,7 @@ class _Files:
         reads = set()
         token = _reading.set(reads)
         try:
-            answer = _copy(self.compute(self.folder, key))
+            answer = _copy(self.compute(self.data, key))
         finally:
             _reading.reset(token)
             # Also pass failed lookups to an outer computation handling KeyError.
@@ -158,11 +158,11 @@ class _Items(ItemsView):
         return iter(self._mapping._data.items())
 
 
-class Folder(MutableMapping):
-    """Owned dict-like data. Reads in @gui and files() track their dependencies.
+class LiveDict(MutableMapping):
+    """Owned dict-like data. Reads in @gui and computed() track their dependencies.
 
-    Assign through the folder on the render thread. A nested dict becomes a
-    live Folder. A held branch follows its path across replacements and stays
+    Assign through the mapping on the render thread. A nested dict becomes a
+    LiveDict. A held branch follows its path across replacements and stays
     empty and read-only while absent. Lists become tuples. Mappings inside
     sequences and computed results are immutable snapshots. See this module
     for supported keys and leaves.
@@ -170,30 +170,30 @@ class Folder(MutableMapping):
 
     def __init__(self, data=None):
         self._data = {}
-        self._answers = self._files = None
+        self._answers = self._computations = None
         self._reads = self._children = None
         self._parent = None
         self._present = True
         if data is not None:
-            if type(data) not in (dict, Folder, MappingProxyType):
-                raise TypeError("Folder expects a mapping")
+            if type(data) not in (dict, LiveDict, MappingProxyType):
+                raise TypeError("LiveDict expects a mapping")
             self._replace(_copy(data, True), Readers())
 
     def __reduce__(self):
         # @save keeps just the data. Rebuild the reader graph as the views run.
-        return Folder, (_plain(self),)
+        return LiveDict, (_plain(self),)
 
-    def files(self, compute):
-        """Index pure compute(folder, key) by key. The last eight answers across
-        computations on this folder are shared. Use a stable function.
+    def computed(self, compute):
+        """Index pure compute(data, key) by key. The last eight answers across
+        computations on this mapping are shared. Use a stable function.
         """
-        if self._files is None:
-            self._files = WeakValueDictionary()
+        if self._computations is None:
+            self._computations = WeakValueDictionary()
             self._answers = OrderedDict()
-        files = self._files.get(id(compute))
-        if files is None:
-            self._files[id(compute)] = files = _Files(self, compute)
-        return files
+        result = self._computations.get(id(compute))
+        if result is None:
+            self._computations[id(compute)] = result = _Computed(self, compute)
+        return result
 
     def _note(self, key):
         if key is not _SHAPE and _reading.get() is None and _window.get() is None:
@@ -255,7 +255,7 @@ class Folder(MutableMapping):
             if self._children is None:
                 self._children = WeakValueDictionary()
             if child is None:
-                child = self._children[key] = Folder()
+                child = self._children[key] = LiveDict()
                 child._parent = self  # A held grandchild keeps its path through deletion.
             child._replace(value, wake)
             return child
@@ -265,7 +265,7 @@ class Folder(MutableMapping):
 
     def _writing(self, key):
         if _reading.get() is not None:
-            raise RuntimeError("Cannot edit a Folder during a computation")
+            raise RuntimeError("Cannot edit a LiveDict during a computation")
         if not self._present:
             raise KeyError(key)
         return Readers()
@@ -287,7 +287,7 @@ class Folder(MutableMapping):
     def _change(self, key, value, delete):
         wake = self._writing(key)
         new = _key(key) not in self._data
-        was_branch = type(self._data.get(key)) is Folder
+        was_branch = type(self._data.get(key)) is LiveDict
         if delete:
             del self._data[key]
             self._put(key, None, wake)
@@ -326,22 +326,22 @@ class Folder(MutableMapping):
             if default:
                 return default[0]
             raise
-        result = _copy(value, True) if isinstance(value, Folder) else value
+        result = _copy(value, True) if isinstance(value, LiveDict) else value
         del self[key]
         return result
 
     def popitem(self):
         if not self:
-            raise KeyError("empty Folder")
+            raise KeyError("empty LiveDict")
         key = next(reversed(self._data))
         return key, self.pop(key)
 
 
 class _Keys(list, LiveKeys):
     """The collection inspector keeps a row index until the subtree changes shape."""
-    def __init__(self, folder):
-        super().__init__(folder._data)
-        self.shape = folder._note(_SHAPE)
+    def __init__(self, data):
+        super().__init__(data._data)
+        self.shape = data._note(_SHAPE)
 
     def changed(self):
         if self.shape.stale:
@@ -352,4 +352,4 @@ class _Keys(list, LiveKeys):
     updated = changed
 
 
-keyed_as(Folder, keys=_Keys, put=setitem, count=len)
+keyed_as(LiveDict, keys=_Keys, put=setitem, count=len)

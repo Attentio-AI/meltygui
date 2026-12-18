@@ -169,6 +169,7 @@
   "meltygui.mcp_eval": "meltygui.core.automation.mcp_eval",
   "meltygui.mcp_hotswap": "meltygui.core.automation.mcp_hotswap",
   "meltygui.melty": "meltygui.core.melty",
+  "meltygui.model.folder_model.Folder": "meltygui.model.live_dict_model.LiveDict",
   "meltygui.mouse_cursor": "meltygui.core.input.mouse_cursor",
   "meltygui.notifications": "meltygui.core.diagnostics.notifications",
   "meltygui.os_frame": "meltygui.core.windowing.os_frame",

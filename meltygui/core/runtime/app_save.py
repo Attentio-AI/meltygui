@@ -159,9 +159,10 @@ class Pickled:
         except OSError as error:
             print(f'meltygui: @save {self.path} could not be read ({type(error).__name__}: {error})', file=sys.stderr)
             return
-        import pickle
+        from io import BytesIO
+        from meltygui.core.module_names import SavedUnpickler
         try:
-            values = pickle.loads(data)
+            values = SavedUnpickler(BytesIO(data)).load()
             if not isinstance(values, dict):
                 raise ValueError(f'it holds a {type(values).__name__}, not the fields of a class')
         except Exception as error:

@@ -118,6 +118,21 @@ def test_the_pickle_lives_beside_the_module_named_after_the_class_or_as_told(tmp
     assert again.Panels.open == ['files', 'search']
 
 
+def test_old_folder_is_loaded_and_saved_as_live_dict(tmp_path):
+    path = tmp_path / 'Stock.pkl'
+    path.write_bytes(b'(dVparts\ncmeltygui.model.folder_model\nFolder\n((dVGears\nI7\nstRs.')
+
+    @save(path)
+    class Stock:
+        parts = {}
+
+    assert isinstance(Stock.parts, meltygui.LiveDict)
+    Stock.parts['Gears'] += 1
+    assert app_save.write()
+    assert b'folder_model' not in path.read_bytes()
+    assert pickle.loads(path.read_bytes())['parts']['Gears'] == 8
+
+
 def test_round_trip_restores_values_edited_in_place(tmp_path):
     path = tmp_path / 'kept' / 'Tiles.pkl'     # an absolute path, in a folder that is not there yet
     Tiles = tiles(path)
