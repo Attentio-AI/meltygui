@@ -44,8 +44,9 @@ The editor refactor is deferred.
 Start with the gesture and the Python call. What could someone do in one
 practiced gesture that takes a dozen edits today? Put the inputs beside
 the result. Build the simplest complete interaction and use it. Keep
-extreme edits reversible. Try a useful approximation at a limit.
-See [Designing Melty](docs/DESIGN.md).
+extreme edits reversible. At a limit, offer a useful approximation and
+[let the person steer what gives way](docs/DESIGN.md#let-the-person-steer-the-compromise)
+while they can see the result.
 
 Apply [locality](docs/APPS.md#designing-a-feature) to app, view and
 model work. Start in one file in the app. Share when a second caller

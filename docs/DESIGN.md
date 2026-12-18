@@ -133,6 +133,25 @@ A 12 px gap between siblings is measured once. Each sibling starts with
 12 px. Now clear the second share. If the result is zero, the system
 remembered the relationship through the edit.
 
+## Let the person steer the compromise
+
+When an edit hits a limit, keep the gesture alive. If several results
+could work, let the person choose what gives way. Can they hold the
+requested value steady, try a different balance and reverse course
+before releasing?
+
+### A design exercise
+
+You're dragging a spacing slider. Halfway through its range the cards can
+no longer fit. You have a week to make this interaction extraordinary.
+What do you build?
+
+Imagine continuing horizontally to ask for more space. Move vertically to
+steer how much the panel grows and how much padding the cards give up.
+Stop at a surprising arrangement. Could you grab one card to keep its width
+while the others yield? Could the slider remember the relationship you just
+demonstrated and replay it at a different window size?
+
 ## Try the next edit
 
 Push the interaction to an extreme. Pause, reverse without releasing, then
