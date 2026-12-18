@@ -4,9 +4,18 @@
 image crosses.** The design target is 80 GB at 120 fps. A small demo
 cannot establish that result.
 
-The OpenGL and CUDA renderers are available as building blocks. The
-desktop `@gui` library has no public `draw_voxels` view yet. Keep both
-renderers supported and test changes to shading, camera behavior,
+## Implementation status
+
+The migration to Essential’s `@gui` is in progress. The legacy
+`@render_func` view `draw_voxels` and its automatic dispatch for volumes
+have not been migrated. [`meltygui.rust`](../meltygui/rust.py) does not
+export `draw_voxels`, and `draw_any` has no built-in voxel view.
+
+The rendering code remains in [tensor_core.py](../meltygui/core/graphics/tensor_core.py).
+`voxel_pass` draws a 3D OpenGL texture. `_cuda_render` runs the CUDA
+raymarcher on the tensor’s GPU. Both are internal rendering paths.
+
+Keep both renderers supported and test changes to shading, camera behavior,
 transfer functions and labels on both.
 
 ## Choose by location

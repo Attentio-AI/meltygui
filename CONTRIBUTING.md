@@ -81,8 +81,9 @@ incomplete if a view still discovers its state through a mixed module.
 - The [editor](docs/NATIVE_EDITOR.md) shares models and background facts.
   When checking hotswap, verify all interested readers receive the update,
   including analysis and code dictionaries.
-- The [volume renderers](docs/TENSOR_RENDERING_REQUIREMENTS.md) remain
-  available underneath the desktop engine. The public tensor view is open.
-  The [iOS host](meltygui/platforms/ios/README.md) runs plain ImGui.
+- Check the [public exports](meltygui/rust.py) before using a view from
+  a legacy example. Some views, including [`draw_voxels`](docs/TENSOR_RENDERING_REQUIREMENTS.md#implementation-status),
+  have not yet been ported to `@gui`.
+- The [iOS host](meltygui/platforms/ios/README.md) runs plain ImGui.
 - For current behavior check [the code and focused tests](docs/repo-map.md).
   Report remaining gaps and measured backend coverage explicitly.

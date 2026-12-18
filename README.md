@@ -6,8 +6,12 @@ the same object.
 
 The goal is to give ordinary PyTorch code the same immediacy. **How does
 this tensor change with respect to a parameter, an axis or another
-tensor?** The volume renderers are here. A public `@gui` tensor view is
-still [work to do](docs/TENSOR_RENDERING_REQUIREMENTS.md).
+tensor?**
+
+**Migration in progress.** Essential is now the base for desktop
+`@gui` apps. The [OpenGL and CUDA volume renderers](docs/TENSOR_RENDERING_REQUIREMENTS.md#implementation-status)
+are available internally. We haven’t ported the legacy `draw_voxels`
+view to `@gui` yet.
 
 ## Try it
 

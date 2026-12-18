@@ -4,13 +4,18 @@
 > visualization I need.”* — Lukas
 
 Lukas wants to do calculus on large, high-dimensional tensors in ordinary
-PyTorch. The ambition behind `draw_voxels`, `draw_any` and `draw_editor` is
-for the symbol in the code to become the UI. **The PyTorch you would have
-written anyway should be enough to ask the question.** Melty takes care
-of getting the right values into view.
+PyTorch. The ambition is for the symbol in the code to become the UI.
+**The PyTorch you would have written anyway should be enough to ask the
+question.**
 
-**Let me see how this tensor changes with respect to _____.** The
-renderers exist. A public `@gui` volume view is still a goal.
+**Let me see how this tensor changes with respect to _____.**
+
+**Migration in progress.** Essential is the new desktop base. The legacy
+`draw_voxels` view has not been migrated from `@render_func` to `@gui`.
+There is no public `draw_voxels` in this checkout. `draw_editor` and
+`draw_any` are available, but `draw_any` has no built-in voxel view.
+The [OpenGL and CUDA renderers](docs/TENSOR_RENDERING_REQUIREMENTS.md#implementation-status)
+remain available internally.
 
 ## Start here
 

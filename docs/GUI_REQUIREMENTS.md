@@ -7,9 +7,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
-- **2026-12-17** — Essential is the base for new work. The desktop has
-  one view engine, `@gui`. Keep old comparisons runnable in their own environments.
-  The retired `@render_func` system and its bridge are outside the public API.
+- **2026-12-17** — Essential is the base for new desktop work. `@gui` is
+  the only desktop view engine. We retired `@render_func` and its bridge.
+  Migration of individual views is still in progress. The legacy
+  [`draw_voxels` view](TENSOR_RENDERING_REQUIREMENTS.md#implementation-status)
+  has not been migrated. Keep old comparisons runnable in their own environments.
 - **2026-12-15** — Start with the gesture and the caller. Put each thing
   at the [smallest scope that uses it](APPS.md#designing-a-feature).
   Use bare `@os_window` for a simple root. Its function name is its title.
