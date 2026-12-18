@@ -58,6 +58,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## State and source
 
+- **2026-12-17** — The goal is for most `@gui` views to need no cache
+  of their own. A view should be able to read changing data by key,
+  as it can with `Source`, and see current results after an in-place
+  edit. The dict-like virtual file system is a prototype direction.
+  This extends the `Source` goal below. The existing invalidation rules
+  for plain Python objects still apply.
 - **2026-12-09** — An app's state is a class with no instance. `@save`
   keeps values between runs. `@save(to_code=True)` makes the defining
   source the store for tunable constants, including in installed packages.
