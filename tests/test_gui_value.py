@@ -260,12 +260,12 @@ def test_a_view_that_is_gone_keeps_nothing_and_reads_its_own_again(rig, name):
 @pytest.mark.parametrize('name', NAMES)
 def test_a_declared_view_reads_its_passed_value_before_it_has_run(name):
     cache, seen = RetainedGui(graphics=False), []
-    body = define(READER, name, seen)
+    body = define('def show({name}=None, option=None): seen.append(option)', name, seen)
     child = cache.gui(body)
 
     @cache.gui(scroll=True)
     def parent(input_value=None):
-        child(input_value, key='child', left=0.0, top=5000.0, width=100, height=20)     # out of view
+        child(input_value, option=input_value, key='child', left=0.0, top=5000.0, width=100, height=20)     # out of view
 
     model = Model()
     cache._take_later()
@@ -274,7 +274,7 @@ def test_a_declared_view_reads_its_passed_value_before_it_has_run(name):
     cache.flush()
     state = next(state for node, state in cache.states.items() if cache.records[node][2] is body)
     assert seen == []                                   # culled: its body has not run
-    assert getattr(state, name) is model
+    assert getattr(state, name) is state.option is model
     cache.close()
 
 
@@ -310,6 +310,125 @@ def test_a_body_that_raises_leaves_nothing_on_the_stack(name):
     assert reference() is None
 
 
+def test_all_passed_parameters_mask_local_edits_without_overwriting_them(rig):
+    one = rig('amount', source='''
+        def pair(amount=1, option=2, draw_state=None):
+            if amount == 10:
+                draw_state.amount = 90
+                draw_state.option = 80
+            seen.append((amount, option, draw_state.amount, draw_state.option))
+    ''')
+    one.frame(10, option=20)
+    assert one.seen[-1] == (10, 20, 10, 20)
+    state = one.state()
+    assert (state.amount, state.option) == (10, 20)
+    assert state.save_state()[2] == {'amount': 90, 'option': 80}
+    one.frame(option=None)
+    assert one.seen[-1] == (90, None, 90, None)
+    one.frame()
+    assert one.seen[-1] == (90, 80, 90, 80)
+
+
+def test_removing_an_argument_equal_to_the_decorator_default_reveals_the_local_edit():
+    cache, seen = RetainedGui(graphics=False), []
+
+    @cache.gui(option=20)
+    def pair(amount, option=2, draw_state=None):
+        seen.append((option, draw_state.option))
+        draw_state.option = 80
+
+    try:
+        for args in ({'option': 20}, {}, {'option': 20}, {'option': 20}):
+            with cache.frame():
+                pair(1, **args)
+        assert seen == [(20, 20), (80, 80), (20, 20)]
+    finally:
+        cache.close()
+
+
+def test_an_argument_after_the_first_is_borrowed_until_retirement(rig):
+    one = rig('amount', source='def pair(amount, option=None): pass')
+    model = Model()
+    held = weakref.ref(model)
+    one.frame(None, model)
+    state = one.state()
+    assert state.option is state.get('option') is state.as_dict()['option'] is model
+    assert 'option' not in state.save_state()[0]
+    del model
+    one.rest()
+    gc.collect()
+    assert held() is None and 'option' not in state.as_dict()
+
+
+def test_an_old_session_keeps_local_edits_and_drops_previous_caller_arguments():
+    session = AppSession()
+    original = Rig('amount', registry=session.draw_state_registry)
+    original.frame(5, 8)
+    state = original.state()
+    # Older sessions recorded the caller's arguments over the view's own fields.
+    state.__setstate__(({'step': 8, 'press': True}, {}, {'step': 3}))
+    original.cache.prepare_save()
+    original.cache.close()
+    again = Rig('amount', registry=loads(dumps(session), run_on_load=False).draw_state_registry)
+    try:
+        again.frame(10, 20, press=False)
+        assert again.state().step == 20
+        saved = again.state().save_state()[0]
+        assert 'press' not in saved and saved['step'] == 3
+        again.frame()
+        assert again.seen[-1] == (0, 3)
+    finally:
+        again.cache.close()
+
+
+def test_a_culled_view_drops_legacy_caller_data_before_its_first_run():
+    def declare(session, y):
+        cache = RetainedGui(graphics=False, state_registry=session.draw_state_registry)
+        seen = []
+
+        @cache.gui
+        def child(amount, option=2):
+            seen.append(option)
+
+        @cache.gui(scroll=True)
+        def parent():
+            child(1, option=20, top=y, width=100, height=20)
+
+        with cache.frame():
+            parent(width=100, height=40)
+        state = next(s for node, s in cache.states.items() if cache.records[node][2] is child.__wrapped__)
+        cache.prepare_save()
+        cache.close()
+        return state, seen
+
+    session = AppSession()
+    state, _ = declare(session, 0)
+    state.__setstate__(({'option': 8}, {}, {'option': 3}))
+    state, seen = declare(loads(dumps(session), run_on_load=False), 5000)
+    assert not seen
+    assert state.save_state()[0]['option'] == 3
+
+
+def test_immediate_arguments_are_borrowed_only_during_the_body():
+    runtime = _new_native(graphics=False)
+
+    def pair(amount, option, draw_state=None):
+        assert draw_state.amount is amount and draw_state.option is option
+        assert draw_state.as_dict()['option'] is option
+
+    view = _bind_native(runtime, pair)
+    model = Model()
+    held = weakref.ref(model)
+    with native_frame(runtime):
+        state = view(amount=1, option=model, return_extras=True)[2]
+    del model
+    assert held() is None
+    for name in ('amount', 'option'):
+        with pytest.raises(AttributeError, match='passed by the caller'):
+            getattr(state, name)
+        assert name not in state.as_dict() and name not in state.save_state()[0]
+
+
 def test_a_source_edit_that_moves_the_value_is_followed():
     runtime, seen = _new_native(graphics=False), []
 
@@ -325,7 +444,8 @@ def test_a_source_edit_that_moves_the_value_is_followed():
     panel.__code__, panel.__defaults__ = edited.__code__, edited.__defaults__
     with native_frame(runtime):
         state = view(x='keyword', return_extras=True)[2]        # x is an ordinary parameter now
-    assert seen == ['value', 'keyword'] and state.x == 'keyword'
+    assert seen == ['value', 'keyword']
+    assert 'x' not in state.as_dict() and 'x' not in state.save_state()[0]
 
 
 @pytest.mark.parametrize('name', NAMES)

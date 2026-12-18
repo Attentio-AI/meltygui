@@ -217,11 +217,15 @@ including plain numbers, containers and `DictConversion` state, survive
 reopening. Other objects are rebuilt. List runtime-only fields in
 `no_save`. Initialize state fields in `__init__`.
 
-**Passed or omitted.** A passed first value is read through
-`draw_state.input_value`. Other supplied arguments can be copied into
-state and saved. Take care with large objects. If the first value is
-omitted, the view owns its returned edits. It starts from the declared
-default or what the type constructs. Handle empty and loading values.
+**Passed or omitted.** A supplied data argument wins while present,
+including an explicit `None`. `draw_state.option` reads the caller's
+`option` without saving it. A retained view can read it from declaration
+until the view retires. An immediate view can read it during its body.
+When omitted, the parameter uses the view's own edit, declared default
+or constructed value. Write `draw_state.option = value` to edit the local
+value. For the first parameter you can also return `(True, value)`,
+which delivers the edit to the caller when supplied. Handle empty and
+loading values.
 A type requiring constructor arguments can bring up
 [an argument form](../examples/gui_function.py).
 

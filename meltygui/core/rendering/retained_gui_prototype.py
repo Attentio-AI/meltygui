@@ -545,6 +545,8 @@ class RetainedGui:
             binding.renderer, binding.call, binding.func = renderer, renderer.__gui_native__, func
         decoration_keyed, decoration_key = 'key' in decoration, decoration.get('key')
         decoration_name = decoration.get('name')
+        # Data defaults live on the renderer. Merging them into the call would hide an omitted argument.
+        layout = {k: v for k, v in decoration.items() if k in FILLED or k == 'freeze_resize'}
         # The views whose body pushes a style (`with style(...)`): the views they call are told it below.
         levels = self.levels
         telling = levels.telling
@@ -770,7 +772,7 @@ class RetainedGui:
                 x, y, w, h = _settle(func, state, caller, initial,
                                      float(x) if left is None else left, float(y) if top is None else top,
                                      w, h, minimum, maximum, 28. if portal and not popup else 0.)
-                arguments = {**decoration, **kwargs, 'width': w, 'height': None if auto_height else h,
+                arguments = {**layout, **kwargs, 'width': w, 'height': None if auto_height else h,
                              'min_height': minimum, 'max_height': maximum}
                 if wrap_width is not None:
                     # Read by the executor (executor.rs): the body is laid out in `wrap_width` and the
@@ -851,45 +853,36 @@ class RetainedGui:
                 graph.associate(node, _alias(input_value))
             if previous is None or new_input or old_args is not arguments:
                 invocations[node] = input_value, arguments
-                self.caller_keys[node] = caller_keys
-                if previous is not None:
+                if previous is not None and self.caller_keys[node] != caller_keys:
                     self.executor.set_caller_keys(node, caller_keys)
-            if node not in self.records:
-                self.uniques[node] = binding.unique
-                self.declarations[node] = binding
+                self.caller_keys[node] = caller_keys
+            record = self.records.get(node)
+            if record is None or record[2] is not func:
+                if record is None:
+                    self.uniques[node] = binding.unique
+                    self.declarations[node] = binding
+                    self.states[node] = state
+                    graph.associate(node, f'renderer:{renderer_id}', func)
+                else:
+                    # A style swapped the function (drawn). Keep the identity and forget the old capture.
+                    self.inputs.pop(node, None)
+                    self.cursors.pop(node, None)
+                    if node in self.captures:
+                        self.executor.forget_capture(node)
+                        self.captures.pop(node).close()
+                        self.levels.forget(node)
+                    graph.invalidate_node(node)
+                    dirty = True
                 self.records[node] = binding.native, binding.renderer, func
-                self.states[node] = state
+                graph.lend(node, state, binding.call)
                 self.executor.attach(node, binding.call, func, binding.unique, state, caller_keys)
-                # `draw_state.<value>` reads what the caller passes from the node, never a copy.
-                graph.lend(node, state, first)
-                if listen is not None and 'event' not in parameters:
-                    # It only paints: nothing but its arguments runs it.
-                    self.inputs[node] = QUIET
-                if cursor is not None:
-                    self.cursors[node] = cursor
-                self.associate(func, node)
-                self.associate(me[0], node)
-                graph.associate(node, f'renderer:{renderer_id}', func)
-            elif self.records[node][2] is not func:
-                # The node of an identity this definition took over (`drawn`): its function is attached
-                # anew, and it runs. Its recorder is named after the view it was (Levels.capture).
-                self.records[node] = binding.native, binding.renderer, func
-                self.executor.attach(node, binding.call, func, binding.unique, state, caller_keys)
-                graph.lend(node, state, first)
-                self.inputs.pop(node, None)
-                self.cursors.pop(node, None)
                 if listen is not None and 'event' not in parameters:
                     self.inputs[node] = QUIET
                 if cursor is not None:
                     self.cursors[node] = cursor
                 self.associate(func, node)
                 self.associate(me[0], node)
-                if node in self.captures:
-                    self.executor.forget_capture(node)
-                    self.captures.pop(node).close()
-                    self.levels.forget(node)
-                graph.invalidate_node(node)
-                dirty = True
+
             if popup:
                 self.focus.push(identity_handle, node, parent)
             visible = flags & 8
@@ -1001,7 +994,9 @@ class RetainedGui:
 
     def _refresh(self, node):
         # A source edit: recompile the parameter plan before the body runs.
-        self.declarations[node].renderer.__gui_refresh__()
+        binding = self.declarations[node]
+        binding.renderer.__gui_refresh__()
+        self.graph.lend(node, binding.state, binding.call)
         # What the old body asked its Event about is forgotten: the new one asks again as it runs.
         event = self.inputs.get(node)
         if event is QUIET:
@@ -1058,7 +1053,7 @@ class RetainedGui:
     def _state_replaced(self, node, state):
         binding = self.declarations[node]
         binding.state = self.states[node] = state
-        self.graph.lend(node, state, positional(self.records[node][2])[1])
+        self.graph.lend(node, state, binding.call)
         # The remembered call was resolved against the previous state object.
         self.declared.forget(binding.handle)
         self.associate(state, node)

@@ -19,17 +19,19 @@ const SETTLE: u8 = 3;
 /// Lever: pixels under which an allocated rectangle is the one a view already has (`allocate`).
 const NOISE: f64 = 1e-6;
 
+pub(crate) struct Inputs {
+    pub(crate) value: RefCell<Py<PyAny>>,
+    pub(crate) kwargs: RefCell<Py<PyDict>>,
+}
+
 struct Node {
     identity: Py<PyAny>,
     parent: u64,
     children: Vec<u64>,
     declared: Option<Vec<u64>>,
-    // What the body runs with: what the caller last passed, or the view's own edit until the
-    // caller has answered it. Shared, so the view's state reads a passed value here instead of
-    // keeping a reference of its own (`NativeState::borrowed`); it ends with the node.
-    input: Rc<RefCell<Py<PyAny>>>,
+    // The call owns supplied arguments. Its state only borrows them.
+    inputs: Rc<Inputs>,
     caller_input: Py<PyAny>,
-    kwargs: Py<PyDict>,
     value: Py<PyAny>,
     pending: bool,
     // Frames left before the caller is asked again whether it took the
@@ -424,9 +426,11 @@ impl RetainedGraph {
                     parent,
                     children: vec![],
                     declared: None,
-                    input: Rc::new(RefCell::new(input.clone_ref(py))),
+                    inputs: Rc::new(Inputs {
+                        value: RefCell::new(input.clone_ref(py)),
+                        kwargs: RefCell::new(kwargs.clone_ref(py)),
+                    }),
                     caller_input: input.clone_ref(py),
-                    kwargs: kwargs.clone_ref(py),
                     // Never handed to a caller: a view that was passed nothing returns None until it ran.
                     value: if input.bind(py).is(absent(py)) { py.None() } else { input.clone_ref(py) },
                     pending: false,
@@ -489,7 +493,7 @@ impl RetainedGraph {
             }
         } else if !same_argument(input.bind(py), node.caller_input.bind(py))? {
             // (`replace`: the value let go of is dropped once the cell is free again.)
-            drop(node.input.replace(input.clone_ref(py)));
+            drop(node.inputs.value.replace(input.clone_ref(py)));
             node.caller_input = input;
             (node.settle, node.verify) = (0, false);
         } else if node.verify {
@@ -498,15 +502,15 @@ impl RetainedGraph {
             // pixel-only redraws. This declaration was asked for after them
             // (`settle`): what the caller passes now is the value.
             node.verify = false;
-            let shown = node.input.borrow().clone_ref(py);
+            let shown = node.inputs.value.borrow().clone_ref(py);
             if !same_argument(shown.bind(py), input.bind(py))? {
-                drop(node.input.replace(input));
+                drop(node.inputs.value.replace(input));
                 node.dirty = true;self.dirty_set.insert(id);if !in_scroll {self.unclipped_dirty.insert(id);}
             }
         }
         // A pending returned edit protects the value, not current layout/style
         // arguments. Resizing while consuming an edit must use the new width.
-        node.kwargs = kwargs;
+        drop(node.inputs.kwargs.replace(kwargs));
         Ok(id)
     }
     /// `declare` plus the scheduling facts its caller needs, in one crossing.
@@ -546,7 +550,8 @@ impl RetainedGraph {
     pub(crate) fn begin_execution(&mut self, py: Python<'_>, id: u64)
         -> PyResult<(Py<PyAny>, Py<PyDict>, (f64,f64,f64,f64), (f64,f64), u64, bool, bool, (f64,f64))> {
         let node = self.nodes.get(&id).ok_or_else(|| PyRuntimeError::new_err("retired view"))?;
-        let (input, args) = (node.input.borrow().clone_ref(py), node.kwargs.clone_ref(py));
+        let input = node.inputs.value.borrow().clone_ref(py);
+        let args = node.inputs.kwargs.borrow().clone_ref(py);
         self.sync(py);
         let rect = self.geometry.declared(py, id);
         self.begin(py, id)?;
@@ -644,13 +649,13 @@ impl RetainedGraph {
             .nodes
             .get(&id)
             .ok_or_else(|| PyRuntimeError::new_err("retired view"))?;
-        let args=n.kwargs.bind(py).copy()?;
+        let args=n.inputs.kwargs.borrow().bind(py).copy()?;
         let r=self.geometry.rect(py,id);
         args.set_item(intern!(py,"width"),r.2)?;
         if n.auto_height {args.set_item(intern!(py,"height"),py.None())?;} else {args.set_item(intern!(py,"height"),r.3)?;}
         args.set_item(intern!(py,"left"),r.0)?;args.set_item(intern!(py,"top"),r.1)?;
         args.set_item(intern!(py,"scroll_offset"),self.geometry.scroll(py,id))?;
-        Ok((n.input.borrow().clone_ref(py),args.unbind()))
+        Ok((n.inputs.value.borrow().clone_ref(py),args.unbind()))
     }
     fn begin(&mut self, py:Python<'_>, id: u64) -> PyResult<()> {
         let n = self
@@ -732,8 +737,8 @@ impl RetainedGraph {
             let input = n.caller_input.bind(py);
             let value = n.value.bind(py);
             if input.get_type().is(&value.get_type()) && scalar(value)
-                && !same_argument(n.input.borrow().bind(py), value)? {
-                drop(n.input.replace(n.value.clone_ref(py)));
+                && !same_argument(n.inputs.value.borrow().bind(py), value)? {
+                drop(n.inputs.value.replace(n.value.clone_ref(py)));
                 (n.settle, n.verify) = (SETTLE, false);
                 self.settling.insert(id);
             }
@@ -775,7 +780,7 @@ impl RetainedGraph {
             let parent = node.parent;
             // Only a headless leaf with its result already live has nothing to refresh.
             let redraw = graphics || !node.children.is_empty()
-                || !same_argument(node.input.borrow().bind(py), node.value.bind(py))?;
+                || !same_argument(node.inputs.value.borrow().bind(py), node.value.bind(py))?;
             if redraw {
                 self.mark(parent);
                 self.mark(id);
@@ -820,7 +825,7 @@ impl RetainedGraph {
             node.settle = node.settle.saturating_sub(1);
             if node.settle > 0 {
                 self.settling.insert(id);
-            } else if !same_argument(node.input.borrow().clone_ref(py).bind(py), node.caller_input.bind(py))? {
+            } else if !same_argument(node.inputs.value.borrow().clone_ref(py).bind(py), node.caller_input.bind(py))? {
                 node.verify = true;
                 asked = true;
                 let parent = node.parent;
@@ -835,19 +840,15 @@ impl RetainedGraph {
     fn settle_frames() -> u8 { SETTLE }
     fn in_scroll(&self, id:u64)->bool {self.nodes.get(&id).is_some_and(|n|n.in_scroll)}
     pub(crate) fn invalidate_node(&mut self, id: u64) { self.mark(id); }
-    /// Tie a view's state to its node: `draw_state.<name>`, the view's value, then reads what the
-    /// caller passes from here (`NativeState::borrowed`), from the declaration on. The bridge calls
-    /// it when the node is made, and when the view runs with another state object.
-    #[pyo3(signature = (id, state, name=None))]
-    fn lend(&self, py: Python<'_>, id: u64, state: Py<NativeState>, name: Option<&str>) {
-        if let Some(n) = self.nodes.get(&id) {
-            let mut state = state.borrow_mut(py);
-            state.record = Rc::downgrade(&n.input);
-            if let Some(name) = name {
-                let slot = state.shape.borrow_mut().slot(name);
-                state.value = Some(slot);
-            }
-        }
+    /// A culled view can be inspected before its first execution.
+    fn lend(&self, py: Python<'_>, id: u64, state: Py<NativeState>, renderer: &crate::Renderer) -> PyResult<()> {
+        let node = self.nodes.get(&id).ok_or_else(|| PyRuntimeError::new_err("retired view"))?;
+        let mut state = state.borrow_mut(py);
+        renderer.bind(py, &mut state);
+        state.caller = crate::Caller::Retained(Rc::downgrade(&node.inputs), renderer.primary);
+        state.arguments.clear();
+        state.arguments.extend(renderer.parameters.iter().filter(|p| p.data).map(|p| p.slot));
+        Ok(())
     }
     /// Make a node caller-bound: flush never runs it on its own (its body
     /// needs state only its caller sets up). It runs when its caller declares
@@ -1029,7 +1030,7 @@ impl RetainedGraph {
         // An axis that is as large as the view's content is not the layout's to set: a window that
         // wraps keeps measuring after it was moved (its place is allocated, its size is not).
         let node=&self.nodes[&id];
-        let wraps=(node.kwargs.bind(py).get_item(intern!(py,"width"))?.is_some_and(|width|width.is_none()),node.auto_height);
+        let wraps=(node.inputs.kwargs.borrow().bind(py).get_item(intern!(py,"width"))?.is_some_and(|width|width.is_none()),node.auto_height);
         let s=self.geometry.state(py,id);let mut s=s.borrow_mut(py);
         for (name,value,wrapped) in [("left",Value::Float(rect.0),false),("top",Value::Float(rect.1),false),
                                      ("width",Value::Float(rect.2),wraps.0),("height",Value::Float(rect.3),wraps.1)] {
@@ -1139,9 +1140,9 @@ impl RetainedGraph {
         for (id,n) in &self.nodes {
             visit.call(self.geometry.state_ref(*id))?;
             visit.call(&n.identity)?;
-            if let Ok(input) = n.input.try_borrow() { visit.call(&*input)?; }
+            if let Ok(value) = n.inputs.value.try_borrow() { visit.call(&*value)?; }
+            if let Ok(args) = n.inputs.kwargs.try_borrow() { visit.call(&*args)?; }
             visit.call(&n.caller_input)?;
-            visit.call(&n.kwargs)?;
             visit.call(&n.value)?;
             for (_, anchor) in &n.aliases {
                 if let Some(a) = anchor { visit.call(a)?; }

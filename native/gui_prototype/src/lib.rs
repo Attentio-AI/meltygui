@@ -139,6 +139,12 @@ impl Value {
     }
 }
 
+// Only a retained declaration can lend arguments between body runs.
+enum Caller {
+    Immediate(Option<Py<PyDict>>),
+    Retained(Weak<retained::Inputs>, Option<usize>),
+}
+
 #[pyclass(unsendable, module = "meltygui.core.rendering._gui_native")]
 pub(crate) struct NativeState {
     shape: Rc<RefCell<Shape>>,
@@ -151,14 +157,9 @@ pub(crate) struct NativeState {
     // inputs are unchanged, reconfiguring would write the same values again.
     resolved: Option<[Option<f64>; 8]>,
     excluded: HashSet<String>,
-    // The slot of the view's value (its first parameter), and whether its last run was passed one.
-    // A passed value is never copied to the state: a read of that slot goes to where the value
-    // lives (`borrowed`), the frame of the running body (`frames`: the runtime's stack) or else
-    // the graph's record of the view (`record`, retained.rs).
-    value: Option<usize>,
-    lent: bool,
-    frames: Weak<RefCell<Vec<Frame>>>,
-    record: Weak<RefCell<Py<PyAny>>>,
+    // Supplied parameters live on the call. Only slot numbers survive in state.
+    caller: Caller,
+    arguments: Vec<usize>,
     renderer: u128,
     observer: Option<(u64, Weak<RefCell<HashMap<u64,u8>>>)>,
     rendering: bool,
@@ -178,10 +179,8 @@ impl NativeState {
             revision: 0,
             resolved: None,
             excluded: TRANSIENT_STATE.iter().map(|v| v.to_string()).collect(),
-            value: None,
-            lent: false,
-            frames: Weak::new(),
-            record: Weak::new(),
+            caller: Caller::Immediate(None),
+            arguments: Vec::new(),
             renderer: 0,
             observer: None,
             rendering: false,
@@ -198,11 +197,7 @@ impl NativeState {
             if let Some(value) = self.values.get_mut(*slot).and_then(Option::take) { state.put_slot(target, value); }
             if let Some(value) = self.owned.remove(slot) { state.owned.insert(target, value); }
             if let Some(value) = self.overrides.remove(slot) { state.overrides.insert(target, value); }
-            if self.value == Some(*slot) { state.value = Some(target); }
         }
-        state.lent = self.lent;
-        state.frames = std::mem::take(&mut self.frames);
-        state.record = std::mem::take(&mut self.record);
         state.excluded = std::mem::take(&mut self.excluded);
         *self = state;
     }
@@ -248,34 +243,23 @@ impl NativeState {
         let slot = self.shape.borrow().slots.get(name).copied()?;
         self.at(slot)
     }
-    /// The value the caller passes, read where it lives: on the stack while the view's body runs
-    /// (its `Frame`), else in the graph's record of the view, which is there as long as the view
-    /// is declared. Nothing is copied to the state, so a tensor is free the moment its caller and
-    /// its view let go of it. `me` is this state's own object, to find its frame.
-    /// Ok(None): the state's own is the one to read (`slot` is not the view's value, nobody passes
-    /// it, or the cached view is gone). Err: an immediate view at rest that was passed its value
-    /// keeps nothing of it, and its own would be the wrong answer.
-    fn borrowed(&self, py: Python<'_>, slot: usize, me: usize) -> Result<Option<Py<PyAny>>, ()> {
-        if self.value != Some(slot) { return Ok(None); }
-        if let Some(frames) = self.frames.upgrade() {
-            if let Some(frame) = frames.borrow().iter().rev().find(|frame| frame.state == me) {
-                return Ok(frame.value.as_ref().map(|value| value.clone_ref(py)));
+    fn read(&self, py: Python<'_>, name: &str, slot: usize) -> Result<Option<Py<PyAny>>, ()> {
+        let local = || self.at(slot).map(|v| v.to_py(py));
+        let argument = |args: &Py<PyDict>| args.bind(py).get_item(name).map(|v| v.map(Bound::unbind)).map_err(|_| ());
+        match &self.caller {
+            Caller::Retained(record, primary) => {
+                let Some(call) = record.upgrade() else { return Ok(local()) };
+                if *primary == Some(slot) {
+                    let value = call.value.borrow();
+                    if !value.bind(py).is(absent(py)) { return Ok(Some(value.clone_ref(py))); }
+                } else if self.arguments.contains(&slot) {
+                    return Ok(argument(&call.kwargs.borrow())?.or_else(local));
+                }
             }
+            Caller::Immediate(args) if self.arguments.contains(&slot) => return argument(args.as_ref().ok_or(())?),
+            _ => {}
         }
-        if let Some(input) = self.record.upgrade() {
-            let value = input.borrow().clone_ref(py);
-            return Ok((!value.bind(py).is(absent(py))).then_some(value));
-        }
-        // (A record that ended is a cached view that retired; one never made is an immediate view.)
-        if self.lent && self.record.ptr_eq(&Weak::new()) { Err(()) } else { Ok(None) }
-    }
-    /// What `draw_state.<name>` reads: a passed value where it lives, every other field from its slot.
-    fn read(slf: &PyRef<'_, Self>, slot: usize) -> Result<Option<Py<PyAny>>, ()> {
-        let py = slf.py();
-        Ok(match slf.borrowed(py, slot, slf.as_ptr() as usize)? {
-            Some(value) => Some(value),
-            None => slf.at(slot).map(|value| value.to_py(py)),
-        })
+        Ok(local())
     }
     fn number(&self, name: &str, default: f64) -> f64 {
         self.lookup(name).and_then(Value::number).unwrap_or(default)
@@ -361,7 +345,7 @@ impl NativeState {
     }
     fn __getattr__(slf: PyRef<'_, Self>, name: &str) -> PyResult<Py<PyAny>> {
         let slot = slf.shape.borrow().slots.get(name).copied();
-        match slot.map(|slot| Self::read(&slf, slot)) {
+        match slot.map(|slot| slf.read(slf.py(), name, slot)) {
             Some(Ok(Some(value))) => Ok(value),
             Some(Err(())) => Err(PyAttributeError::new_err(format!(
                 "{name} is passed by the caller of this immediate view, which keeps nothing of it between runs: read it while the view runs"))),
@@ -388,7 +372,7 @@ impl NativeState {
     #[pyo3(signature = (name, default=None))]
     fn get(slf: PyRef<'_, Self>, name: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
         let slot = slf.shape.borrow().slots.get(name).copied();
-        slot.and_then(|slot| Self::read(&slf, slot).ok().flatten())
+        slot.and_then(|slot| slf.read(slf.py(), name, slot).ok().flatten())
             .unwrap_or_else(|| default.unwrap_or_else(|| slf.py().None()))
     }
     fn as_dict(slf: PyRef<'_, Self>) -> PyResult<Py<PyDict>> {
@@ -396,7 +380,7 @@ impl NativeState {
         let result = PyDict::new(py);
         for (name, slot) in slf.shape.borrow().slots.iter() {
             // (A passed value that cannot be read now, in an immediate view at rest, is left out.)
-            if let Ok(Some(value)) = Self::read(&slf, *slot) {
+            if let Ok(Some(value)) = slf.read(py, name, *slot) {
                 result.set_item(name, value)?;
             }
         }
@@ -417,6 +401,7 @@ impl NativeState {
         self.resolved == Some(self.geometry_values())
     }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Caller::Immediate(Some(args)) = &self.caller { visit.call(args)?; }
         for value in self.values.iter().flatten() {
             if let Value::Object(value) = value {
                 visit.call(value)?;
@@ -433,6 +418,7 @@ impl NativeState {
         Ok(())
     }
     fn __clear__(&mut self) {
+        self.caller = Caller::Immediate(None);
         self.values.clear();
         self.owned.clear();
         self.overrides.clear();
@@ -442,10 +428,6 @@ impl NativeState {
 struct Frame {
     width: f64,
     child_ns: u64,
-    // Whose body this is (its state object), and the value its caller passed it: what
-    // `draw_state.<value>` reads while the body runs (`NativeState::borrowed`). Gone with the frame.
-    state: usize,
-    value: Option<Py<PyAny>>,
 }
 
 // ImGui entry points used around every body, resolved once per runtime so a
@@ -470,7 +452,7 @@ struct Runtime {
     imgui: Option<Py<PyAny>>,
     api: Option<Rc<Api>>,
     owner: Option<Py<PyAny>>,
-    stack: Rc<RefCell<Vec<Frame>>>,
+    stack: Vec<Frame>,
     width: f64,
     calls: u64,
     wrapper_ns: u64,
@@ -492,7 +474,6 @@ impl Runtime {
                 {
                     let mut state = state.borrow_mut(py);
                     state.put("unique",Value::Object(unique_value.clone_ref(py)));
-                    state.frames = Rc::downgrade(&self.stack);
                 }
                 let label=PyString::new(py,&format!("gui-{unique}")).unbind();
                 self.nodes.insert(unique, (state, unique_value, label));
@@ -538,7 +519,7 @@ impl Runtime {
             imgui,
             api: None,
             owner: None,
-            stack: Rc::new(RefCell::new(Vec::new())),
+            stack: Vec::new(),
             width: 300.0,
             calls: 0,
             wrapper_ns: 0,
@@ -555,7 +536,7 @@ impl Runtime {
         identity_frame: bool,
         globals: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<()> {
-        if !self.stack.borrow().is_empty() {
+        if !self.stack.is_empty() {
             return Err(PyRuntimeError::new_err("begin_frame during rendering"));
         }
         if let Some(scope) = scope {
@@ -575,7 +556,7 @@ impl Runtime {
         Ok(())
     }
     fn end_frame(&mut self, py: Python<'_>) -> PyResult<()> {
-        if !self.stack.borrow().is_empty() {
+        if !self.stack.is_empty() {
             return Err(PyRuntimeError::new_err("unbalanced gui calls"));
         }
         self.owner = None;
@@ -589,11 +570,11 @@ impl Runtime {
         result.set_item("body_us", self.body_ns as f64 / 1000.0)?;
         result.set_item("nodes", self.nodes.len())?;
         result.set_item("fields", self.shape.borrow().slots.len())?;
-        result.set_item("stack_depth", self.stack.borrow().len())?;
+        result.set_item("stack_depth", self.stack.len())?;
         Ok(result.unbind())
     }
     fn clear(&mut self, py: Python<'_>) -> PyResult<()> {
-        if !self.stack.borrow().is_empty() {
+        if !self.stack.is_empty() {
             return Err(PyRuntimeError::new_err("clear during rendering"));
         }
         for (unique, (state, _, _)) in &self.nodes {
@@ -628,6 +609,7 @@ impl Runtime {
 }
 
 struct Parameter {
+    data: bool,
     name: String,
     key: Py<PyString>,
     slot: usize,
@@ -728,9 +710,8 @@ pub(crate) struct Renderer {
     code: Option<Py<PyAny>>,
     defaults: Py<PyDict>,
     parameters: Vec<Parameter>,
-    // The first parameter is the view's value: what is passed by position goes to it, and what the
-    // body returns is about it. False when the framework fills that parameter (or there is none).
-    valued: bool,
+    // The slot targeted by (changed, value), if the view takes a value.
+    primary: Option<usize>,
     // FRAMEWORK_FIELDS that are declared parameters, as WANT_* bits.
     wants: u16,
     events: Vec<String>,
@@ -740,6 +721,22 @@ pub(crate) struct Renderer {
 }
 
 impl Renderer {
+    fn bind(&self, py: Python<'_>, state: &mut NativeState) {
+        if state.renderer == self.id { return; }
+        // Older sessions stored the last call over the view's fields. Keep only local edits and objects.
+        if state.renderer == 0 {
+            for p in &self.parameters {
+                if p.data && state.at(p.slot).is_some() {
+                    let own = state.overrides.get(&p.slot).map(|v| v.to_py(py))
+                        .or_else(|| state.owned.get(&p.slot).map(|v| v.clone_ref(py)));
+                    state.values[p.slot] = own.map(|v| Value::from_py(v.bind(py)));
+                }
+            }
+        }
+        state.renderer = self.id;
+        state.excluded = TRANSIENT_STATE.iter().map(|v| v.to_string()).chain(self.excluded.iter().cloned()).collect();
+    }
+
     /// The error of a type that could not build the parameter nobody passed, naming the view.
     fn unbuilt(&self, py: Python<'_>, parameter: &Parameter, error: PyErr) -> PyErr {
         if parameter.kind.is_none() { return error; }
@@ -821,16 +818,10 @@ impl Renderer {
                     args.get(intern!(py, "name"))?.as_ref(), args.contains(intern!(py, "key"))?)?,
             };
             rt.ensure_state(py, unique)?;
-            {
-                let mut ds=rt.nodes[&unique].0.borrow_mut(py);
-                if ds.renderer != self.id {
-                    ds.renderer=self.id;
-                    ds.excluded=TRANSIENT_STATE.iter().map(|v|v.to_string()).chain(self.excluded.iter().cloned()).collect();
-                }
-            }
+            self.bind(py, &mut rt.nodes[&unique].0.borrow_mut(py));
             let api = rt.api(py)?;
             let (state, unique_value, label) = rt.nodes.get(&unique).unwrap();
-            let width = rt.stack.borrow().last().map_or(rt.width, |frame| frame.width);
+            let width = rt.stack.last().map_or(rt.width, |frame| frame.width);
             (
                 state.clone_ref(py),
                 unique,
@@ -961,7 +952,7 @@ impl Renderer {
         if wants(WANT_STATE) { args.set(intern!(py, "draw_state"), &state)?; }
         if wants(WANT_UNIQUE) { args.set(intern!(py, "unique"), &unique_value)?; }
         // Each capture is its own root: depth counts immediate nesting only.
-        if wants(WANT_DEPTH) { args.set(intern!(py, "depth"), if capture.is_some() { 0 } else { self.runtime.borrow(py).stack.borrow().len() })?; }
+        if wants(WANT_DEPTH) { args.set(intern!(py, "depth"), if capture.is_some() { 0 } else { self.runtime.borrow(py).stack.len() })?; }
         if !self.events.is_empty() {
             if let Some(owner) = owner {
                 let event_args = PyDict::new(py);
@@ -994,11 +985,13 @@ impl Renderer {
         };
         // What a body that returns nothing hands back, and whether the caller passed the view's value
         // (by position, or under its name).
-        let mut current = input_value.as_ref().map(|value| value.clone_ref(py));
-        let mut passed = input_value.is_some();
-        for (index, parameter) in self.parameters.iter().enumerate() {
+        let mut current = None;
+        let mut passed = false;
+        let immediate = matches!(state.borrow(py).caller, Caller::Immediate(_));
+        if immediate { state.borrow_mut(py).arguments.clear(); }
+        for parameter in &self.parameters {
             let key = parameter.key.bind(py);
-            let first = self.valued && index == 0;
+            let first = self.primary == Some(parameter.slot);
             let position = matches!(parameter.name.as_str(), "left" | "top");
             // A capture's size and scroll come from its overlay, not the
             // declaration's stored arguments.
@@ -1006,12 +999,10 @@ impl Renderer {
             let explicit = if position { None } else if first && input_value.is_some() {
                 input_value.as_ref().map(|value| value.bind(py).clone())
             } else {
-                match if overlaid { args.get(key)? } else { kwargs.map(|kw| kw.get_item(key)).transpose()?.flatten() } {
-                    Some(value) if explicit_keys.as_ref().map_or(true, |keys| keys.contains(key).unwrap_or(false)) => Some(value),
-                    _ => None,
-                }
+                let value = if overlaid { args.get(key)? } else { kwargs.map(|kw| kw.get_item(key)).transpose()?.flatten() };
+                value.filter(|_| parameter.data || explicit_keys.as_ref().map_or(true, |keys| keys.contains(key).unwrap_or(false)))
             };
-            if first { passed = explicit.is_some(); }
+            let borrowed = parameter.data && explicit.is_some();
             // Authored state is only consulted (and converted) when no caller
             // value outranks it. The borrow ends before any later branch.
             let authored = if position || explicit.is_some() { None } else {
@@ -1063,21 +1054,21 @@ impl Renderer {
                 )));
             };
             clean.set_item(key, &value)?;
-            if first { current = Some(value.clone_ref(py)); }
+            if first {
+                current = Some(value.clone_ref(py));
+                passed = borrowed;
+            }
+            if borrowed {
+                if immediate { state.borrow_mut(py).arguments.push(parameter.slot); }
+                continue;
+            }
             // Framework-injected self references are transient, not persisted in state.
             // None requests automatic sizing; it is not a measured dimension.
             // Nor is the room a wrapped height is laid out in: the state keeps the measured one.
             let automatic_size = (matches!(parameter.name.as_str(), "width" | "height") && value.bind(py).is_none())
                 || (parameter.name == "height" && capture.as_ref().is_some_and(|capture| capture.auto_height));
-            // The state holds every parameter as it resolved. A value the caller passed is the one
-            // it does not copy: `draw_state.<name>` reads it through to the caller's (`borrowed`),
-            // so the state never keeps it alive.
             if parameter.name != "draw_state" && !automatic_size {
-                let mut ds = state.borrow_mut(py);
-                if first { (ds.value, ds.lent) = (Some(parameter.slot), passed); }
-                if !(first && passed) {
-                    ds.put_slot(parameter.slot, Value::field(&parameter.name, value.bind(py))?);
-                }
+                state.borrow_mut(py).put_slot(parameter.slot, Value::field(&parameter.name, value.bind(py))?);
             }
         }
         let fused = capture.as_ref().is_some_and(|capture| capture.fused);
@@ -1088,13 +1079,8 @@ impl Renderer {
                 return Err(error);
             }
         }
-        self.runtime.borrow(py).stack.borrow_mut().push(Frame {
-            width,
-            child_ns: 0,
-            state: state.as_ptr() as usize,
-            // A passed value is on the stack for the length of the body, and no longer.
-            value: if passed { current.as_ref().map(|value| value.clone_ref(py)) } else { None },
-        });
+        if immediate { state.borrow_mut(py).caller = Caller::Immediate(Some(clean.clone().unbind())); }
+        self.runtime.borrow_mut(py).stack.push(Frame { width, child_ns: 0 });
         let identities = self.runtime.borrow(py).identities.clone_ref(py);
         identities.borrow_mut(py).enter(unique);
         let body_start = Instant::now();
@@ -1113,10 +1099,8 @@ impl Renderer {
         });
         identities.borrow_mut(py).leave(result.is_ok());
         let body_ns = body_start.elapsed().as_nanos() as u64;
-        // (Popped apart from its use: the frame's value is let go of after the stack is free again.)
-        let frame = self.runtime.borrow(py).stack.borrow_mut().pop().unwrap();
-        let child_ns = frame.child_ns;
-        drop(frame);
+        if immediate { state.borrow_mut(py).caller = Caller::Immediate(None); }
+        let child_ns = self.runtime.borrow_mut(py).stack.pop().unwrap().child_ns;
         let cleanup = (|| -> PyResult<()> {
             if let (Some(api), false) = (&api, fused) {
                 let end = api.end_group.bind(py).call0();
@@ -1145,7 +1129,7 @@ impl Renderer {
             rt.calls += 1;
             rt.wrapper_ns += elapsed.saturating_sub(body_ns);
             rt.body_ns += body_ns.saturating_sub(child_ns);
-            if let Some(parent) = rt.stack.borrow_mut().last_mut() {
+            if let Some(parent) = rt.stack.last_mut() {
                 parent.child_ns += elapsed;
             }
             if capture.is_some() { rt.owner = None; }
@@ -1157,7 +1141,7 @@ impl Renderer {
         let result = if result.is_none(py) {
             (false, current.unwrap_or_else(|| py.None())).into_pyobject(py)?.into_any().unbind()
         } else {
-            if self.valued && !passed {
+            if self.primary.is_some() && !passed {
                 // The one thing special about the first parameter: a returned edit writes it. Nothing
                 // was passed, so the view owns its value and the edit is `draw_state.<name> = value`.
                 // A passed value's edit is the caller's to keep; the graph has it until the caller does.
@@ -1209,14 +1193,13 @@ impl Renderer {
             let mut state = state.borrow_mut(py);
             if state.renderer == self.id {
                 state.excluded = TRANSIENT_STATE.iter().map(|v| v.to_string()).chain(self.excluded.iter().cloned()).collect();
-                // The edit may have changed which parameter is the value: the next run says.
-                (state.value, state.lent) = (None, false);
             }
         }
         self.parameters = replacement
             .parameters
             .iter()
             .map(|p| Parameter {
+                data: p.data,
                 name: p.name.clone(),
                 key: p.key.clone_ref(py),
                 slot: p.slot,
@@ -1226,7 +1209,7 @@ impl Renderer {
             })
             .collect();
         self.wants = replacement.wants;
-        self.valued = replacement.valued;
+        self.primary = replacement.primary;
     }
     #[new]
     fn new(
@@ -1234,20 +1217,20 @@ impl Renderer {
         runtime: Py<Runtime>,
         func: Py<PyAny>,
         defaults: Py<PyDict>,
-        parameters: Vec<(String, bool, Py<PyAny>, Option<Py<PyAny>>, Option<Py<PyAny>>)>,
+        parameters: Vec<(String, bool, Py<PyAny>, Option<Py<PyAny>>, Option<Py<PyAny>>, bool)>,
         events: Vec<String>,
         var_kwargs: bool,
         identity: u128,
         excluded: Vec<String>,
-        valued: bool,
     ) -> PyResult<Self> {
         let plan: Vec<Parameter> = {
             let rt = runtime.borrow(py);
             let plan = parameters
                 .into_iter()
-                .map(|(name, has_default, default, factory, kind)| {
+                .map(|(name, has_default, default, factory, kind, data)| {
                     let slot = rt.shape.borrow_mut().slot(&name);
                     Parameter {
+                        data,
                         key: PyString::intern(py, &name).unbind(),
                         name,
                         slot,
@@ -1266,7 +1249,7 @@ impl Renderer {
             code,
             defaults,
             wants: wanted(&plan),
-            valued: valued && !plan.is_empty(),
+            primary: plan.first().filter(|p| p.data).map(|p| p.slot),
             parameters: plan,
             events,
             var_kwargs,

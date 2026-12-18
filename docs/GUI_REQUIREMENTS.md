@@ -46,12 +46,12 @@ contains open questions. A promising prototype alone does not settle them.
   confirm them without a manual wake. Preserve continuous typing. If
   a press commits a field, Reset replaces the result and +1 adjusts the
   committed result. With no field edit, use the caller's value.
-- **2026-12-18** — The goal is for the return value to be the only
-  distinction between the first data parameter and the others. When
-  the caller omits a parameter, view state supplies it. A returned edit
-  updates the first one and `draw_state.option = value` is the equivalent
-  for `option`. This supersedes treating caller-supplied parameters
-  differently by position for storage and persistence. See the
+- **2026-12-18** — Borrow every supplied data argument from the call.
+  When the caller omits a parameter, view state supplies it. The first
+  parameter is the target of a returned edit. For an omitted value this
+  is the same write as `draw_state.option = value` for `option`. For a
+  supplied value the caller receives the edit. This supersedes treating
+  arguments differently by position for storage and persistence. See the
   [current behavior](GUI_VIEW_GUIDE.md#state).
 - **2026-12-17** — Use `options=` in new selection interfaces. A list
   selection means multiple, including an empty list. Keep selection

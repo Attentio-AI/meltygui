@@ -266,7 +266,7 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
         parameters = []
         asked = []
         var_kwargs = any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in signature.parameters.values())
-        first = positional(func)[1]
+
         for name, parameter in signature.parameters.items():
             if name == 'window_pos':
                 raise TypeError('@gui parameters use left and top, not window_pos')
@@ -295,8 +295,9 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
                     asked.append(name)
                 elif kind is not None:
                     factory = kind
-            supplied = parameter.default is not inspect.Parameter.empty or name not in FILLED
-            parameters.append((name, supplied, default, factory, kind))
+            data = name not in FILLED
+            has_default = data or parameter.default is not inspect.Parameter.empty
+            parameters.append((name, has_default, default, factory, kind, data))
         body = func
         after = AFTER.get(_renderer_name(func))
         hidden = ()
@@ -304,14 +305,14 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
             # (`cache` has a default here: an immediate view outside a window has none, and runs every frame.)
             wanted = ('draw_state', 'cache') if asked else ('cache',)
             hidden = tuple(name for name in wanted if name not in signature.parameters)
-            parameters.extend((name, name == 'cache', None, None, None) for name in hidden)
+            parameters.extend((name, name == 'cache', None, None, None, False) for name in hidden)
         if asked:
             body = asking(func, tuple(asked), hidden)
         if after is not None:
             # (`asking` takes the hidden names off before the view's own body; else `followed` does.)
             body = followed(body, after, 'cache' in hidden and not asked)
         return Renderer(native, body, decoration, parameters, list(events), var_kwargs, identity,
-                        list(no_save) + list(events), first is not None)
+                        list(no_save) + list(events))
 
     renderer = compile_plan()
     code = func.__code__
