@@ -342,6 +342,13 @@ class Surface:
                   f'self_resize={titlebar._self_resize} regrow={applied}', flush=True)
 
     # --- render ---------------------------------------------------------------------
+    def raise_window(self):
+        if glfw.get_platform() == glfw.PLATFORM_WAYLAND:
+            from meltygui.core.windowing import geometry_feed
+            geometry_feed.raise_window(self.title)
+        else:
+            glfw.focus_window(self.window)
+
     def request_frame(self):
         """A frame of THIS window, whichever window's frame or callback asks."""
         glfw_utils.request_surface_render(self)
@@ -430,6 +437,8 @@ class Surface:
         self.frames += 1
         if self.frames == 2 and not Melty.cache.enabled:
             Melty.cache.set_enabled(True)
+        if self._gui_prototype is not None and self._gui_prototype.children:
+            self._gui_prototype.sync_children()
 
     # --- geometry --------------------------------------------------------------------
     def remember_size(self):

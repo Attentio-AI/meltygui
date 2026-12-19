@@ -37,7 +37,8 @@ FRAMEWORK = {
     'name': 'str', 'key': 'str | int | tuple | None',
     'left': 'float | None', 'top': 'float | None', 'width': 'float | None', 'height': 'float | None',
     'min_width': 'float', 'max_width': 'float', 'min_height': 'float', 'max_height': 'float',
-    'initial': 'dict', 'popup': 'bool', 'melty_window': 'bool', 'movable': 'bool', 'resizable': 'bool',
+    'initial': 'dict', 'popup': 'bool', 'melty_window': 'bool', 'os_window': 'bool',
+    'open_requested': 'bool', 'on_close': 'Callable | None', 'movable': 'bool', 'resizable': 'bool',
     'scroll': 'bool', 'scroll_offset': 'tuple[float, float]', 'content_offset': 'tuple[float, float]',
     'tint': 'tuple', 'return_extras': 'bool',
 }
@@ -149,7 +150,7 @@ def imports(rows):
 
 def rust_stub(core, views):
     """rust.pyi: the views (and `CORE`'s `draw_*` functions) as signatures, the rest of `CORE` re-exported."""
-    needs = {}
+    needs = {'Callable': ('collections.abc', 'Callable')}
     drawn = {name: module for name, module in core.items() if name.startswith('draw_')} | views
     defs = [signature(module, name, needs) for name, module in drawn.items()]
     plain = ''.join(f'import {original}\n' if module is None else f'from {module} import {original}\n'

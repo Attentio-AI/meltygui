@@ -19,6 +19,10 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-12-15** — Start with the gesture and the caller. Put each thing
   at the [smallest scope that uses it](APPS.md#designing-a-feature).
   Use bare `@os_window` for a simple root. Its function name is its title.
+- **2026-12-19** — A view call can use `os_window=True` to open a separate
+  desktop window on demand. This supersedes the restriction to startup
+  roots for native windows. Keep `melty_window=True` for in-app windows.
+  The calling view owns the window and receives its edits on the next run.
 - **2026-12-17** — Keep [immediate mode local](DESIGN.md#keep-immediate-mode-local).
   A later call cannot ask an earlier one to leave room. Prefer fixed or
   wrapped controls before a filling control on one line. We declined

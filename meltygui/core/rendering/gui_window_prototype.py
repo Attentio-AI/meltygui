@@ -36,6 +36,30 @@ class _GuiWindow:
         self.size = None
         # Whether the root `draw` was last given is a view of the graph (not `use_cache=False`).
         self.hosted = True
+        self.children = {}
+
+    def child(self, view, value, arguments):
+        from meltygui.core.rendering.gui_child_window import ChildWindow
+        func, options = view.__gui_definition__
+        ids = self.cache.identities
+        renderer = ids.renderer(_renderer_name(func, options.get('state_id')))
+        key = arguments.pop('key', ABSENT)
+        name = arguments.pop('name', None)
+        unique = ids.resolve(renderer, None if key is ABSENT else key, name, key is not ABSENT)
+        child = self.children.get(unique)
+        if child is None:
+            child = ChildWindow(self.cache, unique, name or func.__name__, view)
+            self.children[unique] = child
+        return child.declare(value, arguments)
+
+    def sync_children(self):
+        # Creating a surface switches GL and ImGui contexts. Finish the caller's frame first.
+        for unique, child in tuple(self.children.items()):
+            if child.retired():
+                child.close()
+                del self.children[unique]
+            else:
+                child.sync()
 
     def solve_native(self, adapter):
         from meltygui.core.rendering.gui_native_collision import NativeCollision
@@ -151,6 +175,9 @@ class _GuiWindow:
             if self.input_backend is not None:
                 self.input_backend.gui_character_callback = None
                 self.input_backend = None
+            for child in self.children.values():
+                child.close()
+            self.children.clear()
             self.cache.close()
             self.cache.request_frame = None
             self.native.clear()

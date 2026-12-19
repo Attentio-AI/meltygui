@@ -23,7 +23,7 @@ FILLED = frozenset((
     'width', 'height', 'left', 'top', 'scroll_offset', 'content_offset', 'min_width', 'max_width',
     'min_height', 'max_height', 'draw_state', 'cache', 'event', 'view_events', 'unique', 'depth',
     'key', 'name', 'initial', 'popup', 'melty_window', 'glfw_window', 'scroll', 'tint', 'movable',
-    'resizable', 'return_extras', 'window_pos', 'canvas'))
+    'os_window', 'open_requested', 'on_close', 'resizable', 'return_extras', 'window_pos', 'canvas'))
 
 
 # Lever: classes that are an annotation and build nothing (`constructor`).
@@ -166,6 +166,10 @@ def gui(func=None, *, glfw_window=False, **decoration):
     every parameter, a passed one included; a passed value is read through to
     the caller's, never copied to the state or saved. ``glfw_window=True`` hosts
     this function as an OS window; ``@os_window`` is the convenient spelling.
+    Pass ``os_window=True`` on a view call to open a separate desktop window.
+    Its caller receives edits on the next run. Supply the starting size via
+    ``initial``, raise it with ``open_requested=True`` and handle desktop
+    close requests with ``on_close(surface)``.
     ``use_cache=False`` draws an immediate host/toolbar body. Other views retain
     their output and execute only when invalidated. No application runtime setup.
     With ``Toggles.Rust.auto_cache`` enabled, retained commands share a pass until
@@ -213,6 +217,14 @@ def gui(func=None, *, glfw_window=False, **decoration):
         if window is None:
             raise RuntimeError('@gui must be called inside @os_window (or a @glfw_window hosted @gui root)')
         try:
+            if kwargs.pop('os_window', False):
+                if more or input_value is ABSENT:
+                    names, first = positional(func)
+                    if more:
+                        bind_positional(func, names, first, more, kwargs)
+                    elif first in kwargs:
+                        input_value = kwargs.pop(first)
+                return window.child(wrapper, input_value, kwargs)
             bound = window.bindings.get(wrapper)
             if bound is None:
                 return window.call(wrapper, input_value, kwargs, more)
