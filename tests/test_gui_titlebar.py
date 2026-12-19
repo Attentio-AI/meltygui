@@ -192,6 +192,63 @@ def test_right_drag_resize_is_offered_off_the_buttons(bar, monkeypatch):
     assert registered == []
 
 
+def test_change_badge_tracks_counts_and_only_reloads_on_release(bar, monkeypatch):
+    desktop = titlebar.titlebar_buttons
+    reload = Mock()
+    monkeypatch.setattr(desktop, 'reload_app', reload)
+    monkeypatch.setattr(desktop, 'changes', (23, 1))
+    frame(bar, (0., 0.))
+    buttons = bar.surface.title_bar.buttons
+    assert buttons[-1][0] == 'changes'
+    assert {'+23', '-1'} <= {call.args[3] for call in bar.list.add_text.call_args_list}
+    left, top, right, bottom = buttons[-1][2]
+    assert 0 < left < right < BUTTONS[0][2][0]
+    at = ((left + right) / 2, (top + bottom) / 2)
+    frame(bar, at, clicked=True)
+    reload.assert_not_called()
+    frame(bar, at, released=True)
+    reload.assert_called_once_with()
+    assert bar.layout.call_count == 1
+    frame(bar, at, clicked=True)
+    desktop.changes = None
+    frame(bar, at, released=True)
+    assert len(bar.surface.title_bar.buttons) == 2
+    reload.assert_called_once_with()
+    bar.activate.assert_not_called()
+    bar.wake.assert_not_called()
+
+
+def test_change_badge_handles_a_press_and_release_between_frames(bar, monkeypatch):
+    desktop = titlebar.titlebar_buttons
+    reload = Mock()
+    monkeypatch.setattr(desktop, 'reload_app', reload)
+    monkeypatch.setattr(desktop, 'changes', (1, 2))
+    at = (272., 14.)
+    frame(bar, at)
+    assert gui_titlebar.hit(bar.surface.title_bar.buttons, *at) == 2
+    for start in ((120., 14.), at):
+        bar.handler.feed_down('left_mouse', *start)
+        bar.handler.feed_up('left_mouse', *at)
+        Melty.events, _ = bar.handler.process_frame()
+        bar.handler.begin_frame()
+        frame(bar, at)
+        if start != at:
+            reload.assert_not_called()
+    reload.assert_called_once_with()
+    bar.activate.assert_not_called()
+
+
+def test_change_badge_compacts_before_overlapping_controls(bar, monkeypatch):
+    monkeypatch.setattr(titlebar.titlebar_buttons, 'changes', (123456789, 987654321))
+    monkeypatch.setattr(titlebar, 'control_kinds', lambda: ((), ('close',)))
+    bar.layout.return_value = [('close', 'x', (54., 4., 84., 28.))]
+    bar.pointer.size = (88., 100.)
+    frame(bar, (0., 0.))
+    badge = bar.surface.title_bar.buttons[-1]
+    assert badge[0] == 'changes' and 0 <= badge[2][0] < badge[2][2] < 54.
+    assert bar.list.add_text.call_count == 2
+
+
 def test_idle_frames_ask_for_nothing(bar):
     bar.surface.request_frame = Mock()
     for _ in range(3):

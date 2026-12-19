@@ -103,6 +103,34 @@ def test_client_controls_announce_once_and_reassert_after_probe(monkeypatch):
     assert request.call_count == 3
 
 
+def test_change_feed_only_connects_with_hyprbars(monkeypatch):
+    connect = Mock()
+    monkeypatch.setattr(buttons, '_connect_changes', connect, raising=False)
+    monkeypatch.setattr(buttons, '_state', dict(buttons._state, layout=buttons.DEFAULT))
+    monkeypatch.setattr(buttons, '_read_hyprbars', lambda: None)
+    monkeypatch.setattr(buttons, 'detect', lambda: (buttons.DEFAULT, 'fallback'))
+    buttons._probe()
+    connect.assert_not_called()
+    monkeypatch.setattr(buttons, '_read_hyprbars', lambda: (buttons.DEFAULT, {}))
+    buttons._probe()
+    connect.assert_called_once_with()
+
+
+def test_change_feed_wakes_only_on_transitions_and_clears_on_disconnect(monkeypatch):
+    from meltygui.core.windowing import glfw_utils
+    wake, conn = Mock(), Mock()
+    monkeypatch.setattr(glfw_utils, 'request_render', wake)
+    monkeypatch.setattr(buttons, 'changes', None, raising=False)
+    monkeypatch.setattr(buttons, '_connection', conn, raising=False)
+    conn.recv.side_effect = [b'clear', b'2 1', b'2 1', b'clear', b'0 0', b'']
+    seen = []
+    wake.side_effect = lambda: seen.append(buttons.changes)
+    buttons._read_changes(conn)
+    assert seen == [(2, 1), None, (0, 0), None]
+    assert buttons._connection is None
+    conn.close.assert_called_once()
+
+
 def test_startup_csd_rule_is_registered_without_needing_a_mapped_window(monkeypatch):
     from meltygui.core.windowing import geometry_feed
     monkeypatch.setattr(buttons.sys, 'platform', 'linux')

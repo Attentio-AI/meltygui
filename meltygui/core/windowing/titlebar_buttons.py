@@ -392,6 +392,67 @@ def artwork_texture(icon):
     return _artwork["textures"][icon][1]
 
 
+# Hyprland's git-reload service owns the baseline for this whole process.
+changes = globals().get("changes")
+_connection = globals().get("_connection")
+
+
+def _set_changes(value):
+    global changes
+    if changes != value:
+        changes = value
+        from meltygui.core.windowing.glfw_utils import request_render
+        request_render()
+
+
+def _read_changes(conn):
+    global _connection
+    try:
+        while packet := conn.recv(64):
+            if packet == b"clear":
+                _set_changes(None)
+            elif re.fullmatch(rb"[0-9]{1,12} [0-9]{1,12}", packet):
+                _set_changes(tuple(map(int, packet.split())))
+    except OSError:
+        pass
+    finally:
+        conn.close()
+        _set_changes(None)
+        _connection = None
+
+
+def _connect_changes():
+    """The existing Hyprbars probe reconnects after a service restart."""
+    global _connection
+    if _connection is not None:
+        return
+    import socket
+    from meltygui.core.windowing.geometry_feed import hyprland_socket_path
+    path = hyprland_socket_path()
+    if not path:
+        return
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    try:
+        conn.settimeout(.25)
+        conn.connect(str(Path(path).with_name(".changes.sock")))
+        conn.setblocking(True)
+    except OSError:
+        conn.close()
+        return
+    _connection = conn
+    threading.Thread(target=_read_changes, args=(conn,), name="titlebar-changes", daemon=True).start()
+
+
+def reload_app():
+    conn = _connection
+    if conn is not None and changes is not None:
+        import socket
+        try:
+            conn.send(b"reload", socket.MSG_DONTWAIT)
+        except OSError:
+            pass
+
+
 def _probe():
     buttons, artwork = {}, {}
     try:
@@ -400,6 +461,7 @@ def _probe():
             layout, buttons = found
             source = "hyprbars"
             artwork = _decode_artwork(buttons, _state.get("artwork", {}))
+            _connect_changes()
         else:
             layout, source = detect()
     except Exception:
