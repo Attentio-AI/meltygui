@@ -427,20 +427,23 @@ def _connect_changes():
     if _connection is not None:
         return
     import socket
+
     from meltygui.core.windowing.geometry_feed import hyprland_socket_path
     path = hyprland_socket_path()
     if not path:
         return
-    conn = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    conn = None
     try:
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         conn.settimeout(.25)
         conn.connect(str(Path(path).with_name(".changes.sock")))
         conn.setblocking(True)
-    except OSError:
-        conn.close()
-        return
-    _connection = conn
-    threading.Thread(target=_read_changes, args=(conn,), name="titlebar-changes", daemon=True).start()
+        _connection = conn
+        threading.Thread(target=_read_changes, args=(conn,), name="titlebar-changes", daemon=True).start()
+    except (OSError, RuntimeError):
+        _connection = None
+        if conn is not None:
+            conn.close()
 
 
 def reload_app():

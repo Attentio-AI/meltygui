@@ -16,10 +16,11 @@ import colorsys
 import sys
 
 import meltygui_imgui as imgui
-import meltygui.core.input.mouse_cursor as mouse_cursor
+
+from meltygui.core.input import mouse_cursor
 from meltygui.core.melty import Melty
 from meltygui.core.runtime.toggles import Toggles
-from meltygui.core.windowing import os_frame, titlebar, window_api
+from meltygui.core.windowing import os_frame, titlebar, titlebar_buttons, window_api
 from meltygui.model.color_model import _brightness_clamp
 
 # A button's disc and glyph are Toggles.Melty.melty_window_tint at these brightnesses, as a
@@ -34,6 +35,10 @@ FADED_DISC, FADED_GLYPH = 0.06, (0.4, 0.4, 0.4)
 APP_DISC_ALPHA = 0.35
 APP_GLYPH = ((0.72, 0.75, 0.8), (0.98, 0.98, 1.0), (0.98, 0.98, 1.0))
 
+# Hyprland's reload pill, with separate inks for the icon, additions and deletions.
+_CHANGE_GREEN = (.32, .45, .22)
+_CHANGE_INKS = ((4., 4., 4., 1.), (1.5, 3., 1.8, 1.), (3., 1.55, 1.45, 1.))
+_CHANGE_EVENTS = ('left_mouse_down', 'left_mouse_up')
 _MOVE = ('non_blocking_left_mouse_dragged',)
 _MOVE_OR_MAXIMIZE = _MOVE + ('non_blocking_left_mouse_double_clicked',)
 _RESIZE = ('non_blocking_right_mouse_dragged', 'non_blocking_right_mouse_double_dragged')
@@ -44,10 +49,10 @@ class Bar:
     __slots__ = ('pressed', 'moving', 'key', 'buttons', 'band', 'art', 'fps_key', 'fps')
 
     def __init__(self):
-        self.pressed = None     # index of the button a press armed
+        self.pressed = None     # kind of the button a press armed
         self.moving = False     # the WM move of this press has started
         self.key = None         # what `buttons` and `band` were laid out for
-        self.buttons = ()       # (kind, icon, rect, glyph position, look), in on-screen order
+        self.buttons = ()       # (kind, icon, rect, glyph position or badge parts, look)
         self.band = (0., 0.)    # x range between the two button groups: the drag strip
         self.art = {}           # icon path: (its texture, the texture's id in this window)
         self.fps_key = None
@@ -80,61 +85,62 @@ def _change_badge(buttons, band, counts):
     rect = (x, y, end, y + sizes[0].y + Melty.px(8.))
     parts = []
     x += pad
-    for text, size, ink in zip(labels, sizes, ((4., 4., 4., 1.), (1.5, 3., 1.8, 1.), (3., 1.55, 1.45, 1.))):
+    for text, size, ink in zip(labels, sizes, _CHANGE_INKS):
         parts.append((x, y + Melty.px(3.), ink, text))
         x += size.x + gap
     buttons.append(('changes', '', rect, parts, 'changes'))
     return left, rect[0]
 
 
-def layout(bar, width, maximized, custom):
+def layout(bar, width, maximized, changes):
     """The bar's buttons and strip, rebuilt only when the window, the font or the desktop's
     button setting changed."""
     kinds = titlebar.control_kinds()
     lit = titlebar.hypr_left_drag.enabled()
-    system = tuple(map(titlebar.titlebar_buttons.system_button, kinds[0] + kinds[1]))
-    changes = titlebar.titlebar_buttons.changes if custom else None
+    system = tuple(map(titlebar_buttons.system_button, kinds[0] + kinds[1]))
     key = (width, maximized, imgui.get_font_size(), Melty.ui_scale, kinds, lit, system, changes)
     if key != bar.key:
         placed = titlebar._button_layout(width, maximized)
         buttons = []
-        for kind, icon, (x0, y0, x1, y1) in placed:
+        left, right = 0., width
+        for index, (kind, icon, (x0, y0, x1, y1)) in enumerate(placed):
+            if index < len(kinds[0]):
+                left = x1
+            elif index == len(kinds[0]):
+                right = x0
             size = imgui.calc_text_size('' if icon.startswith('/') else icon)
             # A glyph sits low and left of its cell: a hair right and up, as a header button's.
             glyph = (x0 + (x1 - x0 - size.x) * 0.5 + Melty.px(2.0), y0 + (y1 - y0 - size.y) * 0.5 - Melty.px(1.0))
-            state = (titlebar.titlebar_buttons.system_button(kind) or {}).get('state')
+            state = (titlebar_buttons.system_button(kind) or {}).get('state')
             look = ('app' if kind == 'settings' else
                     'faded' if not lit and (kind == 'move' or state == 'left_drag_move') else 'window')
             buttons.append((kind, icon, (x0, y0, x1, y1), glyph, look))
-        bar.key, bar.buttons, bar.band = key, buttons, titlebar._button_bands(placed, width)
+        band = (left, right)
         if changes is not None:
-            left = placed[len(kinds[0]) - 1][2][2] if kinds[0] else 0.
-            right = placed[len(kinds[0])][2][0] if kinds[1] else width
-            bar.band = _change_badge(buttons, (left, right), changes)
-    return bar.buttons, bar.band
+            band = _change_badge(buttons, band, changes)
+        bar.key, bar.buttons, bar.band = key, buttons, band
+    return bar.buttons
 
 
 def click(bar, buttons, over, window):
     """A button arms on the press and fires on the release over it."""
-    if over is not None and buttons[over][0] == 'changes':
+    kind = buttons[over][0] if over is not None else None
+    if kind == 'changes':
         # A short click can land entirely between two ImGui samples.
-        Melty.event_handler.register_hovered('titlebar_changes', ('left_mouse_down', 'left_mouse_up'))
+        Melty.event_handler.register_hovered('titlebar_changes', _CHANGE_EVENTS)
         events = (Melty.events or {}).get('titlebar_changes', {})
         down, up = events.get('left_mouse_down'), events.get('left_mouse_up')
-        if down and up and hit(buttons, down.x, down.y) == over == hit(buttons, up.x, up.y):
+        if down and up:
             bar.pressed = None
-            titlebar.titlebar_buttons.reload_app()
+            if hit(buttons, down.x, down.y) == over == hit(buttons, up.x, up.y):
+                titlebar._activate_button(kind, window)
             return
     if imgui.is_mouse_clicked(0):
-        bar.pressed = over
+        bar.pressed = kind
     elif bar.pressed is not None and imgui.is_mouse_released(0):
         pressed, bar.pressed = bar.pressed, None
-        if over == pressed and pressed < len(buttons):
-            kind = buttons[pressed][0]
-            if kind == 'changes':
-                titlebar.titlebar_buttons.reload_app()
-            else:
-                titlebar._activate_button(kind, window)
+        if kind == pressed:
+            titlebar._activate_button(kind, window)
 
 
 def gestures(bar, window, size, at, over, maximized):
@@ -203,9 +209,9 @@ def paint(bar, draw_list, buttons, over):
     """Each button a rounded rect and its glyph (or the desktop's own artwork)."""
     rounding = Melty.px(ROUNDING)
     for index, (kind, icon, (x0, y0, x1, y1), glyph, look) in enumerate(buttons):
-        state = 0 if index != over else 2 if index == bar.pressed else 1
+        state = 0 if index != over else 2 if kind == bar.pressed else 1
         if look == 'changes':
-            draw_list.add_rect_filled(x0, y0, x1, y1, (0., (.32, .45, .22)[state], .09, 1.),
+            draw_list.add_rect_filled(x0, y0, x1, y1, (0., _CHANGE_GREEN[state], .09, 1.),
                                       rounding=(y1 - y0) / 2)
             for part in glyph:
                 draw_list.add_text(*part)
@@ -216,7 +222,7 @@ def paint(bar, draw_list, buttons, over):
         if not icon.startswith('/'):
             draw_list.add_text(glyph[0], glyph[1], ink, icon)
             continue
-        texture = titlebar.titlebar_buttons.artwork_texture(icon)
+        texture = titlebar_buttons.artwork_texture(icon)
         if texture is not None:
             if bar.art.get(icon, (None,))[0] is not texture:
                 bar.art[icon] = texture, int(texture)       # reading the id checks the GL context: once
@@ -258,7 +264,7 @@ def paint_fps(bar, draw_list, right, counter, compact=False):
         if key != bar.fps_key:
             bar.fps_key, bar.fps = key, fps_places(right, latency is not None, compact)
         pill, y, fps_right, ms_right, compact = bar.fps
-        if bar.buttons and bar.buttons[-1][0] == 'changes' and pill[0] < bar.band[0]:
+        if bar.buttons and pill[0] < bar.band[0]:
             return
         color = (*titlebar.FPS_TEXT_COLOR, 1.0)
         text = lambda right, label: draw_list.add_text(right - imgui.calc_text_size(label).x, y, color, label)
@@ -290,9 +296,10 @@ def draw(surface, draw_list, fps_counter=None, fps_only=False):
         bar.moving = False
         if sys.platform == 'darwin':
             titlebar._draw_native_background_move(window)
-        if not cog and counter is None:
-            bar.pressed = None
-            return      # the OS draws the frame and the app adds nothing to it
+        if not cog:
+            bar.key, bar.buttons, bar.pressed = None, (), None
+            if counter is None:
+                return      # the OS draws the frame and the app adds nothing to it
     io = imgui.get_io()
     width, height = io.display_size.x, io.display_size.y
     x, y = io.mouse_pos.x, io.mouse_pos.y
@@ -302,10 +309,10 @@ def draw(surface, draw_list, fps_counter=None, fps_only=False):
         titlebar.sync_window_geometry(window)
         titlebar.sync_input_region(window)
         # A desktop setting changed while the app runs lands without a restart.
-        titlebar.titlebar_buttons.refresh_if_stale(Toggles.Melty.titlebar_button_refresh_s)
+        titlebar_buttons.refresh_if_stale(Toggles.Melty.titlebar_button_refresh_s)
         titlebar.hypr_left_drag.refresh_if_stale(Toggles.Melty.titlebar_button_refresh_s)
     if custom or cog:
-        buttons, _ = layout(bar, width, maximized, custom)
+        buttons = layout(bar, width, maximized, titlebar_buttons.changes if custom else None)
         over = hit(buttons, x, y)
         if custom:
             gestures(bar, window, (width, height), (x, y), over, maximized)

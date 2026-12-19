@@ -638,15 +638,6 @@ def _button_layout(disp_w, maximized=None):
     return buttons + right
 
 
-def _button_bands(buttons, disp_w):
-    """(left_edge, right_edge): the x range between the two control groups
-    — the drag strip's span (a corner group's whole column is the
-    buttons', not the strip's). The window's edges when a side is empty."""
-    left_edge = max((r[2] for kind, icon, r in buttons if r[0] < disp_w / 2), default=0.0)
-    right_edge = min((r[0] for kind, icon, r in buttons if r[0] >= disp_w / 2), default=disp_w)
-    return left_edge, right_edge
-
-
 def _activate_button(kind, window):
     """What a control does: minimize / maximize / close / the desktop's
     left-drag-move toggle for this app (hypr_left_drag.toggle)."""
@@ -670,6 +661,8 @@ def _activate_button(kind, window):
         _toggle_maximize(window)
     elif kind == "move":
         hypr_left_drag.toggle()
+    elif kind == "changes":
+        titlebar_buttons.reload_app()
     elif kind == "settings":
         settings = _active_settings()
         if settings is not None:

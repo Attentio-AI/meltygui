@@ -4,8 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+
 from meltygui import imgui
-from meltygui.core.windowing import titlebar_buttons as buttons, titlebar
+from meltygui.core.windowing import titlebar
+from meltygui.core.windowing import titlebar_buttons as buttons
 
 
 def manifest(side='right', icon='/tmp/custom-symbolic.svg', action='custom-helper'):
@@ -103,9 +105,20 @@ def test_client_controls_announce_once_and_reassert_after_probe(monkeypatch):
     assert request.call_count == 3
 
 
+def test_changes_button_requests_reload_only_while_dirty(monkeypatch):
+    conn = Mock()
+    monkeypatch.setattr(buttons, '_connection', conn)
+    monkeypatch.setattr(buttons, 'changes', (0, 0))
+    titlebar._activate_button('changes', None)
+    buttons.changes = None
+    titlebar._activate_button('changes', None)
+    assert conn.send.call_count == 1
+    assert conn.send.call_args.args[0] == b'reload'
+
+
 def test_change_feed_only_connects_with_hyprbars(monkeypatch):
     connect = Mock()
-    monkeypatch.setattr(buttons, '_connect_changes', connect, raising=False)
+    monkeypatch.setattr(buttons, '_connect_changes', connect)
     monkeypatch.setattr(buttons, '_state', dict(buttons._state, layout=buttons.DEFAULT))
     monkeypatch.setattr(buttons, '_read_hyprbars', lambda: None)
     monkeypatch.setattr(buttons, 'detect', lambda: (buttons.DEFAULT, 'fallback'))
@@ -116,12 +129,28 @@ def test_change_feed_only_connects_with_hyprbars(monkeypatch):
     connect.assert_called_once_with()
 
 
+def test_unavailable_change_socket_preserves_desktop_controls(monkeypatch):
+    import socket
+
+    from meltygui.core.windowing import geometry_feed
+
+    layout, items = buttons.parse_hyprbars(manifest())
+    monkeypatch.setattr(buttons, '_state', dict(buttons._state, layout=layout, artwork={}))
+    monkeypatch.setattr(buttons, '_connection', None)
+    monkeypatch.setattr(buttons, '_read_hyprbars', lambda: (layout, items))
+    monkeypatch.setattr(geometry_feed, 'hyprland_socket_path', lambda: '/tmp/.socket.sock')
+    monkeypatch.setattr(socket, 'socket', Mock(side_effect=OSError))
+    buttons._probe()
+    assert buttons.uses_system_buttons()
+    assert buttons.system_layout() == layout
+
+
 def test_change_feed_wakes_only_on_transitions_and_clears_on_disconnect(monkeypatch):
     from meltygui.core.windowing import glfw_utils
     wake, conn = Mock(), Mock()
     monkeypatch.setattr(glfw_utils, 'request_render', wake)
-    monkeypatch.setattr(buttons, 'changes', None, raising=False)
-    monkeypatch.setattr(buttons, '_connection', conn, raising=False)
+    monkeypatch.setattr(buttons, 'changes', None)
+    monkeypatch.setattr(buttons, '_connection', conn)
     conn.recv.side_effect = [b'clear', b'2 1', b'2 1', b'clear', b'0 0', b'']
     seen = []
     wake.side_effect = lambda: seen.append(buttons.changes)
