@@ -7,11 +7,15 @@ from . import dict_view as dict_view
 from . import editor_view as editor_view
 from . import enum_view as enum_view
 from . import error_view as error_view
+from . import finder_view as finder_view
 from . import function_view as function_view
 from . import icon_picker_view as icon_picker_view
 from . import layout_inspector_view as layout_inspector_view
+from . import list_view as list_view
+from . import search_box_view as search_box_view
 from . import style_editor_view as style_editor_view
 from . import tabs_view as tabs_view
+from . import text_view as text_view
 from . import texture_view as texture_view
 from . import tiles_view as tiles_view
 from . import value_view as value_view
