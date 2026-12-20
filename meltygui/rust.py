@@ -22,7 +22,9 @@ CORE = {
 
 # stubs.py writes the lines down to `# end`
 VIEWS = {
+    'draw_axis': 'meltygui.view.common.axis_view',
     'draw_bool': 'meltygui.view.common.value_view',
+    'draw_brush': 'meltygui.view.common.brush_view',
     'draw_button': 'meltygui.view.common.button_view',
     'draw_collection': 'meltygui.view.common.dict_view',
     'draw_color': 'meltygui.view.common.color_picker_view',
@@ -34,6 +36,7 @@ VIEWS = {
     'draw_float': 'meltygui.view.common.value_view',
     'draw_function': 'meltygui.view.common.function_view',
     'draw_int': 'meltygui.view.common.value_view',
+    'draw_lines': 'meltygui.view.common.lines_view',
     'draw_none': 'meltygui.view.common.value_view',
     'draw_str': 'meltygui.view.common.value_view',
     'draw_tab': 'meltygui.view.common.tabs_view',
@@ -41,6 +44,7 @@ VIEWS = {
     'draw_texture': 'meltygui.view.common.texture_view',
     'draw_tiles': 'meltygui.view.common.tiles_view',
     'draw_value': 'meltygui.view.common.value_view',
+    'draw_zoom': 'meltygui.view.common.zoom_view',
     'style_editor': 'meltygui.view.common.style_editor_view',
 }
 # end
