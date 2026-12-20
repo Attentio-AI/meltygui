@@ -162,3 +162,111 @@ def test_escape_closes_the_innermost_list(host):
     host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
     host.frame()
     assert lists(host) == [] and host.arguments['input_value'] == 1
+
+
+# --- a list taller than the room below its box scrolls ---------------------------------------
+LONG = tuple(f'Item {at}' for at in range(60))      # 60 * ROW is taller than the 600 high test window
+TALL = 600.0
+
+
+def open_long():
+    host = Host(app, input_value=LONG[0], choices=LONG)
+    host.frame()
+    host.click(*BOX)
+    host.frame()
+    (found,) = lists(host)
+    return host, found
+
+
+def shown_rows(host, node):
+    """(top, bottom) of the list on the surface."""
+    x, y, w, h = host.cache.graph.rect(node)
+    top = host.cache.position(node)[1]
+    assert top + h <= TALL, 'the list must end inside the window'
+    return top, top + h
+
+
+def test_a_long_list_fits_the_room_below_its_box():
+    host, found = open_long()
+    top, bottom = shown_rows(host, found)
+    assert bottom - top < len(LONG) * ROW
+    assert bottom > TALL - 2 * ROW                      # and uses the room
+    host.close()
+
+
+def test_the_wheel_reaches_the_last_row_and_a_press_there_picks_it():
+    host, found = open_long()
+    top, bottom = shown_rows(host, found)
+    point = (LEFT + 10.0, top + 20.0)
+    host.frame(point)
+    for _ in range(80):
+        host.frame(point, wheel=-1.0)
+    host.frame(point)
+    top, bottom = shown_rows(host, found)
+    last = (LEFT + 10.0, bottom - ROW * 0.5)
+    host.frame(last)
+    host.click(*last)
+    host.frame()
+    assert host.arguments['input_value'] == LONG[-1] and lists(host) == []
+    host.close()
+
+
+def test_the_pointer_picks_the_row_it_is_over_when_scrolled_a_little():
+    host, found = open_long()
+    top, _ = shown_rows(host, found)
+    point = (LEFT + 10.0, top + 20.0)
+    host.frame(point)
+    host.frame(point, wheel=-1.0)
+    host.frame(point)
+    host.click(*point)
+    host.frame()
+    picked = host.arguments['input_value']
+    assert picked != LONG[0] and picked == LONG[int(picked.split()[1])]
+    assert int(picked.split()[1]) >= 1                  # a row below the first, under the pointer
+    host.close()
+
+
+def test_the_keyboard_scrolls_the_selection_into_view():
+    host, found = open_long()
+    host.frame(keys=[(glfw.KEY_UP, 0)])                 # wraps to the last row
+    host.frame()
+    top, bottom = shown_rows(host, found)
+    last = (LEFT + 10.0, bottom - ROW * 0.5)
+    host.frame(last)
+    host.frame(keys=[(glfw.KEY_ENTER, 0)])              # the selected row is the one at the bottom
+    host.frame()
+    assert host.arguments['input_value'] == LONG[-1]
+    host.close()
+
+
+def test_a_short_list_is_as_tall_as_its_rows():
+    host = Host(app, input_value='Small', choices=FLAT)
+    host.frame()
+    host.click(*BOX)
+    host.frame()
+    (found,) = lists(host)
+    assert host.cache.graph.rect(found)[2:] == (WIDTH, len(FLAT) * ROW)
+    host.close()
+
+
+def test_a_long_list_near_the_bottom_opens_above_its_box_and_scrolls():
+    low = 540.0                                         # the box is the last 17 of the 600
+    host = Host(lambda **kw: draw_dropdown(kw['input_value'], name='size', choices=LONG, left=LEFT, top=low, width=WIDTH),
+                input_value=LONG[0])
+    host.frame()
+    host.click(20.0, low + 5.0)
+    host.frame()
+    (found,) = lists(host)
+    top, bottom = shown_rows(host, found)
+    assert top >= 0.0 and bottom <= low                 # inside the window, off the box
+    point = (LEFT + 10.0, top + 20.0)
+    host.frame(point)
+    for _ in range(80):
+        host.frame(point, wheel=-1.0)
+    top, bottom = shown_rows(host, found)
+    last = (LEFT + 10.0, bottom - ROW * 0.5)
+    host.frame(last)
+    host.click(*last)
+    host.frame()
+    assert host.arguments['input_value'] == LONG[-1] and lists(host) == []
+    host.close()
