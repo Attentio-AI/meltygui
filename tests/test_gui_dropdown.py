@@ -162,3 +162,54 @@ def test_escape_closes_the_innermost_list(host):
     host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
     host.frame()
     assert lists(host) == [] and host.arguments['input_value'] == 1
+
+
+MANY = tuple(f'Item {n}' for n in range(40))
+ROOM = 120.0
+
+
+def test_a_list_taller_than_the_window_fits_the_room_and_scrolls_with_the_wheel(host):
+    size = host.io.display_size
+    host.io.display_size = (800, ROOM)
+    try:
+        scrolls(host)
+    finally:
+        host.io.display_size = size             # the context is shared with the other tests
+
+
+def scrolls(host):
+    host.frame(input_value='Item 0', choices=MANY)
+    host.click(*BOX)
+    host.frame()
+    (found,) = lists(host)
+    _, y, _, high = host.cache.graph.rect(found)
+    top = host.cache.position(found)[1]
+    assert 0 < high <= ROOM - top and high < len(MANY) * ROW        # the list fits the room under the box
+    seen = int(high // ROW)
+
+    host.frame(row(host, found, 0), wheel=-3)                        # the wheel takes the list down
+    host.frame(row(host, found, 0))
+    assert host.cache.states[found].first == 3
+    host.click(*row(host, found, 0))                                 # the pointer picks the row under it
+    host.frame()
+    assert host.arguments['input_value'] == 'Item 3' and lists(host) == []
+
+    host.click(*BOX)                                                 # the last row is reachable
+    host.frame()
+    (found,) = lists(host)
+    host.frame(row(host, found, 0), wheel=-100)
+    state = host.cache.states[found]
+    assert state.first == len(MANY) - seen and state.index == state.first     # the row under the pointer, past the end too
+    host.frame(row(host, found, seen - 1))
+    host.click(*row(host, found, seen - 1))
+    host.frame()
+    assert host.arguments['input_value'] == 'Item 39'
+
+    host.frame(input_value='Item 0')                                 # the arrows keep the selection in view
+    host.click(*BOX)
+    host.frame()
+    (found,) = lists(host)
+    host.frame(keys=[(glfw.KEY_UP, 0)])                              # wraps to the last row
+    host.frame()
+    state = host.cache.states[found]
+    assert state.index == len(MANY) - 1 and state.first + seen > state.index >= state.first
