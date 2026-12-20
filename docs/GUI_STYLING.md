@@ -170,9 +170,12 @@ You can also import each effect directly from `meltygui.effects`.
 | `shadow(offset=(0, 6), blur=12, strength=0.35, tint=(0, 0, 0), reach=32)` | Draws a tinted shadow under the fill. Increase `reach` for large offsets and blur. Set `blur=0` for a hard edge. |
 | `blur(radius=8)` | Blurs earlier pixels inside the fill by a radius in pixels. Text drawn afterward stays sharp. |
 
-Glass and blur sample only earlier pixels in the same render pass. A
-floating or native window has its own pass, so these effects cannot see
-other windows behind it.
+A `melty_window=True` view or popup can sample retained content underneath
+it, including lower windows and pixels beyond its own edges. This also
+works for an effect inside a child view. Try dragging one [glass window](../examples/glass_windows.py)
+over the other, or move the pointer around the [HDR loupe](../examples/glass_loupe.py).
+With automatic caching off, each view sees only its own earlier pixels.
+An `os_window=True` surface cannot sample the desktop or other native windows.
 
 Effects apply to opaque rectangular fills and view tints in the block
 and directly called views. Match descendants explicitly. `effect=[]`

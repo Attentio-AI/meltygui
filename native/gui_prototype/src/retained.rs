@@ -583,7 +583,7 @@ impl RetainedGraph {
     }
     /// What automatic raster selection needs for one observed view: whether a
     /// rasterized ancestor already covers it, its pixel count and whether it is
-    /// a raster now. None for roots and portals, which are always rasters.
+    /// a raster now. The surface chooses how roots and portals render.
     fn raster_context(&mut self, py: Python<'_>, gpu: &Bound<'_, crate::texture::TextureCache>, id: u64)
         -> Option<(bool, i64, bool)> {
         let node = self.nodes.get(&id)?;

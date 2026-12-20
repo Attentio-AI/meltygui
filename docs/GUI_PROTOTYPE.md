@@ -49,6 +49,13 @@ a texture boundary. The automatic policy estimates the costs of drawing,
 reusing and compositing. Callers should be able to ignore those choices.
 Do not force the entire tree live to repair one missed dependency.
 
+A floating window or popup that reads [the backdrop](GUI_STYLING.md#effects)
+shares the presentation pass with lower layers. `RetainedGui._stack`
+captures their placement and chrome as node zero, outside the view graph.
+Ordinary windows keep their textures. Moving a lens replays the scene
+without calling its view body. The last reader leaving restores direct
+presentation.
+
 [Calibration](../meltygui/core/rendering/gui_calibration.py) supplies
 local cost snapshots. It can observe allocation, transitions, upload,
 clear, resolve and composite. CPU submission and GPU elapsed time are

@@ -157,6 +157,9 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-12-20** — Provide a small library of three common effects in
   `meltygui.effects`. Use `glass`, `shadow` and `blur` with `style` as they
   are or call them with keyword overrides. Keep `meltygui.effect` for
-  custom effects. Production sampling reads earlier pixels in the same
-  render pass. Floating glass across windows remains an experiment.
-  See [Effects](GUI_STYLING.md#effects).
+  custom effects. See [Effects](GUI_STYLING.md#effects).
+- **2026-12-20** — Adopt Stack for `melty_window=True` and popups. This
+  supersedes the experimental status of floating glass. With automatic
+  caching, `behind` samples the retained app in stacking order, including
+  content outside the floating window. Separate desktop windows remain
+  independent.

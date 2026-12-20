@@ -280,8 +280,12 @@ impl Executor {
             // outlive this ImGui frame, and a texture-ID object may itself own
             // its resource, so the bridge keeps those until packet replacement.
             let gpu = slf.borrow().gpu.as_ref().unwrap().clone_ref(py);
+            // Recapturing glass keeps its logical texture until the surface stops sharing its pass.
+            let raster = if auto_cache && portal {
+                !owner.getattr(intern!(py, "_glass_windows"))?.contains(key)?
+            } else { parent == 0 || portal };
             let (bytes, textures) = gpu.borrow_mut(py).capture(py, node, w.ceil() as i32, (measured_h.ceil() as i32).max(1),
-                                                                 auto_cache, parent == 0 || portal, buffers)?;
+                                                                 auto_cache, raster, buffers)?;
             size = bytes;
             shared.texture_refs.bind(py).set_item(key, textures)?;
         }
