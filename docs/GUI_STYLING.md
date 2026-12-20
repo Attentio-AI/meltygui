@@ -152,17 +152,20 @@ ImGui function cannot.
 
 ## Effects
 
-Open **Gallery** in [Style Studio](../examples/style_studio.py) to try the
-built-in effects. Click a sample to edit it, use **In stack** to combine
-effects, and drag a parameter to update the preview and its Python value.
-**Solo** keeps just the selected effect. **First** and **Last** move it
-within the list. Shadows always draw underneath. **Bypass** temporarily
-shows the preview without effects.
+In [Style Studio](../examples/style_studio.py), choose Glass, Frost,
+Prism, Blur or Shadow from the same preset tabs as Dusk and Layered.
+Open **glass** on Base or Overlay to switch it on and tune the lens.
+**effects** holds shadow, backdrop blur, gloss and rim. Shadow blur
+softens the shadow alone. A zero reach fits the shadow automatically.
 
-The editor works on `.essential/style-studio/effects.py`. Choose **Run edits**
-after changing GLSL or Python there. Reset restores just the selected
-definition from the installed library. The **Effects** tab still opens
-the preset's effect code.
+**Gallery** is a preview alongside Cards, Form, Tree and Entry Points.
+Its swatches edit the selected layer. Drag the sample over the pattern,
+try **Solo** or reorder the effects with **First** and **Last**.
+Shadow always draws underneath. **Bypass** shows the unstyled view.
+
+Parameter edits update the preset in `.essential/style-studio/style_presets.py`.
+Use **Shaders** to edit Studio’s copy of the GLSL in `effects.py`, then
+press **Run edits**. The values in each preset override shader defaults.
 
 Use a [built-in effect](../meltygui/effects.py) as it is or call it with
 keyword overrides. This draws a glass panel with a shadow over earlier content.

@@ -10,8 +10,10 @@ from pathlib import Path
 from types import ModuleType
 from typing import ClassVar
 
+import style_controls
 import style_gallery as gallery
 import style_scenes as scene
+from style_controls import Effects, Lens
 
 from meltygui import (
     Source,
@@ -39,9 +41,10 @@ ROOT = Path(__file__).resolve().parents[1]
 LAB = ROOT / ".essential" / "style-studio"
 PRESETS = tuple(cls.__name__ for cls in defaults.styles)
 VIEWS = {"Tree": scene.tree, "Entry Points": scene.entry_points, "Cards": scene.cards, "Form": scene.form}
-TABS = tuple(VIEWS)
-SECTIONS = ("Style", "View", "Effects", "Gallery")
-GALLERY_TABS = ("Sample", *TABS)
+MATERIALS = ("Glass", "Frost", "Prism", "Blur", "Shadow")
+PRESET_ROWS = (tuple(name for name in PRESETS if name not in MATERIALS), MATERIALS)
+TABS = (*VIEWS, "Gallery")
+SECTIONS = ("Style", "View", "Effects", "Shaders")
 LAYERS = ("Base", "Overlay")
 
 
@@ -127,22 +130,92 @@ def literal(value, indent=4):
     return f"{name}({pad}    " + ("," + pad + "    ").join(args) + pad + ")"
 
 
+def upgrade(presets, scenes, library):
+    """Add missing declarations to earlier editable copies, leaving tuned fields in place."""
+    text = presets.text
+    if "class Glass(Look):" not in text:
+        template = Source(defaults)
+        template.file.ready(reading=True)
+        new = Source(template.text, "presets.py")
+        lens = Lens(enabled=True, **gallery.parameters(library.glass))
+        shadow = gallery.parameters(library.shadow)
+        fx = Effects(shadow=shadow["strength"], shift=shadow["offset"][0], drop=shadow["offset"][1],
+                     blur=shadow["blur"], shadow_tint=shadow["tint"], reach=shadow["reach"])
+        radius = gallery.parameters(library.blur)["radius"]
+        new.tree["Shadow"]["effects"] = Code(literal(fx))
+        new.tree["Blur"]["effects"] = Code(literal(Effects(backdrop_blur=radius)))
+        # The old gallery had one mix for the whole desk. Keep that mix on its main preset.
+        if "glass" in Desk.stack:
+            if "shadow" not in Desk.stack:
+                fx.shadow = 0.
+            if "blur" in Desk.stack:
+                fx.backdrop_blur = radius
+                fx.blur_last = Desk.stack.index("blur") > Desk.stack.index("glass")
+        elif "blur" in Desk.stack and "shadow" in Desk.stack:
+            fx.backdrop_blur = radius
+            new.tree["Blur"]["effects"] = Code(literal(fx))
+            fx.backdrop_blur = 0.
+        if fx.blur_last:
+            new.tree["Blur"]["glass"] = Code(literal(lens))
+            new.tree["Blur"]["effects"] = Code(literal(fx))
+            fx.backdrop_blur, fx.blur_last = 0., False
+        new.tree["Glass"]["glass"] = Code(literal(lens))
+        new.tree["Glass"]["effects"] = Code(literal(fx))
+
+        first = new.text.rindex("@save", 0, new.text.index("class Glass("))
+        extra = new.text[first:new.text.index("styles = {")]
+        text = text.replace("from style_controls import (", "from style_controls import (\n    Lens,", 1)
+        text = text.replace("\n    effects = Effects(", "\n    glass = Lens()\n    effects = Effects(")
+        added = "".join(f"    {name}: style({name}),\n" for name in MATERIALS)
+        text = text.replace("styles = {\n", extra + "styles = {\n" + added, 1)
+    if "preset.overlay.style()" in text:
+        text = text.replace("preset.overlay.style()", "preset.overlay.style(preset)")
+    if text != presets.text:
+        if "class Glass(Look):" not in text:
+            raise ValueError("Could not locate the styles table in style_presets.py")
+        compile(text, presets.path, "exec")
+        presets.text = text
+
+    text = scenes.text
+    if "fx = effects(knobs.effects)" in text:
+        text = text.replace("fx = effects(knobs.effects)", "fx = effects(knobs.effects, knobs.glass)")
+        text = text.replace("def effects(values):", "def effects(values, glass):")
+        old = '''    stages = []
+    if values.shadow:
+        stages.append(effect("""
+            float d = shape(p - vec2(0.0, fall));
+            float a = 1.0 - smoothstep(-blur, blur, d);
+            return vec4(0., 0., 0., strength * a);
+        """, strength=values.shadow, fall=values.drop,
+            blur=max(0.01, values.blur),
+            reach=abs(values.drop) + abs(values.blur)))
+'''
+        if old in text:
+            text = text.replace(old, "    stages = values.stack(glass)\n")
+        else:
+            text = text.replace("    stages = []", "    stages = values.stack(glass)", 1)
+        scenes.text = text
+
+
 class Studio:
     def __init__(self):
         LAB.mkdir(parents=True, exist_ok=True)
         self.scenes = editable(scene)
-        self.gallery = gallery.Gallery(editable(effects))
+        self.shaders = editable(effects)
+        self.samples = editable(gallery)
         self.presets = editable(defaults)
         self.module = ModuleType("studio_presets")
         self.module.__file__ = self.presets.path
         sys.modules[self.module.__name__] = self.module
         self.problem = ""
         try:
-            self.gallery.run(run)
+            style_controls.shaders = gallery.library(self.shaders, run)
         except Exception as error:
             self.problem = str(error)
         try:
+            upgrade(self.presets, self.scenes, style_controls.shaders)
             run(scene, self.scenes)
+            run(gallery, self.samples)
         except Exception as error:  # noqa: BLE001 - leave invalid Python editable
             self.problem = str(error)
         try:
@@ -150,6 +223,12 @@ class Studio:
         except Exception as error:  # noqa: BLE001 - leave invalid Python editable
             self.problem = str(error)
             run(self.module, Source(defaults))
+        if Desk.section == "Gallery":
+            Desk.section = "Style"
+            inside = [name for name in Desk.stack if name in ("glass", "blur")]
+            Desk.preset = inside[-1].title() if inside else "Shadow"
+            Desk.layer, Desk.applied = "Base", bool(Desk.stack) and not Desk.bypass
+            Desk.view = "Gallery" if Desk.gallery_view == "Sample" else Desk.gallery_view
         self.select()
 
     def select(self):
@@ -170,6 +249,13 @@ class Studio:
                     branch[key] = Code(literal(item))
         self.look.prepare()
 
+    def update(self):
+        try:
+            self.change()
+            self.problem = ""
+        except (KeyError, TypeError, ValueError) as error:
+            self.problem = str(error)
+
     def reset(self):
         look = getattr(defaults, Desk.preset)
         self.controls = deepcopy({"Base": look.base(), "Overlay": look.overlay})
@@ -177,10 +263,11 @@ class Studio:
         Desk.applied = True
 
     def apply(self):
-        if Desk.section == "Gallery":
-            self.gallery.run(run)
-            return
-        if Desk.section == "Style":
+        if Desk.section == "View" and Desk.view == "Gallery":
+            run(gallery, self.samples)
+        elif Desk.section == "Shaders":
+            style_controls.shaders = gallery.library(self.shaders, run)
+        elif Desk.section == "Style":
             run(self.module, self.presets)
         else:
             run(scene, self.scenes)
@@ -202,9 +289,33 @@ def toolbar(input_value: str, applied: bool):
 
 
 @gui
-def preview(input_value: int):
-    view = VIEWS[Desk.view]
+def presets(input_value: str):
+    previous = input_value
+    for i, names in enumerate(PRESET_ROWS):
+        changed, value = draw_tabs(input_value, options=names, key=i, height=32)
+        if changed:
+            input_value = value
+    return input_value != previous, input_value
+
+
+@gui
+def preview(input_value: int, width=0., height=0.):
+    sample = Desk.view == "Gallery"
+    controls = studio.controls.values()
+    if sample or any(layer.enabled and (layer.glass.enabled or layer.effects.backdrop_blur)
+                     for layer in controls):
+        gallery.backdrop(sample, left=0, top=0)
+        imgui.set_cursor_pos((0, 0))
+    view = VIEWS.get(Desk.view)
     data = {"Tree": Desk.data, "Entry Points": entry}.get(Desk.view, Desk.albums)
+    if sample:
+        data = Desk.preset
+
+        def view(name):
+            gallery.sample(name, melty_window=True, content_offset=(0, 0),
+                           initial=dict(left=width * 0.12, top=height * 0.29,
+                                        width=width * 0.76, height=height * 0.38))
+
     if Desk.applied:
         studio.module.render(view, data, studio.look)
     else:
@@ -223,50 +334,43 @@ if __name__ == "__main__":
     def style_studio(split: list, editor: EditorState, revision: int, cache=None, draw_state=None):
         sizes = split or (544, 410, None)
         with columns(("Python", "Controls", "Preview"), sizes=sizes, mins=(375, 365, 325), padding=6) as panes:
-            browsing = Desk.section == "Gallery"
-            if browsing:
-                adjusted = edited = selected = False
-                with panes.cell("Controls"):
-                    try:
-                        edited, selected = gallery.controls(studio.gallery, Desk)
-                        if edited:
-                            studio.problem = ""
-                            cache.wake_next(cache.current)
-                    except (KeyError, TypeError, ValueError) as error:
-                        studio.problem = str(error)
-            else:
-                with panes.cell("Controls"), rows(("Presets", "Layer", "Fields"), fixed=(40, 40, None),
-                                                  key="controls", padding=0) as controls:
-                    with controls.cell("Presets"):
-                        selected, Desk.preset = draw_tabs(Desk.preset, options=PRESETS, height=32, name="preset")
-                        if selected:
-                            Desk.layer, Desk.applied = "Base", True
-                            studio.select()
-                    with controls.cell("Layer"):
-                        adjusted, Desk.layer = toolbar(Desk.layer, Desk.applied)
-                    with controls.cell("Fields"):
-                        edited, _ = draw_any(studio.controls[Desk.layer], expand=2, key=(Desk.preset, Desk.layer))
-                        if edited:
-                            try:
-                                studio.change()
-                            except (KeyError, TypeError, ValueError) as error:
-                                studio.problem = str(error)
+            with panes.cell("Controls"), rows(("Presets", "Layer", "Fields"), fixed=(76, 40, None),
+                                              key="controls", padding=0) as controls:
+                with controls.cell("Presets"):
+                    selected, Desk.preset = presets(Desk.preset)
+                    if selected:
+                        Desk.layer, Desk.applied = "Base", True
+                        studio.select()
+                with controls.cell("Layer"):
+                    adjusted, Desk.layer = toolbar(Desk.layer, Desk.applied)
+                with controls.cell("Fields"):
+                    layer = studio.controls[Desk.layer]
+                    edited, _ = draw_any(layer, expand=2, key=(Desk.preset, Desk.layer))
             with panes.cell("Preview"), rows(("Tabs", "View"), fixed=(40, None), key="preview", padding=0) as views:
                 with views.cell("Tabs"):
-                    if browsing:
-                        switched, Desk.gallery_view = draw_tabs(Desk.gallery_view, options=GALLERY_TABS,
-                                                               height=32, name="gallery views")
-                    else:
-                        switched, Desk.view = draw_tabs(Desk.view, options=TABS, height=32, name="views")
+                    switched, Desk.view = draw_tabs(Desk.view, options=TABS, height=32, name="views")
                 with views.cell("View"):
-                    if browsing:
-                        view = Desk.gallery_view
-                        data = {"Tree": Desk.data, "Entry Points": entry}.get(view, Desk.albums)
-                        gallery.preview(studio.gallery.active(Desk), view=VIEWS.get(view), data=data)
+                    if selected or adjusted or edited or switched:
+                        revision += 1
+                        draw_state.revision = revision
+                    hit = False
+                    if edited:
+                        studio.update()
+                    if Desk.view == "Gallery":
+                        with rows(("Effects", "Sample"), fixed=(172, None), key="gallery", padding=0) as samples:
+                            with samples.cell("Effects"):
+                                hit, choice = gallery.samples(Desk.effect, layer=layer, revision=revision,
+                                                              key=(Desk.preset, Desk.layer))
+                                if hit:
+                                    Desk.effect = choice
+                                    Desk.applied = True
+                                    studio.update()
+                                    cache.invalidate(layer)
+                                    revision += 1
+                                    draw_state.revision = revision
+                            with samples.cell("Sample"):
+                                preview(revision)
                     else:
-                        if selected or adjusted or edited or switched:
-                            revision += 1
-                            draw_state.revision = revision
                         preview(revision)
             with panes.cell("Python"), rows(("Location", "Editor"), fixed=(40, None), key="code", padding=0) as code:
                 with code.cell("Location"), columns(("Jump", "Run"), fixed=(None, 94),
@@ -277,15 +381,16 @@ if __name__ == "__main__":
                         apply = draw_button("Run edits", height=32)[0]
                 with code.cell("Editor"):
                     preset = Desk.section == "Style"
+                    in_gallery = Desk.section == "View" and Desk.view == "Gallery"
                     document = studio.presets if preset else studio.scenes
                     start = editor.pane is None and not editor.view_rows
-                    showing_gallery = Desk.section == "Gallery"
-                    if showing_gallery:
-                        document = studio.gallery.source
-                    if action and browsing != showing_gallery:
-                        cache.wake_next(cache.current)
+                    shaders = Desk.section == "Shaders"
+                    if shaders:
+                        document = studio.shaders
+                    elif in_gallery:
+                        document = studio.samples
                     typing, _ = draw_editor(document, state=editor, widgets=False,
-                                            key="gallery" if showing_gallery else "looks" if preset else "scenes")
+                                            key=document.path)
                     if typing:
                         studio.problem = ""
                     if apply:
@@ -296,9 +401,9 @@ if __name__ == "__main__":
                             cache.wake_next(cache.current)
                         except Exception as error:  # noqa: BLE001 - leave invalid Python editable
                             studio.problem = str(error)
-                    elif editor.pane and (start or action or (selected and (preset or showing_gallery))
+                    elif editor.pane and (start or action or (selected and preset) or (shaders and hit)
                                           or (switched and Desk.section == "View")):
-                        if showing_gallery:
+                        if shaders:
                             span = getattr(document.tree.get(Desk.effect), "span", None)
                             if span:
                                 editor.pane.jump(span[0] + 1, flash=False)
@@ -307,8 +412,8 @@ if __name__ == "__main__":
                             if span:
                                 editor.pane.jump((span[0] + span[1]) // 2, flash=False)
                         else:
-                            target = VIEWS[Desk.view] if Desk.section == "View" else scene.effects
-                            editor.pane.jump(inspect.unwrap(target).__code__.co_firstlineno)
+                            target = VIEWS.get(Desk.view) if Desk.section == "View" else scene.effects
+                            editor.pane.jump(inspect.unwrap(target or gallery.sample).__code__.co_firstlineno)
                     if studio.problem:
                         show_error(studio.problem, cache, "source")
             split[:] = panes.sizes()

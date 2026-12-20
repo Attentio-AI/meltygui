@@ -108,7 +108,7 @@ def properties(knobs):
         margin=amount(margins, gap.mode.name),
         hierarchy=rules.hierarchy
     )
-    fx = effects(knobs.effects)
+    fx = effects(knobs.effects, knobs.glass)
     inside = {}
     if fx:
         props["effect"] = fx
@@ -138,17 +138,9 @@ def checkbox(input_value: bool, editable=True):
     return (changed, value) if editable else (False, input_value)
 
 
-def effects(values):
+def effects(values, glass):
     """Stack any combination. Each stage sees the previous color."""
-    stages = []
-    if values.shadow:
-        stages.append(effect("""
-            float d = shape(p - vec2(0.0, fall));
-            float a = 1.0 - smoothstep(-blur, blur, d);
-            return vec4(0., 0., 0., strength * a);
-        """, strength=values.shadow, fall=values.drop,
-            blur=max(0.01, values.blur),
-            reach=abs(values.drop) + abs(values.blur)))
+    stages = values.stack(glass)
     if values.gloss:
         stages.append(effect("""
             float t = 1.0 - p.y / max(size.y, 1.);

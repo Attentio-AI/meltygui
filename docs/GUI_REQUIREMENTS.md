@@ -165,3 +165,7 @@ contains open questions. A promising prototype alone does not settle them.
   independent.
 - **2026-12-20** — Style Studio includes a [gallery](GUI_STYLING.md#effects)
   for exploring the common effects. The existing preset editor remains available.
+- **2026-12-20** — Unify glass and the other effects with the regular
+  Base and Overlay controls. Glass looks are ordinary presets. This
+  supersedes the separate Gallery editor. Gallery previews and edits the
+  selected layer, with the same bypass, reset and source as other views.

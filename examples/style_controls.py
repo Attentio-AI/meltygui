@@ -1,11 +1,11 @@
 """Shared controls for the two layers of a preset."""
 from contextlib import nullcontext
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 
 import style_scenes as scene
 
-from meltygui import style
+from meltygui import effects as shaders, style
 
 Mode = Enum("Mode", "Offset Relative Flat")
 Scope = Enum("Scope", "All Fields Numbers Collections Buttons")
@@ -58,6 +58,21 @@ class Spacing:
 
 
 @dataclass
+class Lens:
+    enabled: bool = False
+    blur: float = 8.0
+    frost: float = 0.1
+    bend: float = 16.0
+    bevel: float = 24.0
+    zoom: float = 1.0
+    shine: float = 0.3
+
+    def effect(self):
+        return shaders.glass(blur=self.blur, frost=self.frost, bend=self.bend,
+                             bevel=self.bevel, zoom=self.zoom, shine=self.shine)
+
+
+@dataclass
 class Effects:
     gloss: float = 0.0
     rim: float = 0.0
@@ -66,6 +81,24 @@ class Effects:
     shadow: float = 0.0
     blur: float = 8.0
     drop: float = 4.0
+    shift: float = 0.0
+    shadow_tint: tuple = (0., 0., 0.)
+    reach: float = 0.0
+    backdrop_blur: float = 0.0
+    blur_last: bool = False
+
+    def shade(self, strength):
+        reach = self.reach or (max(abs(self.shift), abs(self.drop)) + abs(self.blur))
+        return shaders.shadow(offset=(self.shift, self.drop), tint=self.shadow_tint,
+                              strength=strength, blur=self.blur, reach=max(0., reach))
+
+    def stack(self, glass):
+        stages = [glass.effect()] if glass.enabled else []
+        if self.backdrop_blur:
+            stages.insert(len(stages) if self.blur_last else 0, shaders.blur(radius=self.backdrop_blur))
+        if self.shadow:
+            stages.insert(0, self.shade(self.shadow))
+        return stages
 
 
 @dataclass
@@ -86,11 +119,21 @@ class Overlay:
     fill: Fill = field(default_factory=lambda: Fill((0.0, 0.0, 0.0)))
     shape: Shape = field(default_factory=lambda: Shape(radius=0))
     spacing: Spacing = field(default_factory=Spacing)
+    glass: Lens = field(default_factory=Lens)
     effects: Effects = field(default_factory=Effects)
     rules: Rules = field(default_factory=Rules)
 
-    def style(self):
-        return style(**scene.properties(self)) if self.enabled else nullcontext()
+    def style(self, base=None):
+        if not self.enabled:
+            return nullcontext()
+        # A finishing effect such as gloss replaces the effect list. Carry the
+        # underlying lens into that list unless this layer supplies its own.
+        layer = self
+        if (base and base.enabled and base.glass.enabled and not self.glass.enabled
+                and not self.effects.backdrop_blur and self.rules.inside == base.rules.inside
+                and (self.effects.gloss or self.effects.rim or self.effects.shadow)):
+            layer = replace(self, glass=base.glass)
+        return style(**scene.properties(layer))
 
 
 class Look:
