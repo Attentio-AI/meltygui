@@ -9,7 +9,9 @@ from . import enum_view as enum_view
 from . import error_view as error_view
 from . import function_view as function_view
 from . import icon_picker_view as icon_picker_view
+from . import job_view as job_view
 from . import layout_inspector_view as layout_inspector_view
+from . import progress_view as progress_view
 from . import style_editor_view as style_editor_view
 from . import tabs_view as tabs_view
 from . import texture_view as texture_view
