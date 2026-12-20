@@ -12,7 +12,8 @@ beside the list, to any depth. The value is always a leaf, whichever list it was
 
 - `draw_dropdown`: the box. Input first, then the list, then the drawing.
 - `options`: the list, a temporary popup (`popup=`). The pointer or the arrows and Enter pick, a
-  press outside or Escape closes it. Nobody keeps an open flag. A submenu is the same view, called
+  press outside or Escape closes it. Typing selects the row whose label starts with it. Given less `height` than its rows need (the room on the surface),
+  it scrolls them on the wheel and keeps the selected row in view. Nobody keeps an open flag. A submenu is the same view, called
   by the list for the row that is selected: Right or the pointer opens it, Left closes it, and it
   goes when the selection moves on, since the list then no longer calls it.
 - `entries`, `submenu`, `extent`, `shown`: what a list's rows are, which of them open one, how
@@ -27,7 +28,7 @@ import meltygui_imgui as imgui
 import meltygui.core.windowing.window_constants as glfw
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, high, look, row
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, across, box, box_row, fit, look, row
 
 TINT = SLATE                    # the tint the box's and the list's colours are made from
 GAP = 2.0                       # between the box and the list
@@ -35,6 +36,8 @@ ARROW = ''                     # Font Awesome's chevron, at the box's right e
 MORE = ''                      # and the one at the right end of a row that opens a submenu
 NARROWEST = 120.0               # a submenu is at least this wide
 WIDEST = 420.0                  # and at most this: a longer label is cut
+THUMB = 3.0                     # the width of that list's scroll thumb
+WHEEL = 3.0                     # rows a wheel step scrolls a list that is taller than its room
 
 
 def entries(choices, label=str):
@@ -85,12 +88,21 @@ def named(choices, value):
     return None
 
 
-@gui(cursor=mouse_cursor.HAND, no_save=('index',))
-def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.0, draw_state=None, cache=None, event=None):
+def surface(cache):
+    """The height of the surface a popup is kept inside (what the cache fits it to)."""
+    return cache.imgui.get_io().display_size[1] - cache.origin[1]
+
+
+@gui(cursor=mouse_cursor.HAND, no_save=('index', 'shift', 'prefix'))
+def options(input_value, choices=(), label=str, index=None, shift=0.0, prefix='', width=0.0, height=0.0, draw_state=None, cache=None, event=None):
     """The list under a dropdown, and each submenu of it. Returns (True, choice) in the run one is
-    picked, here or in a submenu."""
+    picked, here or in a submenu. `height` is what shows: when the rows need more, `shift` of them
+    is scrolled off the top."""
     found = entries(choices, label)
     line = box_row()
+    full = len(found) * line
+    furthest = max(full - height, 0.0)
+    fresh = index is None
     if index is None:               # just opened: `index` is not saved. -1: no row is selected
         index = -1
         for at, (_, choice) in enumerate(found):
@@ -100,7 +112,9 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
     opened = False                  # Right, or the pointer came to the row: only its submenu opens
     back = False                    # Left: this list closes
     # The keyboard. Asking for the keys is what gives the open list the keyboard.
+    keyed = False
     for key, mods in event.keys():
+        keyed |= key in (glfw.KEY_DOWN, glfw.KEY_UP)
         if key == glfw.KEY_DOWN:
             index = (index + 1) % len(found)
         elif key == glfw.KEY_UP:
@@ -111,16 +125,39 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
             opened = True
         elif key == glfw.KEY_LEFT:
             back = True
-    # The pointer: the row it moves over is selected, a press picks it.
+    wheel = event.mouse_wheel()
     pressed = event.left_mouse_down()
-    if pressed or event.mouse_moved():
-        over = min(max(int(event.y // line), 0), len(found) - 1)
+    moved = event.mouse_moved()
+    # Type-ahead: the characters typed so far (cleared by the arrows, the wheel and the pointer) select the
+    # first row at or after this one whose label starts with them (or, when none does, holds them: 'Palette 40'
+    # from '40'), else from the top. Typing no row has restarts.
+    if keyed or wheel or pressed or moved:
+        prefix = ''
+    labels = [text.casefold() for text, _ in found]
+    for char in event.text():
+        prefix = (prefix + char).casefold()
+        if not any(prefix in text for text in labels):
+            prefix = char.casefold()
+        fits = str.startswith if any(text.startswith(prefix) for text in labels) else str.__contains__
+        start = max(index, 0)
+        for at in (*range(start, len(found)), *range(start)):
+            if fits(labels[at], prefix):
+                index, keyed = at, True
+                break
+    # The wheel scrolls; the keyboard, and the list just opened, bring the selected row into view.
+    shift -= wheel * WHEEL * line
+    if fresh or keyed:
+        shift = min(max(shift, (index + 1) * line - height), index * line)
+    shift = min(max(shift, 0.0), furthest)
+    # The pointer: the row it moves over is selected, a press picks it.
+    if pressed or wheel or moved:
+        over = min(max(int((event.y + shift) // line), 0), len(found) - 1)
         if over != index:
             opened = True
         index = over
     if pressed:
         chosen = True
-    draw_state.index = index
+    draw_state.index, draw_state.shift, draw_state.prefix = index, shift, prefix
     picked = False
     value = input_value
     if index >= 0:
@@ -129,7 +166,8 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
             # The selected row's own list, beside it. Another row selected: this call is not made, and it closes.
             across, down = extent(choice, label)
             picked, value = options(input_value, key=text, popup=chosen or opened, choices=choice, label=label,
-                                    left=width, top=index * line, width=across, height=down)
+                                    left=width, top=index * line - shift, width=across,
+                                    height=min(down, surface(cache)))
         elif chosen:
             picked = True
             value = choice
@@ -138,26 +176,42 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
     box(draw_list, table, width, height)
     y = (line - imgui.core._box_text().y) * .5
     more = width - PAD - imgui.core._box_text(MORE).x
+    draw_list.push_clip_rect(0.0, 0.0, width, height, True)
     for at, (text, choice) in enumerate(found):
+        top = at * line - shift
+        if top + line < 0.0 or top > height:
+            continue
         if at == index:
-            draw_list.add_rect_filled(0.0, at * line, width, (at + 1) * line, table.select, ROUND)
-        draw_list.add_text(PAD, at * line + y, table.text, text)
+            draw_list.add_rect_filled(0.0, top, width, top + line, table.select, ROUND)
+        draw_list.add_text(PAD, top + y, table.text, text)
         if submenu(choices, choice):
-            draw_list.add_text(more, at * line + y, table.dim, MORE)
+            draw_list.add_text(more, top + y, table.dim, MORE)
+    draw_list.pop_clip_rect()
+    if furthest:                    # a slim thumb where the rows are scrolled to
+        thumb = max(height * height / full, line)
+        at = shift / furthest * (height - thumb)
+        draw_list.add_rect_filled(width - THUMB - 1.0, at + 1.0, width - 1.0, at + thumb - 1.0, table.dim, THUMB)
     if picked or back:
         cache.focus.close()         # the keyboard returns to whoever had it
     return picked, value
 
 
 @gui(cursor=mouse_cursor.HAND, height=None)
-def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, canvas=None, event=None):
+def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, canvas=None, cache=None, event=None):
     """Returns (True, choice) in the run another one is picked. The box shows what the list
     returned, so a pick is seen in the run it is made in."""
-    height = high(height, canvas)
+    natural = 0.0
+    if canvas.width is None:        # a wrapping box is as wide as its longest label (and the one shown), the arrow's room more
+        texts = [text for text, _ in entries(choices, label)] + [shown(choices, input_value, label)]
+        natural = across(max(imgui.core._box_text(text).x for text in texts) + PAD + imgui.core._box_text(ARROW).x)
+    width, height = fit(width, height, canvas, natural)
     pressed = event.left_mouse_down()
     hot = event.is_hovered()
+    rows = len(choices) * max(row(1), box_row())
+    _, at = cache.position(cache.current, content=True)
+    rows = min(rows, max(surface(cache) - at - height - 2 * GAP, at - GAP, box_row()))   # the room below the box, or above it
     picked, value = options(input_value, name='options', popup=pressed, choices=choices, label=label,
-                            left=0.0, top=height + GAP, width=width, height=len(choices) * max(row(1), box_row()))
+                            left=0.0, top=height + GAP, width=width, height=rows)
     table = look(TINT)
     fill = table.field
     if hot:
