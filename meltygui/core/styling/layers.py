@@ -298,7 +298,7 @@ def boxed(spaces, trail, spacing, forget):
     moves a box, what is in it, the rows after it and their hits (retained_capture.h: cascade)."""
     chain = []      # the Trail of the box at each depth
 
-    def rule(depth, kind):
+    def rule(depth, kind, _written):
         depth = int(depth)
         item = kind == 'view'       # (the view itself is told its margin by `told`: here it is its items)
         while len(chain) < depth:
@@ -311,7 +311,11 @@ def boxed(spaces, trail, spacing, forget):
             if got is not None:
                 took.append(True)
             return got
-        made = fold(spaces, below, spacing, ask)
+        # Inherited spacing continues the view's trail. A local change to
+        # ItemSpacing supplies a new gap for these siblings.
+        written = Sides(_written)
+        local = item and written != spacing
+        made = fold(spaces, NO_TRAIL if local else below, written, ask)
         if not took:
             return None             # every layer skipped it: no margin, and no stop taken
         if kind == 'box' and len(chain) == depth:
@@ -1143,8 +1147,16 @@ def recorder(base):
             if opens and entered.rules:
                 self.opened = [*self.opened, entered]
             paints = entered.background is not None or entered.radius is not None or entered.outline is not None
-            if paints or entered.effect is not None:
-                self.styles().painted.add(self.node)
+            if (paints or entered.effect is not None) and self.node not in self.styles().painted:
+                styles = self.styles()
+                styles.painted.add(self.node)
+                # The first block starts native styling mid-run. Give it the same
+                # ground as the next capture before seating any tinted children.
+                if self.told is None or self.told[1] is None:
+                    tint = styles.backdrop(self.node)
+                    if tint is not None:
+                        self.layers((), (), ())
+                        self.restyle(written, tint, self.portal)
             if paints or (entered.effect is not None and opens):
                 fills = context.fills
                 if fills is None:

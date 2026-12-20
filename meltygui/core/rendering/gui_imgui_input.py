@@ -433,7 +433,7 @@ class ImGuiInput:
         active = capture.active_widget
         # A window ImGui owns that the view began (a combo's list, a popup, a tooltip) is drawn only
         # in a frame the view runs in. Bits: 1 it has one, 2 it needs the next frame too, 4 the
-        # pointer is over it (DrawCapture.floating; a binding without it leaves such windows undrawn).
+        # pointer is over it. A child window can also request one frame to settle a changed hover.
         floats = getattr(capture, 'floating', 0)
         if not active and not floats and node != self.mouse_owner and node != self.focus:
             # A view that owns no live widget, pointer or focus claims nothing
@@ -476,7 +476,7 @@ class ImGuiInput:
                    (any(io.mouse_down) or any(io.keys_down))))
         if ticking or floats:
             self.active.add(node)
-            if floats:
+            if floats & 1:
                 self.floats.add(node)
             if (ticking or floats & 2) and self.cache.request_frame:
                 self.cache.request_frame()
