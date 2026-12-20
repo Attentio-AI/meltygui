@@ -125,7 +125,7 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
             # Another row selected: this call is not made, and it closes.
             across, down = choice_view.extent(option)
             picked, action = options(None, key=index, popup=chosen or opened, choices=option,
-                                     left=width, top=top, width=across, height=down)
+                                     left=width, top=top, width=across, height=choice_view.fitted(down, cache))
         elif chosen:
             picked = True
             action = option

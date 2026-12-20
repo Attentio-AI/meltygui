@@ -162,3 +162,104 @@ def test_escape_closes_the_innermost_list(host):
     host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
     host.frame()
     assert lists(host) == [] and host.arguments['input_value'] == 1
+
+
+# A list taller than the window it opens in: it takes the window's room and scrolls.
+TALL = tuple(f'Item {at}' for at in range(12))
+MANY = {**{f'Item {at}': at for at in range(10)}, 'More': {'Huge': 90, 'Deeper': DEEP}, 'Last': 11}
+SHORT = 100.0
+
+
+@pytest.fixture
+def short(host):
+    """The host's window made SHORT high: 12 rows do not fit under the dropdown."""
+    was = host.io.display_size
+    host.io.display_size = (300.0, SHORT)
+    host.frame()
+    yield host
+    host.io.display_size = was
+
+
+def open_list(host, choices):
+    host.frame(input_value=choices[0] if isinstance(choices, tuple) else 0, choices=choices)
+    host.click(*BOX)
+    host.frame()
+    (found,) = lists(host)
+    return found
+
+
+def turn(host, node, steps):
+    """Turn the wheel over the list `node` by `steps` (negative: down the list)."""
+    x, y = host.cache.position(node)
+    host.frame((x + 10.0, y + 5.0))
+    for _ in range(abs(steps)):
+        host.frame((x + 10.0, y + 5.0), wheel=-1.0 if steps < 0 else 1.0)
+    host.frame((x + 10.0, y + 5.0))
+
+
+def test_a_list_taller_than_its_window_scrolls_by_the_wheel_to_its_last_row(short):
+    found = open_list(short, TALL)
+    x, y = short.cache.position(found)
+    _, _, _, tall = short.cache.graph.rect(found)
+    assert y + tall <= SHORT                                # it fits the room it has
+    turn(short, found, -20)
+    last = (x + 10.0, y + tall - ROW * 0.5)                 # the bottom row under the pointer
+    short.frame(last)
+    short.click(*last)
+    short.frame()
+    assert short.arguments['input_value'] == 'Item 11' and lists(short) == []
+
+
+def test_a_window_strip_above_the_views_leaves_the_list_less_room(short):
+    """An OS window's views start below its title strip (`cache.origin`): the list fits what is left."""
+    was = short.cache.origin
+    short.cache.origin = (0.0, 30.0)
+    try:
+        short.frame(input_value=TALL[0], choices=TALL)
+        short.click(BOX[0], BOX[1] + 30.0)
+        short.frame()
+        (found,) = lists(short)
+        _, y = short.cache.position(found)
+        assert y + short.cache.graph.rect(found)[3] <= SHORT - 30.0
+    finally:
+        short.cache.origin = was
+
+
+def test_the_keyboard_keeps_the_selected_row_in_view(short):
+    found = open_list(short, TALL)
+    _, _, _, tall = short.cache.graph.rect(found)
+    for _ in range(11):
+        short.frame(keys=[(glfw.KEY_DOWN, 0)])
+        state = short.cache.states[found]
+        assert 0.0 <= state.index * ROW - state.scroll and (state.index + 1) * ROW - state.scroll <= tall
+    assert short.cache.states[found].index == 11 and short.cache.states[found].scroll > 0.0
+    short.frame(keys=[(glfw.KEY_DOWN, 0)])                  # past the end wraps to the first row
+    assert short.cache.states[found].index == 0 and short.cache.states[found].scroll == 0.0
+
+
+def test_a_list_opens_with_its_value_in_view(short):
+    short.frame(input_value=TALL[-1], choices=TALL)
+    short.click(*BOX)
+    short.frame()
+    (found,) = lists(short)
+    state, tall = short.cache.states[found], short.cache.graph.rect(found)[3]
+    assert state.index == 11 and 0.0 <= 11 * ROW - state.scroll and 12 * ROW - state.scroll <= tall
+
+def test_a_list_that_fits_does_not_scroll(short):
+    found = open_list(short, FLAT)
+    turn(short, found, -5)
+    assert short.cache.states[found].scroll == 0.0
+    assert short.cache.graph.rect(found)[3] == len(FLAT) * ROW
+
+
+def test_a_submenu_of_a_scrolled_row_opens_beside_it(short):
+    found = open_list(short, MANY)
+    turn(short, found, -20)
+    scroll = short.cache.states[found].scroll
+    assert scroll > 0.0
+    x, y = short.cache.position(found)
+    short.frame((x + 10.0, y + 10 * ROW - scroll + ROW * 0.5))
+    short.frame()
+    first, second = lists(short)
+    assert short.cache.position(second)[0] == x + WIDTH
+    assert abs(short.cache.position(second)[1] - (y + 10 * ROW - scroll)) < 1.0
