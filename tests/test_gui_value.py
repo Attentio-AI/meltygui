@@ -658,3 +658,104 @@ def test_an_immediate_view_builds_its_parameters_too(name):
 
     assert call() == (False, 0) and call(press=True) == (True, 1) and call() == (False, 1)
     assert call(50) == (False, 50) and call() == (False, 1)
+
+
+# --- the built in value views, wrapping, fixed and filling (view/common/value_view.py) ---
+class TestWrappedValueViews:
+    """A value view with `width=None` is as wide as its content, readable and usable; a fixed width
+    and a filling one are kept."""
+    LEFT, TOP = 10.0, 10.0
+
+    @staticmethod
+    def host(view, value, **size):
+        from editor_host import Host
+
+        def app(input_value=None, **size):
+            return view(input_value, name='v', left=10.0, top=10.0, **size)
+        host = Host(app, input_value=value, **size)
+        host.frame()
+        return host
+
+    @staticmethod
+    def size(host, view):
+        body = view.__gui_definition__[0]
+        (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
+        return tuple(host.cache.graph.rect(node)[2:])
+
+    @pytest.mark.parametrize('kind', ['bool', 'int', 'float', 'str', 'empty'])
+    def test_a_wrapping_width_is_the_content(self, kind):
+        import meltygui_imgui as imgui
+        from meltygui.view.common import value_view as vv
+        view, value, text = {
+            'bool': (vv.draw_bool, True, ' False'), 'int': (vv.draw_int, 42, '42'),
+            'float': (vv.draw_float, 0.75, '0.75'), 'str': (vv.draw_str, 'Sunrise', 'Sunrise'),
+            'empty': (vv.draw_str, '', '')}[kind]
+        host = self.host(view, value, width=None, height=None)
+        try:
+            width, height = self.size(host, view)
+            expected = max(imgui.calc_text_size(text).x, imgui.calc_text_size(vv.LEAST).x) + 2 * vv.PAD
+            assert width == pytest.approx(expected, abs=1.0)                    # the content, never a sliver
+            assert height >= 13.0
+            assert not host.result[0]
+        finally:
+            host.close()
+
+    def test_a_wrapped_number_can_be_dragged_and_a_wrapped_bool_flipped(self):
+        from meltygui.view.common import value_view as vv
+        host = self.host(vv.draw_int, 42, width=None, height=None)
+        try:
+            x, y = self.LEFT + 8.0, self.TOP + 6.0
+            host.frame((x, y), True)
+            host.frame((x + 20.0, y), True)
+            assert host.result == (True, 47)
+            host.frame((x + 20.0, y), False)
+        finally:
+            host.close()
+        host = self.host(vv.draw_bool, False, width=None, height=None)
+        try:
+            host.click(self.LEFT + 8.0, self.TOP + 6.0)
+            assert host.arguments['input_value'] is True
+        finally:
+            host.close()
+
+    def test_a_wrapped_text_keeps_what_is_typed_in_view(self):
+        from meltygui.view.common import value_view as vv
+        host = self.host(vv.draw_str, 'ab', width=None, height=None)
+        try:
+            before = self.size(host, vv.draw_str)[0]
+            end = (self.LEFT + before - 3.0, self.TOP + 6.0)                  # a click past the text: the caret at its end
+            host.frame(end, True)
+            host.frame(end, False)
+            host.frame(text='cdefghijkl')
+            assert host.arguments['input_value'] == 'abcdefghijkl'
+            assert self.size(host, vv.draw_str)[0] > before
+        finally:
+            host.close()
+
+    @pytest.mark.parametrize('view_name', ['draw_bool', 'draw_int', 'draw_float', 'draw_str'])
+    def test_fixed_and_filling_widths_are_kept(self, view_name):
+        from meltygui.view.common import value_view as vv
+        view = getattr(vv, view_name)
+        value = {'draw_bool': True, 'draw_int': 3, 'draw_float': 1.5, 'draw_str': 'hi'}[view_name]
+        host = self.host(view, value, width=160.0, height=30.0)
+        try:
+            assert self.size(host, view) == (160.0, 30.0)
+        finally:
+            host.close()
+
+    @pytest.mark.parametrize('view_name', ['draw_bool', 'draw_int', 'draw_str'])
+    def test_an_idle_wrapping_view_does_not_run_again(self, view_name, monkeypatch):
+        from meltygui.view.common import value_view as vv
+        view = getattr(vv, view_name)
+        calls = []
+        monkeypatch.setattr(vv, 'wide', lambda *args: calls.append(1) or args[2] if args[1].width is None else args[0])
+        host = self.host(view, {'draw_bool': True, 'draw_int': 3, 'draw_str': 'hi'}[view_name], width=None, height=None)
+        try:
+            host.frame()
+            assert calls                                    # the patch sees the body run
+            calls.clear()
+            for _ in range(5):
+                host.frame()
+            assert calls == []
+        finally:
+            host.close()
