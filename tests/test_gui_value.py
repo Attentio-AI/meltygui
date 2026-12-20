@@ -183,6 +183,163 @@ def test_a_state_write_and_a_returned_edit_are_the_same(rig, name):
         assert one.frame()[1] == 2                  # and the state is there when it stops
 
 
+@pytest.mark.parametrize('edited', [False, True])
+def test_omission_after_input_returns_the_views_own_value(rig, edited):
+    one = rig('amount')
+    if edited:
+        one.frame()
+        one.press()
+        one.frame()
+        one.frame()
+    one.frame(5)
+    one.cache._take_later()
+    one.cache.send(next(iter(one.cache.records)), 'hover')
+    one.cache.flush()
+    with one.cache.frame():
+        assert one.view(key='v') == (False, int(edited))
+    assert one.seen[-1] == (5, 1)
+
+
+@pytest.mark.parametrize('replacement', [200, None])
+@pytest.mark.parametrize('write', [False, True])
+def test_first_supplied_value_after_input_replaces_a_local_default(rig, replacement, write):
+    one = rig('amount', source='''
+        def show(amount=30, draw_state=None, view_events=None):
+            seen.append(amount)
+            if view_events.get('write'):
+                draw_state.amount = 42
+    ''')
+    one.frame()
+    one.cache._take_later()
+    one.cache.send(next(iter(one.cache.records)), 'write', write)
+    one.cache.flush()
+    with one.cache.frame():
+        assert one.view(amount=replacement, key='v') == (False, replacement)
+    assert one.seen == [30, 30]
+    assert one.frame(amount=replacement) == (False, replacement)
+    assert one.seen == [30, 30, replacement]
+
+
+@pytest.mark.parametrize('default, expected', [('=30', 30), (': int', 0)])
+def test_releasing_the_value_after_input(rig, default, expected):
+    one = rig('amount', source=f'def show(amount{default}): seen.append(amount)')
+    one.frame(5)
+    one.cache._take_later()
+    one.cache.send(next(iter(one.cache.records)), 'hover')
+    one.cache.flush()
+    with one.cache.frame():
+        assert one.view(key='v') == (False, expected)
+    assert one.frame() == (False, expected)
+    assert one.seen == [5, 5, expected]
+
+
+@pytest.mark.parametrize('field', ['amount', 'option'])
+def test_a_visible_local_write_repaints_once(rig, field):
+    one = rig(field, source='''
+        def pair(amount='a', option='b', draw_state=None, view_events=None):
+            seen.append((amount, option))
+            if {name} is None:
+                draw_state.{name} = 'masked'
+            else:
+                draw_state.{name} = 'edited' if 'press' in view_events else ''.join(list({name}))
+    ''')
+    one.frame()
+    one.press()
+    one.frame()
+    assert one.seen == [('a', 'b')] * 2
+    expected = ('edited', 'b') if field == 'amount' else ('a', 'edited')
+    assert one.frame() == (False, expected[0])
+    one.frame()
+    assert one.seen == [('a', 'b')] * 2 + [expected]
+    for _ in range(2):
+        one.frame(**{field: None})  # a supplied value masks the local write
+    assert len(one.seen) == 4 and not one.cache.later
+
+
+@pytest.mark.parametrize('assignment', ['[1, 2]', '(amount + .5, amount + .5)', 'marks + 1'])
+def test_a_local_redraw_cannot_keep_itself_running(rig, assignment):
+    one = rig('amount', source=f'''
+        def panel(amount=0, marks=0, draw_state=None, view_events=None):
+            seen.append(amount)
+            draw_state.marks = {assignment}
+            if 'press' in view_events:
+                draw_state.amount = amount + 1
+    ''')
+    one.frame()
+    one.press()                          # new input during the first confirmation still counts
+    one.frame()
+    for _ in range(5):
+        one.frame()
+    assert one.seen == [0, 0, 1]
+    one.press()
+    for _ in range(5):
+        one.frame()
+    assert one.seen == [0, 0, 1, 1, 2]
+
+
+def test_a_new_argument_during_a_local_redraw_waits_for_the_next_frame(rig):
+    one = rig('amount', source='''
+        def pair(amount=1, page=0, draw_state=None):
+            seen.append((amount, page))
+            draw_state.amount = 2
+    ''')
+    one.frame(page=10)
+    one.cache._take_later()
+    one.cache.flush()
+    with one.cache.frame():
+        one.view(page=20, key='v')
+    assert one.seen == [(1, 10), (2, 10)]
+    one.frame(page=20)
+    assert one.seen == [(1, 10), (2, 10), (2, 20)]
+
+
+def test_a_late_text_echo_with_a_new_option_keeps_the_edit(rig):
+    one = rig('text', source='''
+        def field(text, option=1, view_events=None):
+            if 'press' in view_events:
+                return True, text + 'x'
+    ''')
+    one.frame('abc')
+    one.press()
+    assert one.frame('abc') == (True, 'abcx')
+    one.cache._take_later()
+    one.cache.send(next(iter(one.cache.records)), 'hover')
+    one.cache.flush()
+    with one.cache.frame():
+        assert one.view(''.join(list('abc')), option=2, key='v') == (False, 'abcx')
+
+
+def test_returning_an_edit_also_shows_a_local_write(rig):
+    one = rig('amount', source='''
+        def pair(amount, page=1, draw_state=None):
+            seen.append((amount, page))
+            if page == 1:
+                draw_state.page = 2
+                return True, amount + 1
+    ''')
+    assert one.frame(5) == (True, 6)
+    one.frame(6)
+    one.frame(6)
+    assert one.seen == [(5, 1), (6, 2)]
+
+
+def test_unchanged_local_values_settle(rig):
+    one = rig('amount', source='''
+        class Room(str):
+            def __eq__(self, other):
+                raise AssertionError('model compared')
+
+        rooms = Room('same'), Room('same')
+        def pair(amount, shown=None, draw_state=None):
+            seen.append(amount)
+            draw_state.shown = rooms[amount]
+    ''')
+    for index in (0, 1):
+        for _ in range(4):
+            one.frame(index)
+    assert one.seen == [0, 0, 1, 1]
+
+
 @pytest.mark.parametrize('name', NAMES)
 def test_an_edit_to_a_passed_value_is_the_callers_and_the_state_reads_it(rig, name):
     one = rig(name)
@@ -342,6 +499,31 @@ def test_removing_an_argument_equal_to_the_decorator_default_reveals_the_local_e
             with cache.frame():
                 pair(1, **args)
         assert seen == [(20, 20), (80, 80), (20, 20)]
+    finally:
+        cache.close()
+
+
+def test_a_skipped_draw_follows_its_input_and_releases_the_previous_one():
+    cache, runs = RetainedGui(graphics=False), []
+
+    @cache.gui
+    def row(item):
+        runs.append(id(item))
+
+    @cache.gui(scroll=True)
+    def panel(item, top_of_row=0):
+        return row(item, top=top_of_row, width=80, height=20)
+
+    first, second = Model(), Model()
+    held = weakref.ref(first)
+    try:
+        with cache.frame():
+            panel(first, width=100, height=40)
+        with cache.frame():
+            assert panel(second, top_of_row=5000, width=100, height=40) == (False, second)
+        assert runs == [id(first)]
+        del first
+        assert held() is None
     finally:
         cache.close()
 

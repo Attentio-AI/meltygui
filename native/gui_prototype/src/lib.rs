@@ -139,6 +139,13 @@ impl Value {
     }
 }
 
+fn same_local(a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if let (Ok(a), Ok(b)) = (a.downcast_exact::<PyFloat>(), b.downcast_exact::<PyFloat>()) {
+        return Ok(a.value().to_bits() == b.value().to_bits());
+    }
+    retained::same_value(a, b)
+}
+
 // Only a retained declaration can lend arguments between body runs.
 enum Caller {
     Immediate(Option<Py<PyDict>>),
@@ -748,13 +755,43 @@ impl Renderer {
         raised.set_cause(py, Some(error));
         raised
     }
+    // The same resolution applies when a caller releases a value after the body ran.
+    fn local(&self, py: Python<'_>, state: &Py<NativeState>, parameter: &Parameter,
+             args: Option<&Args<'_>>) -> PyResult<Py<PyAny>> {
+        let authored = state.borrow(py).overrides.get(&parameter.slot)
+            .filter(|v| parameter.kind.is_none() || !matches!(v, Value::None))
+            .map(|v| v.to_py(py));
+        if let Some(value) = authored { return Ok(value); }
+        let key = parameter.key.bind(py);
+        let value = match args {
+            Some(args) => args.get(key)?,
+            None => self.defaults.bind(py).get_item(key)?,
+        };
+        if let Some(value) = value { return Ok(value.unbind()); }
+        let Some(factory) = &parameter.factory else {
+            return parameter.default.as_ref().map(|value| value.clone_ref(py))
+                .ok_or_else(|| PyTypeError::new_err(format!("missing gui argument: {}", parameter.name)));
+        };
+        // Rebuild an object if its annotation changed or the session could not save it.
+        let previous = state.borrow(py).owned.get(&parameter.slot).map(|v| v.clone_ref(py));
+        if let Some(value) = previous {
+            match &parameter.kind {
+                Some(kind) if !value.bind(py).is_instance(kind.bind(py))? => {}
+                _ => return Ok(value),
+            }
+        }
+        let value = factory.bind(py).call0().map_err(|error| self.unbuilt(py, parameter, error))?.unbind();
+        state.borrow_mut(py).owned.insert(parameter.slot, value.clone_ref(py));
+        Ok(value)
+    }
+
     fn invoke(
         &self,
         py: Python<'_>,
         input_value: Option<Py<PyAny>>,
         kwargs: Option<&Bound<'_, PyDict>>,
         capture: Option<Capture<'_, '_>>,
-    ) -> PyResult<Py<PyAny>> {
+    ) -> PyResult<(Py<PyAny>, bool, bool)> {
         let start = Instant::now();
         // None: nothing was passed, and the view's value resolves like any other parameter.
         let input_value = input_value.filter(|value| !value.bind(py).is(absent(py)));
@@ -1003,55 +1040,12 @@ impl Renderer {
                 value.filter(|_| parameter.data || explicit_keys.as_ref().map_or(true, |keys| keys.contains(key).unwrap_or(false)))
             };
             let borrowed = parameter.data && explicit.is_some();
-            // Authored state is only consulted (and converted) when no caller
-            // value outranks it. The borrow ends before any later branch.
-            let authored = if position || explicit.is_some() { None } else {
-                let ds = state.borrow(py);
-                // (A None held for a typed parameter is an object the session could not save: the
-                // type supplies it again.)
-                ds.overrides.get(&parameter.slot)
-                    .filter(|v| parameter.kind.is_none() || !matches!(v, Value::None))
-                    .map(|v| v.to_py(py))
-            };
             let value = if position {
                 args.get(key)?.unwrap().unbind()
             } else if let Some(value) = explicit {
                 value.unbind()
-            } else if let Some(value) = authored {
-                value
-            } else if let Some(value) = args.get(key)? {
-                value.unbind()
-            } else if let Some(factory) = &parameter.factory {
-                let previous = state
-                    .borrow(py)
-                    .owned
-                    .get(&parameter.slot)
-                    .map(|v| v.clone_ref(py));
-                // What a type built is kept while it is one of that type: not after the annotation
-                // was edited, nor when the session brought it back as None.
-                let previous = match (&parameter.kind, previous) {
-                    (Some(kind), Some(value)) if !value.bind(py).is_instance(kind.bind(py))? => None,
-                    (_, previous) => previous,
-                };
-                if let Some(value) = previous {
-                    value
-                } else {
-                    // Never hold a Rust borrow while invoking arbitrary Python.
-                    let value = factory.bind(py).call0()
-                        .map_err(|error| self.unbuilt(py, parameter, error))?.unbind();
-                    state
-                        .borrow_mut(py)
-                        .owned
-                        .insert(parameter.slot, value.clone_ref(py));
-                    value
-                }
-            } else if let Some(value) = &parameter.default {
-                value.clone_ref(py)
             } else {
-                return Err(PyTypeError::new_err(format!(
-                    "missing gui argument: {}",
-                    parameter.name
-                )));
+                self.local(py, &state, parameter, Some(&args))?
             };
             clean.set_item(key, &value)?;
             if first {
@@ -1083,6 +1077,7 @@ impl Renderer {
         self.runtime.borrow_mut(py).stack.push(Frame { width, child_ns: 0 });
         let identities = self.runtime.borrow(py).identities.clone_ref(py);
         identities.borrow_mut(py).enter(unique);
+        let revision = state.borrow(py).revision;
         let body_start = Instant::now();
         // Keep the capture open for the diagnostic. None follows the usual unchanged-value path.
         let result = match capture.as_ref().and_then(|c| c.placement) {
@@ -1139,7 +1134,7 @@ impl Renderer {
         // Drawing-only functions need neither a value parameter nor a return.
         // Preserve the value so they compose with editable views.
         let result = if result.is_none(py) {
-            (false, current.unwrap_or_else(|| py.None())).into_pyobject(py)?.into_any().unbind()
+            (false, current.as_ref().map_or_else(|| py.None(), |v| v.clone_ref(py))).into_pyobject(py)?.into_any().unbind()
         } else {
             if self.primary.is_some() && !passed {
                 // The one thing special about the first parameter: a returned edit writes it. Nothing
@@ -1157,26 +1152,39 @@ impl Renderer {
             result
         };
         if capture.is_some() {
-            // Also report whether the state carries a tint, so the common
-            // untinted view skips a separate lookup.
             let result = result.bind(py).downcast::<PyTuple>()?;
+            // A reported in-place edit also needs confirmation. Other writes only matter
+            // when the same call would now give the body different arguments.
+            let mut local = !passed && result.get_item(0)?.is_truthy()?;
+            if !local && state.borrow(py).revision != revision {
+                for p in self.parameters.iter().filter(|p| p.data) {
+                    let Some(value) = state.borrow(py).read(py, &p.name, p.slot).ok().flatten() else { continue };
+                    if p.kind.is_some() && value.is_none(py) { continue; }
+                    let Some(before) = clean.get_item(p.key.bind(py))? else { continue };
+                    if !same_local(&before, value.bind(py))? {
+                        local = true;
+                        break;
+                    }
+                }
+            }
             let tinted = state.borrow(py).lookup("tint").is_some();
-            return Ok((result.get_item(0)?, result.get_item(1)?, state, tinted)
-                .into_pyobject(py)?
-                .into_any()
-                .unbind());
+            let returned = result.get_item(1)?;
+            let echo = match current {
+                Some(value) => retained::same_value(value.bind(py), &returned)?,
+                None => false,
+            };
+            let output = (result.get_item(0)?, returned, state, tinted);
+            return Ok((output.into_pyobject(py)?.into_any().unbind(), local, echo));
         }
         if args
             .get(intern!(py, "return_extras"))?
             .is_some_and(|v| v.is_truthy().unwrap_or(false))
         {
             let result = result.bind(py).downcast::<PyTuple>()?;
-            return Ok((result.get_item(0)?, result.get_item(1)?, state)
-                .into_pyobject(py)?
-                .into_any()
-                .unbind());
+            let output = (result.get_item(0)?, result.get_item(1)?, state);
+            return Ok((output.into_pyobject(py)?.into_any().unbind(), false, false));
         }
-        Ok(result)
+        Ok((result, false, false))
     }
 }
 
@@ -1276,7 +1284,7 @@ impl Renderer {
             1 => Some(values.get_item(0)?.unbind()),
             _ => return Err(PyTypeError::new_err("a view takes one value by position here")),
         };
-        self.invoke(py, value, kwargs, None)
+        self.invoke(py, value, kwargs, None).map(|(result, ..)| result)
     }
     /// One retained capture. The declaration's arguments are read, not
     /// copied; `rect`, `auto_height` and `scroll` supply the current geometry
@@ -1298,7 +1306,7 @@ impl Renderer {
     ) -> PyResult<Py<PyAny>> {
         self.invoke(py, Some(input_value), Some(arguments),
                     Some(Capture { placement: None, unique, explicit, rect, auto_height, scroll, cache, events: view_events,
-                                   event: None, node: 0, fused: false }))
+                                   event: None, node: 0, fused: false })).map(|(result, ..)| result)
     }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.runtime)?;

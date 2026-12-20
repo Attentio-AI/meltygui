@@ -755,7 +755,8 @@ def test_a_key_that_carries_its_keys_is_the_view_its_string_names(rules, monkeyp
 
     @cache.gui(width=20, height=20)
     def chip(input_value: float = 0.0, count=0, draw_state=None):
-        draw_state.count = count + 1                    # its state: kept by its identity
+        if not count:
+            draw_state.count = 1                        # seed once so a redraw makes no further edit
         nodes.append(cache.current)
         counts.append(count)
 

@@ -837,9 +837,9 @@ class RetainedGui:
                         or (old_args is not arguments and (old_args.keys() != arguments.keys()
                             or any(not _same(old_args[k], v) for k, v in arguments.items()
                                    if k not in PLACED)))):
-                    # A second run for fresh arguments would overwrite an undelivered edit.
-                    # A caller can also normalize the value after the input pass.
-                    if pending or (new_input and not dirty and self.hosted and self.paced
+                    # Deliver any edit first. A body that ran on input takes new
+                    # arguments on its next frame, whichever parameter changed.
+                    if pending or (not dirty and self.hosted and self.paced
                                    and self.executor.ran_since(node, self.since)):
                         self.wake_next(node)
                     else:
@@ -905,6 +905,9 @@ class RetainedGui:
             if (dirty and not pending and node not in geometry.frozen
                     and (not flags & 4 or (auto_height and node not in self.backgrounds) or visible)):
                 self._execute(node, independent=False)
+            elif previous is not None and new_input:
+                # Both deferred and offscreen views can answer before drawing again.
+                self.executor._replace_echo(node, input_value)
             # Root layout settles before the immediate caller places later items.
             if not parent:
                 self.flush()
@@ -1095,7 +1098,6 @@ class RetainedGui:
         # passes the new one where it belongs. Two views of an equal number or text share no model.
         self.geometry.frozen.clear()
         if input_value is ABSENT:
-            self.wake_next(node)
             return
         if _same(self.graph.result(node, False)[1], input_value):
             if type(input_value) in _SCALARS:

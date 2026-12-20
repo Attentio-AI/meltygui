@@ -239,6 +239,19 @@ def test_the_hdr_selector_is_one_rec2020_square_under_the_band(show):
     assert hue == 0.3 and spot == pytest.approx((0.0, 1.0, 8.0))        # white has no hue: the bar stays
 
 
+def test_the_picker_keeps_its_marker_while_idle(show):
+    host = show(picker, (0.25, 0.125, 1.1), selector=HDR)
+    cache = host.cache
+    node, = cache.root_ids
+    marker = cache.states[node].shown
+    cache.invalidate_id(node)
+    host.frame()
+    assert cache.states[node].shown is marker
+    runs = cache.executor.runs
+    host.frame()
+    assert cache.executor.runs == runs
+
+
 def test_a_change_of_selector_finds_the_colour_again(show):
     teal = (0.1, 0.6, 0.5)
     host = show(picker, teal, selector=SRGB)

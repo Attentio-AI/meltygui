@@ -57,6 +57,7 @@ struct Record {
     // an identical write is skipped: a committed capture with a transparent
     // background, and an idle pointer claim.
     captured: bool,
+    echo: bool,
     clear_background: bool,
     idle_claim: bool,
     // The frame (Executor.frame) of its last run, and the one it was last reported in (`doubles`).
@@ -73,7 +74,7 @@ impl Record {
             label: self.label.clone_ref(py), state: self.state.clone_ref(py),
             caller_keys: self.caller_keys.clone_ref(py), key: self.key.clone_ref(py),
             scope: self.scope.as_ref().map(|scope| scope.clone_ref(py)),
-            captured: self.captured, clear_background: self.clear_background, idle_claim: self.idle_claim,
+            captured: self.captured, echo: self.echo, clear_background: self.clear_background, idle_claim: self.idle_claim,
             frame: self.frame, reported: self.reported, at: self.at,
         }
     }
@@ -186,8 +187,8 @@ impl Executor {
             unique: record.unique, explicit: record.caller_keys.bind(py), rect: room, auto_height, scroll,
             cache: owner, events: events.as_any(), event, node, fused: shared.graphics,
         }));
-        let result = match body {
-            Ok(result) => result.into_bound(py).downcast_into::<PyTuple>()?,
+        let (result, local_edit, echo) = match body {
+            Ok((result, local, echo)) => (result.into_bound(py).downcast_into::<PyTuple>()?, local, echo),
             Err(error) => {
                 if let Some(scope) = &progress.began {
                     // Settle input ownership, then unwind whatever the body left open.
@@ -329,11 +330,16 @@ impl Executor {
                 record.frame = frame;
                 record.at = at;
                 record.captured = true;
+                record.echo = echo;
                 record.clear_background = clear;
                 record.idle_claim = idle_claim;
                 record.state = state.unbind();
             }
             if again { this.doubles.push(node); }
+        }
+        if local_edit && graph.borrow_mut().confirm_local(node) {
+            let request = owner.getattr(intern!(py, "request_frame"))?;
+            if !request.is_none() { request.call0()?; }
         }
         if result.get_item(0)?.is_truthy()? {
             owner.call_method1(intern!(py, "_propagate"), (node, input))?;
@@ -461,7 +467,7 @@ impl Executor {
             renderer, func, code, unique,
             label: PyBytes::new(py, format!("gui-{unique}").as_bytes()).unbind(),
             state, caller_keys, key: node.into_pyobject(py)?.into_any().unbind(),
-            scope: None, captured: false, clear_background: false, idle_claim: false,
+            scope: None, captured: false, echo: false, clear_background: false, idle_claim: false,
             frame: 0, reported: 0, at: 0,
         });
         drop(previous);
@@ -497,6 +503,23 @@ impl Executor {
     /// Whether the view ran after `runs` read that value: a wake asked before then is served.
     fn ran_since(&self, node: u64, runs: u64) -> bool {
         self.records.get(&node).is_some_and(|record| record.at > runs)
+    }
+    /// A deferred body can hand its caller the new input immediately if it returned
+    /// its previous input. Leave a command or other independent result alone.
+    fn _replace_echo(slf: &Bound<'_, Self>, py: Python<'_>, node: u64, input: Py<PyAny>) -> PyResult<()> {
+        let this = slf.borrow();
+        let Some(record) = this.records.get(&node).filter(|r| r.echo) else { return Ok(()) };
+        let Some(shared) = this.shared.clone() else { return Ok(()) };
+        let local = if input.bind(py).is(crate::absent(py)) {
+            // The local value may need a Python constructor.
+            let (renderer, state) = (record.renderer.clone_ref(py), record.state.clone_ref(py));
+            drop(this);
+            let renderer = renderer.borrow(py);
+            let Some(parameter) = renderer.parameters.first() else { return Ok(()) };
+            Some(renderer.local(py, &state, parameter, None)?)
+        } else { None };
+        shared.graph.borrow_mut(py).replace_echo(py, node, local);
+        Ok(())
     }
     /// Ends the frame runs are counted in: the views that ran more than once since the last call
     /// (None: none did), each named once. The host calls it where it presents.

@@ -39,6 +39,7 @@ struct Node {
     settle: u8,
     verify: bool,
     dirty: bool,
+    confirming_local: bool,
     // Caller-bound (bind): this body only runs where its caller declares it.
     bound: bool,
     compose: bool,
@@ -61,23 +62,16 @@ fn scalar(value: &Bound<'_, PyAny>) -> bool {
     value.is_exact_instance_of::<PyInt>() || value.is_exact_instance_of::<PyBool>()
         || value.is_exact_instance_of::<PyFloat>() || value.is_exact_instance_of::<PyString>()
 }
+// An object may implement equality in Python. Only compare exact built-in scalars by value.
+pub(crate) fn same_value(a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(a.is(b) || (a.get_type().is(&b.get_type()) && scalar(a) && a.eq(b)?))
+}
 pub(crate) fn same_argument(a: &Bound<'_, PyAny>, b: &Bound<'_, PyAny>) -> PyResult<bool> {
-    if a.is(b) {
-        return Ok(true);
-    }
-    if !a.get_type().is(&b.get_type()) {
-        // A text that carries more (a subclass of str: core/rendering/keyed.py, KeyPath) is the text it
-        // is: a view is remembered under the plain one, and called again with one that says the same.
-        return Ok(a.is_instance_of::<PyString>() && b.is_instance_of::<PyString>() && a.eq(b)?);
-    }
-    if a.is_exact_instance_of::<PyInt>()
-        || a.is_exact_instance_of::<PyFloat>()
-        || a.is_exact_instance_of::<PyBool>()
-        || a.is_instance_of::<PyString>()
-    {
+    // Declarations also match KeyPath (core/rendering/keyed.py) to its plain text.
+    if !a.is(b) && a.is_instance_of::<PyString>() && b.is_instance_of::<PyString>() {
         return a.eq(b);
     }
-    Ok(false)
+    same_value(a, b)
 }
 
 /// Parent capture and the range of translations in its last completed layout.
@@ -113,6 +107,12 @@ impl Cascade {
     }
 }
 
+#[derive(Default)]
+struct Confirmation {
+    local: bool,
+    caller: bool,
+}
+
 #[pyclass(unsendable)]
 pub struct RetainedGraph {
     identities: Py<PyDict>,
@@ -132,8 +132,8 @@ pub struct RetainedGraph {
     woken: Vec<u64>,
     // Views whose returned edit their caller has not passed back yet (`settle`).
     settling: HashSet<u64>,
-    // Results already received by a caller. Confirm on its next frame.
-    delivered: HashSet<u64>,
+    // A body may edit both its own state and a value supplied by its caller.
+    confirmations: HashMap<u64, Confirmation>,
     // Views whose drawing moved what they laid out (a margin's containers), each with its capture
     // (`cascade`): `remap` says where a layout rectangle is drawn, `unmap` what is drawn at a point.
     cascades: HashMap<u64, Cascade>,
@@ -147,6 +147,18 @@ fn unlink(aliases: &mut HashMap<String, HashSet<u64>>, id: u64, key: &str) {
 }
 
 impl RetainedGraph {
+    pub(crate) fn replace_echo(&mut self, py: Python<'_>, id: u64, local: Option<Py<PyAny>>) {
+        if let Some(node) = self.nodes.get_mut(&id).filter(|n| !n.pending) {
+            // The live input may be ahead of a caller that echoed its pre-edit value.
+            node.value = local.unwrap_or_else(|| node.inputs.value.borrow().clone_ref(py));
+        }
+    }
+    pub(crate) fn confirm_local(&mut self, id: u64) -> bool {
+        // Showing a local edit cannot by itself start another round of edits.
+        if self.nodes.get(&id).is_some_and(|n| n.confirming_local && !n.pending) { return false; }
+        self.confirmations.entry(id).or_default().local = true;
+        true
+    }
     /// `declare` plus its scheduling flags. `visibility` evaluates flag 8;
     /// a caller that already knows the view is clean has no use for it.
     #[allow(clippy::too_many_arguments)]
@@ -201,8 +213,11 @@ impl RetainedGraph {
     }
     /// Dirty one node. A caller-bound node is also reported to its host,
     /// which runs it by executing the caller again.
-    fn mark(&mut self, id: u64) {
+    fn mark(&mut self, id: u64) { self.schedule(id, false); }
+    fn schedule(&mut self, id: u64, local_only: bool) {
         if let Some(n) = self.nodes.get_mut(&id) {
+            // New input wins even when it coincides with a confirmation.
+            n.confirming_local = local_only && !n.dirty;
             if n.bound && !n.dirty { self.woken.push(id); }
             n.dirty = true;self.dirty_set.insert(id);if !n.in_scroll {self.unclipped_dirty.insert(id);}
         }
@@ -220,7 +235,7 @@ impl RetainedGraph {
     fn remove_node(&mut self, py: Python<'_>, id: u64) -> PyResult<()> {
         if let Some(n) = self.nodes.remove(&id) {
             self.visibility_revision += 1;
-            self.delivered.remove(&id);
+            self.confirmations.remove(&id);
             self.placements.remove(&id);
             self.cascades.remove(&id);
             if let Some(children)=self.placements.get_mut(&n.parent) {children.remove(&id);}
@@ -371,7 +386,7 @@ impl RetainedGraph {
             visibility_revision: 0,
             woken: Vec::new(),
             settling: HashSet::default(),
-            delivered: HashSet::default(),
+            confirmations: HashMap::default(),
             cascades: HashMap::default(),
         }
     }
@@ -437,6 +452,7 @@ impl RetainedGraph {
                     settle: 0,
                     verify: false,
                     dirty: true,
+                    confirming_local: false,
                     bound: false,
                     compose: true,
                     portal,
@@ -730,7 +746,10 @@ impl RetainedGraph {
             }
         }
         n.executions += 1;
-        n.value = result.get_item(1)?.unbind();
+        if changed || !n.pending {
+            n.value = result.get_item(1)?.unbind();
+            n.pending = changed;
+        }
         // Keep a scalar edit live through a late caller's echo. In particular,
         // never substitute a menu command for the dictionary that produced it.
         if changed {
@@ -742,7 +761,6 @@ impl RetainedGraph {
                 (n.settle, n.verify) = (SETTLE, false);
                 self.settling.insert(id);
             }
-            n.pending = true;
         }
         let parent = n.parent;
         for child in removed {
@@ -765,7 +783,7 @@ impl RetainedGraph {
             let press = n.settle == 0 && (scalar(input) || input.is_none())
                 && same_argument(input, n.value.bind(py))?;
             if !input.is(absent(py)) && !press {
-                self.delivered.insert(id);
+                self.confirmations.entry(id).or_default().caller = true;
             }
             n.pending = false;
         }
@@ -774,19 +792,18 @@ impl RetainedGraph {
     /// The declaration receiving a result still has the old arguments.
     /// The next declaration can tell us what the caller actually kept.
     fn confirm(&mut self, py: Python<'_>, graphics: bool) -> PyResult<bool> {
-        if self.delivered.is_empty() { return Ok(false); }
-        for id in std::mem::take(&mut self.delivered) {
+        if self.confirmations.is_empty() { return Ok(false); }
+        let mut ask_caller = false;
+        for (id, edit) in std::mem::take(&mut self.confirmations) {
             let Some(node) = self.nodes.get(&id) else { continue };
-            let parent = node.parent;
-            // Only a headless leaf with its result already live has nothing to refresh.
-            let redraw = graphics || !node.children.is_empty()
-                || !same_argument(node.inputs.value.borrow().bind(py), node.value.bind(py))?;
-            if redraw {
-                self.mark(parent);
-                self.mark(id);
-            }
+            ask_caller |= edit.caller;
+            // A headless leaf with its result already live needs no caller refresh.
+            let refresh = edit.caller && (graphics || !node.children.is_empty()
+                || !same_argument(node.inputs.value.borrow().bind(py), node.value.bind(py))?);
+            if refresh { self.mark(node.parent); }
+            if refresh || edit.local { self.schedule(id, !refresh); }
         }
-        Ok(true)
+        Ok(ask_caller)
     }
     fn dirty(&self, id: u64) -> bool {
         self.nodes.get(&id).is_some_and(|n| n.dirty)
@@ -1130,7 +1147,7 @@ impl RetainedGraph {
         for id in self.nodes.keys() {self.geometry.remove(py,*id);}
         self.dirty_set.clear();self.unclipped_dirty.clear();self.compose_set.clear();self.portals.clear();
         self.nodes.clear();
-        self.delivered.clear();
+        self.confirmations.clear();
         self.aliases.clear();
         self.identities = PyDict::new(py).unbind();
     }
@@ -1155,7 +1172,7 @@ impl RetainedGraph {
         self.cascades.clear();
         self.geometry=Geometry::default();self.dirty_set.clear();self.unclipped_dirty.clear();self.compose_set.clear();self.portals.clear();
         self.nodes.clear();
-        self.delivered.clear();
+        self.confirmations.clear();
         self.aliases.clear();
         self.identities.bind(py).clear();
     }

@@ -142,6 +142,23 @@ def test_a_caller_that_changes_the_edit_is_shown_its_own_value(rig, shape):
 
 
 @pytest.mark.parametrize('shape', SHAPES)
+def test_replacement_after_the_input_pass(rig, shape):
+    one = rig(shape, 5, lambda value: value)
+    cache = one.cache
+    cache._take_later()
+    cache.send(one.node(), 'hover')
+    cache.flush()                              # the field has already drawn 5 this frame
+    with cache.frame():
+        changed, one.value = one.root(200)
+    cache.flush()
+    assert one.seen == [5, 5]
+    assert (changed, one.value) == (False, 200)
+    cache._take_later()
+    one.frame()
+    assert one.seen == [5, 5, 200] and not cache.later and one.idle()
+
+
+@pytest.mark.parametrize('shape', SHAPES)
 def test_a_caller_replacing_the_value_is_followed_at_once(rig, shape):
     rig = rig(shape, 10, lambda value: 10)
     rig.edit(plus)

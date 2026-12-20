@@ -837,6 +837,7 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     lowest = LOWEST
     if selector == SRGB:
         lowest = 0.0
+    previous = shown
     # Where the colour stands. `shown` is the selector, the colour and the room that `hue` and
     # `spot` stand for: another one (the picker just opened, the caller passed something else, the
     # selector or the display changed) is located again. Before the layout: a shape follows the hue.
@@ -906,7 +907,9 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
         color[:3] = rgb
     draw_state.hue = hue
     draw_state.spot = spot
-    draw_state.shown = (selector, rgb, room)
+    marker = (selector, rgb, room)
+    if previous != marker:
+        draw_state.shown = marker
     middle = (tall - imgui.core._box_text().y) * 0.5
     for at in range(count):
         draw_list.add_text(PAD, rows + at * line + middle, table.dim, CHANNELS[at])
