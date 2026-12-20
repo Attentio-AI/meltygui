@@ -38,6 +38,7 @@ VIEWS = {
     'draw_str': 'meltygui.view.common.value_view',
     'draw_tab': 'meltygui.view.common.tabs_view',
     'draw_tabs': 'meltygui.view.common.tabs_view',
+    'draw_text': 'meltygui.view.common.text_view',
     'draw_texture': 'meltygui.view.common.texture_view',
     'draw_tiles': 'meltygui.view.common.tiles_view',
     'draw_value': 'meltygui.view.common.value_view',
