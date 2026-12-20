@@ -163,3 +163,5 @@ contains open questions. A promising prototype alone does not settle them.
   caching, `behind` samples the retained app in stacking order, including
   content outside the floating window. Separate desktop windows remain
   independent.
+- **2026-12-20** — Style Studio includes a [gallery](GUI_STYLING.md#effects)
+  for exploring the common effects. The existing preset editor remains available.

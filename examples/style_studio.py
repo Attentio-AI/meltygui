@@ -10,12 +10,14 @@ from pathlib import Path
 from types import ModuleType
 from typing import ClassVar
 
+import style_gallery as gallery
 import style_scenes as scene
 
 from meltygui import (
     Source,
     columns,
     embedded_imports,
+    effects,
     gui,
     imgui,
     os_window,
@@ -38,7 +40,8 @@ LAB = ROOT / ".essential" / "style-studio"
 PRESETS = tuple(cls.__name__ for cls in defaults.styles)
 VIEWS = {"Tree": scene.tree, "Entry Points": scene.entry_points, "Cards": scene.cards, "Form": scene.form}
 TABS = tuple(VIEWS)
-SECTIONS = ("Style", "View", "Effects")
+SECTIONS = ("Style", "View", "Effects", "Gallery")
+GALLERY_TABS = ("Sample", *TABS)
 LAYERS = ("Base", "Overlay")
 
 
@@ -48,6 +51,10 @@ class Desk:
     preset = "Layered"
     layer = "Base"
     section = "Style"
+    effect = "glass"
+    stack = ["shadow", "glass"]
+    bypass = False
+    gallery_view = "Sample"
     applied = True
     data = None
     albums: ClassVar[dict] = {
@@ -124,11 +131,16 @@ class Studio:
     def __init__(self):
         LAB.mkdir(parents=True, exist_ok=True)
         self.scenes = editable(scene)
+        self.gallery = gallery.Gallery(editable(effects))
         self.presets = editable(defaults)
         self.module = ModuleType("studio_presets")
         self.module.__file__ = self.presets.path
         sys.modules[self.module.__name__] = self.module
         self.problem = ""
+        try:
+            self.gallery.run(run)
+        except Exception as error:
+            self.problem = str(error)
         try:
             run(scene, self.scenes)
         except Exception as error:  # noqa: BLE001 - leave invalid Python editable
@@ -165,6 +177,9 @@ class Studio:
         Desk.applied = True
 
     def apply(self):
+        if Desk.section == "Gallery":
+            self.gallery.run(run)
+            return
         if Desk.section == "Style":
             run(self.module, self.presets)
         else:
@@ -208,30 +223,51 @@ if __name__ == "__main__":
     def style_studio(split: list, editor: EditorState, revision: int, cache=None, draw_state=None):
         sizes = split or (544, 410, None)
         with columns(("Python", "Controls", "Preview"), sizes=sizes, mins=(375, 365, 325), padding=6) as panes:
-            with panes.cell("Controls"), rows(("Presets", "Layer", "Fields"), fixed=(40, 40, None),
-                                              key="controls", padding=0) as controls:
-                with controls.cell("Presets"):
-                    selected, Desk.preset = draw_tabs(Desk.preset, options=PRESETS, height=32, name="preset")
-                    if selected:
-                        Desk.layer, Desk.applied = "Base", True
-                        studio.select()
-                with controls.cell("Layer"):
-                    adjusted, Desk.layer = toolbar(Desk.layer, Desk.applied)
-                with controls.cell("Fields"):
-                    edited, _ = draw_any(studio.controls[Desk.layer], expand=2, key=(Desk.preset, Desk.layer))
-                    if edited:
-                        try:
-                            studio.change()
-                        except (KeyError, TypeError, ValueError) as error:
-                            studio.problem = str(error)
+            browsing = Desk.section == "Gallery"
+            if browsing:
+                adjusted = edited = selected = False
+                with panes.cell("Controls"):
+                    try:
+                        edited, selected = gallery.controls(studio.gallery, Desk)
+                        if edited:
+                            studio.problem = ""
+                            cache.wake_next(cache.current)
+                    except (KeyError, TypeError, ValueError) as error:
+                        studio.problem = str(error)
+            else:
+                with panes.cell("Controls"), rows(("Presets", "Layer", "Fields"), fixed=(40, 40, None),
+                                                  key="controls", padding=0) as controls:
+                    with controls.cell("Presets"):
+                        selected, Desk.preset = draw_tabs(Desk.preset, options=PRESETS, height=32, name="preset")
+                        if selected:
+                            Desk.layer, Desk.applied = "Base", True
+                            studio.select()
+                    with controls.cell("Layer"):
+                        adjusted, Desk.layer = toolbar(Desk.layer, Desk.applied)
+                    with controls.cell("Fields"):
+                        edited, _ = draw_any(studio.controls[Desk.layer], expand=2, key=(Desk.preset, Desk.layer))
+                        if edited:
+                            try:
+                                studio.change()
+                            except (KeyError, TypeError, ValueError) as error:
+                                studio.problem = str(error)
             with panes.cell("Preview"), rows(("Tabs", "View"), fixed=(40, None), key="preview", padding=0) as views:
                 with views.cell("Tabs"):
-                    switched, Desk.view = draw_tabs(Desk.view, options=TABS, height=32, name="views")
+                    if browsing:
+                        switched, Desk.gallery_view = draw_tabs(Desk.gallery_view, options=GALLERY_TABS,
+                                                               height=32, name="gallery views")
+                    else:
+                        switched, Desk.view = draw_tabs(Desk.view, options=TABS, height=32, name="views")
                 with views.cell("View"):
-                    if selected or adjusted or edited or switched:
-                        revision += 1
-                        draw_state.revision = revision
-                    preview(revision)
+                    if browsing:
+                        view = Desk.gallery_view
+                        data = {"Tree": Desk.data, "Entry Points": entry}.get(view, Desk.albums)
+                        gallery.preview(studio.gallery.active(Desk), view=VIEWS.get(view), data=data)
+                    else:
+                        if selected or adjusted or edited or switched:
+                            revision += 1
+                            draw_state.revision = revision
+                        preview(revision)
             with panes.cell("Python"), rows(("Location", "Editor"), fixed=(40, None), key="code", padding=0) as code:
                 with code.cell("Location"), columns(("Jump", "Run"), fixed=(None, 94),
                                                    key="navigation", padding=0) as bar:
@@ -243,7 +279,13 @@ if __name__ == "__main__":
                     preset = Desk.section == "Style"
                     document = studio.presets if preset else studio.scenes
                     start = editor.pane is None and not editor.view_rows
-                    typing, _ = draw_editor(document, state=editor, widgets=False, key="looks" if preset else "scenes")
+                    showing_gallery = Desk.section == "Gallery"
+                    if showing_gallery:
+                        document = studio.gallery.source
+                    if action and browsing != showing_gallery:
+                        cache.wake_next(cache.current)
+                    typing, _ = draw_editor(document, state=editor, widgets=False,
+                                            key="gallery" if showing_gallery else "looks" if preset else "scenes")
                     if typing:
                         studio.problem = ""
                     if apply:
@@ -254,9 +296,13 @@ if __name__ == "__main__":
                             cache.wake_next(cache.current)
                         except Exception as error:  # noqa: BLE001 - leave invalid Python editable
                             studio.problem = str(error)
-                    elif editor.pane and (start or action or (selected and preset)
+                    elif editor.pane and (start or action or (selected and (preset or showing_gallery))
                                           or (switched and Desk.section == "View")):
-                        if preset:
+                        if showing_gallery:
+                            span = getattr(document.tree.get(Desk.effect), "span", None)
+                            if span:
+                                editor.pane.jump(span[0] + 1, flash=False)
+                        elif preset:
                             span = studio.scope.lines()
                             if span:
                                 editor.pane.jump((span[0] + span[1]) // 2, flash=False)

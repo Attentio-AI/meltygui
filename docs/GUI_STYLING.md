@@ -152,6 +152,18 @@ ImGui function cannot.
 
 ## Effects
 
+Open **Gallery** in [Style Studio](../examples/style_studio.py) to try the
+built-in effects. Click a sample to edit it, use **In stack** to combine
+effects, and drag a parameter to update the preview and its Python value.
+**Solo** keeps just the selected effect. **First** and **Last** move it
+within the list. Shadows always draw underneath. **Bypass** temporarily
+shows the preview without effects.
+
+The editor works on `.essential/style-studio/effects.py`. Choose **Run edits**
+after changing GLSL or Python there. Reset restores just the selected
+definition from the installed library. The **Effects** tab still opens
+the preset's effect code.
+
 Use a [built-in effect](../meltygui/effects.py) as it is or call it with
 keyword overrides. This draws a glass panel with a shadow over earlier content.
 
