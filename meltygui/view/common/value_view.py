@@ -86,13 +86,17 @@ def box_row(fills=1):
     return max(row(), -(-imgui.core._box_text('', fills).y // 1.) + 2 * LEAD)
 
 
-def high(height, canvas, fills=1):
+def high(height, canvas, fills=1, width=0.):
     """The height a value view draws in: the one its caller gave, or `row()` when it wraps (the
-    default), which is then what the view measures."""
+    default), which is then what the view measures. `width` is the content's, already cut to the
+    room: what a view that wraps its width measures."""
+    wraps = canvas.width is None
     if canvas.height is not None:
-        return height
-    height = min(height, box_row(fills))
-    imgui.dummy(0., height)             # the box is a draw list shape: this is what a wrapping height measures
+        if not wraps:
+            return height
+    else:
+        height = min(height, box_row(fills))
+    imgui.dummy(width if wraps else 0., height)    # the box is a draw list shape: this is what a wrapping size measures
     return height
 
 
@@ -224,7 +228,7 @@ class Field:
         text, (low, high) = self.text, doc.selection
         across = lambda index: imgui.core._box_text(text[:index]).x
         caret, room = across(doc.caret), width - 2 * PAD
-        self.shift = max(min(self.shift, caret), caret - room, 0.)
+        self.shift = max(min(self.shift, caret), caret - room, 0.) if across(len(text)) > room else 0.
         left = PAD - self.shift
         draw_list.push_clip_rect(PAD - 1., 0., width - PAD + 2., height, True)
         if low < high:
@@ -257,13 +261,13 @@ def draw_value(input_value: object = None, width=0., height=0., canvas=None):
 @gui(cursor=mouse_cursor.HAND, height=None)
 def draw_bool(input_value: bool, editable=True, width=0.0, height=0.0, canvas=None, event=None):
     """A chip as wide as its label; a press on it flips the value."""
-    height = high(height, canvas)
-    table = look(BOOL)
-    draw_list = imgui.get_window_draw_list()
     on = f" True"
     off = f" False"
     # Lever: the chip's width. Both labels are measured so that a flip does not move its edge.
     wide = min(max(imgui.core._box_text(on).x, imgui.core._box_text(off).x) + 2.0 * PAD, width)
+    height = high(height, canvas, 1, wide)
+    table = look(BOOL)
+    draw_list = imgui.get_window_draw_list()
     # The chip is the view's, the rest of the box the window's; a chip that cannot be edited takes nothing.
     event.reach(0.0, 0.0, wide if editable else 0.0, height)
     flipped = editable and event.left_mouse_down()
@@ -335,15 +339,30 @@ def number(value, tint, shown, step, editable, width, height, cache, draw_state,
     return value
 
 
+def fit(canvas, field, text, width):
+    """The width a number draws in: the room it was given, or when it wraps its text, or what is being typed."""
+    if canvas.width is not None:
+        return width
+    return min(width, imgui.core._box_text(field.text if field else text).x + 2.0 * PAD)
+
+
+def refit(canvas, cache, field, text, room, width):
+    """A wrapping number whose text changed in this run (typed, or Escape) runs once more to measure it."""
+    if fit(canvas, field, text, room) != width:
+        cache.wake_next(cache.current)
+
+
 @is_default_for(int)
 @gui(cursor=mouse_cursor.RESIZE_EW, no_save=('field', 'start'), height=None)
 def draw_int(input_value: int, editable=True, field=None, start=None, width=0.0, height=0.0, canvas=None,
              draw_state=None, cache=None, event=None):
     """A whole number: drag sideways to change it, click to type it."""
     warm()
-    height = high(height, canvas)
+    room, width = width, fit(canvas, field, str(input_value), width)
+    height = high(height, canvas, 1, width)
     value = number(input_value, INT, str, lambda start: 1, editable, width, height, cache, draw_state, field, start,
                    event)
+    refit(canvas, cache, draw_state.field, str(value), room, width)
     return value != input_value, value
 
 
@@ -353,10 +372,21 @@ def draw_float(input_value: float, editable=True, field=None, start=None, width=
                draw_state=None, cache=None, event=None):
     """A number: drag sideways to change it by hundredths of what it was, click to type it."""
     warm()
-    height = high(height, canvas)
+    room, width = width, fit(canvas, field, format(input_value, DIGITS), width)
+    height = high(height, canvas, 1, width)
     value = number(input_value, FLOAT, lambda value: format(value, DIGITS), lambda start: max(abs(start), 1.0) * FINE,
                    editable, width, height, cache, draw_state, field, start, event)
+    refit(canvas, cache, draw_state.field, format(value, DIGITS), room, width)
     return value != input_value, value
+
+
+def caption(value):
+    """What `draw_str` shows of a text it is not typing: its first line, and how long it is when it is more."""
+    first = value[:SHOWN].split(chr(10))[0]
+    lines = value.count('\n') + 1 if len(value) <= LONG else 0
+    if lines == 1:
+        return value[:SHOWN]
+    return f'{first}   ({lines} lines)' if lines else f'{first}   ({len(value)} characters)'
 
 
 @is_default_for(str)
@@ -365,7 +395,9 @@ def draw_str(input_value: str, editable=True, field=None, width=0.0, height=0.0,
              cache=None, event=None):
     """A line of text: click to type. A text of several lines, or a very long one, is shown read only."""
     warm()
-    height = high(height, canvas)
+    if canvas.width is None:
+        width = min(width, imgui.core._box_text(caption(input_value)).x + 2.0 * PAD)
+    height = high(height, canvas, 1, width)
     value = input_value
     was = field
     lines = value.count('\n') + 1 if len(value) <= LONG else 0
@@ -401,14 +433,7 @@ def draw_str(input_value: str, editable=True, field=None, width=0.0, height=0.0,
     if field is not None:
         field.paint(draw_list, table, width, height, y)
     else:
-        first = value[:SHOWN].split(chr(10))[0]
-        if lines == 1:
-            shown = value[:SHOWN]
-        elif lines:
-            shown = f'{first}   ({lines} lines)'
-        else:
-            shown = f'{first}   ({len(value)} characters)'
         draw_list.push_clip_rect(0.0, 0.0, width - PAD, height, True)
-        draw_list.add_text(PAD, y, table.text if lines == 1 else table.dim, shown)
+        draw_list.add_text(PAD, y, table.text if lines == 1 else table.dim, caption(value))
         draw_list.pop_clip_rect()
     return value != input_value, value

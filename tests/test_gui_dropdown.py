@@ -9,7 +9,8 @@ import pytest
 import meltygui.core.windowing.window_constants as glfw
 from editor_host import Host
 from meltygui.view.common.choice_view import GAP, draw_dropdown, entries, extent, options, shown, submenu
-from meltygui.view.common.value_view import LEAD
+from meltygui import imgui
+from meltygui.view.common.value_view import LEAD, PAD, draw_bool, draw_float, draw_int, draw_str
 
 # A value view's row at the font of the test's ImGui context (ImGui's own, 13 high): what
 # value_view.row() measures there. `value_view.ROW` is the same at the UI font, 18.
@@ -162,3 +163,115 @@ def test_escape_closes_the_innermost_list(host):
     host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
     host.frame()
     assert lists(host) == [] and host.arguments['input_value'] == 1
+
+
+@pytest.mark.parametrize('view, value, extra', [
+    (draw_dropdown, 'Small', {'choices': FLAT}), (draw_str, 'North', {}), (draw_bool, True, {}),
+    (draw_int, 42, {}), (draw_float, 1.5, {})])
+def test_a_wrapping_value_view_is_as_wide_as_its_content(view, value, extra):
+    """width=None takes the content's width (not a 1 px line); fixed stays fixed, 1e8 is wider than wrapped."""
+    def measure(**size):
+        host = Host(lambda **a: view(value, name='v', left=LEFT, top=TOP, **a), **extra, **size)
+        host.frame()
+        try:
+            body = view.__gui_definition__[0]
+            (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
+            return tuple(host.cache.graph.rect(node)[2:])
+        finally:
+            host.close()
+    wrapped = measure(width=None, height=None)
+    assert wrapped[0] >= 20.0 and wrapped[1] == pytest.approx(ROW, abs=1.0)
+    assert measure(width=100.0, height=None) == (100.0, wrapped[1])
+    assert measure(width=None, height=50.0) == (wrapped[0], 50.0)
+    assert measure(width=1e8, height=None)[0] > wrapped[0]
+
+
+def test_a_wrapping_text_of_several_lines_is_as_wide_as_its_caption():
+    """The '(N lines)' after the first line is measured too: wrapping does not clip it."""
+    def wide(value):
+        host = Host(lambda **a: draw_str(value, name='v', left=LEFT, top=TOP, **a), width=None, height=None)
+        host.frame()
+        try:
+            body = draw_str.__gui_definition__[0]
+            (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
+            return host.cache.graph.rect(node)[2]
+        finally:
+            host.close()
+    assert wide('North\nSouth\nEast') > wide('North') + 40.0
+
+
+@pytest.mark.parametrize('view, value', [(draw_int, 12), (draw_float, 0.5)])
+def test_a_wrapping_number_grows_while_it_is_typed(view, value):
+    """The box measures the digits being typed, by the next frame, and Escape brings its width back."""
+    host = Host(lambda **a: view(value, name='v', left=LEFT, top=TOP, **a), width=None, height=None)
+    try:
+        body = view.__gui_definition__[0]
+        wide = lambda: host.cache.graph.rect([n for n, r in host.cache.records.items() if r[2] is body][0])[2]
+        host.frame()
+        before = wide()
+        host.click(LEFT + 5.0, TOP + 5.0)
+        host.frame()
+        host.frame(text='123456789')                    # the click opens the field on its way in
+        host.frame(text='123456789')
+        host.frame()
+        assert wide() == imgui.core._box_text('123456789' * 2).x + 2.0 * PAD     # all of it, nothing typed since
+        host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        host.frame()
+        assert wide() == before
+    finally:
+        host.close()
+
+
+LONG = tuple(f'Item {at}' for at in range(80))     # 80 rows: more than the 600 high test window holds
+
+
+def open_long(host):
+    host.frame(input_value=None, choices=LONG)
+    host.click(*BOX)
+    host.frame()
+    (found,) = lists(host)
+    return found
+
+
+def test_a_list_taller_than_the_window_scrolls_with_the_wheel_and_the_keyboard(host):
+    found = open_long(host)
+    y, tall = host.cache.position(found)[1], host.cache.graph.rect(found)[3]
+    assert tall <= 600.0                                    # it is the window's size, not 80 rows
+    last = (10.0, y + tall - ROW * 0.5)                     # the row at the bottom edge
+    host.frame(last, wheel=-1000.0)                         # the wheel reaches the end
+    host.click(*last)
+    host.frame()
+    assert host.arguments['input_value'] == 'Item 79'
+    found = open_long(host)
+    host.frame((10.0, y + 5.0), wheel=-3.0)                 # a few notches down: the top row moves on
+    host.click(10.0, y + 5.0)
+    host.frame()
+    assert host.arguments['input_value'] in ('Item 3', 'Item 2', 'Item 4') and host.arguments['input_value'] != 'Item 0'
+    found = open_long(host)
+    host.frame(keys=[(glfw.KEY_UP, 0)] * 2)                 # up from the first row wraps to the last, in sight
+    host.click(10.0, y + tall - ROW * 0.5)
+    host.frame()
+    assert host.arguments['input_value'] == 'Item 78'
+
+
+def test_a_long_list_fits_below_the_surface_origin(host):
+    """A surface whose content starts 30 px down (a toolbar above it) leaves that much less room."""
+    host.cache.origin = (0.0, 30.0)
+    host.frame(input_value=None, choices=LONG)
+    host.click(BOX[0], BOX[1] + 30.0)                      # the pointer is in the host's space
+    host.frame()
+    (found,) = lists(host)
+    y, tall = host.cache.position(found)[1], host.cache.graph.rect(found)[3]
+    assert y >= 0.0 and y + tall <= 600.0 - 30.0
+
+
+def test_a_short_list_keeps_its_natural_size(host):
+    host.frame(input_value='Small', choices=FLAT)
+    host.click(*BOX)
+    host.frame()
+    (found,) = lists(host)
+    assert host.cache.graph.rect(found)[2:] == (WIDTH, 3 * ROW)
+    host.frame(row(host, found, 1), wheel=-5.0)             # nothing to scroll
+    host.click(*row(host, found, 1))
+    host.frame()
+    assert host.arguments['input_value'] == 'Medium'
