@@ -1,0 +1,3 @@
+.melty/
+*.pkl
+__pycache__/
