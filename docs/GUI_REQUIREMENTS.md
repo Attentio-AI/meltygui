@@ -28,6 +28,10 @@ contains open questions. A promising prototype alone does not settle them.
   resolved value once drawn. A desktop close request wakes the caller
   after its callback. This extends the December 19 decision and supersedes limiting
   shared object invalidation to one surface within a window tree.
+- **2026-12-20** — Swapping one `@gui` renderer for another with `style(view=...)`
+  keeps the original call's identity, compatible state and desktop window.
+  This extends the desktop style decision above and supersedes separate
+  state for swaps between cached and immediate views.
 - **2026-12-17** — Keep [immediate mode local](DESIGN.md#keep-immediate-mode-local).
   A later call cannot ask an earlier one to leave room. Prefer fixed or
   wrapped controls before a filling control on one line. We declined

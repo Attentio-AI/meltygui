@@ -100,22 +100,20 @@ def same(before, after):
 
 
 def drawer(called, view):
-    """(what runs `view` in place of a call of `called`, whether that is a view of the graph).
-    One `@gui` view in place of another is bound under the identity of the one the code called,
-    so the thing keeps its node and the state it holds across the swap and back
-    (retained_gui_prototype.py: the wrapper rebinds an identity that another view drew). Anything
-    else is called as it is, past its own dispatcher: its rows were found with the call."""
+    """Keep the original identity and let the normal @gui call choose the host.
+    Plain callables bypass their dispatcher since the style rows already matched.
+    """
     theirs, ours = getattr(called, '__gui_definition__', None), getattr(view, '__gui_definition__', None)
     if theirs is not None and ours is not None:
         window = _window.get()
         bindings, cache = getattr(window, 'bindings', None), getattr(window, 'cache', None)
-        if bindings is not None and hasattr(cache, 'gui') and theirs[1].get('use_cache', True) and ours[1].get('use_cache', True):
+        if bindings is not None and hasattr(cache, 'gui'):
             bound = bindings.get((called, view))
             if bound is None:
-                options = {name: option for name, option in ours[1].items() if name not in ('use_cache', 'live')}
-                options['state_id'] = gui_prototype._renderer_name(theirs[0], theirs[1].get('state_id'))
-                bound = bindings[called, view] = cache.gui(ours[0], **options)
-            return bound, True
+                identity = gui_prototype._renderer_name(theirs[0], theirs[1].get('state_id'))
+                bound = bindings[called, view] = gui_prototype._view_call(ours[0], {**ours[1], 'state_id': identity})
+                bound.__name__ = called.__name__
+            return bound, ours[1].get('use_cache', True)
     record = dispatch.recorded(view) if isinstance(view, types.FunctionType) else None
     target = view if record is None else record.defaults(view)
     marks = getattr(view, '__dict__', {})

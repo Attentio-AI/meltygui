@@ -212,7 +212,13 @@ def gui(func=None, *, glfw_window=False, **decoration):
         return host_window(view, **host_options, **{
             name: value for name, value in decoration.items()
             if name not in ('use_cache', 'live', 'inject', 'events', 'state_id', 'no_save')})
+    wrapper = _view_call(func, decoration)
+    VIEWS.add(wrapper)
+    return wrapper
 
+
+def _view_call(func, decoration):
+    """Route a view to its host. Only original views enter VIEWS for style selection."""
     @wraps(func)
     def wrapper(input_value=ABSENT, /, *more, **kwargs):
         window = _window.get()
@@ -243,7 +249,6 @@ def gui(func=None, *, glfw_window=False, **decoration):
 
     wrapper.__gui__ = True
     wrapper.__gui_definition__ = (func, decoration)
-    VIEWS.add(wrapper)
     return wrapper
 
 
