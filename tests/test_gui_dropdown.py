@@ -162,3 +162,87 @@ def test_escape_closes_the_innermost_list(host):
     host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
     host.frame()
     assert lists(host) == [] and host.arguments['input_value'] == 1
+
+
+LONG = tuple(f'Row {at}' for at in range(12))
+SHORT = 100.0                                   # a window with room for about four of the twelve rows
+
+
+@pytest.fixture
+def cramped():
+    host = Host(app, input_value='Row 0', choices=LONG)
+    host.io.display_size = (800, SHORT)
+    host.frame()
+    host.click(*BOX)
+    host.frame()
+    yield host
+    host.io.display_size = (800, 600)
+    host.close()
+
+
+def seen(host, node, at):
+    """The surface position of row `at` of the list `node` as it is scrolled, and whether it is in the window."""
+    x, y = host.cache.position(node)
+    y += at * ROW + ROW * 0.5 - host.cache.states[node].scroll_offset[1]
+    return (x + 10.0, y), y < SHORT
+
+
+def test_a_list_taller_than_its_window_scrolls_with_the_wheel_and_picks_the_scrolled_row(cramped):
+    host = cramped
+    (found,) = lists(host)
+    assert not seen(host, found, 11)[1]         # the last row is out of the window
+    x, y = host.cache.position(found)
+    for _ in range(20):
+        host.frame((x + 10.0, y + 10.0), wheel=-1.0)
+    where, inside = seen(host, found, 11)
+    assert inside                               # the wheel brought it in
+    host.frame(where)                           # hover selects the scrolled row
+    assert host.cache.states[found].index == 11
+    host.click(*where)
+    host.frame()
+    assert host.arguments['input_value'] == 'Row 11' and lists(host) == []
+
+
+def test_down_past_the_bottom_scrolls_the_selected_row_into_view(cramped):
+    host = cramped
+    (found,) = lists(host)
+    for _ in range(11):
+        host.frame(keys=[(glfw.KEY_DOWN, 0)])
+    host.frame()
+    assert host.cache.states[found].index == 11
+    assert seen(host, found, 11)[1]
+
+
+TITLE = 30.0
+
+
+def low(box, tall):
+    """A dropdown at (10, box) in a window `tall` high, open over the twelve rows."""
+    host = Host(lambda **kw: draw_dropdown(kw['input_value'], name='size', choices=LONG, left=LEFT, top=box, width=WIDTH),
+                input_value='Row 0')
+    host.io.display_size = (800, tall + TITLE)        # as in an os_window: the content starts under a title bar
+    host.cache.origin = (0, TITLE)
+    host.frame()
+    host.click(LEFT + 10.0, box + 5.0 + TITLE)
+    host.frame()
+    return host
+
+
+@pytest.mark.parametrize('box', (28.0, 70.0, 120.0))
+def test_the_list_fits_the_window_it_gets_and_the_wheel_reaches_its_last_row(box):
+    tall = 150.0                                        # twelve rows are 204 high: it has to scroll
+    host = low(box, tall)
+    box_bottom = box + ROW
+    try:
+        (found,) = lists(host)
+        x, y = host.cache.position(found)
+        height = host.cache.graph.rect(found)[3]
+        assert 0.0 <= y and y + height <= tall          # the window it gets is inside the surface
+        assert y >= box_bottom or y + height <= box     # and does not cover the box
+        for _ in range(40):
+            host.frame((x + 10.0, y + 5.0 + TITLE), wheel=-1.0)
+        last = y + 12 * ROW - host.cache.states[found].scroll_offset[1]
+        assert last <= tall                             # the last row is whole and inside the surface
+    finally:
+        host.io.display_size = (800, 600)
+        host.close()

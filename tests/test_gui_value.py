@@ -658,3 +658,93 @@ def test_an_immediate_view_builds_its_parameters_too(name):
 
     assert call() == (False, 0) and call(press=True) == (True, 1) and call() == (False, 1)
     assert call(50) == (False, 50) and call() == (False, 1)
+
+
+# --- a value control wraps to its natural width ------------------------------
+import meltygui_imgui as imgui
+from editor_host import Host
+from meltygui.view.common.choice_view import ARROW, draw_dropdown, entries
+from meltygui.view.common.value_view import (DIGITS, LEAD, PAD, draw_bool, draw_float, draw_int, draw_none, draw_str,
+                                              draw_value)
+
+LINE = 13.0 + 2.0 * LEAD            # value_view.row() at the test context's font
+
+
+def text_width(text):
+    return imgui.calc_text_size(text).x
+
+
+def dropdown_width():
+    choices = ('North', 'East')
+    return PAD + max(text_width(c) for c in choices) + PAD + text_width(ARROW) + PAD
+
+
+# view, its value, its extra arguments, the width it wraps to
+CONTROLS = {
+    'dropdown': (draw_dropdown, 'North', {'choices': ('North', 'East')}, dropdown_width),
+    'str': (draw_str, 'Hello world', {}, lambda: text_width('Hello world') + 2.0 * PAD),
+    'int': (draw_int, 12345, {}, lambda: text_width('12345') + 2.0 * PAD),
+    'float': (draw_float, 1.5, {}, lambda: text_width(format(1.5, DIGITS)) + 2.0 * PAD),
+    'bool': (draw_bool, True, {}, lambda: max(text_width(' True'), text_width(' False')) + 2.0 * PAD),
+}
+
+
+def sized(name, **size):
+    view, value, extra, natural = CONTROLS[name]
+    host = Host(lambda **a: view(a.pop('input_value'), name='control', left=10.0, top=10.0, **a),
+                input_value=value, **extra, **size)
+    try:
+        host.frame()
+        body = view.__gui_definition__[0]
+        (node,) = [n for n, record in host.cache.records.items() if record[2] is body]
+        return tuple(host.cache.graph.rect(node)[2:]), natural()
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('name', CONTROLS)
+def test_a_wrapping_value_control_takes_its_natural_width_and_row_height(name):
+    (width, height), natural = sized(name, width=None, height=None)
+    assert width > 2.0 * PAD
+    assert (width, height) == pytest.approx((natural, LINE), abs=1.0)
+
+
+@pytest.mark.parametrize('name', CONTROLS)
+def test_height_wraps_fixed_and_fills_independently_of_width(name):
+    (width, height), natural = sized(name, width=None, height=40.0)
+    assert (width, height) == pytest.approx((natural, 40.0), abs=1.0)
+    assert sized(name, width=120.0, height=None)[0] == pytest.approx((120.0, LINE), abs=1.0)
+    assert sized(name, width=120.0, height=40.0)[0] == (120.0, 40.0)
+    assert sized(name, width=1e8, height=None)[0][0] > natural + 50.0
+
+
+@pytest.mark.parametrize('name, typed, draft', [('str', ' inspector', ' inspectorHello world'),
+                                                  ('int', '123456789', '123456789'),
+                                                  ('float', '123456.789', '123456.789')])
+def test_a_wrapped_box_follows_the_draft_while_it_is_typed(name, typed, draft):
+    view, value, _, _ = CONTROLS[name]
+    host = Host(lambda **a: view(a.pop('input_value'), name='control', left=10.0, top=10.0, **a),
+                input_value=value, width=None, height=None)
+    try:
+        host.frame()
+        body = view.__gui_definition__[0]
+        (node,) = [n for n, record in host.cache.records.items() if record[2] is body]
+        width = lambda: host.cache.graph.rect(node)[2]
+        host.click(15.0, 15.0)
+        host.frame(text=typed)
+        assert width() == pytest.approx(text_width(draft) + 2.0 * PAD, abs=1.0)
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('view, value, shown', [(draw_none, None, 'None'), (draw_value, [1, 2], '[1, 2]')])
+def test_a_wrapping_read_only_value_takes_its_text_width(view, value, shown):
+    host = Host(lambda **a: view(a.pop('input_value'), name='control', left=10.0, top=10.0, **a),
+                input_value=value, width=None, height=None)
+    try:
+        host.frame()
+        body = view.__gui_definition__[0]
+        (node,) = [n for n, record in host.cache.records.items() if record[2] is body]
+        assert host.cache.graph.rect(node)[2] == pytest.approx(text_width(shown) + 2.0 * PAD, abs=1.0)
+    finally:
+        host.close()
