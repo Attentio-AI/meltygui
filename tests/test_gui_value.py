@@ -658,3 +658,51 @@ def test_an_immediate_view_builds_its_parameters_too(name):
 
     assert call() == (False, 0) and call(press=True) == (True, 1) and call() == (False, 1)
     assert call(50) == (False, 50) and call() == (False, 1)
+
+
+# --- width of the built in value views when it wraps (value_view.py `fit`) -------------------------
+import meltygui_imgui as imgui                                                   # noqa: E402
+from editor_host import Host                                                     # noqa: E402
+from meltygui.view.common.value_view import LEAD, LEAST, PAD, draw_bool, draw_float, draw_int, draw_str  # noqa: E402
+
+CHIP_ROW = 13.0 + 2.0 * LEAD                      # a value view's row at the test context's font (13 high)
+WRAPPED = {'bool': (draw_bool, True), 'int': (draw_int, 42), 'float': (draw_float, 0.75), 'str': (draw_str, 'Sunrise')}
+
+
+def sized(view, value, **size):
+    host = Host(lambda input_value=None, **s: view(input_value, name='v', left=10.0, top=10.0, **s),
+                input_value=value, **size)
+    host.frame()
+    body = view.__gui_definition__[0]
+    (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
+    found = tuple(host.cache.graph.rect(node)[2:])
+    host.close()
+    return found
+
+
+@pytest.mark.parametrize('kind', WRAPPED)
+def test_a_wrapping_value_view_is_usable_at_its_natural_width(kind):
+    view, value = WRAPPED[kind]
+    width, height = sized(view, value, width=None, height=None)
+    text = {'bool': ' False', 'int': '42', 'float': '0.75', 'str': 'Sunrise'}[kind]
+    least = imgui.calc_text_size(text).x + 2.0 * PAD
+    assert width >= least - 1.0 and width <= least + imgui.calc_text_size(LEAST).x + 2.0 * PAD
+    assert height == pytest.approx(CHIP_ROW, abs=1.0)
+    assert sized(view, value, width=None, height=50.0)[0] == pytest.approx(width, abs=1.0)    # height does not change it
+
+
+@pytest.mark.parametrize('kind', ['int', 'float', 'str'])
+def test_a_wrapping_field_has_a_clickable_least_width_when_it_is_empty_or_short(kind):
+    view, value = {'int': (draw_int, 0), 'float': (draw_float, 0.0), 'str': (draw_str, '')}[kind]
+    width, _ = sized(view, value, width=None, height=None)
+    assert width >= imgui.calc_text_size(LEAST).x + 2.0 * PAD - 1.0
+
+
+@pytest.mark.parametrize('kind', WRAPPED)
+def test_fixed_and_fill_widths_are_kept_and_height_is_independent(kind):
+    view, value = WRAPPED[kind]
+    assert sized(view, value, width=120.0, height=None) == pytest.approx((120.0, CHIP_ROW), abs=1.0)
+    assert sized(view, value, width=120.0, height=50.0) == (120.0, 50.0)
+    assert sized(view, value, width=None, height=50.0)[1] == 50.0
+    fill = sized(view, value, height=None)
+    assert fill[0] > 150.0 and fill[1] == pytest.approx(CHIP_ROW, abs=1.0)

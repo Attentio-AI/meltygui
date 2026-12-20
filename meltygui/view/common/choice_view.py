@@ -27,7 +27,7 @@ import meltygui_imgui as imgui
 import meltygui.core.windowing.window_constants as glfw
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, high, look, row
+from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, fit, look, row
 
 TINT = SLATE                    # the tint the box's and the list's colours are made from
 GAP = 2.0                       # between the box and the list
@@ -35,6 +35,7 @@ ARROW = ''                     # Font Awesome's chevron, at the box's right e
 MORE = ''                      # and the one at the right end of a row that opens a submenu
 NARROWEST = 120.0               # a submenu is at least this wide
 WIDEST = 420.0                  # and at most this: a longer label is cut
+THUMB = 3.0                     # width of the handle at the right edge of a list that scrolls
 
 
 def entries(choices, label=str):
@@ -85,12 +86,30 @@ def named(choices, value):
     return None
 
 
-@gui(cursor=mouse_cursor.HAND, no_save=('index',))
-def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.0, draw_state=None, cache=None, event=None):
+def _cap(cache, full, below=None):
+    """`full`, or what the surface leaves a popup that tall. Hanging `below` pixels under the running
+    view: the larger of the room under and over it, the framework puts it where it fits. Beside it
+    (None): the surface, it is moved up to fit. A taller list scrolls (`options`)."""
+    tall = imgui.get_io().display_size[1] - cache.origin[1]
+    if tall <= 0.0:
+        return full
+    if below is not None:
+        y = cache.graph.convert_point((0.0, 0.0), source=cache.current, source_content=True)[1]
+        tall = max(tall - y - below, y - GAP)
+    return min(full, max(tall, box_row()))
+
+
+@gui(cursor=mouse_cursor.HAND, no_save=('index', 'shift', 'typed'))
+def options(input_value, choices=(), label=str, index=None, shift=0.0, typed='', width=0.0, height=0.0, draw_state=None,
+            cache=None, event=None):
     """The list under a dropdown, and each submenu of it. Returns (True, choice) in the run one is
-    picked, here or in a submenu."""
+    picked, here or in a submenu. Given less `height` than its rows need, it shows `height` of them:
+    the wheel scrolls (`shift` is the scrolled distance) and the arrows keep the selected row in view.
+    Typing selects the first row that starts with what was typed since it opened (`typed`)."""
     found = entries(choices, label)
     line = box_row()
+    reach = max(len(found) * line - height, 0.0)    # how far it scrolls: 0 for a list that fits
+    fresh = index is None
     if index is None:               # just opened: `index` is not saved. -1: no row is selected
         index = -1
         for at, (_, choice) in enumerate(found):
@@ -103,24 +122,40 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
     for key, mods in event.keys():
         if key == glfw.KEY_DOWN:
             index = (index + 1) % len(found)
+            fresh = True
         elif key == glfw.KEY_UP:
             index = (max(index, 0) - 1) % len(found)
+            fresh = True
         elif key in (glfw.KEY_ENTER, glfw.KEY_KP_ENTER):
             chosen = True
         elif key == glfw.KEY_RIGHT:
             opened = True
         elif key == glfw.KEY_LEFT:
             back = True
+        elif key == glfw.KEY_BACKSPACE:
+            typed = typed[:-1]
+    text = event.text()
+    if text:
+        typed += text
+        start = typed.casefold()
+        for at, (name, _) in enumerate(found):
+            if name.casefold().startswith(start):
+                index, fresh = at, True
+                break
+    if fresh and reach and index >= 0:              # the selected row moved or opened: bring it into view
+        shift = min(max(shift, (index + 1) * line - height), index * line)
+    wheel = event.mouse_wheel() if reach else 0.0   # a list that fits leaves the wheel to what is under it
+    shift = min(max(shift - wheel * line, 0.0), reach)
     # The pointer: the row it moves over is selected, a press picks it.
     pressed = event.left_mouse_down()
-    if pressed or event.mouse_moved():
-        over = min(max(int(event.y // line), 0), len(found) - 1)
+    if pressed or wheel or event.mouse_moved():
+        over = min(max(int((event.y + shift) // line), 0), len(found) - 1)
         if over != index:
             opened = True
         index = over
     if pressed:
         chosen = True
-    draw_state.index = index
+    draw_state.index, draw_state.shift, draw_state.typed = index, shift, typed
     picked = False
     value = input_value
     if index >= 0:
@@ -129,7 +164,7 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
             # The selected row's own list, beside it. Another row selected: this call is not made, and it closes.
             across, down = extent(choice, label)
             picked, value = options(input_value, key=text, popup=chosen or opened, choices=choice, label=label,
-                                    left=width, top=index * line, width=across, height=down)
+                                    left=width, top=index * line - shift, width=across, height=_cap(cache, down))
         elif chosen:
             picked = True
             value = choice
@@ -138,26 +173,41 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
     box(draw_list, table, width, height)
     y = (line - imgui.core._box_text().y) * .5
     more = width - PAD - imgui.core._box_text(MORE).x
+    if reach:
+        draw_list.push_clip_rect(0.0, 0.0, width, height, True)
     for at, (text, choice) in enumerate(found):
+        if reach and not shift - line < at * line < shift + height:
+            continue
+        top = at * line - shift
         if at == index:
-            draw_list.add_rect_filled(0.0, at * line, width, (at + 1) * line, table.select, ROUND)
-        draw_list.add_text(PAD, at * line + y, table.text, text)
+            draw_list.add_rect_filled(0.0, top, width, top + line, table.select, ROUND)
+        draw_list.add_text(PAD, top + y, table.text, text)
         if submenu(choices, choice):
-            draw_list.add_text(more, at * line + y, table.dim, MORE)
+            draw_list.add_text(more, top + y, table.dim, MORE)
+    if reach:
+        draw_list.pop_clip_rect()
+        thumb = max(height * height / (reach + height), THUMB * 4.0)    # a slim handle shows the list scrolls
+        start = shift / reach * (height - thumb)
+        draw_list.add_rect_filled(width - THUMB - 2.0, start, width - 2.0, start + thumb, table.dim, THUMB * .5)
     if picked or back:
         cache.focus.close()         # the keyboard returns to whoever had it
     return picked, value
 
 
 @gui(cursor=mouse_cursor.HAND, height=None)
-def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, canvas=None, event=None):
+def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, canvas=None, cache=None, event=None):
     """Returns (True, choice) in the run another one is picked. The box shows what the list
     returned, so a pick is seen in the run it is made in."""
-    height = high(height, canvas)
+    # A wrapping box fits its longest label (and the one shown, which may be in a submenu), PAD around it, and its arrow.
+    labels = lambda: [text for text, _ in entries(choices, label)] + [shown(choices, input_value, label)]
+    width, height = fit(width, height, canvas, lambda: max(imgui.core._box_text(text).x for text in labels())
+                        + imgui.core._box_text(ARROW).x + 3.0 * PAD)
     pressed = event.left_mouse_down()
     hot = event.is_hovered()
+    below = height + GAP
     picked, value = options(input_value, name='options', popup=pressed, choices=choices, label=label,
-                            left=0.0, top=height + GAP, width=width, height=len(choices) * max(row(1), box_row()))
+                            left=0.0, top=below, width=width,
+                            height=_cap(cache, len(choices) * max(row(1), box_row()), below))
     table = look(TINT)
     fill = table.field
     if hot:
