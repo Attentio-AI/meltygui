@@ -21,6 +21,7 @@ from typing import Any, Optional
 
 import pytest
 
+import meltygui.core.windowing.window_constants as glfw
 from meltygui.core.conversion.dict_conversion import DictConversion
 from meltygui.core.conversion.load_save_v2 import dumps, loads
 from meltygui.core.rendering.gui_prototype import _bind_native, _new_native, constructor
@@ -658,3 +659,79 @@ def test_an_immediate_view_builds_its_parameters_too(name):
 
     assert call() == (False, 0) and call(press=True) == (True, 1) and call() == (False, 1)
     assert call(50) == (False, 50) and call() == (False, 1)
+
+
+# --- the built in value views, wrapped, fixed and filling ---------------------
+BUILT_IN = [('draw_bool', True), ('draw_int', 42), ('draw_float', .75), ('draw_str', 'Sunrise')]
+
+
+def built_in(name, value, **arguments):
+    """A host with the built in view `name` at (10, 10), and the size of the view's box."""
+    from editor_host import Host
+    from meltygui.view.common import value_view
+    view = getattr(value_view, name)
+    host = Host(lambda input_value=None, **kw: view(input_value, name='v', left=10., top=10., **kw),
+                input_value=value, **arguments)
+    host.frame()
+    body = view.__gui_definition__[0]
+
+    def size():
+        (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
+        return tuple(host.cache.graph.rect(node)[2:])
+    return host, size
+
+
+@pytest.mark.parametrize('name, value', BUILT_IN)
+def test_a_wrapping_width_is_what_the_value_needs(name, value):
+    import meltygui_imgui as imgui
+    from meltygui.view.common.value_view import LEAST, PAD
+    host, size = built_in(name, value, width=None)
+    try:
+        shown = {True: ' False', 42: '42', .75: '0.75', 'Sunrise': 'Sunrise'}[value]
+        wide, high = size()
+        text = max(imgui.calc_text_size(shown).x, imgui.calc_text_size(LEAST).x)      # a short number has this much
+        assert wide == pytest.approx(text + 2. * PAD, abs=3.) and high > 10.
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('name, value', [('draw_int', 0), ('draw_float', 0.), ('draw_str', '')])
+def test_a_wrapped_empty_value_can_still_be_clicked(name, value):
+    host, size = built_in(name, value, width=None)
+    try:
+        assert size()[0] >= 24.
+        host.click(10. + size()[0] - 4., 10. + 8.)
+        typed = host.frame(text='7')
+        assert (typed if name == 'draw_str' else host.frame(keys=[(glfw.KEY_ENTER, 0)])) == (True, type(value)('7'))
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('name, value', BUILT_IN)
+def test_a_fixed_and_a_filling_width_stay_as_asked(name, value):
+    for asked, wide in ((120., 120.), (1e8, None)):
+        host, size = built_in(name, value, width=asked)
+        try:
+            got = size()[0]
+            assert got == wide if wide else got > 400.
+        finally:
+            host.close()
+
+
+def test_a_wrapped_chip_flips_on_a_press_on_its_label():
+    host, size = built_in('draw_bool', False, width=None)
+    try:
+        assert host.frame((10. + size()[0] - 6., 10. + 8.), True) == (True, True)
+    finally:
+        host.close()
+
+
+def test_a_wrapped_text_grows_with_what_is_typed():
+    host, size = built_in('draw_str', 'ab', width=None)
+    try:
+        before = size()[0]
+        host.click(10. + before - 4., 10. + 8.)
+        host.frame(text='cdefghij')
+        assert host.result == (True, 'abcdefghij') and size()[0] > before + 20.
+    finally:
+        host.close()

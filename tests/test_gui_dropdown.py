@@ -162,3 +162,262 @@ def test_escape_closes_the_innermost_list(host):
     host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
     host.frame()
     assert lists(host) == [] and host.arguments['input_value'] == 1
+
+
+# A short window: 40 rows do not fit above or below the box, so the list scrolls.
+SHORT = 200.0
+LOW = 120.0
+LONG = tuple(f'Item {at}' for at in range(40))
+
+
+def low(input_value=None, choices=LONG):
+    return draw_dropdown(input_value, name='size', choices=choices, left=LEFT, top=LOW, width=WIDTH)
+
+
+@pytest.fixture
+def short():
+    from meltygui_imgui import get_io
+    io = get_io()
+    before = io.display_size
+    io.display_size = (800, SHORT)
+    host = Host(low, input_value='Item 0', choices=LONG)
+    host.frame()
+    yield host
+    host.close()
+    io.display_size = before
+
+
+def opened(host):
+    host.click(LEFT + 10.0, LOW + 5.0)
+    host.frame()
+    (found,) = lists(host)
+    return found
+
+
+def offset(host, node):
+    return getattr(host.cache.states[node], 'offset', 0.0)
+
+
+def middle(host, node):
+    """A point inside the list `node`, whatever its offset."""
+    x, y = host.cache.position(node)
+    return x + 10.0, y + host.cache.graph.rect(node)[3] * 0.5
+
+
+def at_row(host, node, at):
+    """The surface position of row `at` of a list scrolled to its offset."""
+    x, y = host.cache.position(node)
+    return x + 10.0, y + at * ROW - offset(host, node) + ROW * 0.5
+
+
+def test_a_long_list_stays_in_the_window(short):
+    found = opened(short)
+    x, y = short.cache.position(found)
+    height = short.cache.graph.rect(found)[3]
+    assert y >= 0.0 and y + height <= SHORT
+    assert height < len(LONG) * ROW
+
+
+def test_the_wheel_scrolls_to_the_last_row_and_a_press_picks_it(short):
+    found = opened(short)
+    for _ in range(40):
+        short.frame(middle(short, found), wheel=-1.0)
+    x, y = short.cache.position(found)
+    height = short.cache.graph.rect(found)[3]
+    assert offset(short, found) == pytest.approx(len(LONG) * ROW - height)      # not further
+    last = at_row(short, found, len(LONG) - 1)
+    assert y < last[1] < min(y + height, SHORT)
+    short.frame(last)
+    short.click(*last)
+    short.frame()
+    assert short.arguments['input_value'] == 'Item 39' and lists(short) == []
+
+
+def test_the_wheel_does_not_go_past_the_first_row(short):
+    found = opened(short)
+    short.frame(middle(short, found), wheel=1.0)
+    assert offset(short, found) == 0.0
+
+
+def test_the_pointer_selects_the_row_under_it_after_scrolling(short):
+    found = opened(short)
+    short.frame(middle(short, found), wheel=-3.0)
+    assert offset(short, found) > 0.0
+    short.frame(at_row(short, found, 12))
+    assert short.cache.states[found].index == 12
+    short.frame(at_row(short, found, 12), wheel=-1.0)        # the pointer still, the rows move
+    assert short.cache.states[found].index > 12
+
+
+def test_the_keyboard_keeps_the_selected_row_in_view(short):
+    found = opened(short)
+    short.frame(keys=[(glfw.KEY_UP, 0)])                     # the first row's neighbour above: the last row
+    short.frame()
+    assert short.cache.states[found].index == len(LONG) - 1
+    x, y = short.cache.position(found)
+    height = short.cache.graph.rect(found)[3]
+    assert y < at_row(short, found, len(LONG) - 1)[1] < min(y + height, SHORT)
+    for _ in range(len(LONG)):
+        short.frame(keys=[(glfw.KEY_DOWN, 0)])              # wraps to the first
+    short.frame()
+    index = short.cache.states[found].index
+    assert y < at_row(short, found, index)[1] < min(y + height, SHORT)
+    short.frame(keys=[(glfw.KEY_ENTER, 0)])
+    short.frame()
+    assert short.arguments['input_value'] == LONG[index] and lists(short) == []
+
+
+def test_a_submenu_follows_its_scrolled_row(short):
+    choices = {f'Item {at}': at for at in range(30)}
+    choices['More'] = {'Huge': 9, 'Deeper': 10}
+    host_choices = choices
+    short.frame(input_value=0, choices=host_choices)
+    found = opened(short)
+    for _ in range(40):
+        short.frame(middle(short, found), wheel=-1.0)
+    assert at_row(short, found, 30)[1] < SHORT              # the row is on the window
+    short.frame(at_row(short, found, 30))
+    short.frame()
+    first, second = lists(short)
+    _, y = short.cache.position(found)
+    row_top = at_row(short, found, 30)[1] - ROW * 0.5
+    down = short.cache.graph.rect(second)[3]
+    assert short.cache.position(second)[1] == pytest.approx(min(row_top, SHORT - down))
+    short.frame(at_row(short, second, 1))
+    short.click(*at_row(short, second, 1))
+    short.frame()
+    short.frame()
+    assert short.arguments['input_value'] == 10 and lists(short) == []
+
+
+def test_a_list_with_more_room_above_opens_above():
+    from meltygui_imgui import get_io
+    io = get_io()
+    before = io.display_size
+    io.display_size = (800, SHORT)
+    host = Host(low, input_value='Item 0', choices=LONG[:6])
+    try:
+        host.frame()
+        host.click(LEFT + 10.0, LOW + 5.0)
+        host.frame()
+        (found,) = lists(host)
+        x, y = host.cache.position(found)
+        assert y + host.cache.graph.rect(found)[3] <= LOW and y >= 0.0
+    finally:
+        host.close()
+        io.display_size = before
+
+
+def test_a_list_that_fits_does_not_scroll(host):
+    host.click(*BOX)
+    host.frame()
+    (found,) = lists(host)
+    host.frame(row(host, found, 0), wheel=-3.0)
+    assert offset(host, found) == 0.0
+
+
+def test_a_wrapping_width_is_the_longest_choice_and_its_arrow():
+    from meltygui.view.common.choice_view import ARROW
+    from meltygui.view.common.value_view import PAD
+    import meltygui_imgui as imgui
+    host = Host(lambda input_value=None, **kw: draw_dropdown(input_value, name='size', choices=FLAT, left=LEFT, top=TOP,
+                                                              width=None, **kw), input_value='Small')
+    try:
+        host.frame()
+        body = draw_dropdown.__gui_definition__[0]
+        (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
+        wide = host.cache.graph.rect(node)[2]
+        longest = max(imgui.calc_text_size(text).x for text in FLAT)
+        assert wide == pytest.approx(3. * PAD + longest + imgui.calc_text_size(ARROW).x, abs=3.)
+        host.click(LEFT + 10., TOP + 8.)
+        host.frame()
+        assert lists(host)                               # a press on the narrow box opens the list
+    finally:
+        host.close()
+
+
+# Type to jump: the text typed in the open list selects the next row it starts.
+NAMES = ('Fire', 'Ice', 'Moss', 'Rust linear', 'Rust diverging', 'Rust cyclic', 'Tide')
+
+
+class Clock:
+    """The burst's clock, driven by the test; `reads` counts how often the list looked at it."""
+
+    def __init__(self):
+        self.now, self.reads = 100.0, 0
+
+    def __call__(self):
+        self.reads += 1
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    from meltygui.view.common import choice_view
+    found = Clock()
+    monkeypatch.setattr(choice_view, 'monotonic', found, raising=False)
+    return found
+
+
+@pytest.fixture
+def names(clock):
+    host = Host(app, input_value='Fire', choices=NAMES)
+    host.frame()
+    host.click(*BOX)
+    host.frame()
+    yield host
+    host.close()
+
+
+def selected(host):
+    (found,) = lists(host)
+    return host.cache.states[found].index
+
+
+def test_a_letter_selects_the_next_row_it_starts_and_the_same_letter_cycles(names, clock):
+    names.frame(text='r')
+    assert selected(names) == 3
+    names.frame(text='R')                       # the same letter again, in the burst: the next one
+    assert selected(names) == 4
+    names.frame(text='r')
+    names.frame(text='r')
+    assert selected(names) == 3                 # around to the first, from the last
+
+
+def test_a_burst_extends_the_prefix_and_keeps_the_row_that_still_matches(names, clock):
+    names.frame(text='rust d')
+    assert selected(names) == 4
+    names.frame(text='i')                       # no row starts "rust di": the selection stays
+    names.frame(text='v')
+    assert selected(names) == 4
+
+
+def test_a_pause_starts_a_new_burst(names, clock):
+    names.frame(text='r')
+    clock.now += 0.1
+    names.frame(text='u')
+    assert selected(names) == 3                 # "ru"
+    clock.now += 5.0
+    names.frame(text='u')                       # "u" alone, nothing starts it
+    assert selected(names) == 3
+    names.frame(text='t')                       # "ut": nothing
+    clock.now += 5.0
+    names.frame(text='t')                       # a new "t": Tide
+    assert selected(names) == 6
+    names.frame(keys=[(glfw.KEY_ENTER, 0)])
+    names.frame()
+    assert names.arguments['input_value'] == 'Tide' and lists(names) == []
+
+
+def test_nothing_reads_the_clock_while_idle(names, clock):
+    for _ in range(5):
+        names.frame()
+    assert clock.reads == 0
+
+
+def test_typing_reveals_the_row_in_a_short_window(short, clock):
+    found = opened(short)
+    short.frame(text='item 39')
+    assert short.cache.states[found].index == 39
+    x, y = short.cache.position(found)
+    assert y < at_row(short, found, 39)[1] < min(y + short.cache.graph.rect(found)[3], SHORT)
