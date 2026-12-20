@@ -169,6 +169,11 @@ def draw_tabs(input_value: object = None, options=(), label=..., *, name: str = 
     Tabs flow onto new rows as needed. A fixed height keeps them on one row."""
 
 
+def draw_text(input_value: str = '', *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Draw `input_value`, wrapped at `width`. Use width=None for a label that is only as wide as
+    its text, up to the room it has. Read only: returns nothing."""
+
+
 def draw_texture(input_value: str = ..., tile: Tile = ..., color=(0.5, 0.5, 0.5, 0.25), scale=16.0, size=1.0, angle=0.0, owned=False, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """The pattern `input_value` (one of `KINDS`) over the whole view, in `color`: marks `scale`
     apart and `size` across, in logical pixels, turned by `angle` degrees. A kind that is not

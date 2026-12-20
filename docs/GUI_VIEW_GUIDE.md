@@ -93,6 +93,7 @@ expressions within an app.
 | Edit a scalar | `draw_bool(on)`, `draw_int(count)`, `draw_float(gain)`, `draw_str(title)` |
 | Choose one | `draw_dropdown(value, choices=items)`, `draw_enum(mode)` |
 | Choose a preset | `draw_tabs(preset, options=presets)` |
+| Show a label or paragraph | `draw_text(notes)` wraps to the pane, `draw_text('Gain', width=None)` |
 | Inspect values | `draw_any(value)`, `draw_collection(mapping)` |
 | Inspect and edit code | `draw_any(source)`, `draw_editor(source)` on the same [Source](NATIVE_EDITOR.md) |
 | Pick a color | `draw_color(rgb)` for a chip, `draw_color_picker(rgb)` for the field |
