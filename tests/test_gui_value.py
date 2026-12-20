@@ -658,3 +658,18 @@ def test_an_immediate_view_builds_its_parameters_too(name):
 
     assert call() == (False, 0) and call(press=True) == (True, 1) and call() == (False, 1)
     assert call(50) == (False, 50) and call() == (False, 1)
+
+
+@pytest.mark.parametrize('value', ['', 'Some text', True, 12345, 1.5])
+def test_a_wrapping_width_is_usable_in_every_value_view(value):
+    from editor_host import Host
+    from meltygui.view.common.value_view import draw_bool, draw_float, draw_int, draw_str
+    view = {str: draw_str, bool: draw_bool, int: draw_int, float: draw_float}[type(value)]
+    host = Host(lambda input_value=None: view(input_value, name='v', left=10.0, top=10.0, width=None, height=None),
+                input_value=value)
+    host.frame()
+    body = view.__gui_definition__[0]
+    (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
+    across, down = host.cache.graph.rect(node)[2:]
+    host.close()
+    assert across >= 24.0 and down >= 13.0
