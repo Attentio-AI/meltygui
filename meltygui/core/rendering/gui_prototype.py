@@ -167,7 +167,9 @@ def gui(func=None, *, glfw_window=False, **decoration):
     the caller's, never copied to the state or saved. ``glfw_window=True`` hosts
     this function as an OS window; ``@os_window`` is the convenient spelling.
     Pass ``os_window=True`` on a view call to open a separate desktop window.
-    Its caller receives edits on the next run. Supply the starting size via
+    The window inherits the caller's styles. Its caller receives edits on
+    the next run and can read an omitted input once the window has drawn.
+    Supply the starting size via
     ``initial``, raise it with ``open_requested=True`` and handle desktop
     close requests with ``on_close(surface)``.
     ``use_cache=False`` draws an immediate host/toolbar body. Other views retain

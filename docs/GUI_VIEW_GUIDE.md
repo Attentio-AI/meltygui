@@ -267,10 +267,13 @@ frame after release, the render thread can request it once with
 Use bare `@os_window` for the desktop root. Use `melty_window=True` for a
 floating child inside it. Use
 `viewer(value, key=seat, name=seat, os_window=True)` for a separate desktop
-window. Its caller receives edits on its next run. Use `initial` for width
+window. It keeps the call's arguments and enclosing styles. Its caller
+receives edits on its next run. With no input, the value is `None` until
+the window draws, then the view's resolved value. Use `initial` for width
 and height. The compositor positions it. Pass `open_requested=True` on
-a repeat click to raise it on Hyprland. Use `on_close(surface)` to remove
-the call from the caller's next run. Omitting the call closes the window,
+a repeat click to raise it on Hyprland. The view can read its `name`.
+A desktop close request calls `on_close(surface)` and wakes the caller.
+Return `False` to keep the window open. Omitting the call closes the window,
 and closing its parent dismisses it without changing saved open state.
 
 Supply starting geometry once on a floating child through
@@ -296,9 +299,10 @@ list or callback on every call can keep a view busy.
 
 Return `(True, obj)` when a view edits its input in place. When other
 code mutates an ordinary object, call `cache.invalidate(obj)` there.
-Both reach views in that cache that receive the object directly, even
-as a secondary argument like `options=records`. For a change inside a
-plain container, invalidate the container passed to the view.
+Both reach views under the same desktop root, including child windows,
+that receive the object directly, even as a secondary argument like
+`options=records`. For a change inside a plain container, invalidate
+the container passed to the view.
 
 `Source` and [LiveDict](APPS.md#share-a-computed-result) wake their own
 readers. Avoid blanket invalidation and cache overrides. Show failures

@@ -159,6 +159,7 @@ class RetainedGui:
         self.uniques = {}
         self.caller_keys = {}
         self.graph = RetainedGraph()
+        self._windows = {}  # Cache -> immediate root arguments, shared by one desktop window tree.
         # Remembered resolutions of repeated declarations, declared natively.
         self.declared = Declarations(self.graph, self.identities, self.imgui)
         self.declared.exempt(PLACED)
@@ -295,6 +296,13 @@ class RetainedGui:
     def associate(self, value, node=None):
         self.graph.associate(node or self.current, _alias(value), ABSENT if value is None else value)
 
+    def _join_window(self, parent, value, arguments, retained):
+        # Immediate roots have no graph node. Track their arguments with the same alias rules.
+        if self._windows is not parent._windows:
+            self._windows = parent._windows
+            self._windows.setdefault(parent, ())
+        self._windows[self] = () if retained else _references(value, arguments, arguments)
+
     def invalidate(self, value):
         """Objects, paths, functions and returned native drawstates are aliases."""
         self.geometry.frozen.clear()
@@ -309,6 +317,13 @@ class RetainedGui:
     def _invalidate(self, value, sender=0):
         """Outside a frame the graph can mark every reader in one call."""
         alias = _alias(value)
+        # Other windows are between frames. Only this graph has a sender or needs pacing.
+        if self._windows and type(value) not in _SCALARS and not isinstance(value, (FunctionType, Path)):
+            for cache, inputs in self._windows.items():
+                if cache is not self and (cache.graph.invalidate(alias, 0) or alias in inputs):
+                    cache.geometry.frozen.clear()
+                    if cache.request_frame:
+                        cache.request_frame()
         if not self.paced or (not sender and not self.stack and self.frame_roots is None):
             return self.graph.invalidate(alias, sender)
         count = 0
@@ -391,7 +406,7 @@ class RetainedGui:
         return self.wakers(self, node)
 
     @contextmanager
-    def frame(self):
+    def frame(self, context=relative_style.ROOT):
         """Reconcile declarations made by the external, uncached host."""
         if self.frame_roots is not None:
             raise RuntimeError('nested retained host frame')
@@ -412,7 +427,7 @@ class RetainedGui:
         self.frame_roots = set()
         # The font an immediate root's `@style` gives, for the text its body draws.
         self.levels.readers.pop(0, None)
-        lettered = bool(relative_style.STYLES) and self.levels.enter()
+        styled = (context is not relative_style.ROOT or bool(relative_style.STYLES)) and self.levels.enter(context)
         try:
             yield self
         except BaseException:
@@ -425,7 +440,7 @@ class RetainedGui:
                 self.graph.retire(node)
             self.root_ids = self.frame_roots
         finally:
-            if lettered:
+            if styled:
                 self.levels.leave()
             self.frame_roots = None
             if relative_style.EDITS[0] != self.levels.edits and self.request_frame:
@@ -1601,6 +1616,7 @@ class RetainedGui:
 
     def close(self):
         if not self.closed:
+            self._windows.pop(self, None)
             self.prepare_save()
             self.graph.clear()
             self._retire()

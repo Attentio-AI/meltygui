@@ -1,11 +1,13 @@
 """A view declared by one window and drawn in another, on the same render thread."""
 from meltygui.core.rendering.gui_prototype import ABSENT
 from meltygui.core.rendering.retained_gui_prototype import _same
+from meltygui.core.styling import relative_style
 
 
 class ChildWindow:
     surface = None
     edit = None
+    resolved = None
     state = None
 
     def __init__(self, cache, unique, title, view):
@@ -21,13 +23,16 @@ class ChildWindow:
         self.raise_requested = arguments.pop('open_requested', False)
         self.on_close = arguments.pop('on_close', None)
         extras = arguments.get('return_extras', False)
-        arguments.update(key=self.key, value=value)
-        if self.surface and not self.surface.closed:
-            if (self.arguments.keys() != arguments.keys()
-                    or any(not _same(v, self.arguments[k]) for k, v in arguments.items())):
-                self.surface.request_frame()
-            self.surface.on_close = self.on_close
-        self.arguments = arguments
+        arguments['key'] = self.key
+        context = relative_style.NOW[0]
+        if self.surface and not self.surface.closed and (
+                context is not self.context or not _same(value, self.value)
+                or self.arguments.keys() != arguments.keys()
+                or any(not _same(v, self.arguments[k]) for k, v in arguments.items())):
+            self.surface.request_frame()
+        self.context, self.value, self.arguments = context, value, arguments
+        if value is not ABSENT:
+            self.resolved = None
         if self.edit is not None:
             edit, self.edit = self.edit, None
             # Ask for the caller's accepted value before the next input reaches the child.
@@ -36,7 +41,7 @@ class ChildWindow:
             else:
                 self.cache.wake_next(self.owner)
         else:
-            edit = False, None if value is ABSENT else value
+            edit = False, self.resolved if value is ABSENT else value
         return (*edit, self.state) if extras else edit
 
     def retired(self):
@@ -52,7 +57,7 @@ class ChildWindow:
         self.last_run = self.cache.executor.runs
         if self.surface is None or (self.surface.closed and self.raise_requested):
             state = root_surface_state(Surface.session, self.key) if Surface.session else None
-            self.surface = Surface(self.title, self.draw, state=state, on_close=self.on_close,
+            self.surface = Surface(self.title, self.draw, state=state, on_close=self.closing,
                                    width=self.initial.get('width', 640), height=self.initial.get('height', 480))
             self.surface.request_frame()
         elif self.raise_requested and not self.surface.closed:
@@ -61,15 +66,27 @@ class ChildWindow:
 
     def draw(self, surface):
         from meltygui.core.rendering.gui_window_prototype import draw_gui_surface
-        result = draw_gui_surface(surface, self.view, self.arguments)
+        result = draw_gui_surface(surface, self.view, self.arguments, child=self)
         changed, value = result[:2]
         self.state = result[2] if len(result) > 2 else None
         if changed:
             self.edit = True, value
-            if self.owner is None:
-                self.cache.request_frame()
-            else:
-                self.cache.wake(self.owner)
+        elif self.value is not ABSENT or _same(value, self.resolved):
+            return
+        if self.value is ABSENT:
+            self.resolved = value
+        self.wake()
+
+    def closing(self, surface):
+        answer = self.on_close(surface) if self.on_close is not None else None
+        self.wake()
+        return answer
+
+    def wake(self):
+        if self.owner is None:
+            self.cache.request_frame()
+        else:
+            self.cache.wake(self.owner)
 
     def close(self):
         if self.surface:

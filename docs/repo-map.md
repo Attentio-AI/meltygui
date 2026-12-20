@@ -10,6 +10,7 @@ the frame sequence and [Contributing](../CONTRIBUTING.md) for ownership.
 |---|---|
 | A view | `view/common/<thing>_view.py`, then run `stubs.py` |
 | `@gui` and `@os_window` | `core/rendering/gui_prototype.py`, `core/rendering/retained_gui_prototype.py`, `native/gui_prototype/src/` |
+| Views opened with `os_window=True` | `core/rendering/gui_child_window.py`, `core/rendering/gui_window_prototype.py`, `tests/test_gui_window_prototype.py` |
 | Rows, columns and tiles | `core/rendering/gui_layout_prototype.py`, `core/layout/edge_constraints.py`, `view/common/tiles_view.py` |
 | `@save` and saved sessions | `core/runtime/app_save.py`, `core/runtime/app_session.py`, `core/conversion/load_save_v2.py` |
 | `Source` and `Source.tree` | `model/source_model.py`, `model/source_file_model.py`, `model/tree_model.py`, `native/source/src/` |

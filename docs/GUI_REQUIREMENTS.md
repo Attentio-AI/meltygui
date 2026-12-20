@@ -23,6 +23,11 @@ contains open questions. A promising prototype alone does not settle them.
   desktop window on demand. This supersedes the restriction to startup
   roots for native windows. Keep `melty_window=True` for in-app windows.
   The calling view owns the window and receives its edits on the next run.
+- **2026-12-20** — Moving a call to `os_window=True` keeps its arguments
+  (including `name`) and enclosing styles. Omitted inputs return their
+  resolved value once drawn. A desktop close request wakes the caller
+  after its callback. This extends the December 19 decision and supersedes limiting
+  shared object invalidation to one surface within a window tree.
 - **2026-12-17** — Keep [immediate mode local](DESIGN.md#keep-immediate-mode-local).
   A later call cannot ask an earlier one to leave room. Prefer fixed or
   wrapped controls before a filling control on one line. We declined
