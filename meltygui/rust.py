@@ -24,6 +24,8 @@ CORE = {
 VIEWS = {
     'draw_bool': 'meltygui.view.common.value_view',
     'draw_button': 'meltygui.view.common.button_view',
+    'draw_chip': 'meltygui.view.common.chips_view',
+    'draw_chips': 'meltygui.view.common.chips_view',
     'draw_collection': 'meltygui.view.common.dict_view',
     'draw_color': 'meltygui.view.common.color_picker_view',
     'draw_color_picker': 'meltygui.view.common.color_picker_view',
@@ -35,6 +37,8 @@ VIEWS = {
     'draw_function': 'meltygui.view.common.function_view',
     'draw_int': 'meltygui.view.common.value_view',
     'draw_none': 'meltygui.view.common.value_view',
+    'draw_run_picker': 'meltygui.view.common.run_picker_view',
+    'draw_sparkline': 'meltygui.view.common.sparkline_view',
     'draw_str': 'meltygui.view.common.value_view',
     'draw_tab': 'meltygui.view.common.tabs_view',
     'draw_tabs': 'meltygui.view.common.tabs_view',
