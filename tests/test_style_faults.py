@@ -31,36 +31,9 @@ def uncollected():
         gc.enable()
 
 
-@pytest.fixture
-def freed(monkeypatch, uncollected):
-    """The addresses of the rules that end while the collector is off, as the binding is told them
-    (`forget_style`)."""
-    gone, forget = [], imgui.forget_style
-    monkeypatch.setattr(imgui, 'forget_style', lambda address: (gone.append(address), forget(address)))
-    return gone
-
-
 def held(refs):
     """Which of the things behind these weak references are still there."""
     return [ref() is not None for ref in refs]
-
-
-@pytest.mark.style_internal
-def test_the_rules_a_surface_kept_go_with_it(rules, freed):
-    """A surface keeps the rows its views pushed in their last run. It goes, and they go with it:
-    its recorders do not hold it in a cycle that waits for the collector."""
-    owner, levels = base.surface({1: 0})
-    rules['app:view1'] = base.row(lambda parent, delta: parent)
-    scope = owner.captures[1]
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    owner.stack.append(1)
-    with style(background=lambda parent, delta: parent + delta + 0.25):
-        pushed = id(scope.told[-1][1])
-    owner.stack.pop()
-    scope.end_view(True)
-    assert freed == []                      # kept for the next run to compare with
-    del scope, owner, levels
-    assert freed == [pushed]
 
 
 def test_a_closed_surface_keeps_no_rule(rules, uncollected, monkeypatch):
@@ -150,13 +123,13 @@ def test_a_table_goes_with_the_last_style_that_holds_it(rules, uncollected):
 
 @pytest.mark.style_internal
 def test_a_table_keeps_a_step_for_a_thing_a_row_names(rules):
-    """What makes the case above one about steps: stock's table keeps them on itself."""
+    """The context holds steps until its last user leaves."""
     def chip():
         return 'drawn'
     outer = style(inside={chip: style(background=lambda parent, delta: parent + delta + 0.0625)})
     with outer:
         chip()
-    assert outer.inside.steps
+        assert relative_style.NOW[0].steps
 
 
 def test_the_row_a_table_gives_a_view_does_not_keep_the_table(rules, uncollected, monkeypatch):
@@ -198,38 +171,25 @@ def test_the_row_a_table_gives_a_view_does_not_keep_the_table(rules, uncollected
 # --- What a block costs: a push that is as it was makes nothing ------------------------------------
 
 @pytest.mark.style_internal
-def test_a_block_that_opens_again_as_it_was_keeps_its_row(rules):
-    """The very style, pushed at the same place of a body over the same row and under the same
-    table as in the last run, has the row of that run: nothing is made for it. Another table (a
-    rule of `inside` that answers anew) or another row under it makes another."""
-    owner, levels = base.surface({1: 0})
-    rules['app:view1'] = base.row(lambda parent, delta: parent)
-    scope, more = owner.captures[1], [{}]
+def test_a_block_that_opens_again_as_it_was_keeps_its_context(rules):
     lift = style(background=lambda parent, delta: parent + delta + 0.1)
     other = style(radius=lambda parent: parent + 1.0)
-    asks = style(inside=lambda parent: parent | more[0])
+    more = {}
+    asks = style(inside=lambda parent: parent | more)
 
     def run(outer):
-        scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        owner.stack.append(1)
-        with outer:
-            with asks:
-                rows = list(levels.stacks[1])
-        owner.stack.pop()
-        scope.end_view(True)
-        return rows
+        with outer, asks:
+            return relative_style.NOW[0]
 
-    run(lift)
-    first = run(lift)                       # (a body that pushed other styles than in its last run runs once in full)
-    again = run(lift)
-    assert again[0] is first[0] and again[1] is first[1]
-    more[0] = {float: lift}
-    asked = run(lift)                       # the rule answers another table: the block's row is another
-    assert asked[0] is first[0] and asked[1] is not first[1] and asked[1]['inside'] is not first[1]['inside']
-    assert run(lift)[1] is asked[1]
-    under = run(other)                      # another style under it: both rows are others
-    assert under[0] is not first[0] and under[1] is not asked[1] and under[1]['radius'] is other.radius
-    assert relative_style.OPEN[0] == 0
+    first = run(lift)
+    assert run(lift) is first
+    more[float] = lift
+    asked = run(lift)
+    assert asked.parent is first.parent and asked.table is not first.table
+    assert run(lift) is asked
+    under = run(other)
+    assert under.parent is not asked.parent and under.layers[0] is other.layer()
+    assert relative_style.NOW[0] is relative_style.ROOT
 
 
 def test_a_surface_with_no_table_and_no_effect_asks_nothing_once_a_frame(stage):
@@ -255,41 +215,6 @@ def test_a_surface_with_no_table_and_no_effect_asks_nothing_once_a_frame(stage):
     del asked[:]
     stage.frame()
     assert not asked                                    # the block is gone: nothing is asked
-
-
-@pytest.mark.style_internal
-def test_what_a_frame_asks_of_the_styles_hangs_on_one_flag(rules):
-    """What the new code asks once a frame (the rule of a block's table, a look that moves, a
-    table a body left in force) hangs on one flag of the surface, which a frame tests and no
-    more. Colour rules and blocks without a table leave it down; a table that a rule answers
-    raises it for as long as the block is there."""
-    owner, levels = base.surface({1: 0})
-    rules['app:view1'] = base.row(lambda parent, delta: parent)
-    scope, asked = owner.captures[1], []
-    lift = style(background=lambda parent, delta: parent + delta + 0.1)
-    asks = style(inside=lambda parent: asked.append(1) or parent)
-
-    def run(*blocks):
-        scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        owner.stack.append(1)
-        for block in blocks:
-            block.push()
-        owner.stack.pop()
-        scope.end_view(True)
-
-    run(lift)
-    levels.refresh()
-    assert levels.live is False and not asked
-    run(asks)
-    assert levels.live is True
-    del asked[:]
-    levels.refresh()
-    assert asked and levels.live is True                # asked again, once a frame, while its block is there
-    run(lift)
-    levels.refresh()
-    del asked[:]
-    levels.refresh()
-    assert levels.live is False and not asked           # the block is gone: nothing is asked
 
 
 # --- Effects: the real path (tests/test_style_effect.py has the stage and the bodies) -------------

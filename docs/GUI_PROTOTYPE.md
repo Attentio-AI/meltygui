@@ -73,19 +73,17 @@ thread. Release handles on retirement and close.
 
 ## Relative layout
 
-A retained view may record the geometry its body submitted. The
-[margin path](../meltygui/core/styling/layout_style.py) checks eligible
-placements against paint, interaction bounds and wrapping extent.
-Joint sequences can use `Fit` from [inverse layout](../meltygui/core/styling/layout_inverse.py).
-[Hosted children](../meltygui/core/styling/layout_children.py) also
-recognize particular advances and partitions. Unsupported cases can use
-native placement. Seeing a margin move does not prove a solver ran.
+A view call carries an ordered [style context](../meltygui/core/styling/relative_style.py).
+Cached children keep the intermediate results needed for a solo redraw.
+The native binding applies spacing when it places items. A child row can
+advance less than its painted height, leaving an overlap. A press outside
+a floating window reaches the view with the caller's current arguments.
 
-A recording describes one execution. A different branch, reorder,
-wrap or local clip can invalidate its assumptions. Compare first draw,
-warm replay, explicit invalidation and reversal. A settled layout can
-still put input on the wrong row. Keep the [design direction](GUI_REQUIREMENTS.md#color-and-styling)
-for editing views distinct from this implementation.
+Use [prepare](../meltygui/core/styling/layout_basis.py) for explicit
+measurement, [inverse layout](../meltygui/core/styling/layout_inverse.py)
+to solve a requested change, and `inspect_layout` to explore its inputs.
+A recording describes one execution. A branch change, reorder, wrap or
+new clip can invalidate it. Ordinary styling never requests this solve.
 
 `gui_module(path)` hosts an ordinary ImGui app. The wrapper owns window
 and frame integration. The app's own windows become regions of the

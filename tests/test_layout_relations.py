@@ -6,7 +6,7 @@ from conftest import begin_frame, end_frame
 from editor_host import Host
 from meltygui_imgui.layout import Record, Recorder
 from test_layout_axes import columns, partition
-from test_layout_styles import ROWS, feed, fills, scope_of, styles  # noqa: F401
+from test_layout_styles import ROWS, feed, fills, scope_of, solved, styles  # noqa: F401
 
 from meltygui import gui, imgui, style
 from meltygui.core.styling.layout_children import Children
@@ -61,7 +61,7 @@ def test_hosted_unknown_size_cannot_prove_a_fixed_slot(monkeypatch):
 @pytest.mark.style_internal
 @pytest.mark.parametrize("gap", [7, -5, -10])
 def test_one_recording_for_native_margins_local_solves_and_inspection(gap):
-    view = gui(height=None)(feed)
+    view = gui(height=None)(solved(feed))
 
     def app():
         with style(margin=[0, 0, (0, 0, 0, gap)]):
@@ -69,8 +69,8 @@ def test_one_recording_for_native_margins_local_solves_and_inspection(gap):
 
     host = Host(app)
     try:
-        node, scope = scope_of(host, feed)
-        layout = scope.layout
+        node, scope = scope_of(host, view.__gui_definition__[0])
+        layout = view.__gui_definition__[0].measurement
         probe, placed = layout.probe, layout.applied
         tape = probe.tape
         panel, *faces = [i for i, r in enumerate(tape.records) if r.kind == "fill"]
@@ -156,7 +156,7 @@ def test_original_membership_stays_in_one_window_and_excludes_allocations():
 
 
 def test_fixed_partition_guard_preserves_negative_gaps():
-    view = gui(height=100)(partition)
+    view = gui(height=100)(solved(partition))
     rows = columns()
 
     def app():
@@ -165,7 +165,7 @@ def test_fixed_partition_guard_preserves_negative_gaps():
 
     host = Host(app)
     try:
-        node, capture = scope_of(host, partition)
+        node, capture = scope_of(host, view.__gui_definition__[0])
         for _ in range(2):
             # Both flexible slots grow 16 px. The 10 px gaps become 6 px overlaps.
             assert fills(capture, 0xff123456) == [(0, 0, 300, 88)]
@@ -190,7 +190,7 @@ def test_fixed_partition_solve_never_materializes_the_full_replay(monkeypatch):
         return forward(tape, **weights)
 
     monkeypatch.setattr(Recorder, "forward", count)
-    view = gui(height=100)(partition)
+    view = gui(height=100)(solved(partition))
     rows = columns()
 
     def app():
@@ -199,9 +199,9 @@ def test_fixed_partition_solve_never_materializes_the_full_replay(monkeypatch):
 
     host = Host(app)
     try:
-        node, scope = scope_of(host, partition)
+        node, scope = scope_of(host, view.__gui_definition__[0])
         for _ in range(2):
-            placed = scope.layout.applied
+            placed = view.__gui_definition__[0].measurement.applied
             # Both flexible slots grow 16 px. The 10 px gaps become 6 px overlaps.
             panel, *faces = [r.values for r in placed.records if r.kind == "fill"]
             assert panel == (0, 0, 300, 88)
@@ -209,7 +209,7 @@ def test_fixed_partition_solve_never_materializes_the_full_replay(monkeypatch):
             assert faces == [r.values for r in placed.records if r.kind == "invisible"]
             host.cache.graph.invalidate_node(node)
             host.frame()
-        probe = scope.layout.probe
+        probe = view.__gui_definition__[0].measurement.probe
         first = next(i for i, r in enumerate(probe.tape.records) if r.kind == "fill" and r.values[1] == 8)
         assert probe.solve(first, right=-16)
         # Only finite replay needs all the records, including at a negative request.

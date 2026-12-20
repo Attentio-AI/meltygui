@@ -71,8 +71,8 @@ style(radius=lambda parent, delta: parent + delta + 2)    # 10, 10, 10
 style(radius=[4, 2, 0])                                  # 12, 8, 4
 ```
 
-For a fill, `parent` is the styled fill beneath it and `delta` is the
-difference between the two written values. A child at 0.25 on a parent at
+For a fill, `parent` is the fill beneath it after the current layer.
+`delta` is the difference between the two fills as they entered this layer. A child at 0.25 on a parent at
 0.20 has a delta of 0.05. If the parent becomes 0.30, `parent + delta`
 gives 0.35. Returning a constant discards that relationship.
 
@@ -110,18 +110,19 @@ an element. To select boxes use `margin=lambda kind: 4 if kind == "box" else Non
 The current kinds are `view`, `box`, `rect` and `line`. Margin rules also
 accept `depth`. Prefer lists for successive levels.
 
-### Where the current implementation differs from the design
+### What one layer keeps
 
-- Two numeric offsets can add. An inner list or rule can replace the
-  outer one. A nested font scale can lose a previous difference. The
-  [layer design](DESIGN.md#what-a-rule-sees) would recompute differences
-  after every layer. See [the resolver](../meltygui/core/styling/relative_style.py).
-- A margin rule receives the surrounding adjustment and four zero deltas.
-  It cannot yet read each sibling's share of the original whitespace.
-- Even neutral margins can affect wrapping. A branch change can leave
-  a clip or measured placement behind. Compare the first paint, warm
-  redraw and reversal. Check the visible target against actual clicks
-  and scroll extent. See [measured layout](GUI_PROTOTYPE.md#relative-layout).
+Each layer receives the result of the previous one. A 24 pt heading and
+16 pt caption are 8 pt apart. If a second layer lifts the heading to 26
+and keeps the difference, the caption becomes 18. A local offset of zero
+keeps it there. Removing the lift restores 24 and 16.
+
+For regular item spacing, each facing side starts with half of the gap.
+A local ImGui spacing change supplies a new gap. Explicit spacers and
+cursor moves can produce whitespace that a rule cannot measure this way.
+The caller's earlier calculations, such as the starting position of a
+centered stack, keep their original values. Use [explicit layout
+measurement](GUI_PROTOTYPE.md#relative-layout) to explore those relationships.
 
 ## Select calls
 

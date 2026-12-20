@@ -37,7 +37,7 @@ AFTER = {}
 
 _window = ContextVar('prototype_gui_window', default=None)
 # Every view made: the public ones (`gui`) and the ones a surface makes (RetainedGui.gui). A table of
-# styles that names things by type has every view call seen (core/styling/style_calls.py: `watch`).
+# styles that names things by type has every view call seen (core/styling/relative_style.py: `watch_views`).
 VIEWS = weakref.WeakSet()
 
 

@@ -1,6 +1,5 @@
 """Relative styles through public calls and rendered output on a reserved desktop.
-Use -m 'not style_internal' across engines. Plain pytest also checks the stock
-surface protocol, cache and recorder.
+Use -m 'not style_internal' across engines. Plain pytest also checks layer state and caching.
 
     .venv/bin/pytest tests/test_relative_style.py
 """
@@ -16,117 +15,11 @@ from meltygui import style
 from meltygui.core.styling import relative_style
 
 
-class Base:
-    """What the styles use of the binding's DrawCapture."""
-    moved = False
-    tint = None
-
-    def __init__(self, identity):
-        self.told = []
-        self.seats = {}
-
-    def restyle(self, rule, tint=None, portal=False, base=None, radius=None, outline=None):
-        told = (rule, tint, portal)
-        if base is not None or radius is not None:
-            told += (base,)
-        if radius is not None:
-            told += (radius,)
-        if outline is not None:
-            told += (('outline', outline),)
-        self.told.append(told)
-
-    def begin_view(self, width, height, x, y, label):
-        pass
-
-    def end_view(self, end_if_idle):
-        return 1.0, 1.0, False, ()
-
-    def rules(self, rule, radius=None, *outline):
-        self.told.append(('now', rule, radius, *outline))
-
-    inset = False       # the view keeps a margin clear inside its rectangle
-    cascaded = False    # its last run drew containers: a layout position is drawn elsewhere
-
-    def remargin(self, margin=None, scrolls=False):
-        self.told.append(('margin', margin))
-        self.scrolls = scrolls
-
-    scrolled = None     # how far its layout is scrolled, when it was told
-
-    def rescroll(self, x, y):
-        self.scrolled = x, y
-
-    def margins(self, margin=None):
-        self.told.append(('margins', margin))
-
-    def surround(self, above):
-        self.told.append(('around', above.node))
-
-    def refont(self, font=None, weight=None, on=True, above=None, *faced):
-        self.told.append(('font', font, weight, on, above and above.node, *faced))
-
-    def fonts(self, font=None, weight=None, on=True, *faced):
-        self.told.append(('fonts', font, weight, on, *faced))
-
-    def font_open(self, sizes, weights, *faced):
-        self.told.append(('open', sizes, weights, *faced))
-
-    def font_close(self):
-        self.told.append(('close',))
-
-    def around(self, token):
-        self.told.append(('around', token))
-
-    def paint(self, colour, wide, tall):
-        self.painted = colour, wide, tall
-        return self.inset
-
-    def seat(self, child, x, y):
-        return self.seats.get(child.node, 0)
-
-    def close(self):
-        pass
-
-
-def surface(parents, portals=(), scrolling=()):
-    """A RetainedGui as far as the styles read it: `parents` is node -> parent."""
-    owner = SimpleNamespace(
-        captures={}, stack=[], states={}, invocations={}, capture_children={}, woken=[], later=[], hosted=False,
-        request_frame=None,
-        records={node: (None, None, SimpleNamespace(__module__='app', __qualname__=f'view{node}')) for node in parents},
-        imgui_input=SimpleNamespace(root=None), since=0,
-        executor=SimpleNamespace(forget_capture=lambda node: None, ran_since=lambda node, since: False),
-        imgui=SimpleNamespace(DrawCapture=Base, forget_styles=lambda: None, forget_style=lambda address: None, style_arguments=lambda rule=None: ('parent', 'delta'), set_style_curve=lambda *curve: None,
-                              set_style_fonts=lambda fonts, resolver: None,
-                              STYLE_RADIUS=True, STYLE_MARGIN=True, STYLE_CASCADE=True, STYLE_FONT=True, STYLE_FACE=True,
-                              STYLE_STROKE=True),
-        graph=SimpleNamespace(parent=parents.__getitem__, is_portal=lambda node: node in portals,
-                              is_scrollable=lambda node: node in scrolling,
-                              state=lambda node: SimpleNamespace(scroll_offset=(0.0, 0.0)),
-                              origin=lambda node: (10.0 * node, 0.0)))
-    owner.graph.invalidate_node = owner.woken.append
-    owner.wake_next = owner.later.append
-    levels = relative_style.Levels(owner)
-    for node, parent in parents.items():
-        owner.captures[node] = levels.capture(node)
-        owner.capture_children.setdefault(parent, set()).add(node)
-    return owner, levels
-
-
-def row(background=None, radius=None, margin=None, font_size=None, weight=None, font=None, level=None,
-        outline=None):
-    """What a `@style` writes for its view."""
-    return {'background': background, 'radius': radius, 'outline': outline, 'margin': margin, 'font_size': font_size,
-            'weight': weight, 'font': font, 'level': level, 'hierarchy': None}
-
-
 @pytest.fixture(autouse=True)
 def rules(style_rules):
     yield style_rules
-    # A stand-in can leave a fake surface mid-draw.
-    relative_style.SURFACES.clear()
-    relative_style.LOOSE.set(())
-    relative_style.OPEN[0] = 0
+    relative_style.RUNNING.clear()
+    relative_style.switch(relative_style.ROOT)
 
 
 def corners(*radii):
@@ -239,7 +132,7 @@ def test_style_writes_a_row_by_view_name_internal(rules):
     before = relative_style.EDITS[0]
     rule = lambda parent, delta: parent
     assert style(background=rule)(view) is view
-    assert relative_style.STYLES[f'{view.__module__}:{view.__qualname__}'] == row(rule)
+    assert relative_style.STYLES[f'{view.__module__}:{view.__qualname__}'].layer().background is rule
     assert relative_style.EDITS[0] == before + 1
 
 
@@ -264,7 +157,7 @@ def class_look():
 
 @pytest.mark.style_internal
 def test_class_and_explicit_styles_share_a_selector_key(class_look):
-    from meltygui.core.styling.style_calls import check
+    from meltygui.core.styling.relative_style import check
     explicit = style(font_size=63, margin=class_look.margin, background=class_look.background, radius=0,
                      outline=74, weight=class_look.weight, effect=class_look.effect)
     assert check(style(class_look), None) == check(explicit, None)
@@ -303,9 +196,9 @@ def test_hierarchy_inherits_overrides_and_reads_live_class_values_internal(rules
     class Look:
         hierarchy = True
 
-    outer = relative_style.over(relative_style.NOTHING, style(Look))
-    assert relative_style.over(outer, style(margin=2))['hierarchy']
-    assert not relative_style.over(outer, style(hierarchy=False))['hierarchy']
+    outer = relative_style.ROOT.enter(style(Look).layer())
+    assert outer.enter(style(margin=2).layer()).hierarchy
+    assert not outer.enter(style(hierarchy=False).layer()).hierarchy
 
 
 def test_class_style_reused_outside_a_view_refreshes_on_each_push(rules):
@@ -503,19 +396,6 @@ def test_style_takes_an_outline_rule_or_pixels():
             style(outline=wrong)
 
 
-@pytest.mark.style_internal
-def test_an_outline_alone_styles_a_view_as_written_and_holds_for_the_views_inside(rules):
-    owner, levels = surface({1: 0, 2: 1})
-    rule = relative_style.kept(lambda parent, delta: parent + delta + 0.5)
-    rules['app:view1'] = row(outline=rule)
-    for node in (1, 2):
-        scope = owner.captures[node]
-        scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        assert scope.rule is relative_style.written and scope.told[-1] == (relative_style.written, None, False, ('outline', rule))
-    levels.turn(rule, 0)                                        # it answers anew: the views drawn with it run again
-    assert sorted(owner.later) == [1, 2]
-
-
 def test_zero_outline_keeps_the_surrounding_offset(rules):
     around = style(outline=3)
     assert resolved(outlines=(1,), seen='outline', decorated=around) == [4]
@@ -523,45 +403,6 @@ def test_zero_outline_keeps_the_surrounding_offset(rules):
     assert resolved(style(outline=0), style(background=lambda parent, delta: parent + delta), outlines=(1,),
                     seen='outline', decorated=around) == [4]
     assert resolved(style(outline=0), outlines=(1, 1), seen='outline', decorated=around, after=1) == [4, 4]
-
-
-@pytest.mark.style_internal
-def test_zero_outline_keeps_the_surrounding_offset_internal(rules):
-    owner, levels = surface({1: 0})
-    tone = relative_style.kept(lambda parent, delta: parent)
-    rules['app:view1'] = row(tone, outline=3.0)
-    scope = owner.captures[1]
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    owner.stack.append(1)
-    with style(outline=0):
-        assert scope.told[-1] == ('now', tone, None, 3.0)
-        with style(background=lambda parent, delta: parent + delta):
-            assert scope.told[-1][-1] == 3.0                    # a push that gives none keeps the one under it
-    assert scope.told[-1] == ('now', tone, None, 3.0)           # what the run began with
-
-
-@pytest.mark.style_internal
-def test_an_outline_needs_the_binding_that_draws_it(rules):
-    owner, levels = surface({1: 0})
-    del owner.imgui.STYLE_STROKE
-    rules['app:view1'] = row(outline=2.0)
-    with pytest.raises(RuntimeError, match='2.0.20'):
-        owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-
-
-@pytest.mark.style_internal
-def test_a_run_is_told_the_nearest_rule_its_tint_and_whether_it_floats(rules):
-    owner, levels = surface({1: 0, 2: 1, 3: 2, 4: 0}, portals={3})
-    outer, inner = (lambda parent, delta: parent), (lambda parent, delta: delta)
-    rules['app:view1'], rules['app:view3'] = row(outer), row(inner)
-    owner.invocations[2] = (None, {'tint': (0.1, 0.2, 0.3, 1.0)})
-    owner.invocations[1] = (None, {'tint': (0.1, 0.2, 0.3, 0.5)})      # see-through: no level of its own
-    for node in owner.captures:
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[1].told == [(outer, None, False)]
-    assert owner.captures[2].told == [(outer, (0.1, 0.2, 0.3, 1.0), False)]
-    assert owner.captures[3].told == [(inner, None, True)]             # a rule further in
-    assert owner.captures[4].told == [(None, None, False)]             # no @style above it: as written
 
 
 def test_each_property_is_found_by_itself(rules):
@@ -573,23 +414,6 @@ def test_each_property_is_found_by_itself(rules):
     colours, radii = resolved(style(radius=lambda: 4), radii=(8,), colours=grey, seen=('background', 'radius'))
     numpy.testing.assert_allclose(colours, [(0.8, 0.8, 0.8, 1.0)], atol=0.005)      # a radius alone: as written
     assert radii == corners(4)
-
-
-@pytest.mark.style_internal
-def test_each_property_is_found_by_itself_internal(rules):
-    owner, levels = surface({1: 0, 2: 1, 3: 2})
-    tone, outer, inner = (lambda parent, delta: parent), (lambda parent, delta: 4.0), (lambda parent, delta: 0.0)
-    rules['app:view1'] = row(tone, radius=outer)
-    rules['app:view2'] = row(radius=inner)                      # only a radius: the background of view1 stays
-    for node in owner.captures:
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[1].told == [(tone, None, False, None, outer)]
-    assert owner.captures[3].told == [(tone, None, False, None, inner)]
-    rules.clear()
-    rules['app:view1'] = row(radius=outer)                      # a radius alone: colours as written
-    relative_style.EDITS[0] += 1
-    owner.captures[2].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[2].told[-1] == (relative_style.written, None, False, None, outer)
 
 
 def test_signed_style_offsets_and_stops_use_each_shapes_written_value(rules):
@@ -613,7 +437,7 @@ def test_signed_style_offsets_and_stops_use_each_shapes_written_value(rules):
 @pytest.mark.style_internal
 def test_signed_style_offsets_and_stops_use_each_shapes_written_value_internal():
     assert style(outline=-2).outline == -2
-    assert style(margin=(-5, 2, 0, -1)).margin == (-5, 2, 0, -1)
+    assert style(margin=(-5, 2, 0, -1)).margin == ('add', (-5, 2, 0, -1))
 
 
 def test_numeric_style_nested_scopes_are_additive_and_restore(rules, typeface):
@@ -672,30 +496,23 @@ def test_signed_style_radius_inheritance_and_explicit_scopes(rules):
 
 @pytest.mark.style_internal
 def test_signed_style_radius_inheritance_and_explicit_scopes_internal():
-    import meltygui_imgui as imgui
     with style(radius=4, margin=3, outline=2):
+        outer = relative_style.NOW[0]
         with style(radius=-2, margin=(-4, 0, 0, 0), outline=-1):
-            inner = relative_style.LOOSE.get()[-1]
-            assert inner['radius'](imgui.StyleValue((8,)*4)) == (10,)*4
-            assert inner['margin'] == (-1, 3, 3, 3)
-            assert inner['outline'] == 1
+            inner = relative_style.NOW[0]
+            assert inner.parent is outer
+            assert [value for _, value in inner.fills[1]] == [(4,) * 4, (-2,) * 4]
+            assert [value for _, value in inner.fills[2]] == [2, -1]
+            trail = relative_style.fold(inner.spaces, relative_style.NO_TRAIL,
+                                        relative_style.NO_SIDES, relative_style.space)
+            assert trail.styled == (-1, 3, 3, 3)
+        assert relative_style.NOW[0] is outer
+    assert relative_style.NOW[0] is relative_style.ROOT
 
 
 def test_signed_style_numeric_stops_add_to_the_surrounding_offset(rules):
     assert resolved(style(radius=4), style(radius=[2, 0, -2]), radii=(8, 8, 8)) == corners(14, 12, 10)
     assert resolved(style(outline=2), style(outline=[2, -1]), outlines=(2, 2), seen='outline') == [6, 3]
-
-
-@pytest.mark.style_internal
-def test_signed_style_numeric_stops_add_to_the_surrounding_offset_internal():
-    import meltygui_imgui as imgui
-    base = imgui.StyleValue((8,)*4)
-    with style(radius=4, margin=3, outline=2):
-        with style(radius=[2, 0, -2], margin=[1, -1], outline=[2, -1]):
-            row = relative_style.LOOSE.get()[-1]
-            assert [row['radius'](base, base, i, base)[0] for i in range(3)] == [14, 12, 10]
-            assert row['margin'](base, base, 1) == (2,)*4
-            assert row['outline'](2, 0, 1, 2) == 3
 
 
 def test_signed_style_font_stops_over_an_offset_and_explicit_answers(rules, typeface):
@@ -768,6 +585,11 @@ def test_margin_stops_mix_sides_and_rules():
             style(margin=invalid)
 
 
+def margin_at(look, parent, delta, depth, kind='view'):
+    return relative_style.space(look.margin, relative_style.Sides(parent), relative_style.Sides(delta),
+                                relative_style.NO_SIDES, depth, kind)
+
+
 @pytest.mark.style_internal
 def test_margin_stops_mix_sides_and_rules_internal():
     import meltygui_imgui as imgui
@@ -775,10 +597,10 @@ def test_margin_stops_mix_sides_and_rules_internal():
     delta = imgui.StyleValue((0,) * 4)
     look = style(margin=[8, (4, 2, 0, 0), lambda parent: parent + (4, 0, 0, 0)],
                  level=lambda parent: parent + 0.5)
-    assert look.margin(parent, delta, 1) == (6, 5, 4, 4)
-    assert look.margin(parent, delta, 3) == (8, 3, 1, 0)
-    assert look.margin(parent, delta, 6) == (12, 4, 2, 0)
-    assert style(margin=[1, 2, 3, 4]).margin(parent, delta, 2) == (3,) * 4
+    assert margin_at(look, parent, delta, 1) == (6, 5, 4, 4)
+    assert margin_at(look, parent, delta, 3) == (8, 3, 1, 0)
+    assert margin_at(look, parent, delta, 6) == (12, 4, 2, 0)
+    assert margin_at(style(margin=[1, 2, 3, 4]), parent, delta, 2) == (3,) * 4
 
 
 @pytest.mark.style_internal
@@ -786,10 +608,10 @@ def test_margin_stops_keep_kind_and_skip():
     import meltygui_imgui as imgui
     zero = imgui.StyleValue((0,) * 4)
     rule = lambda kind, depth, parent: parent + depth if kind == 'box' else None
-    ramp = style(margin=[4, rule]).margin
-    assert ramp(zero, zero, 1, 'box') == (1,) * 4
-    assert ramp(zero, zero, 1, 'line') is None
-    assert ramp(zero, zero, 0, 'rect') is None
+    ramp = style(margin=[4, rule])
+    assert margin_at(ramp, zero, zero, 1, 'box') == (1,) * 4
+    assert margin_at(ramp, zero, zero, 1, 'line') is None
+    assert margin_at(ramp, zero, zero, 0, 'rect') is None
 
 
 def test_fractional_spacing_blends_signed_widths_and_keeps_skips(rules):
@@ -798,13 +620,13 @@ def test_fractional_spacing_blends_signed_widths_and_keeps_skips(rules):
 
 @pytest.mark.style_internal
 def test_fractional_spacing_blends_signed_widths_and_keeps_skips_internal():
-    import meltygui_imgui as imgui
-    parent = imgui.StyleValue((8, 4, 2, 0))
-    delta = imgui.StyleValue((0,) * 4)
-    assert style(margin=[8, lambda parent: parent - 4], level=0.5).margin(parent, delta, 0) == (6, 4, 3, 2)
-    for skipped in (None, (None, 2, None, 2)):
-        assert style(margin=[8, lambda: skipped], level=0.5).margin(parent, delta, 0) is None
-    assert style(margin=[8, lambda: 0], level=0.5).margin(parent, delta, 0) == (4,) * 4
+    def halfway(rule):
+        return margin_at(style(margin=[8, rule], level=0.5), (8, 4, 2, 0), (0,) * 4, 0)
+
+    assert halfway(lambda parent: parent - 4) == (6, 4, 3, 2)
+    assert halfway(lambda: None) is None
+    assert halfway(lambda: (None, 2, None, 2)) == (4, 5, 4, 5)
+    assert halfway(lambda: 0) == (4,) * 4
 
 
 def test_margin_stops_restart_inside_another_margin_and_continue_on_replay(rules, typeface):
@@ -843,39 +665,6 @@ def test_margin_stops_restart_inside_another_margin_and_continue_on_replay(rules
 
 
 @pytest.mark.style_internal
-def test_margin_stops_restart_inside_another_margin_and_continue_on_replay_internal():
-    import meltygui_imgui as imgui
-    from conftest import begin_frame, end_frame
-    begin_frame()
-    imgui.begin('margin stops', flags=imgui.WINDOW_NO_SAVED_SETTINGS)
-    outer, card, inner = [imgui.DrawCapture(name) for name in ('outer', 'card', 'inner')]
-    try:
-        outer.remargin(style(margin=1).margin)
-        ramp = style(margin=[4, lambda parent: parent + (2, 1, 0, 0)]).margin
-        card.remargin(ramp)
-        inner.remargin(ramp)
-        outer.begin_view(300, 300, 0, 0, b'outer')
-        card.begin_view(200, 200, 2, 2, b'card')
-        start = imgui.get_cursor_screen_pos()
-        inner.begin_view(100, 100, 10, 10, b'inner')
-        nested = imgui.get_cursor_screen_pos()
-        inner.end_view(True)
-        card.end_view(True)
-        outer.end_view(True)
-        inner.surround(card)
-        inner.begin_view(100, 100, 10, 10, b'inner')
-        alone = imgui.get_cursor_screen_pos()
-        inner.end_view(True)
-        assert start == (7, 7)
-        assert nested == alone == (8, 6)
-    finally:
-        for capture in (inner, card, outer):
-            capture.close()
-        imgui.end()
-        end_frame()
-
-
-@pytest.mark.style_internal
 def test_fractional_stops_keep_unspecified_components_relative():
     import meltygui_imgui as imgui
     parent = imgui.StyleValue((8, 8, 4, 4))
@@ -910,110 +699,6 @@ def test_background_stops_mix_rules_and_tuples_internal():
 
 
 @pytest.mark.style_internal
-def test_a_starting_colour_propagates_through_children(rules):
-    def view():
-        pass
-    view.__gui__ = True
-    view.__gui_definition__ = (view, {})
-    view.__module__, view.__qualname__ = 'app', 'view1'
-    look = style(background=0.9)
-    look(view)
-    owner, levels = surface({1: 0, 2: 1})
-    for node in owner.captures:
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[1].told == [(look.background, None, False)]
-    assert owner.captures[2].told == [(look.background, None, False)]      # the views inside follow it
-    with pytest.raises(TypeError):
-        style(background=(1, 2))
-
-
-@pytest.mark.style_internal
-def test_an_immediate_root_gives_its_rule_to_every_view(rules):
-    owner, levels = surface({1: 0})
-    rule = lambda parent, delta: parent
-    rules['app:root'] = row(rule)
-    owner.imgui_input.root = 'app:root'
-    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[1].told == [(rule, None, False)]
-
-
-@pytest.mark.style_internal
-def test_a_tint_is_the_one_its_run_styled_as_bright_and_wide_as_the_rule_made_it(rules):
-    owner, levels = surface({1: 0})
-    owner.stack.append(1)
-    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.2, 0.2, 0.2, 1.0)
-    owner.captures[1].tint = (0.3, 1.4, -0.1, 1.0)
-    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.3, 1.4, -0.1, 1.0)
-    assert levels.tint((0.2, 0.2, 0.2, 0.5)) == (0.2, 0.2, 0.2, 0.5)
-
-
-@pytest.mark.style_internal
-def test_views_inside_are_seated_when_the_fills_changed(rules):
-    owner, levels = surface({1: 0, 2: 1, 3: 1, 4: 1})
-    parent = owner.captures[1]
-    parent.seats = {2: 1, 3: 2}
-    parent.end_view(True)
-    assert owner.woken == [] and owner.later == []                     # the same fills as last time
-    parent.moved = True
-    parent.end_view(True)
-    assert owner.woken == [2]                                          # styled on another level: runs now
-    assert owner.later == [3]                                          # ran in this frame already: runs in the next
-
-
-@pytest.mark.style_internal
-def test_an_edited_rule_runs_every_view_again(rules):
-    owner, levels = surface({1: 0, 2: 1})
-    levels.refresh()
-    assert owner.woken == []
-    relative_style.EDITS[0] += 1
-    levels.refresh()
-    assert sorted(owner.woken) == [1, 2]
-
-
-@pytest.mark.style_internal
-def test_a_view_recorded_before_the_first_style_gets_a_recorder_that_takes_one(rules):
-    owner, levels = surface({1: 0})
-    closed = []
-    owner.captures[1] = SimpleNamespace(close=lambda: closed.append(1))     # the binding's own recorder
-    relative_style.EDITS[0] += 1
-    levels.refresh()
-    assert closed == [1] and 1 not in owner.captures and owner.woken == [1]
-
-
-@pytest.mark.style_internal
-def test_an_app_without_a_style_records_with_the_binding(rules):
-    owner, levels = surface({1: 0})
-    rules.clear()
-    assert type(levels.capture(1)) is Base
-
-
-@pytest.mark.style_internal
-def test_a_pushed_style_is_told_for_the_rest_of_the_run_and_popped_last_first(rules):
-    owner, levels = surface({1: 0})
-    own, lift, square = (lambda parent, delta: parent), (lambda parent, delta: parent + 1), (lambda parent, delta: 0.0)
-    rules['app:view1'] = row(own)
-    scope = owner.captures[1]
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    owner.stack.append(1)
-    raised, squared = style(background=lift), style(radius=square)
-    with raised:
-        assert scope.told[-1] == ('now', lift, None)
-        squared.push()                                          # only a radius: the background under it holds
-        assert scope.told[-1] == ('now', lift, square)
-        with pytest.raises(RuntimeError):
-            raised.pop()                                        # not the last one pushed
-        squared.pop()
-        assert scope.told[-1] == ('now', lift, None)
-    assert scope.told[-1] == ('now', own, None)                 # what the run began with
-    with pytest.raises(RuntimeError):
-        raised.pop()                                            # not pushed
-    raised.push()                                               # left on: it ends with the body
-    assert relative_style.OPEN[0] == 1
-    scope.end_view(True)
-    assert relative_style.OPEN[0] == 0 and not levels.stacks
-
-
-@pytest.mark.style_internal
 def test_rules_with_the_same_code_and_captures_are_one_rule(rules):
     def made(step):
         return style(background=lambda parent, delta: parent + delta + step)
@@ -1036,8 +721,8 @@ def test_rules_bound_to_other_things_are_other_rules(rules):
 
     small, large = Theme(4.0), Theme(12.0)
     one, other = style(margin=small.margin), style(margin=large.margin)
-    assert one.margin is style(margin=small.margin).margin      # read from the same thing run after run: one rule
-    assert other.margin is not one.margin and other.margin(0.0, 0.0) == 12.0
+    assert one.margin[1] is style(margin=small.margin).margin[1]      # read from the same thing run after run: one rule
+    assert other.margin[1] is not one.margin[1] and other.margin[1](0.0, 0.0) == 12.0
 
 
 @pytest.mark.style_internal
@@ -1045,104 +730,12 @@ def test_rules_with_other_keyword_defaults_are_other_rules(rules):
     def made(room):
         return style(margin=lambda parent, *, room=room: parent + room)
     one, other = made(4.0), made(12.0)
-    assert one.margin is made(4.0).margin
-    assert other.margin is not one.margin and other.margin(0.0) == 12.0
+    assert one.margin[1] is made(4.0).margin[1]
+    assert other.margin[1] is not one.margin[1] and other.margin[1](0.0) == 12.0
     # A hotswap replaces a function's code and defaults in place: it stays the rule it was.
-    rule = one.margin
+    rule = one.margin[1]
     rule.__code__, rule.__kwdefaults__ = (lambda parent, *, room=0.0: parent - room).__code__, {'room': 2.0}
-    assert style(margin=rule).margin is rule and rule(0.0) == -2.0
-
-
-@pytest.mark.style_internal
-def test_a_view_called_under_a_pushed_style_has_it_until_it_is_called_without(rules):
-    owner, levels = surface({1: 0, 2: 1, 3: 2})
-    own, lift = (lambda parent, delta: parent), (lambda parent, delta: parent + 1)
-    rules['app:view1'] = row(own)
-    for node in (1, 2, 3):
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    owner.stack.append(1)
-    assert not levels.tell(2, 1)                                # nothing pushed: nothing to tell
-    with style(background=lift):
-        assert levels.tell(2, 1) and owner.woken == [2, 3]      # it and the view inside it run again
-        assert not levels.tell(2, 1)                            # the same rule in the next run: nothing new
-    for node in (2, 3):
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        assert owner.captures[node].told[-1] == (lift, None, False)
-    assert levels.tell(2, 1) and not levels.pushed              # called outside the block again
-    owner.captures[3].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[3].told[-1] == (own, None, False)
-
-
-@pytest.mark.style_internal
-def test_a_pushed_colour_is_for_the_views_called_under_it_at_any_depth(rules):
-    owner, levels = surface({1: 0, 2: 1, 3: 2, 4: 3})
-    own = lambda parent, delta: parent
-    paper, ink = (0.9, 0.9, 0.8), (0.1, 0.1, 0.2)
-    rules['app:view1'] = row(own)
-    for node in (1, 2, 3, 4):
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    owner.stack.append(1)
-    with style(background=paper):
-        assert levels.tell(2, 1) and owner.woken == [2, 3, 4]       # it and the views inside it run again
-        assert not levels.tell(2, 1)                                # the same colour in the next run: nothing new
-        owner.captures[2].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        assert owner.captures[2].told[-1] == (style(background=paper).background, None, False)
-        owner.stack.append(2)
-        owner.captures[3].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        assert owner.captures[3].told[-1] == (style(background=paper).background, None, False)
-        with style(background=ink):                                       # a colour in a view under a colour
-            assert levels.tell(3, 2)
-            owner.captures[3].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-            assert owner.captures[3].told[-1] == (style(background=(1, 1, 1)).background, None, False)
-            with style(background=own):                             # the nested rule overrides the colour
-                assert levels.tell(4, 2)
-                owner.captures[4].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-                assert owner.captures[4].told[-1] == (own, None, False)
-        owner.stack.pop()
-    owner.woken.clear()
-    with style(background=ink):                                           # another colour where it is called: told anew
-        assert levels.tell(2, 1) and 2 in owner.woken
-    assert levels.tell(2, 1) and 2 not in levels.pushed             # called outside a block again
-    owner.captures[2].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[2].told[-1] == (own, None, False)
-
-
-@pytest.mark.style_internal
-def test_a_colour_pushed_outside_a_view_is_for_the_views_called_there(rules):
-    owner, levels = surface({1: 0})
-    paper = (0.9, 0.9, 0.8)
-    with style(background=paper):                                         # the body of an immediate root: no view runs
-        assert levels.tell(1, 0)
-    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[1].told[-1] == (style(background=paper).background, None, False)
-
-
-@pytest.mark.style_internal
-def test_a_style_pushed_outside_a_view_is_for_the_views_called_there(rules):
-    owner, levels = surface({1: 0})
-    lift = lambda parent, delta: parent + 1
-    with style(background=lift):                                # the body of an immediate root: no view runs
-        assert levels.tell(1, 0)
-    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert owner.captures[1].told[-1] == (lift, None, False)
-    assert not relative_style.LOOSE.get() and relative_style.OPEN[0] == 0
-
-
-@pytest.mark.style_internal
-def test_a_view_under_no_style_is_styled_from_the_run_after_its_first_push(rules):
-    owner, levels = surface({1: 0})
-    lift = lambda parent, delta: parent + 1
-    scope = owner.captures[1]
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert scope.told == [(None, None, False)]                  # as written, and nothing to push on
-    owner.stack.append(1)
-    with style(background=lift):
-        pass
-    assert owner.later == [1] and scope.told == [(None, None, False)]
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert scope.told[-1] == (relative_style.written, None, False)
-    with style(background=lift):
-        assert scope.told[-1] == ('now', lift, None)
+    assert style(margin=rule).margin[1] is rule and rule(0.0) == -2.0
 
 
 def pixels(cache, node, width, height):
@@ -1160,7 +753,6 @@ def pixels(cache, node, width, height):
 def light(grey):
     from meltygui import hdr_color
     return [hdr_color.srgb_to_linear(grey)] * 3
-
 
 
 def test_background_stops_cross_view_boundaries(rules, monkeypatch):
@@ -1513,20 +1105,6 @@ def test_the_first_push_of_an_app_runs_no_view_twice_in_a_frame(rules, monkeypat
         cache.close()
 
 
-@pytest.mark.style_internal
-@pytest.mark.parametrize('late', [False, True])
-def test_the_first_push_of_an_app_swaps_every_recorder_in_the_next_frame(rules, monkeypatch, late):
-    """Stock's way to the test above (`Levels.refresh`): in the frame after the push every view runs
-    once, with a recorder that takes a style."""
-    cache, frame, runs, nodes, chip = first_push(rules, monkeypatch, late)
-    try:
-        cache.invalidate(chip)
-        assert frame() is None and sorted(runs) == ['card', 'chip', 'chip', 'root']     # the recorders: each once
-        assert all(scope.__class__ is cache.levels.kind for scope in cache.captures.values())
-    finally:
-        cache.close()
-
-
 def test_a_view_is_told_when_the_push_around_its_call_comes_or_goes(rules, monkeypatch):
     """The call of the view inside is the same in every run, so it is finished natively and never
     reaches the wrapper that tells it: a body that pushes another number of styles than in its last
@@ -1837,7 +1415,9 @@ def test_a_rule_goes_with_the_last_thing_that_holds_it(rules, monkeypatch):
     import sys
     gone = []
     monkeypatch.setitem(sys.modules, 'meltygui_imgui', SimpleNamespace(forget_style=gone.append))
-    edits, known = relative_style.EDITS[0], len(relative_style.RULES)
+    # Keep other views' rules alive while counting this slider's releases.
+    existing = tuple(relative_style.RULES.values())
+    edits, known = relative_style.EDITS[0], len(existing)
     held = None
     for step in range(5000):                # a slider dragged: every value it passes is another rule
         held = style(background=lambda parent, delta, step=step: parent + delta + step)
@@ -1847,33 +1427,6 @@ def test_a_rule_goes_with_the_last_thing_that_holds_it(rules, monkeypatch):
     last = id(held.background)
     del held
     assert gone[-1] == last and len(relative_style.RULES) == known
-
-
-@pytest.mark.style_internal
-def test_a_pushed_rule_is_kept_until_the_body_pushes_another(rules, monkeypatch):
-    import sys
-    gone = []
-    monkeypatch.setitem(sys.modules, 'meltygui_imgui', SimpleNamespace(forget_style=gone.append))
-    owner, levels = surface({1: 0})
-    rules['app:view1'] = row(lambda parent, delta: parent)
-    scope = owner.captures[1]
-
-    def run(step):
-        """The body of view 1, with a block whose rule captured `step`."""
-        scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        owner.stack.append(1)
-        with style(background=lambda parent, delta: parent + delta + step):
-            told = scope.told[-1][1]
-        owner.stack.pop()
-        scope.end_view(True)
-        del scope.told[:]                       # the stand-in's notes hold the rules it was told
-        return id(told)
-
-    first = run(0.1)
-    assert run(0.1) == first and not gone       # the same rule run after run: its answers are kept
-    second = run(0.2)
-    assert gone == [first]                      # the body pushes another: the old one goes
-    assert run(0.2) == second and gone == [first]
 
 
 @pytest.mark.style_internal
@@ -1934,189 +1487,16 @@ def test_a_margin_rule_may_name_kind_and_depth():
 
 @pytest.mark.style_internal
 def test_a_margin_is_kept_as_four_sides_or_the_kept_rule():
-    assert style(margin=4).margin == FOUR
-    assert style(margin=(1, 2, 3, 4)).margin == (1.0, 2.0, 3.0, 4.0)
+    assert style(margin=4).margin[1] == FOUR
+    assert style(margin=(1, 2, 3, 4)).margin[1] == (1.0, 2.0, 3.0, 4.0)
     rule = lambda parent: parent + 2.0
-    assert style(margin=rule).margin is relative_style.kept(rule)
+    assert style(margin=rule).margin[1] is relative_style.kept(rule)
     picks = lambda parent, kind, depth: parent + 4.0 if kind == 'box' and depth < 2 else None
     assert relative_style.named(picks) == ('parent', 'kind', 'depth')      # which elements take it is the rule's to say
-    assert style(margin=picks).margin is relative_style.kept(picks)
-
-
-@pytest.mark.style_internal
-def test_a_run_is_told_the_nearest_margin_when_it_is_another(rules):
-    owner, levels = surface({1: 0, 2: 1, 3: 0})
-    rules['app:view1'] = row(margin=FOUR)
-    for node in (1, 2, 3):
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert ('margin', FOUR) in owner.captures[1].told and ('margin', FOUR) in owner.captures[2].told
-    assert not any(told[0] == 'margin' for told in owner.captures[3].told)
-    # A margin alone styles no colour: the view is drawn as it was without one.
-    assert owner.captures[1].told[-1][0] is None
-    told = len(owner.captures[1].told)
-    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert [entry[0] for entry in owner.captures[1].told[told:]] == [None]      # four sides are told once
-    rules['app:view1'] = row(margin=None)
-    relative_style.EDITS[0] += 1
-    levels.refresh()
-    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert ('margin', None) in owner.captures[1].told
-
-
-@pytest.mark.style_internal
-def test_a_pushed_margin_is_told_for_the_rest_of_the_run(rules):
-    owner, levels = surface({1: 0, 2: 1})
-    rules['app:view1'] = row(lambda parent, delta: parent)
-    scope = owner.captures[1]
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    owner.stack.append(1)
-    with style(margin=4):
-        assert scope.told[-1] == ('margins', FOUR)
-        assert levels.tell(2, 1)                                # a view called in the block has it
-        assert levels.rule(2, 'app:view2', 'margin') == FOUR
-        with style(margin=(1, 2, 3, 4)):
-            assert scope.told[-1] == ('margins', (5.0, 6.0, 7.0, 8.0))
-        assert scope.told[-1] == ('margins', FOUR)
-    assert scope.told[-1] == ('margins', None)                  # what the run began with
-    scope.end_view(True)
-    # The same margin written again in the next run tells the views called under it nothing new.
-    owner.woken.clear()
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    with style(margin=4):
-        assert not levels.tell(2, 1)
-    assert not owner.woken
-
-
-@pytest.mark.style_internal
-def test_an_inset_view_has_the_binding_paint_its_tint(rules):
-    owner, levels = surface({1: 0})
-    owner.stack.append(1)
-    scope = owner.captures[1]
-    owner.invocations[1] = (None, {'width': None, 'height': 40.0})
-    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.2, 0.2, 0.2, 1.0)        # not inset: the raster paints it
-    scope.inset = True
-    assert levels.tint((0.2, 0.2, 0.2, 0.5)) == (0.0, 0.0, 0.0, 0.0)
-    assert scope.painted == ((0.2, 0.2, 0.2, 0.5), True, False)             # as wide as its content
-    scope.tint = (0.3, 1.4, -0.1, 1.0)
-    owner.invocations[1] = (None, {'width': 100.0, 'height': None, 'wrap_height': 8192.0})
-    assert levels.tint((0.2, 0.2, 0.2, 1.0)) == (0.0, 0.0, 0.0, 0.0)
-    assert scope.painted == ((0.3, 1.4, -0.1, 1.0), False, True)            # as the run styled it
-    del scope.painted
-    assert levels.tint((0.0, 0.0, 0.0, 0.0)) == (0.0, 0.0, 0.0, 0.0) and not hasattr(scope, 'painted')
-
-
-@pytest.mark.style_internal
-def test_a_margin_rule_is_told_as_each_run_begins_with_the_view_around(rules):
-    """A rule's code can be replaced in place, and its answer is made of the margin of the view
-    around it: both are the binding's to find, each run."""
-    owner, levels = surface({1: 0, 2: 1})
-    rule = relative_style.kept(lambda parent: parent + 2.0)
-    rules['app:view1'] = row(margin=rule)
-    child = owner.captures[2]
-    for _ in range(2):
-        told = len(child.told)
-        child.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        assert [entry[:2] for entry in child.told[told:]][:2] == [('margin', rule), ('around', 1)]
-    told = len(owner.captures[1].told)
-    owner.captures[1].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert not any(entry[0] == 'around' for entry in owner.captures[1].told[told:])      # a root has none
-
-
-@pytest.mark.style_internal
-def test_a_pushed_margin_alone_styles_no_colour(rules):
-    owner, levels = surface({1: 0})
-    scope = owner.captures[1]
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    owner.stack.append(1)
-    with style(margin=4):
-        assert scope.told[-1] == ('margins', FOUR)              # in this run, with no rule of colours
-    assert scope.told[-1] == ('margins', None) and not owner.later
-    scope.end_view(True)
-    del owner.later[:]                                          # (a body with another number of pushes runs once more)
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert scope.rule is None
-    with style(background=lambda parent, delta: parent):        # a colour pushed there styles it, from its next run
-        pass
-    assert owner.later == [1]
-
-
-@pytest.mark.style_internal
-def test_a_view_that_cascades_is_told_to_the_graph_once(rules):
-    owner, levels = surface({1: 0})
-    told = []
-    owner.graph.cascade = lambda node, capture: told.append((node, capture))
-    scope = owner.captures[1]
-    scope.begin_view(10, 10, 0, 0, b'')
-    scope.end_view(True)
-    assert told == []
-    scope.cascaded = True
-    for _ in range(2):
-        scope.begin_view(10, 10, 0, 0, b'')
-        scope.end_view(True)
-    assert told == [(1, scope)]
-    scope.cascaded = False
-    scope.begin_view(10, 10, 0, 0, b'')
-    scope.end_view(True)
-    assert told == [(1, scope), (1, None)]
-
-
-@pytest.mark.style_internal
-def test_a_view_with_a_margin_is_told_the_view_around_it_as_each_run_begins(rules):
-    owner, levels = surface({1: 0, 2: 1})
-    rules['app:view1'] = row(margin=FOUR)
-    for _ in range(2):
-        owner.captures[2].begin_view(10, 10, 0, 0, b'')
-    assert owner.captures[2].told.count(('around', 1)) == 2     # its pointer is read through that view
-
-
-@pytest.mark.style_internal
-def test_a_view_that_scrolls_is_told_so_with_its_margin(rules):
-    owner, levels = surface({1: 0, 2: 1}, scrolling={2})
-    rules['app:view1'] = row(margin=FOUR)
-    for node in (1, 2):
-        owner.captures[node].begin_view(10, 10, 0, 0, b'')
-    assert not owner.captures[1].scrolls and owner.captures[2].scrolls      # its containers have room past its height
-
-
-@pytest.mark.style_internal
-def test_negative_margin_block_in_scroll_view_uses_content_coordinates(rules):
-    owner, levels = surface({1: 0}, scrolling={1})
-    scope = owner.captures[1]
-    owner.stack.append(1)
-    owner.graph.state = lambda node: SimpleNamespace(scroll_offset=(0., 42.))
-    scope.begin_view(100, 100, 0, 0, b'view')
-    with style(margin=-3):
-        assert scope.scrolled == (0., 42.)
-        assert scope.scrolls
-    scope.end_view(True)
-
-
-@pytest.mark.style_internal
-def test_a_view_that_scrolls_says_how_far_as_each_run_begins(rules):
-    """Its children are laid out where they scroll and its fills painted where they are drawn:
-    the binding finds which fill a child is on that far apart."""
-    owner, levels = surface({1: 0, 2: 1}, scrolling={2})
-    rules['app:view1'] = row(margin=FOUR)
-    at = {2: (0.0, 60.0)}
-    owner.graph.state = lambda node: SimpleNamespace(scroll_offset=at[node])
-    for node in (1, 2):
-        owner.captures[node].begin_view(10, 10, 0, 0, b'')
-    assert owner.captures[1].scrolled is None and owner.captures[2].scrolled == (0.0, 60.0)
-    at[2] = (0.0, 120.0)
-    owner.captures[2].begin_view(10, 10, 0, 0, b'')
-    assert owner.captures[2].scrolled == (0.0, 120.0)       # the margin is the one it was told: still said
-
-    del rules['app:view1']                                  # no margin: nothing of its is moved
-    owner, levels = surface({1: 0}, scrolling={1})
-    owner.graph.state = None
-    owner.captures[1].begin_view(10, 10, 0, 0, b'')
-    assert owner.captures[1].scrolled is None
+    assert style(margin=picks).margin[1] is relative_style.kept(picks)
 
 
 # --- fonts -------------------------------------------------------------------
-def fonts_told(scope, since=0):
-    """What a stand-in was told of fonts, from its entry `since` on."""
-    return [entry for entry in scope.told[since:] if entry[0] in ('font', 'fonts', 'open', 'close')]
 
 
 def test_a_font_size_is_a_number_or_a_rule():
@@ -2139,82 +1519,6 @@ def test_a_font_size_is_a_number_or_a_rule():
 def test_a_font_size_rule_is_the_kept_rule():
     rule = lambda parent, delta: parent + delta - 1
     assert style(font_size=rule).font_size is relative_style.kept(rule)
-
-
-@pytest.mark.style_internal
-def test_a_run_is_told_its_font_and_the_view_around(rules):
-    """A rule is every view's under the style. A number is the size of the view it is written
-    above: the views inside are told to keep the font around them, as a pushed font keeps its
-    offset. Each is told as its run begins, with the view it is called in."""
-    owner, levels = surface({1: 0, 2: 1, 3: 0, 4: 3, 5: 0})
-    rule = relative_style.kept(lambda parent, delta: parent + delta - 1)
-    rules['app:view1'], rules['app:view3'] = row(font_size=rule), row(font_size=16.0, weight=700.0)
-    for node in (1, 2, 3, 4, 5):
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert fonts_told(owner.captures[1]) == [('font', rule, None, True, None)]
-    assert fonts_told(owner.captures[2]) == [('font', rule, None, True, 1)]
-    assert fonts_told(owner.captures[3]) == [('font', 16.0, 700.0, True, None)]
-    assert fonts_told(owner.captures[4]) == [('font', None, None, True, 3)]
-    assert fonts_told(owner.captures[5]) == []                              # under no font: nothing is told
-    owner.captures[2].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert len(fonts_told(owner.captures[2])) == 2                          # a rule's code can be replaced in place
-    # A loose block already applied its offset before calling the view.
-    owner, levels = surface({6: 0, 7: 6})
-    with style(font_size=20):
-        assert levels.tell(6, 0)
-        for node in (6, 7):
-            owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    assert fonts_told(owner.captures[6]) == [('font', None, None, True, None)]
-    assert fonts_told(owner.captures[7]) == [('font', None, None, True, 6)]
-
-
-@pytest.mark.style_internal
-def test_removing_a_font_tells_the_view_it_is_as_written_again(rules):
-    owner, levels = surface({1: 0, 2: 1})
-    rules['app:view1'] = row(font_size=16.0)
-    for node in (1, 2):
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    rules['app:view1'] = row()
-    relative_style.EDITS[0] += 1
-    levels.refresh()
-    assert sorted(owner.woken) == [1, 2]
-    for node in (1, 2):
-        told = len(owner.captures[node].told)
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        assert fonts_told(owner.captures[node], told) == [('font', None, None, False, node - 1 or None)]
-        told = len(owner.captures[node].told)
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-        assert fonts_told(owner.captures[node], told) == []                 # told once
-
-
-@pytest.mark.style_internal
-def test_a_pushed_font_is_a_block_of_the_run_and_the_font_of_the_views_called_in_it(rules):
-    owner, levels = surface({1: 0, 2: 1})
-    scope = owner.captures[1]
-    rules['app:view1'] = row(font_size=16.0)
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    owner.stack.append(1)
-    larger = relative_style.kept(lambda parent: parent + 2)
-    told = len(scope.told)
-    with style(font_size=larger):
-        assert fonts_told(scope, told) == [('fonts', larger, None, True), ('open', True, False)]
-        assert levels.tell(2, 1) and levels.rule(2, 'app:view2', 'font_size') is larger
-        told = len(scope.told)
-        with style(weight=700):                                             # the size of the block around it holds
-            assert fonts_told(scope, told) == [('fonts', larger, 700.0, True), ('open', False, True)]
-        with style(background=lambda parent, delta: parent):                # no font: no block, and nothing told
-            pass
-        told = len(scope.told)
-    assert fonts_told(scope, told) == [('close',), ('fonts', 16.0, None, True)]    # what the run began with
-    owner.stack.pop()
-    # A view under no font takes one from the push on, and is as written again after it.
-    owner, levels = surface({9: 0})
-    scope = owner.captures[9]
-    scope.begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    owner.stack.append(9)
-    with style(font_size=20):
-        assert fonts_told(scope) == [('fonts', 20.0, None, True), ('open', True, False)]
-    assert fonts_told(scope)[2:] == [('close',), ('fonts', None, None, False)] and not owner.later
 
 
 def test_a_pushed_font_holds_for_its_block_and_the_views_called_in_it(rules, typeface):
@@ -2253,18 +1557,6 @@ def test_a_pushed_font_holds_for_its_block_and_the_views_called_in_it(rules, typ
     host.settle()
     assert SEEN == {'panel': 16, 'block': 18, 'inside': 20, 'weight': 18, 'colour': 18, 'after': 16, 'outside': 18}
     assert host.step() == []
-
-
-@pytest.mark.style_internal
-def test_a_font_rule_that_answers_anew_runs_the_views_drawn_with_it(rules):
-    owner, levels = surface({1: 0, 2: 1, 3: 0})
-    rule = relative_style.kept(lambda parent: parent + 2)
-    rules['app:view1'] = row(weight=rule)
-    for node in (1, 2, 3):
-        owner.captures[node].begin_view(10.0, 10.0, 0.0, 0.0, b'view')
-    del owner.woken[:], owner.later[:]
-    levels.turn(rule, 0)
-    assert sorted(owner.later) == [1, 2] and not owner.woken
 
 
 # --- fonts, the real path ----------------------------------------------------
@@ -2327,7 +1619,7 @@ LEAF, PANEL = _views()
 AS_WRITTEN = {'panel': 18, 'a': 18, 'a pushed': 24, 'block': 20, 'b': 22, 'b pushed': 24,
               'number': 12, 'c': 12, 'c pushed': 18, 'after': 18}
 ONE_SMALLER = {'panel': 17, 'a': 16, 'a pushed': 21, 'block': 19, 'b': 21, 'b pushed': 23,
-               'number': 12, 'c': 12, 'c pushed': 18, 'after': 17}
+               'number': 12, 'c': 11, 'c pushed': 17, 'after': 17}
 
 
 @pytest.fixture
@@ -2535,7 +1827,7 @@ def test_a_font_rule_that_reads_a_live_value_follows_it(rules, typeface):
 
 
 TWO_SMALLER = {'panel': 16, 'a': 14, 'a pushed': 18, 'block': 18, 'b': 20, 'b pushed': 22,
-               'number': 12, 'c': 12, 'c pushed': 18, 'after': 16}
+               'number': 12, 'c': 10, 'c pushed': 16, 'after': 16}
 
 
 def test_a_new_size_is_drawn_at_its_own_size_in_the_frame_that_asks(rules, typeface):
@@ -2587,10 +1879,10 @@ def test_sizes_no_view_asks_for_leave_the_atlas(rules, typeface, monkeypatch):
     asked for, and neither does the time a bake takes."""
     from meltygui.core.runtime.toggles import Toggles
     from meltygui.core.styling.fonts import FontSpec
-    monkeypatch.setattr(Toggles.Fonts, 'freetype_hinting', False)  # its 12 edits bake 14 atlases: a third of each is the hint
+    monkeypatch.setattr(Toggles.Fonts, 'freetype_hinting', False)  # its edits bake multiple atlases: a third of each is the hint
     host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
     alive = []
-    for smaller in range(1, 13):
+    for smaller in range(1, 15):
         style(font_size=eval(f'lambda parent, delta: parent + delta - {smaller}'))(PANEL)
         host.settle()
         alive.append(sum(isinstance(font, FontSpec) and not font.merge for font in host.fonts._loaded))
@@ -3629,7 +2921,8 @@ def test_a_face_a_level_and_stops_are_kept_as_the_binding_takes_them():
     assert style(font='JetBrains Mono').font == fonts.family('JetBrains Mono') == fonts.family('jetbrains  mono')
     assert style(font='DejaVu Sans').font == 0.0                # a shipped name is the family of the font the app ships
     given = style(font=list(FACES), font_size=list(SIZES), weight=list(WEIGHTS))
-    assert given.font_size == (32.0, 22.0, 16.0, 13.0) and given.weight == (700.0, 600.0, 400.0)
+    assert [given.font_size(0, 0, i, 0) for i in range(4)] == [32, 22, 16, 13]
+    assert [given.weight(0, 0, i, 0) for i in range(3)] == [700, 600, 400]
     assert given.font == (fonts.family(THIN), 0.0, fonts.family('JetBrains Mono')) and given.level is None
     assert style(level=0).level == 0.0 and style(level=1.5).level == 1.5
     rule = lambda parent: parent - 1

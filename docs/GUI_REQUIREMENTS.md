@@ -136,8 +136,12 @@ contains open questions. A promising prototype alone does not settle them.
   Contact alone creates no shared constraint. Editing that constraint is
   separate intent. Try a reversible approximation at a real boundary.
   Automatic differentiation is for modifying views. Keep it separate
-  from ordinary styling in new designs. The [existing measured layout](GUI_PROTOTYPE.md#relative-layout)
-  still uses inverse placement in some cases.
+  from ordinary styling in new designs.
+- **2026-12-20** — Keep ordinary styling local. Each layer transforms the
+  previous result. Preserve the solver for explicit layout work. This
+  supersedes automatic inverse placement during ordinary styling. Margins
+  can move a row and its hit area without changing a total the caller has
+  already calculated. See [relative layout](GUI_PROTOTYPE.md#relative-layout).
 - **2026-12-03 to 2026-12-15** — Keep procedural backgrounds cheap to draw
   and easy to call. `draw_texture` is available. Mixing materials as
   coordinates remains an experiment.

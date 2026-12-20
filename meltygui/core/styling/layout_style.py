@@ -1,4 +1,4 @@
-"""Connect relative margins to measured sibling flow inside a retained view."""
+"""Explicit measured placement for a retained view. Ordinary styles use native flow."""
 from bisect import bisect_right
 from itertools import count, pairwise
 
@@ -446,7 +446,7 @@ class Layout:
                 self.probe = None
         if self.probe is None:
             # Purely lateral insets on a stack already use native placement.
-            if self.vertical_only and not _vertical_margin(scope.margin):
+            if self.vertical_only and not _vertical_margin(scope.items):
                 return fn(**args)
             if plan.viewport:
                 self.room = imgui.get_content_region_available()
@@ -462,7 +462,7 @@ class Layout:
                 return _plain(result, args, self.applied)
             # A capture that cannot be repositioned uses ordinary layout on
             # the next requested frame. Never execute a body twice in one frame.
-            scope.levels().owner.wake_next(scope.node)
+            scope.styles().owner.wake_next(scope.node)
             return _plain(result, args)
 
         placement = self._solution(scope)

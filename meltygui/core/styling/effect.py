@@ -24,7 +24,7 @@ What a body is given (`NAMES`):
 - `behind(q)`: what is already drawn at `q`, as if the shape were not there, and `behind(q, blur)`
   the same blurred over `blur` pixels. It is what the pass that draws the shape holds. A view
   that reads it is kept in the pass of the view around it (the cache gives it no texture of its
-  own: `Levels.backdrops`); a view that is rastered by itself all the same (a root, a popup, a
+  own: `Styles.backdrops`); a view that is rastered by itself all the same (a root, a popup, a
   floating window, every view with `Toggles.Rust.auto_cache` off) has only its own pixels behind it.
 - `time`: seconds, which keeps the frames coming. `mouse`: the pointer, in the pixels of `p`.
 - Each keyword of the call, as a value of that name: a number is a float, a tuple of two, three or
@@ -51,7 +51,7 @@ Where things are, and how to change them:
   GLSL a part is assembled into (`fragment`, `GIVEN`). To give bodies another name, add it to
   `GIVEN` and `NAMES`; a uniform that changes per shape is set in `draw_look` (texture.rs).
 - relative_style.py: `style(effect=)`, which look is in force for a run and a block
-  (`begin_view`, `Levels.tell_run`), and what moves without a body run (`Levels.move`).
+  (`begin_view`, `Capture.block`), and what moves without a body run (`Styles.move`).
 - The binding (meltygui-imgui: relative_style.h, `Look` and `LookRow`): a level under effects is
   written as a draw command of its own with a row of its shape and values; a value's rule is
   asked there. The raster (native/gui_prototype/src/texture.rs: `draw_look`) draws that command
@@ -61,8 +61,8 @@ Cost: a fill under no effect is one test in the binding and each raster command 
 an effect a level is one more draw command: a run of commands of one program sets the program
 and what it is given of the pass once, and each command its own row (`draw_look`). A shape that
 reads `behind` has the pass copied where it was drawn since the last copy. A block that opens
-again in a run hands the binding the telling it has (relative_style.py: `Levels.tell_look`), and
-one that is as it was in the last run has its row of that run (`Levels.push`).
+again in a run hands the binding the telling it has (relative_style.py: `Styles.tell_look`), and
+one that is as it was in the last run has its row of that run (`Context.enter`).
 Measured (tests/benchmark_style_effect.py, 512 levels): 0.9 us a level under one block, 0.5 us
 of it the effect; a block of its own around each costs 1.8 us more; a value that moves replays
 the pass at 0.25 us a command; a shape that reads `behind` 1.8 us.

@@ -10,7 +10,6 @@ from collections import deque, OrderedDict, defaultdict
 from functools import wraps
 from pathlib import Path
 from types import FunctionType
-import ctypes
 import math
 import inspect
 import time
@@ -22,6 +21,7 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+
 
 
 _SCALARS = (str, int, float, bool, type(None))
@@ -228,7 +228,7 @@ class RetainedGui:
         self.captures = {}
         # The relative styles of this surface (`@style`, core/styling/relative_style.py): it makes the
         # captures, which hand their draw lists to it, and moves a tint with its level.
-        self.levels = relative_style.Levels(self)
+        self.levels = relative_style.Styles(self)
         self.states = {}
         self.backgrounds = {}
         self.texture_refs = {}
@@ -364,9 +364,8 @@ class RetainedGui:
         """The frame's input pass begins: what asked for this frame (`wake_next`) waits for the tree
         (`frame`), so a view its input or its caller also runs still runs once. A host that never
         declares through `frame` has no tree to wait for: there it runs with the input."""
-        # A frame after the app's first push (Levels.refresh): the recorders are swapped here, ahead
+        # A frame after the app's first push (Styles.refresh): the recorders are swapped here, ahead
         # of the input pass, so a view the input runs has one and the tree leaves it alone.
-        self.levels.held = 0
         self.since, self.paced = self.executor.runs, True
         if self.hosted:
             self.marked = True
@@ -403,7 +402,6 @@ class RetainedGui:
         marked, self.marked = self.marked, False
         if not marked:
             # A host with no input pass: the tree is where its frame begins.
-            self.levels.held = 0
             self.since = self.executor.runs
             self._renew()
             self.graph.confirm(self.graphics)
@@ -413,8 +411,7 @@ class RetainedGui:
         previous = self.root_ids.copy()
         self.frame_roots = set()
         # The font an immediate root's `@style` gives, for the text its body draws.
-        if self.levels.classes:
-            self.levels.classes.pop(0, None)
+        self.levels.readers.pop(0, None)
         lettered = bool(relative_style.STYLES) and self.levels.enter()
         try:
             yield self
@@ -532,7 +529,7 @@ class RetainedGui:
             the other view kept there is read by this one's parameters of the same name. What was remembered of
             the other's call is forgotten. (That call is never taken for this one's first: the body that makes
             it runs under another table of styles then, and has every call resolved in full: relative_style.py,
-            `begin_view` and `Levels.push`.)"""
+            `begin_view` and `Styles.call`.)"""
             self.declared.forget(binding.handle)
             native = binding.native
             if shared and shared[0] is native:
@@ -549,9 +546,9 @@ class RetainedGui:
         layout = {k: v for k, v in decoration.items() if k in FILLED or k == 'freeze_resize'}
         # The views whose body pushes a style (`with style(...)`): the views they call are told it below.
         levels = self.levels
-        telling = levels.telling
         # The binding's number for the font in force where a view is called (0 with a binding that has none).
         font_here = getattr(self.imgui, 'style_font', None) or int
+        context_stamp, root_context, now = relative_style.STAMP, relative_style.ROOT, relative_style.NOW
 
         @wraps(func)
         def wrapper(input_value=ABSENT, /, *more, **kwargs):
@@ -577,11 +574,15 @@ class RetainedGui:
                 keyed, key = decoration_keyed, decoration_key
             parent = stack[-1] if stack else 0
             geometry, graph = self.geometry, self.graph
+            if now[0].spaces:
+                # Under a margin the view is placed by its leading sides, before its place is read (relative_style.py: `Styles.lead`).
+                levels.lead(kwargs)
             # The font in force at this call, and the epoch of what runs every view, are part of
             # what was remembered for it: under another one nothing remembered applies, and the
             # view runs again (below).
             around = self.atlas + font_here()
-            stamp = around + generation[0]
+            # The style context in force is one more thing a call is remembered under (relative_style.py: `STAMP`).
+            stamp = (around + generation[0]) ^ context_stamp[0]
             # One native crossing resolves the identity and, for a call whose
             # keyword arguments, flow position and state geometry match the
             # remembered resolution, declares the view again. A child under an
@@ -593,7 +594,7 @@ class RetainedGui:
             scope = geometry.cell_scope
             outcome = declared.declare(parent, renderer_id, keyed, key, kwargs.get('name', decoration_name),
                                        stamp,
-                                       (scope is None or scope[0].owner != parent) and not (telling and parent in telling),
+                                       scope is None or scope[0].owner != parent,
                                        True,       # unbound: no host places the view itself
                                        not geometry.frozen, self.auto_layout, input_value, kwargs,
                                        geometry.bindings)
@@ -814,12 +815,8 @@ class RetainedGui:
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
             pending, dirty = flags & 1, flags & 2
-            if relative_style.OPEN[0] or self.levels.pushed:
-                # A style pushed around this call (`with style(...)`) is this view's from here on.
-                if self.levels.tell(node, parent): dirty = True
-            if levels.lettered.get(node) != around and levels.letter(node, around):
-                # Another font is in force around this call than the view was drawn under, or
-                # every view runs again (`epoch`).
+            if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
+                    and levels.call(node, around)):
                 graph.invalidate_node(node)
                 dirty = True
             invocations = self.invocations
@@ -1082,6 +1079,12 @@ class RetainedGui:
         if geometry.frames:
             geometry.captured(node)
         if resized:
+            # A scroll view skips ordinary child resizes. When a wrapping child
+            # ran alone, its caller still placed the next row at the old height.
+            if old_height != height and self.invocations[node][1].get('height', 0) is None:
+                parent = self.graph.parent(node)
+                if parent and parent not in self.stack and self.graph.is_scrollable(parent) and not self.graph.is_portal(node):
+                    self.wake_next(parent)
             self.layout_log.append((self.declarations[node].func.__name__, node,
                                     (old_width, old_height), (width, height)))
             if self.request_frame:
@@ -1216,7 +1219,6 @@ class RetainedGui:
 
     def _drop_capture(self, node):
         self.executor.forget_capture(node)
-        self.levels.telling.discard(node)
         self.levels.forget(node)
         self.raster_policy.retire(node)
         info = self.capture_info.pop(node, None)
@@ -1361,9 +1363,7 @@ class RetainedGui:
                 mapping.pop(node, None)
             self.fresh.discard(node)
             self.root_ids.discard(node)
-            self.levels.lettered.pop(node, None)
-            self.levels.classes.pop(node, None)
-            self.levels.changed.discard(node)
+            self.levels.retire(node)
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""
@@ -1476,6 +1476,10 @@ class RetainedGui:
         # On confirmation, deliver input through the tree so the caller supplies
         # the current value before the next key or pointer sample is consumed.
         held = self.confirming or (resizing and old is not None and old[1] == router.sample[1])
+        # A new press needs this frame's rows, even when the last list was empty.
+        # Portals still resolve widget ownership before starting a window drag.
+        if imgui.is_mouse_clicked(0) and router.mouse_owner and not self.geometry.portal(router.mouse_owner):
+            held = True
         # Resolve actual widget ownership before allowing background gestures. While the layout
         # drags an edge, its last move below may still resize what this sample woke: they run
         # once, after it, in the host's flush.

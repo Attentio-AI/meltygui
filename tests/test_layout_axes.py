@@ -3,7 +3,7 @@ import pytest
 import test_layout_inverse
 from editor_host import Host
 from meltygui_imgui.layout import Recorder
-from test_layout_styles import fills, scope_of, styles  # noqa: F401
+from test_layout_styles import fills, scope_of, solved, styles  # noqa: F401
 
 from meltygui import gui, imgui, style
 from meltygui.core.styling.layout_basis import prepare
@@ -301,8 +301,8 @@ def summary(input_value: tuple, anchor=0., scale=1.):
 
 
 @pytest.mark.parametrize("anchor,scale", [(0., .5), (.5, 1.), (1., 1.)])
-def test_ordinary_independent_summary(anchor, scale):
-    view = gui(height=500)(summary)
+def test_solved_independent_summary(anchor, scale):
+    view = gui(height=500)(solved(summary))
 
     def app():
         with style(margin=[0, 0, (0, 0, 0, 8)]):
@@ -310,7 +310,7 @@ def test_ordinary_independent_summary(anchor, scale):
 
     host = Host(app)
     try:
-        _, capture = scope_of(host, summary)
+        _, capture = scope_of(host, view.__gui_definition__[0])
         top = 180-168*anchor
         assert fills(capture, 0xff335577) == [(0, top, 220, top+168*scale+90)]
         assert [r[1] for r in fills(capture, 0xff224466)] == [top+8, top+64, top+120]
@@ -332,8 +332,8 @@ def available(input_value: tuple):
         y += h + 10
 
 
-def test_ordinary_margin_and_available_height():
-    view = gui(available)
+def test_solved_margin_and_available_height():
+    view = gui(solved(available))
 
     def app(height):
         with style(margin=[0, 0, (0, 0, 0, 10)]):
@@ -341,7 +341,7 @@ def test_ordinary_margin_and_available_height():
 
     host = Host(app, height=480)
     try:
-        node, capture = scope_of(host, available)
+        node, capture = scope_of(host, view.__gui_definition__[0])
         for _ in range(2):
             assert fills(capture, 0xff335577) == [(0, 0, 180, 480)]
             first, middle, last = fills(capture, 0xff224466)
@@ -354,7 +354,7 @@ def test_ordinary_margin_and_available_height():
         host.close()
 
 def test_relative_style_consumes_internal_edges_once_and_hits_follow():
-    view = gui(height=100)(partition)
+    view = gui(height=100)(solved(partition))
     rows = columns()
 
     def app(delta):
@@ -363,7 +363,7 @@ def test_relative_style_consumes_internal_edges_once_and_hits_follow():
 
     host = Host(app, delta=10)
     try:
-        node, capture = scope_of(host, partition)
+        node, capture = scope_of(host, view.__gui_definition__[0])
         for delta in (10, -4, 10):
             if host.arguments["delta"] != delta:
                 host.frame(delta=delta)
@@ -413,7 +413,7 @@ def paired(input_value: tuple, width=0.):
 
 @pytest.mark.parametrize("lead", [0, 2])
 def test_relative_nested_families_in_both_axes(lead):
-    view = gui(height=230)(paired)
+    view = gui(height=230)(solved(paired))
     data = tuple({"rows": tuple({"id": k, "gap": 8} for k in ids), "width": 100, "gap": 10}
                  for ids in ("ab", "cde"))
 
@@ -423,7 +423,7 @@ def test_relative_nested_families_in_both_axes(lead):
 
     host = Host(app, items=data)
     try:
-        node, capture = scope_of(host, paired)
+        node, capture = scope_of(host, view.__gui_definition__[0])
         for items in (data, data[::-1]):
             host.frame(items=items)
             for _ in range(2):
@@ -451,7 +451,7 @@ def test_relative_nested_families_in_both_axes(lead):
 
 # `//` is outside the traced arithmetic: True pins this engine's native fallback.
 @pytest.mark.parametrize("opaque", [False, pytest.param(True, marks=pytest.mark.style_internal)])
-def test_hosted_sequence_uses_the_measured_space_and_preserves_data(tmp_path, opaque):
+def test_hosted_sequence_preserves_explicit_child_sizes(tmp_path, opaque):
     from meltygui import gui_module
 
     path = tmp_path / "sequence.py"
@@ -498,10 +498,8 @@ while True:
         assert not module.error, module.error
         ns = module.namespace
         assert ns["calls"] == ["called"]
-        if opaque:
-            assert ns["windows"] == [(0, 60, 60), (70, 40, 40), (120, 180, 180)]
-        else:
-            assert ns["windows"] == [(0, 58, 58), (78, 40, 40), (138, 162, 162)]
+        # Ordinary styles leave both forms of the caller's arithmetic alone.
+        assert ns["windows"] == [(0, 60, 60), (70, 40, 40), (120, 180, 180)]
         assert all(type(v) in (int, float) for w in ns["windows"] for v in w)
         host.frame()
         assert ns["calls"] == ["called"]

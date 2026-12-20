@@ -1,7 +1,7 @@
 """The table of `style(inside={path: style})`: what a path names and which row wins.
 
 Plain logic: no window, no view, nothing of how a call is seen or how a style is drawn. A caller
-(core/styling/style_calls.py) tells it each thing that is drawn and is told the rows that end there
+(core/styling/relative_style.py) tells it each thing that is drawn and is told the rows that end there
 and the table in force inside it.
 
     table = write({(list, dict, Dog): BIG, 'age': SMALL}, check)
@@ -28,7 +28,7 @@ and the table in force inside it.
 
 Cost: `ending` and `within` look at the rows that wait for the thing (`Table.waiting`: by function,
 name and type, a dictionary each). Their answers depend only on `Table.told(function, kind, name,
-value)`, which the caller keys its own memory by (`Table.steps`): a thing no row names costs that
+value)`, which the caller keys its own memory by (`Context.steps`): a thing no row names costs that
 lookup. A rule's answer costs a lookup for each row it hands on as it is (`merge`).
 """
 import types
@@ -127,11 +127,10 @@ class Table:
     `shown` is what a rule is given as `parent`, `{path as written: style}`. `names`, `functions`
     and `shapes` are what its rows can tell things apart by, `general` whether a row names a thing
     by anything but its function: then every view call under the table has to be seen.
-    `steps` is the caller's memory, keyed by `told`, `armed` its mark that it has seen the table,
-    and `answers` what it keeps of the rules it asked with this table.
+    `armed` marks a table whose functions are already instrumented.
     `held` is the rows by their path as written. `waits` is the rows by the entry each waits for,
     made when a thing is first met: `waiting` then looks only at the rows a thing can be next for."""
-    __slots__ = ('rows', 'shown', 'met', 'held', 'names', 'functions', 'shapes', 'general', 'steps', 'armed', 'answers',
+    __slots__ = ('rows', 'shown', 'met', 'held', 'names', 'functions', 'shapes', 'general', 'armed',
                  'waits', '__weakref__')
 
     def __init__(self, rows):
@@ -144,7 +143,7 @@ class Table:
         self.functions = frozenset(part for kind, part in parts if kind == FUNCTION)
         self.shapes = tuple(dict.fromkeys(part for kind, part in parts if kind == SHAPE))
         self.general = any(kind != FUNCTION for kind, _ in parts)
-        self.steps, self.armed, self.answers, self.waits = {}, False, None, None
+        self.armed, self.waits = False, None
 
     def __repr__(self):
         return f'Table({", ".join(f"{found.key!r}@{met}" for found, met in self.rows)})'

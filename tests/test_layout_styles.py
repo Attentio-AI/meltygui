@@ -14,6 +14,27 @@ def styles(style_rules):
     return style_rules
 
 
+def solved(body):
+    """Invoke the layout solver explicitly in tests of measured placement."""
+    from functools import wraps
+    from inspect import signature
+    from meltygui.core.styling.layout_style import Layout
+    from meltygui.core.styling.relative_style import running
+
+    layout = Layout(body)
+    params = signature(body)
+
+    @wraps(body)
+    def draw(*args, **kwargs):
+        _, capture, _ = running()
+        bound = params.bind(*args, **kwargs)
+        bound.apply_defaults()
+        return layout.draw(capture, body, bound.arguments)
+
+    draw.measurement = layout
+    return draw
+
+
 def spacing():
     return 8
 
@@ -206,7 +227,8 @@ def test_guest_local_measurements_and_live_rows(guest_rows, top, bottom, nested)
         assert len(ns["runs"]) == frame
         assert len(ns["events"]) == 4 * frame
         groups = [[("a", 30), ("b", 27)], [("c", 33), ("d", 29)]]
-        y, hits, bounds = 0, [], [(0, 240)]
+        lead = 0 if nested else top
+        y, hits, bounds = 0, [], [(lead, lead + 240)]
         for group in reversed(groups) if reverse else groups:
             y += 6
             begin = y
@@ -220,7 +242,8 @@ def test_guest_local_measurements_and_live_rows(guest_rows, top, bottom, nested)
         if frame > 1:
             assert ns["scroll"][-1] == max(0, y - 124)
         pitch = 28 if nested else 28 + gap
-        start = (190 - 3 * pitch) / 2 + (0 if nested else top)
+        # The caller centers the original span before it submits any styled rows.
+        start = (190 - 3 * 28) / 2 + (0 if nested else top)
         assert [row[1] for row in ns["geometry"][4:]] == [start + i * pitch for i in range(3)]
         assert all(type(val) is float for row in ns["geometry"] for val in row[1:])
         vertices = capture.draw_lists[1].vtx_buffer_data
@@ -232,19 +255,6 @@ def test_guest_local_measurements_and_live_rows(guest_rows, top, bottom, nested)
     assert len(ns["runs"]) == before
     host.click(70, 36 + gap + top + 1)
     assert ns["pressed"] == ["b"]
-
-
-@pytest.mark.style_internal
-@pytest.mark.parametrize("top, bottom, nested", [(5, 3, False), (-2, -1, False), (3, 2, True)])
-def test_guest_layout_records_its_rows_panels_and_advance(guest_rows, top, bottom, nested):
-    host, guest = guest_rows
-    _, capture = scope_of(host, guest.__gui_definition__[0])
-    for reverse in (False, True):
-        if reverse:
-            host.frame(reverse=reverse)
-        placed = capture.layout.applied
-        assert (placed.rows, placed.panels) == (7, 2)
-        assert placed.advance == (4 if nested else 7) * (top + bottom)
 
 
 # Ten 48 px rows in a 184 px child. Hover, clicks and the extent are the app's own.
@@ -323,16 +333,6 @@ def test_negative_margin_gives_the_overlapping_hit_to_the_next_row(overlapping_r
     assert state["measured"][-1] == (440, 256)
 
 
-@pytest.mark.style_internal
-@pytest.mark.parametrize("boxes", [False, True])
-def test_negative_margin_records_the_paint_site(overlapping_rows):
-    host, guest = overlapping_rows
-    _, capture = scope_of(host, guest.__gui_definition__[0])
-    assert capture.layout.applied.sites == ("paint",)
-    assert capture.layout.applied.rows == 10
-    assert capture.layout.applied.advance == -40
-
-
 @pytest.fixture
 def child_rows():
     frames = []
@@ -373,13 +373,6 @@ def test_internal_rows_in_ordinary_child_keep_native_values(child_rows):
     assert len(frames) == 2 and frames[1] == frames[0]
 
 
-@pytest.mark.style_internal
-def test_internal_rows_in_ordinary_child_are_placed_by_the_layout(child_rows):
-    host, host_list, _ = child_rows
-    _, scope = scope_of(host, host_list.__gui_definition__[0])
-    assert scope.layout.applied.rows == 3
-
-
 @pytest.fixture
 def opaque_guest(tmp_path):
     from meltygui import gui_module
@@ -407,13 +400,6 @@ def test_unknown_guest_expression_does_not_consume_a_scalar(opaque_guest):
     assert all(type(val) is float for row in module.namespace["geometry"] for val in row[1:])
 
 
-@pytest.mark.style_internal
-def test_unknown_guest_expression_leaves_the_panel_unplaced(opaque_guest):
-    host, view = opaque_guest
-    _, capture = scope_of(host, view.__gui_definition__[0])
-    assert capture.layout.applied.panels == 0
-
-
 @pytest.fixture
 def signed_feed():
     view = gui(height=None)(feed)
@@ -429,7 +415,7 @@ def signed_feed():
         host.close()
 
 
-def test_relative_style_owns_the_whole_flow_and_reuses_the_recording(signed_feed):
+def test_relative_style_owns_the_whole_flow(signed_feed):
     host = signed_feed
     assert not host.cache.executor.end_frame()  # Host draws once at construction.
     settle(host)
@@ -445,18 +431,28 @@ def test_relative_style_owns_the_whole_flow_and_reuses_the_recording(signed_feed
 
 
 @pytest.mark.style_internal
-def test_relative_style_reuses_one_recording_across_signed_deltas(signed_feed):
-    host = signed_feed
-    settle(host)
-    _, scope = scope_of(host, feed)
-    first = scope.layout.probe
-    assert first is not None and scope.layout.applied
-    assert scope.layout.applied.records[-1].values[-1] == 188
-    for delta in (4, -5, 0, 13):
-        settle(host, delta=delta)
-        assert scope.layout.probe is first
-    settle(host, rows=ROWS[::-1])
-    assert scope.layout.probe is not first
+def test_ordinary_margins_do_not_invoke_the_solver(monkeypatch):
+    from meltygui.core.styling import layout_style
+
+    def unexpected(*args):
+        pytest.fail("ordinary styling requested a layout solve")
+
+    monkeypatch.setattr(layout_style.Layout, 'draw', unexpected)
+    view = gui(height=None)(feed)
+
+    def app(gap):
+        with style(margin=[0, 0, (0, 0, 0, gap)]):
+            view(ROWS, width=190)
+
+    host = Host(app, gap=0)
+    try:
+        for gap in (12, -4, 0):
+            host.frame(gap=gap)
+            node, capture = scope_of(host, feed)
+            assert host.cache.graph.rect(node)[3] == 8 + 3 * (48 + gap)
+            assert [r[1] for r in fills(capture, 0xff554433)] == [i * (48 + gap) for i in range(3)]
+    finally:
+        host.close()
 
 
 def test_box_rule_uses_real_hits_and_skips_the_view():
@@ -530,14 +526,6 @@ def test_native_fallback_for_unsupported_controls_and_no_accidental_double_call(
     assert not host.cache.executor.end_frame()
     settle(host)
     assert gaps == [imgui.get_style().item_spacing.y + 5]
-
-
-@pytest.mark.style_internal
-def test_unsupported_controls_keep_the_measured_layout_out(ordinary_controls):
-    host, ordinary, _ = ordinary_controls
-    settle(host)
-    _, scope = scope_of(host, ordinary.__gui_definition__[0])
-    assert not scope.layout.applied
 
 
 def inset_feed(input_value: tuple):
@@ -671,7 +659,7 @@ def test_measurements_do_not_escape_into_app_state():
         host.close()
 
 
-def test_first_run_returns_the_same_measured_values_as_direct_placement():
+def test_style_preserves_the_total_calculated_before_drawing():
     @style(margin=[0, 0, (0, 0, 0, 12)])
     @gui(height=None)
     def measured(input_value: tuple):
@@ -685,7 +673,10 @@ def test_first_run_returns_the_same_measured_values_as_direct_placement():
     try:
         first = host.result
         node, _ = scope_of(host, measured.__gui_definition__[0])
-        assert first[1][0] == 180
+        assert first[1][0] == 144
+        # Each row allocates a hit and a spacer. The last native gap is outside the wrap.
+        spacing = imgui.get_style().item_spacing.y
+        assert host.cache.graph.rect(node)[3] == len(ROWS) * (48 + 12 + 2 * spacing) - spacing
         host.cache.graph.invalidate_node(node)
         host.frame()
         assert host.result[1] == first[1]
@@ -890,19 +881,6 @@ def test_ordinary_style_moves_literal_advance_without_ast(monkeypatch, top, lite
         host.close()
 
 
-@pytest.mark.style_internal
-@pytest.mark.parametrize("top", [0, 6])
-def test_literal_advance_is_recorded_as_a_dummy_height_change(literal_rows, top):
-    simple = literal_rows
-
-    host = Host(lambda: simple(ROWS, name="simple", width=190))
-    try:
-        _, scope = scope_of(host, simple.__gui_definition__[0])
-        assert scope.layout.applied.changes == {"dummy.height": ((top, 7),)*3}
-    finally:
-        host.close()
-
-
 @pytest.fixture
 def inline_stack(margin):
     @gui(height=None)
@@ -942,17 +920,6 @@ def test_inline_vertical_flow_is_stable_at_first_paint_and_reorder(inline_stack,
         settle(host)
         assert host.cache.graph.rect(node) == first
         assert [fill[1] for fill in fills(capture, 0xff334455)] == starts
-
-
-@pytest.mark.style_internal
-@pytest.mark.parametrize("margin", [(6, 0, 0, 0), (0, 0, 6, 0), 6])
-def test_side_insets_keep_native_placement(inline_stack, margin):
-    host, stack = inline_stack
-    _, scope = scope_of(host, stack.__gui_definition__[0])
-    for rows in (ROWS, ROWS[::-1]):
-        if rows is not ROWS:
-            host.frame(rows=rows)
-        assert bool(scope.layout.applied) == (margin == 6)
 
 
 def test_cursor_pair_and_literal_horizontal_spacing():

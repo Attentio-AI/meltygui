@@ -1,4 +1,4 @@
-"""Calls under a table (core/styling/style_calls.py), where the cases of test_style_inside.py do
+"""Calls under a table (core/styling/relative_style.py), where the cases of test_style_inside.py do
 not reach: an app with no other style, a view that runs alone, a body that raises, a swapped view
 that is declared again unchanged. The views and probes are that file's. On a reserved desktop:
 
@@ -334,14 +334,14 @@ def test_a_view_that_runs_alone_is_where_it_was(typeface):
 
 @pytest.mark.style_internal
 def test_a_view_that_runs_alone_leaves_no_table_in_the_engine(typeface):
-    from meltygui.core.styling import style_calls
+    from meltygui.core.styling import relative_style
     from meltygui.core.styling.style_table import EMPTY
     host = typeface(cases.kennel({(list, dict, cases.Dog, float): cases.BIG, 'name': cases.SMALL}))
     host.settle()
     for tag in ('rex', 'root/0', 'pip', 'rex.age'):
         host.cache.graph.invalidate_node(base.NODES[tag])
         host.settle()
-    assert style_calls.TABLE.get() is EMPTY
+    assert relative_style.TABLE.get() is EMPTY
 
 
 def test_a_body_that_raises_leaves_no_table_in_force(typeface):
@@ -359,7 +359,7 @@ def test_a_body_that_raises_leaves_no_table_in_force(typeface):
 
 @pytest.mark.style_internal
 def test_a_body_that_raises_leaves_no_block_open_in_the_engine(typeface):
-    from meltygui.core.styling import relative_style, style_calls
+    from meltygui.core.styling import relative_style
     from meltygui.core.styling.style_table import EMPTY
 
     def body():
@@ -367,7 +367,7 @@ def test_a_body_that_raises_leaves_no_block_open_in_the_engine(typeface):
             cases.pet(cases.TOM, key='tom')
             raise ValueError('the body of the case')
     typeface(cases.bodied(body))
-    assert style_calls.TABLE.get() is EMPTY and relative_style.OPEN[0] == 0
+    assert relative_style.TABLE.get() is EMPTY and relative_style.NOW[0] is relative_style.ROOT
 
 
 def test_the_rule_of_a_table_above_a_view_is_asked_as_its_run_begins(typeface):
@@ -419,7 +419,10 @@ def test_the_rows_that_name_a_view_are_held_by_that_view_in_the_engine(typeface)
     host = typeface(cases.kennel({float: cases.BIG}))
     host.settle()
     levels = host.cache.levels
-    assert base.NODES['rex'] not in levels.spans and levels.pushed[base.NODES['rex.age']].get('own')
+    child = levels.contexts[base.NODES['rex.age']]
+    assert child.start is not None
+    assert child.layers[child.start] is cases.BIG.layer()
+    assert cases.BIG.layer() not in levels.contexts[base.NODES['rex']].layers
 
 
 def test_a_rule_in_a_row_is_asked_once_for_the_thing_as_above_its_view(typeface):

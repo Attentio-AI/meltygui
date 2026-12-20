@@ -20,7 +20,7 @@ platform. `Melty` in `melty.py` owns the shared runtime state. Views live in
 | `windowing/` | Surfaces, title bars and OS edges. `surface.py`, `surface_frame.py`, `os_frame.py`, `gui_titlebar.py`, `wayland_move.py`, `backends/` (native Wayland, iOS and the ImGui renderer) |
 | `input/` | Event delivery and devices. `event.py` (the `event` parameter), `input_handler.py`, `focus.py`, `context_menu.py`, `touch_input.py`, `ios_input.py`, `space_mouse.py` |
 | `layout/` | `edge_constraints.py`, the one-dimensional edge solver shared by windows and panes |
-| `styling/` | Relative styles and fonts. `relative_style.py`, `style_table.py`, `style_calls.py`, `effect.py`, `fonts.py`, the `layout_*.py` measurement modules |
+| `styling/` | Relative styles and fonts. `relative_style.py`, `style_table.py`, `effect.py`, `fonts.py`, the `layout_*.py` measurement modules |
 | `cache/` | Drawing caches and invalidation. `tile_cache.py`, `tile_marks.py`, `invalidation_tracker.py` |
 | `conversion/` | Persistence of plain objects. `dict_conversion.py`, `load_save_v2.py`, `missing_saved_class.py` |
 | `graphics/` | GL, Metal and CUDA. `gl_state.py`, `scene_target.py`, `shader_func.py`, `tensor_core.py`, `cuda_march_core.py`, `metal_renderer.py`, `metal_tiles.py`, `wayland_color.py` |
