@@ -265,7 +265,15 @@ frame after release, the render thread can request it once with
 ## Windows and popups
 
 Use bare `@os_window` for the desktop root. Use `melty_window=True` for a
-floating child. Supply starting geometry once through
+floating child. In the native preview experiment, use
+`viewer(value, key=seat, name=seat, os_window=True)` for a separate desktop
+window. Its caller receives edits on its next run. Use `initial` for width
+and height. The compositor positions it. Pass `open_requested=True` on
+a repeat click to raise it on Hyprland. Use `on_close(surface)` to remove
+the call from the caller's next run. Omitting the call closes the window,
+and closing its parent dismisses it without changing saved open state.
+
+Supply starting geometry once on a floating child through
 `initial={"left": 12, "top": 12, "width": 320, "height": 180}` on the
 child. Passing positions or dimensions directly pins those axes.
 `@gui` rejects `window_pos`. Use relative `left` and `top`.

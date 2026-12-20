@@ -377,6 +377,66 @@ def test_returned_edits_reach_uncached_window_caller(monkeypatch):
     window.close()
 
 
+@pytest.mark.parametrize('cached', [True, False])
+def test_native_child_lifetime_and_edits(monkeypatch, cached):
+    from meltygui.core.windowing import surface as desktop
+    window, parent = host(monkeypatch)
+    opened = []
+    values = {'a': 10, 'b': 20}
+
+    class Surface:
+        session = None
+        closed = False
+
+        def __init__(self, name, body, **kwargs):
+            self.title, self.body = name, body
+            self._gui_prototype, self.request_frame = host(monkeypatch)[0], lambda: None
+            opened.append(self)
+
+    monkeypatch.setattr(desktop, 'Surface', Surface)
+
+    @gui
+    def child(value, view_events=None):
+        return 'plus' in view_events, value + int('plus' in view_events)
+
+    @gui(use_cache=cached)
+    def root():
+        for key in values:
+            _, values[key] = child(values[key], key=key, name=key, os_window=True)
+
+    def frame():
+        window.cache._take_later()
+        window.draw(parent, root, {})
+        window.sync_children()
+
+    frame()
+    frame()
+    assert [s.title for s in opened] == ['a', 'b']
+    a, b = opened
+    assert not a.closed and not b.closed
+    a.body(a)
+    cache = a._gui_prototype.cache
+    cache.send(cache.graph.nodes()[0], 'plus')
+    a.body(a)
+    frame()
+    assert values == {'a': 11, 'b': 20}
+    frame()
+    a.body(a)
+    assert cache.invocations[cache.graph.nodes()[0]][0] == 11
+    cache.send(cache.graph.nodes()[0], 'plus')
+    a.body(a)
+    frame()
+    assert values == {'a': 12, 'b': 20}
+    del values['a']
+    window.cache.invalidate(root)
+    frame()
+    assert a.closed and not b.closed
+    window.close()
+    assert b.closed
+    for surface in opened:
+        surface._gui_prototype.close()
+
+
 def test_root_space_starts_under_the_title_bar(monkeypatch):
     """A view at top=0 of the root sits below the window's 30 px title bar and one that takes the
     root's height ends at the surface's bottom, so no app adds the bar's height."""

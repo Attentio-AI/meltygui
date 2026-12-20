@@ -523,6 +523,16 @@ def surface_rect(title):
     return (w["x"], w["y"], w["width"], w["height"]) if w else None
 
 
+def raise_window(title):
+    window = _window_by_title(title)
+    if backend() != "hyprland" or not window:
+        return False
+    selector = f"address:{window['address']}"
+    if hypr_config_is_lua():
+        return _hypr_run(f'dispatch hl.dsp.window.alter_zorder({{mode="top", window="{selector}"}})', "raise_window")
+    return _hypr_run(f"dispatch alterzorder top,{selector}", "raise_window")
+
+
 def place_window(title, rect, *, resize=True, initial=False):
     """Move AND resize our window titled ``title`` to ``rect`` (absolute
     logical px, top-left anchored) in one request — app.py's child

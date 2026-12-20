@@ -213,6 +213,14 @@ def gui(func=None, *, glfw_window=False, **decoration):
         if window is None:
             raise RuntimeError('@gui must be called inside @os_window (or a @glfw_window hosted @gui root)')
         try:
+            if kwargs.pop('os_window', False):
+                if more or input_value is ABSENT:
+                    names, first = positional(func)
+                    if more:
+                        bind_positional(func, names, first, more, kwargs)
+                    elif first in kwargs:
+                        input_value = kwargs.pop(first)
+                return window.child(wrapper, input_value, kwargs)
             bound = window.bindings.get(wrapper)
             if bound is None:
                 return window.call(wrapper, input_value, kwargs, more)
