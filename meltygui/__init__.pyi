@@ -8,6 +8,7 @@ from . import chat as chat
 from . import code as code
 from . import core as core
 from . import editor as editor
+from . import effects as effects
 from . import examples as examples
 from . import graphics as graphics
 from . import hdr_color as hdr_color

@@ -17,6 +17,7 @@ the frame sequence and [Contributing](../CONTRIBUTING.md) for ownership.
 | The code editor | `view/common/editor_view.py`, `editor/editor.py`, `editor/keys.py`, `editor/suggest.py`, `model/editor_model.py` |
 | Live editing and hotswap | `core/definition_hotswap.py`, `code/hotswap.py`, `core/automation/mcp_hotswap.py` |
 | Relative styles | `core/styling/relative_style.py`, `core/styling/style_table.py`, `view/common/style_editor_view.py` |
+| Common style effects | [`meltygui.effects`](../meltygui/effects.py), [effects guide](GUI_STYLING.md#effects) and [pixel tests](../tests/test_style_effect.py) |
 | Colour and HDR | `hdr_color.py`, `view/common/color_picker_view.py`, `model/display_model.py`, `core/graphics/wayland_color.py` |
 | Tensors and volumes | `core/graphics/tensor_core.py`, `core/graphics/cuda_march_core.py`, `model/tensor_model.py`, `model/cuda_texture_model.py` |
 | Textures | `model/texture_model.py`, `view/common/texture_view.py`, `graphics/` |

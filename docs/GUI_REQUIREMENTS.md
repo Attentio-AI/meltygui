@@ -154,3 +154,9 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-12-03 to 2026-12-15** — Keep procedural backgrounds cheap to draw
   and easy to call. `draw_texture` is available. Mixing materials as
   coordinates remains an experiment.
+- **2026-12-20** — Provide a small library of three common effects in
+  `meltygui.effects`. Use `glass`, `shadow` and `blur` with `style` as they
+  are or call them with keyword overrides. Keep `meltygui.effect` for
+  custom effects. Production sampling reads earlier pixels in the same
+  render pass. Floating glass across windows remains an experiment.
+  See [Effects](GUI_STYLING.md#effects).

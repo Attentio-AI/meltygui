@@ -619,6 +619,52 @@ def test_an_effect_draws_brighter_than_white(stage):
 
 # --- The effects the design is for ----------------------------------------------------------------
 
+def test_common_effect_blur_samples_the_backdrop_and_leaves_later_ink_sharp(stage):
+    from meltygui import effects
+
+    def paint(dl):
+        seam(dl)
+        with style(effect=effects.blur):
+            dl.add_rect_filled(12, 10, 108, 70, WHITE)
+        dl.add_rect_filled(58, 30, 62, 50, WHITE)
+
+    image = stage.show(paint)
+    dark, pale = light(0.2)[0], light(0.8)[0]
+    assert dark < image[20, 59, 0] < image[20, 60, 0] < pale
+    close(image[40, 59], light(1))
+    assert stage.frame() == [] and not stage.asked
+
+
+def test_common_effect_glass_zoom_and_zero_bevel(stage):
+    from meltygui.effects import glass
+    lens = glass(zoom=2., bevel=0., blur=0., frost=0.)
+
+    def paint(dl):
+        seam(dl)
+        with style(effect=lens):
+            dl.add_rect_filled(40, 10, 110, 70, MID)
+
+    image = stage.show(paint)
+    # Zoom about x=75 moves the dark/light seam from x=60 to x=45.
+    close(image[40, 42], light(0.2))
+    close(image[40, 50], light(0.8))
+    assert numpy.isfinite(image).all()
+
+
+def test_common_effect_shadow_tint_is_premultiplied_and_preserves_hdr(stage):
+    from meltygui.effects import shadow, glass
+
+    def paint(dl):
+        hard = shadow(offset=(0., 10.), blur=0., strength=0.5, tint=(4., 0., 0.))
+        with style(effect=[hard, glass(frost=1., shine=0.)]):
+            dl.add_rect_filled(30, 15, 90, 55, GREY)
+
+    image = stage.show(paint, tint=(0., 0., 0.))
+    close(image[40, 60], light(0.2))
+    close(image[60, 60], (2., 0., 0.))
+    close(image[68, 60], (0., 0., 0.))
+
+
 def test_shadow_darkens_the_ground_under_the_shape_and_more_below_it(stage):
     shadow = written('shadow')
 

@@ -49,6 +49,7 @@ the property pane and choose an **ACCENT** brighter than white.
 | Understand Melty's design | [Design principles](docs/DESIGN.md) and [decisions](docs/GUI_REQUIREMENTS.md) |
 | Edit code and inspect values | [Source and the editor](docs/NATIVE_EDITOR.md) |
 | Change the look of an existing view | [Relative styles](docs/GUI_STYLING.md) and [HDR](docs/HDR_PORTABILITY.md) |
+| Add glass, shadow or blur to a view | [Style effects](docs/GUI_STYLING.md#effects) |
 | Understand dragging and resizing | [Windows and shared edges](docs/WINDOW_COLLISION_COLUMNS.md) |
 | Diagnose a bug | [Code and test map](docs/repo-map.md) and [input replay](docs/INPUT_RECORDING.md) |
 | Change the framework | [Contributing](CONTRIBUTING.md), [runtime](docs/GUI_PROTOTYPE.md) and [development](docs/DEVELOPMENT.md) |

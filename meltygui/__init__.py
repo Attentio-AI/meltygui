@@ -84,7 +84,7 @@ __all__ = [
     *_LAZY_EXPORTS,
     'boot', 'embedded_imports', 'glfw_window', 'run', 'pressed',
     'content_size', 'mark', 'persisted', 'save', 'after_first_frame', 'checkpoint',
-    'toggles', 'window_api', 'imgui', 'rust', 'FILL', 'WRAP', 'DYNAMIC_PERCEPTUAL', 'HDR', 'PERCEPTUAL', 'SRGB', 'SRGB_PLUS',
+    'toggles', 'window_api', 'imgui', 'rust', 'effects', 'FILL', 'WRAP', 'DYNAMIC_PERCEPTUAL', 'HDR', 'PERCEPTUAL', 'SRGB', 'SRGB_PLUS',
 ]
 
 

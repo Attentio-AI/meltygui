@@ -98,6 +98,7 @@ expressions within an app.
 | Pick a color | `draw_color(rgb)` for a chip, `draw_color_picker(rgb)` for the field |
 | Trigger an action | `draw_button("Run", width=None)`, `draw_function(f)` for a fast function with editable arguments |
 | Paint a background | `draw_texture("grid", scale=24.0)` before the content |
+| Apply glass, shadow or blur | Import `effects` and `style` from `meltygui`. Wrap a fill in [`with style(effect=effects.glass):`](GUI_STYLING.md#effects) |
 | Let the user split and join panes | `draw_tiles(tree, views=VIEWS)` |
 
 `draw_any` chooses a view by name, shape or type. Use `@is_default_for(...)`

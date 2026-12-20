@@ -152,12 +152,37 @@ ImGui function cannot.
 
 ## Effects
 
-Effects apply to the block's fills and directly called views. Match
-descendants explicitly. `effect=[]` clears effects. A GLSL body returns
-a **linear premultiplied** color. For half opacity use
-`style(effect="return color * 0.5;")`. Interior stages in a list run in
-order. An effect declared with `reach=` draws underneath. Allow space
-for its offset and blur. A view's own clip still matters.
+Use a [built-in effect](../meltygui/effects.py) as it is or call it with
+keyword overrides. This draws a glass panel with a shadow over earlier content.
+
+```python
+from meltygui import effects, imgui, style
+
+with style(effect=[effects.shadow, effects.glass(blur=12)]):
+    imgui.get_window_draw_list().add_rect_filled(20, 20, 240, 140, (0.6, 0.7, 0.9), 18)
+```
+
+You can also import each effect directly from `meltygui.effects`.
+
+| Effect and defaults | What it draws |
+| --- | --- |
+| `glass(blur=8, frost=0.1, bend=16, bevel=24, zoom=1, shine=0.3)` | Zooms the backdrop about the center and mixes in the fill color by `frost`. The rim refracts by `bend` pixels over a `bevel`-pixel band. Set `bevel=0` to remove the rim and its shine. |
+| `shadow(offset=(0, 6), blur=12, strength=0.35, tint=(0, 0, 0), reach=32)` | Draws a tinted shadow under the fill. Increase `reach` for large offsets and blur. Set `blur=0` for a hard edge. |
+| `blur(radius=8)` | Blurs earlier pixels inside the fill by a radius in pixels. Text drawn afterward stays sharp. |
+
+Glass and blur sample only earlier pixels in the same render pass. A
+floating or native window has its own pass, so these effects cannot see
+other windows behind it.
+
+Effects apply to opaque rectangular fills and view tints in the block
+and directly called views. Match descendants explicitly. `effect=[]`
+clears effects. Interior stages in a list run in order. An effect declared
+with `reach=` draws underneath. A view's own clip still matters.
+
+### Custom effects
+
+A GLSL body returns a **linear premultiplied** color. For half opacity use
+`style(effect="return color * 0.5;")`.
 
 | Name | Meaning |
 | --- | --- |
