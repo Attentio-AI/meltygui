@@ -3,6 +3,8 @@ from collections.abc import Callable
 from meltygui.model.display_model import Display
 from meltygui.state.editor_state import EditorState
 from enum import Enum
+from meltygui.view.common.span_view import Grip
+from meltygui.view.common.plot_view import Plot
 from meltygui.model.source_scope_model import Scope
 from meltygui.model.source_model import Source
 from meltygui.view.common.texture_view import Tile
@@ -154,6 +156,19 @@ def draw_int(input_value: int = ..., editable=True, field=None, start=None, *, n
 def draw_none(input_value: None = None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple: ...
 
 
+def draw_plot(input_value: dict = ..., plot: Plot = ..., span=None, mark=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Curves of a {name: sequence of floats} dict over the inclusive steps span=(lo, hi) (default: all).
+    mark=step puts a dot on each curve at that step."""
+
+
+def draw_scrub(input_value: int = ..., span=(0, 0), *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Point across the width to pick a step in the inclusive span=(lo, hi). Returns (changed, step)."""
+
+
+def draw_span(input_value: tuple = ..., grip: Grip = ..., extent=(0, 0), *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Pick an inclusive (lo, hi) inside extent=(first, last). Returns (changed, span)."""
+
+
 def draw_str(input_value: str = ..., editable=True, field=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """A line of text: click to type. A text of several lines, or a very long one, is shown read only."""
 
@@ -180,6 +195,11 @@ def draw_tiles(input_value: dict = ..., views=..., hand=None, *, name: str = ...
     given the tile's dict: keep them in a module constant, or pass one view bare. Returns (True, tree) when a tile was
     split or joined, another view was picked, a tile's view changed its dict, the sizes of a
     split are new, or `mend` completed the tree."""
+
+
+def draw_trace(input_value: int = ..., series=None, span=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Curves of {name: floats} over the inclusive steps span=(lo, hi) (default: all), a scrubber over
+    them and the exact value of each at the step. Returns (changed, step)."""
 
 
 def draw_value(input_value: object = None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
