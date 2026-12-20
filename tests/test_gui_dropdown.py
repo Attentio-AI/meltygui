@@ -18,6 +18,7 @@ ROW = 13.0 + 2.0 * LEAD
 FLAT = ('Small', 'Medium', 'Large')
 DEEP = {'Tiny': 0}
 SIZES = {'Small': 1, 'More': {'Huge': 9, 'Deeper': DEEP}, 'Large': 3}
+LONG = tuple(f'Row {i}' for i in range(60))     # taller than the 600 high surface of the tests
 BOX = (20.0, 20.0)
 LEFT, TOP, WIDTH = 10.0, 10.0, 160.0
 
@@ -110,6 +111,46 @@ def test_a_submenu_goes_when_the_selection_moves_on(host):
     host.frame(keys=[(glfw.KEY_UP, 0)])         # the list has the keyboard again
     host.frame()
     assert host.cache.states[found].index == 1
+
+
+def test_a_list_taller_than_the_window_scrolls_with_the_wheel(host):
+    host.frame(input_value='Row 0', choices=LONG)
+    host.click(*BOX)
+    host.frame()
+    (found,) = lists(host)
+    x, y = host.cache.position(found)
+    high = host.cache.graph.rect(found)[3]
+    assert high <= 600.0                        # it is no taller than the room it has
+    for _ in range(100):
+        host.frame((x + 10.0, y + 10.0), wheel=-1.0)
+    host.frame((x + 10.0, y + high - ROW * 0.5))
+    host.click(x + 10.0, y + high - ROW * 0.5)  # the last visible row is the last choice
+    host.frame()
+    assert host.arguments['input_value'] == 'Row 59' and lists(host) == []
+
+
+def test_a_tall_list_is_no_taller_than_the_surface_below_the_origin_of_the_window(host):
+    host.cache.origin = (0, 28.0)               # a window that starts below the top of the surface, as a tile does
+    host.frame(input_value='Row 0', choices=LONG)
+    host.click(BOX[0], BOX[1] + 28.0)
+    host.frame()
+    (found,) = lists(host)
+    assert host.cache.graph.rect(found)[3] <= 600.0 - 28.0
+
+
+def test_the_keyboard_keeps_the_selected_row_in_view_of_a_scrolled_list(host):
+    host.frame(input_value='Row 0', choices=LONG)
+    host.click(*BOX)
+    host.frame()
+    (found,) = lists(host)
+    high = host.cache.graph.rect(found)[3]
+    assert host.cache.states[found].scroll == 0.0
+    host.frame(keys=[(glfw.KEY_UP, 0)])         # from the first row to the last
+    host.frame()
+    assert host.cache.states[found].scroll == len(LONG) * ROW - high
+    host.frame(keys=[(glfw.KEY_DOWN, 0)])       # and round to the first again
+    host.frame()
+    assert host.cache.states[found].scroll == 0.0
 
 
 def test_submenus_nest(host):

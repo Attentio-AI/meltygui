@@ -658,3 +658,43 @@ def test_an_immediate_view_builds_its_parameters_too(name):
 
     assert call() == (False, 0) and call(press=True) == (True, 1) and call() == (False, 1)
     assert call(50) == (False, 50) and call() == (False, 1)
+
+
+# --- a value view that wraps its width ------------------------------------------------------------
+WRAPPED = [
+    ('draw_dropdown', 'North', {'choices': ('North', 'East')}),
+    ('draw_str', 'hello', {}),
+    ('draw_bool', True, {}),
+    ('draw_int', 42, {}),
+    ('draw_float', 1.5, {}),
+]
+
+
+def wrapped_size(view, value, width, height, **extra):
+    """The (width, height) a value view measures at (10, 10), alone in the GL test host."""
+    from editor_host import Host
+    host = Host(lambda **arguments: view(value, name='wrapped', left=10.0, top=10.0, **arguments),
+                width=width, height=height, **extra)
+    try:
+        host.frame()
+        body = view.__gui_definition__[0]
+        (node,) = [node for node, record in host.cache.records.items() if record[2] is body]
+        return tuple(host.cache.graph.rect(node)[2:])
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('view, value, extra', WRAPPED)
+def test_a_wrapping_value_view_is_as_wide_as_its_content(view, value, extra):
+    from meltygui.view.common import choice_view, value_view
+    shown = getattr(choice_view, view, None) or getattr(value_view, view)
+    wide, high = wrapped_size(shown, value, None, None, **extra)
+    assert wide > 2.0 * value_view.PAD and high >= value_view.row()
+
+
+@pytest.mark.parametrize('view, value, extra', WRAPPED)
+def test_a_fixed_or_filling_width_is_kept(view, value, extra):
+    from meltygui.view.common import choice_view, value_view
+    shown = getattr(choice_view, view, None) or getattr(value_view, view)
+    assert wrapped_size(shown, value, 150.0, None, **extra)[0] == 150.0
+    assert wrapped_size(shown, value, 80.0, 40.0, **extra) == (80.0, 40.0)
