@@ -98,7 +98,7 @@ def properties(knobs):
     corners = tuple(shape.radius + n for n in vars(shape.corners).values())
     margins = tuple(gap.margin + n for n in vars(gap.sides).values())
     props = dict(  # noqa: C408
-        background=background,
+        background=fill.adjust(background, rules.level),
         font_size=size,
         font=text.font or None,
         weight=text.weight,

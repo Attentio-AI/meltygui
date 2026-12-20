@@ -194,6 +194,10 @@ def upgrade(presets, scenes, library):
             text = text.replace(old, "    stages = values.stack(glass)\n")
         else:
             text = text.replace("    stages = []", "    stages = values.stack(glass)", 1)
+    # Earlier editable scenes supplied the fill directly.
+    text = text.replace("        background=background,\n        font_size=size,",
+                        "        background=fill.adjust(background, rules.level),\n        font_size=size,", 1)
+    if text != scenes.text:
         scenes.text = text
 
 

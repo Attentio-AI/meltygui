@@ -169,3 +169,6 @@ contains open questions. A promising prototype alone does not settle them.
   Base and Overlay controls. Glass looks are ordinary presets. This
   supersedes the separate Gallery editor. Gallery previews and edits the
   selected layer, with the same bypass, reset and source as other views.
+- **2026-12-20** — Give Style Studio’s background fill relative brightness
+  and saturation controls on both Base and Overlay. Keep existing preset
+  colors unchanged until adjusted.

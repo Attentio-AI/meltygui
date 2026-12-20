@@ -6,6 +6,8 @@ from enum import Enum
 import style_scenes as scene
 
 from meltygui import effects as shaders, style
+from meltygui.core.styling.relative_style import colours
+from meltygui.hdr_color import linear_to_srgb, srgb_to_linear
 
 Mode = Enum("Mode", "Offset Relative Flat")
 Scope = Enum("Scope", "All Fields Numbers Collections Buttons")
@@ -24,6 +26,34 @@ class Fill:
     background: tuple = (0.035, 0.095, 0.14)
     alpha: float = 0.0
     mode: Mode = Mode.Offset
+    brightness: float = 0.0
+    saturation: float = 0.0
+
+    def adjust(self, background, level):
+        if not self.brightness and not self.saturation:
+            return background
+        # Keep the gain within the exponent range of a float channel.
+        gain = 2.0 ** min(self.brightness, 128.0)
+        chroma = 1.0 + self.saturation
+
+        def tone(rgba):
+            # Background rules use Rec. 2020 primaries with the extended sRGB curve.
+            r, g, b = map(srgb_to_linear, rgba[:3])
+            y = .2627 * r + .6780 * g + .0593 * b
+            rgb = (linear_to_srgb(gain * (y + chroma * (c - y))) for c in (r, g, b))
+            return (*rgb, rgba[3])
+
+        # Resolve stops before adjusting. Offset uses the incoming fill once,
+        # whereas Relative follows the already adjusted parent.
+        if isinstance(background, list):
+            palette = colours(background, level)
+            return lambda parent, delta, depth, _written: tone(palette(parent, delta, depth, _written))
+        if self.mode is Mode.Flat:
+            fixed = tone(background())
+            return lambda: fixed
+        if self.mode is Mode.Relative:
+            return lambda parent, delta: tone(background(parent, delta))
+        return lambda _written: tone(_written + background)
 
 
 @dataclass

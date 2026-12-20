@@ -91,6 +91,13 @@ and outline widths reach zero, alpha is bounded to 0–1, and font lookup
 uses 4–96 points and weights 100–900. The nearest available face may
 serve several weights.
 
+In [Style Studio](../examples/style_studio.py), open **fill** on Base or
+Overlay. Both adjustments start at zero. **brightness** is in stops
+(+1 doubles the light, −1 halves it). **saturation** scales the distance
+from neutral gray at the same luminance (−1 is grayscale, +1 doubles it).
+The adjustments preserve alpha and the original background swatch.
+Offset adjusts each fill once. Relative builds on its adjusted parent.
+
 ## Levels and margins
 
 Sibling fills use the same stop. The last stop repeats. Each property

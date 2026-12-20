@@ -15,6 +15,66 @@ def studio(tmp_path, code):
     assert result.returncode == 0, result.stderr
 
 
+def test_fill_adjustments_respect_modes_stops_and_alpha(tmp_path):
+    studio(tmp_path, """
+from math import isclose
+from meltygui import imgui, style
+from meltygui.hdr_color import srgb_to_linear
+from style_controls import Fill, Mode, Overlay
+from style_scenes import properties
+
+def adjust(mode, brightness, saturation, stops=False):
+    layer = Overlay(fill=Fill((0., 0., 0.), -.2, mode, brightness, saturation))
+    layer.rules.use_stops = stops
+    layer.rules.inner_color = (0., 0., 0.)
+    layer.rules.level = .5
+    return style(**properties(layer)).background
+
+color = imgui.StyleValue((-0.2, 0.4, 1.5, 0.9))
+bright = adjust(Mode.Offset, 1., 0.)(color)
+assert all(isclose(srgb_to_linear(b), 2 * srgb_to_linear(c)) for b, c in zip(bright[:3], color[:3]))
+assert isclose(bright[3], .7)
+grey = adjust(Mode.Relative, -1., -1.)(color, imgui.StyleValue((0., 0., 0., 0.)))
+assert grey[0] == grey[1] == grey[2] and isclose(grey[3], .7)
+luma = sum(k * srgb_to_linear(c) for k, c in zip((.2627, .6780, .0593), color))
+assert isclose(srgb_to_linear(grey[0]), .5 * luma)
+flat = Fill((-.2, .4, 1.5), -.2, Mode.Flat, saturation=1.)
+boost = properties(Overlay(fill=flat))["background"]()
+assert boost[0] < -.2 and boost[2] > 1.5 and boost[3] == .8
+assert Fill().adjust(color, 0) is color
+stop = adjust(Mode.Offset, 0., -1., True)(color, color, 0, color)
+assert stop[0] == stop[1] == stop[2] and isclose(stop[3], .8)
+""")
+
+
+def test_fill_controls_upgrade_saved_scenes_and_round_trip_both_layers(tmp_path):
+    studio(tmp_path, """
+from style_studio import Desk, Studio, LAB, editable, scene, PRESETS, defaults
+LAB.mkdir(parents=True)
+saved = editable(scene)
+saved.text = saved.text.replace("background=fill.adjust(background, rules.level),",
+                                "background=background,") + "\\n# local scene edit\\n"
+s = Studio()
+assert not s.problem, s.problem
+assert saved.text.endswith("# local scene edit\\n")
+assert "fill.adjust(" in saved.text
+for name in PRESETS:
+    Desk.preset = name
+    s.select()
+    base, overlay = s.controls["Base"], s.controls["Overlay"]
+    original = base.fill.background
+    base.fill.brightness = 1.
+    overlay.fill.saturation = -.75
+    s.change()
+    s.apply()
+    assert s.look.fill.background == original
+    assert s.look.fill.brightness == 1. and s.look.overlay.fill.saturation == -.75
+    s.reset()
+    assert s.look.base() == getattr(defaults, name).base()
+    assert s.look.overlay == getattr(defaults, name).overlay
+""")
+
+
 def test_overlay_gloss_keeps_base_glass(tmp_path):
     studio(tmp_path, """
 from meltygui import imgui
