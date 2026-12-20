@@ -69,6 +69,11 @@ def draw_context_menu(input_value: list = ..., index=None, *, name: str = ..., k
     ones around it run again (the function may have changed what they show), and the menu closes."""
 
 
+def draw_curves(input_value: dict = None, span=None, extent=None, arrays=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Each sequence of `input_value` as a line over steps `span` (inclusive, None: all), values
+    `extent` (bottom, top; None: fit the span). Read only."""
+
+
 def draw_dropdown(input_value=..., choices=(), label=..., *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """Returns (True, choice) in the run another one is picked. The box shows what the list
     returned, so a pick is seen in the run it is made in."""
@@ -154,6 +159,11 @@ def draw_int(input_value: int = ..., editable=True, field=None, start=None, *, n
 def draw_none(input_value: None = None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple: ...
 
 
+def draw_readout(input_value: dict = None, step=0, against=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Read only. Height wraps to rows x row(); `width=None` wraps to the widest row. With `against`
+    a step, a last column shows each change since it."""
+
+
 def draw_str(input_value: str = ..., editable=True, field=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """A line of text: click to type. A text of several lines, or a very long one, is shown read only."""
 
@@ -180,6 +190,12 @@ def draw_tiles(input_value: dict = ..., views=..., hand=None, *, name: str = ...
     given the tile's dict: keep them in a module constant, or pass one view bare. Returns (True, tree) when a tile was
     split or joined, another view was picked, a tile's view changed its dict, the sizes of a
     split are new, or `mend` completed the tree."""
+
+
+def draw_trace(input_value: int = 0, series=None, span=None, pin=None, trace=None, split=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Compare `series` (name -> floats) over the inclusive `span` (lo, hi), None for every step.
+    `pin` is the reference step the values show the change since; omitted, Shift+press sets it.
+    Returns (changed, step)."""
 
 
 def draw_value(input_value: object = None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
