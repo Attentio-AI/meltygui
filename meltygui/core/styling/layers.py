@@ -290,16 +290,23 @@ def halves(imgui):
     return Sides((across * 0.5, down * 0.5, across * 0.5, down * 0.5))
 
 
-def boxed(spaces, trail, spacing, forget):
+def boxed(spaces, trail, spacing, imgui):
     """What the binding asks for the margin of all a view's body lays out, when a layer answers
     by rule or by stops: its items (`kind` 'view'), each box its code painted (a fill that holds
     an item) with `depth` boxes around it, and its marks. A box is an element one stop further
     in than what holds it, so the fold goes on from the view's `trail` box by box. The binding
     moves a box, what is in it, the rows after it and their hits (retained_capture.h: cascade)."""
     chain = []      # the Trail of the box at each depth
+    written = [spacing]
 
     def rule(depth, kind):
         depth = int(depth)
+        # A margin as written is half the spacing in force where the thing is laid: a body may push
+        # its own around the rows of a child window, and the boxes there are folded from that one.
+        spacing = halves(imgui)
+        if spacing != written[0]:
+            written[0] = spacing
+            del chain[:]
         item = kind == 'view'       # (the view itself is told its margin by `told`: here it is its items)
         while len(chain) < depth:
             chain.append(fold(spaces, chain[-1] if chain else trail, spacing, space))
@@ -318,7 +325,7 @@ def boxed(spaces, trail, spacing, forget):
             chain.append(made)
         return tuple(made.styled - made.written)
     rule._margin_stops = True       # (the binding counts `depth` by the boxes this rule gave a margin)
-    forget(id(rule))                # no answer kept for another rule that had this address
+    imgui.forget_style(id(rule))    # no answer kept for another rule that had this address
     return rule
 
 
@@ -994,6 +1001,7 @@ def recheck(entered, styles=None, node=0):
 def recorder(base):
     """The binding's DrawCapture, told the context of its view as each run begins."""
     cascades = hasattr(base, 'cascaded')
+    contours = hasattr(base, 'restack')     # (a binding that keeps the items of child windows: flow-contours)
 
     class Capture(base):
         styles = None       # the Styles of its surface, held weakly and called to read it
@@ -1132,7 +1140,7 @@ def recorder(base):
             which reads a live value answers with it."""
             if not asks(spaces):
                 return told(fold(spaces, self.trail, self.spacing, space))
-            return boxed(spaces, self.trail, self.spacing, self.styles().owner.imgui.forget_style)
+            return boxed(spaces, self.trail, self.spacing, self.styles().owner.imgui)
 
         def block(self, context, entered, other, opens):
             """A block opens or closes in the body that is running: the binding is told what
@@ -1193,9 +1201,19 @@ def recorder(base):
             # (A body that raised ends here, with no `end_view`.)
             self.finish()
             base.end(self)
+            self.front()
+
+        def front(self):
+            """The run is over. Its items moved under a pointer at rest so that another one is in
+            front there (the binding's `restack`): the hover it drew is the last run's, and the
+            view runs once more in the next frame."""
+            if contours and self.restack:
+                self.styles().owner.wake_next(self.node)
 
         def end_view(self, end_if_idle):
             ended = base.end_view(self, end_if_idle)
+            if ended:
+                self.front()
             self.finish()
             styles = self.styles()
             if self.looks_run is not None or self.node in styles.moving or self.node in styles.glass:
