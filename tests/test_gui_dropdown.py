@@ -162,3 +162,78 @@ def test_escape_closes_the_innermost_list(host):
     host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
     host.frame()
     assert lists(host) == [] and host.arguments['input_value'] == 1
+
+
+# --- a list taller than the window ---------------------------------------------------------------
+LONG = tuple(f'Item {at}' for at in range(12))
+SHORT = 100.0                                   # the window's height, with BAR of it taken by a toolbar
+BAR = 30.0                                      # (the cache's origin): the list has 70, 4 of LONG's 12 rows
+
+
+@pytest.fixture
+def squeezed():
+    """The dropdown in a window that is shorter than its list, opened."""
+    import meltygui_imgui as imgui
+    from conftest import _ensure_gl_context
+    _ensure_gl_context()                # it sets the display size: do that first
+    io = imgui.get_io()
+    before = tuple(io.display_size)
+    io.display_size = (before[0], SHORT)
+    host = Host(app, input_value='Item 0', choices=LONG)
+    host.cache.origin = (0.0, BAR)
+    host.frame()
+    host.click(BOX[0], BOX[1] + BAR)
+    host.frame()
+    yield host
+    host.close()
+    io.display_size = before
+
+
+def test_a_list_taller_than_the_window_scrolls_to_its_last_row(squeezed):
+    host = squeezed
+    (found,) = lists(host)
+    x, y = host.cache.position(found)
+    y += BAR                                                            # on the surface
+    assert y >= BAR and y + host.cache.graph.rect(found)[3] <= SHORT    # the list fits under the bar
+    for _ in range(20):
+        host.frame((x + 10.0, y + 10.0), wheel=-1.0)
+    host.frame()
+    first = host.cache.states[found].first
+    shown = int(host.cache.graph.rect(found)[3] // ROW)
+    assert first == len(LONG) - shown                                   # the end of the list is reached
+    last = (x + 10.0, y + (shown - 0.5) * ROW)                          # the bottom row in view
+    host.frame(last)
+    host.click(*last)
+    host.frame()
+    assert host.arguments['input_value'] == 'Item 11' and lists(host) == []
+
+
+def test_the_row_under_the_pointer_is_selected_after_scrolling(squeezed):
+    host = squeezed
+    (found,) = lists(host)
+    x, y = host.cache.position(found)
+    y += BAR
+    at = (x + 10.0, y + 2.5 * ROW)
+    host.frame(at)
+    assert host.cache.states[found].index == 2
+    host.frame(at, wheel=-2.0)
+    host.frame(at)
+    assert host.cache.states[found].first == 2 and host.cache.states[found].index == 4
+    host.frame(at, wheel=1.0)                                           # and back up
+    host.frame(at)
+    assert host.cache.states[found].first == 1 and host.cache.states[found].index == 3
+
+
+def test_the_keyboard_selection_stays_in_view_in_a_short_window(squeezed):
+    host = squeezed
+    (found,) = lists(host)
+    shown = int(host.cache.graph.rect(found)[3] // ROW)
+    for _ in range(len(LONG) - 1):
+        host.frame(keys=[(glfw.KEY_DOWN, 0)])
+        state = host.cache.states[found]
+        assert state.first <= state.index < state.first + shown
+    host.frame(keys=[(glfw.KEY_DOWN, 0)])                               # wraps to the first row
+    assert host.cache.states[found].index == 0 and host.cache.states[found].first == 0
+    host.frame(keys=[(glfw.KEY_UP, 0)])                                 # and back to the last
+    state = host.cache.states[found]
+    assert state.index == len(LONG) - 1 and state.first == len(LONG) - shown
