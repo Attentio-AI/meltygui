@@ -22,8 +22,8 @@ BOX = (20.0, 20.0)
 LEFT, TOP, WIDTH = 10.0, 10.0, 160.0
 
 
-def app(input_value=None, choices=SIZES):
-    return draw_dropdown(input_value, name='size', choices=choices, left=LEFT, top=TOP, width=WIDTH)
+def app(input_value=None, choices=SIZES, top=TOP):
+    return draw_dropdown(input_value, name='size', choices=choices, left=LEFT, top=top, width=WIDTH)
 
 
 @pytest.fixture
@@ -162,3 +162,63 @@ def test_escape_closes_the_innermost_list(host):
     host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
     host.frame()
     assert lists(host) == [] and host.arguments['input_value'] == 1
+
+
+LONG = tuple(f'Option {at}' for at in range(12))
+
+
+def test_a_list_taller_than_its_window_scrolls_by_the_wheel_and_the_keyboard(host):
+    host.io.display_size = (300, 90)
+    try:
+        host.frame(input_value=LONG[0], choices=LONG)
+        host.click(*BOX)
+        host.frame()
+        (found,) = lists(host)
+        assert host.cache.graph.rect(found)[3] < len(LONG) * ROW        # only the room there is
+        for _ in range(len(LONG)):
+            host.frame(row(host, found, 0), wheel=-1.0)
+        host.frame(row(host, found, 0))
+        last = int(host.cache.graph.rect(found)[3] // ROW) - 1          # the last row in sight
+        host.frame(row(host, found, last))
+        assert host.cache.states[found].index == len(LONG) - 1          # the pointer follows the scroll
+        host.click(*row(host, found, last))
+        host.frame()
+        assert host.arguments['input_value'] == LONG[-1] and lists(host) == []
+        host.frame(input_value=LONG[0], choices=LONG)                   # the keyboard scrolls to its row
+        host.click(*BOX)
+        host.frame()
+        (found,) = lists(host)
+        for _ in range(len(LONG) - 1):
+            host.frame(keys=[(glfw.KEY_DOWN, 0)])
+        host.frame()
+        host.frame(row(host, found, last))
+        host.click(*row(host, found, last))
+        host.frame()
+        assert host.arguments['input_value'] == LONG[-1]
+        host.click(*BOX)                                                # opens on the value, in sight
+        host.frame()
+        (found,) = lists(host)
+        state = host.cache.states[found]
+        assert state.index == len(LONG) - 1 and state.first + last == state.index
+    finally:
+        host.io.display_size = (800, 600)
+
+
+@pytest.mark.parametrize('top', (TOP, 140.0))
+def test_a_tall_list_stays_on_the_surface_and_off_its_box(host, top):
+    """The surface below a 30 px strip is 170 high: a box near its top opens the list below, one near the
+    bottom opens it above, each as tall as the larger side holds in whole rows."""
+    host.io.display_size = (300, 200)
+    host.cache.origin = (0, 30)
+    try:
+        host.frame(input_value=LONG[0], choices=LONG, top=top)
+        host.click(LEFT + 5.0, top + 35.0)             # the strip shifts the pointer
+        host.frame()
+        (found,) = lists(host)
+        y, tall = host.cache.position(found)[1], host.cache.graph.rect(found)[3]
+        assert 0.0 <= y and y + tall <= 170.0
+        assert y >= top + ROW or y + tall <= top                # never over its box
+        assert tall > 4 * ROW                                   # the larger side's rows, not one
+    finally:
+        host.cache.origin = (0, 0)
+        host.io.display_size = (800, 600)
