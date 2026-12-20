@@ -298,7 +298,7 @@ def boxed(spaces, trail, spacing, forget):
     moves a box, what is in it, the rows after it and their hits (retained_capture.h: cascade)."""
     chain = []      # the Trail of the box at each depth
 
-    def rule(depth, kind):
+    def rule(depth, kind, _written):
         depth = int(depth)
         item = kind == 'view'       # (the view itself is told its margin by `told`: here it is its items)
         while len(chain) < depth:
@@ -311,7 +311,10 @@ def boxed(spaces, trail, spacing, forget):
             if got is not None:
                 took.append(True)
             return got
-        made = fold(spaces, below, spacing, ask)
+        # A local ImGui spacing override starts its own pair of shares.
+        # Inherited spacing keeps the view's resolved parent at each layer.
+        written = Sides(_written)
+        made = fold(spaces, NO_TRAIL if item and written != spacing else below, written, ask)
         if not took:
             return None             # every layer skipped it: no margin, and no stop taken
         if kind == 'box' and len(chain) == depth:
@@ -322,13 +325,12 @@ def boxed(spaces, trail, spacing, forget):
     return rule
 
 
-def told(trail, placed=False):
+def told(trail, placed=0):
     """What the binding is told of a margin: its change from the written one, or None for no change.
-    `placed`: the leading sides (left, top) moved the view where it was called (`Styles.lead`), so
-    only the trailing ones are the binding's."""
+    `placed` marks the sides already spent by Styles.lead at the call, x=1 and y=2."""
     change = trail.styled - trail.written
     if placed:
-        change = (0.0, 0.0, change[2], change[3])
+        change = (0.0 if placed & 1 else change[0], 0.0 if placed & 2 else change[1], *change[2:])
     return tuple(change) if any(abs(side) > 1e-6 for side in change) else None
 
 
@@ -1082,7 +1084,7 @@ def recorder(base):
                 asked = asks(spaces)
                 self.trail = fold(spaces, around, styles.gaps.get(node, NO_SIDES) if asked else NO_SIDES, space)
                 self.spacing = halves(owner.imgui) if asked else NO_SIDES
-                margin = told(self.trail, node in styles.led)
+                margin = told(self.trail, styles.led.get(node, 0))
                 items = self.inner(spaces)
             elif self.trail is not NO_TRAIL:
                 self.trail = NO_TRAIL
@@ -1227,7 +1229,7 @@ class Styles:
         self.kind = None            # the capture class of this surface's binding (`recorder`)
         self.contexts = {}          # view -> the Context it was last called under
         self.gaps = {}              # view -> its margin as written where it was called, under a margin rule
-        self.led = set()            # views whose leading margin moved them where they are called (`lead`)
+        self.led = {}               # leading sides spent at each call, x=1 and y=2
         self.painted = set()        # views whose body opens a block that gives fills or effects: styled runs
         self.leading = None         # what `lead` did for the call being made: read by `call`
         self.readers = {}           # view -> [(style, the layer it gave)] its body read from a live class
@@ -1286,7 +1288,8 @@ class Styles:
         is placed there, with all it paints and its hit boxes. An axis the call fixes (`left=`,
         `top=`), a popup and a floating window are in no flow: the binding insets those instead."""
         self.leading = None
-        if 'popup' in kwargs or kwargs.get('melty_window'):
+        axes = (kwargs.get('left') is None) | ((kwargs.get('top') is None) << 1)
+        if not axes or 'popup' in kwargs or kwargs.get('melty_window'):
             return
         context = NOW[0]
         ran = running()
@@ -1297,12 +1300,12 @@ class Styles:
         own = halves(imgui) if asks(context.spaces) else NO_SIDES
         change = fold(context.spaces, around, own, space)
         change = change.styled - change.written
-        across = 0.0 if kwargs.get('left') is not None else change[0]
-        down = 0.0 if kwargs.get('top') is not None else change[1]
+        across = change[0] if axes & 1 else 0.0
+        down = change[1] if axes & 2 else 0.0
         if across or down:
             x, y = imgui.get_cursor_screen_pos()
             imgui.set_cursor_screen_pos((x + across, y + down))
-        self.leading = context
+        self.leading = context, axes
 
     def call(self, node, around):
         """A view is called (RetainedGui's wrapper): the context in force is its own from here on.
@@ -1310,10 +1313,12 @@ class Styles:
         frame's input already ran runs in the next frame instead, so no body runs twice in one."""
         context, owner = NOW[0], self.owner
         again = False
-        if self.leading is context:
-            self.led.add(node)
+        if self.leading and self.leading[0] is context:
+            axes = self.leading[1]
+            again = self.led.get(node) != axes
+            self.led[node] = axes
         elif node in self.led:
-            self.led.discard(node)
+            del self.led[node]
             again = True
         self.leading = None
         if self.contexts.get(node, ROOT) is not context:
@@ -1515,12 +1520,12 @@ class Styles:
         """The view is gone from the tree (RetainedGui, where it drops what it kept per view)."""
         self.contexts.pop(node, None)
         self.gaps.pop(node, None)
-        self.led.discard(node)
+        self.led.pop(node, None)
 
     def release(self):
         """The surface is closed: nothing of it is kept."""
         SURFACES.discard(self)
-        for kept_ in (self.contexts, self.gaps, self.readers, self.lettered, self.late, self.programs, self.moving,
+        for kept_ in (self.contexts, self.gaps, self.led, self.readers, self.lettered, self.late, self.programs, self.moving,
                       self.glass, self.backdrops, self.demote):
             kept_.clear()
         self.owner = None
