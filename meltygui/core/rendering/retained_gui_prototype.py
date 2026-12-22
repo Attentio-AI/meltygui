@@ -261,6 +261,9 @@ class RetainedGui:
         self.focus = Focus(self)
         from meltygui.core.rendering.gui_layout_prototype import GuiGeometry
         self.geometry = GuiGeometry(self)
+        # Where each view shows its data and what is at a point (core/rendering/places.py): asked in `present`.
+        from meltygui.core.rendering.places import Places
+        self.places = Places(self)
         # Runs one view execution natively over these same dictionaries and
         # calls the hooks below (_layout_begin, _background, ...) for the rest.
         from meltygui.core.rendering._gui_native import Executor
@@ -619,6 +622,7 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            path = key if keyed else ABSENT       # with a KeyPath's keys, for `places`
             if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
@@ -889,6 +893,7 @@ class RetainedGui:
                     graph.invalidate_node(node)
                     dirty = True
                 self.records[node] = binding.native, binding.renderer, func
+                self.places.declared(node, func, path, input_value)
                 graph.lend(node, state, binding.call)
                 self.executor.attach(node, binding.call, func, binding.unique, state, caller_keys)
                 if listen is not None and 'event' not in parameters:
@@ -1115,6 +1120,8 @@ class RetainedGui:
         # input repaint. An edit that returned another value changed nothing they show: the caller
         # passes the new one where it belongs. Two views of an equal number or text share no model.
         self.geometry.frozen.clear()
+        # The other views of the container the edited item is kept in (core/rendering/places.py).
+        self.places.edited(node)
         if input_value is ABSENT:
             self.wake_next(node)
             return
@@ -1398,6 +1405,7 @@ class RetainedGui:
             self.fresh.discard(node)
             self.root_ids.discard(node)
             self.levels.retire(node)
+            self.places.retire(node)
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""
@@ -1612,6 +1620,8 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        # After every view of the frame ran and was placed: the links are of this layout.
+        self.places.paint(dl, origin)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
@@ -1693,6 +1703,7 @@ class RetainedGui:
             self.focus.stack.clear()
             self.focus.open.clear()
             self.focus.cache = None
+            self.places.close()
             self.geometry.axes = ()
             self.geometry.transactions.clear()
             # The shared snapshot owns solver forks; release them on this thread.

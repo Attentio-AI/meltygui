@@ -89,6 +89,13 @@ class Pane:
         """Give the editor the keyboard."""
         self.ask('focus')
 
+    def show(self, index, top=None):
+        """Bring the character at offset `index` into sight without moving the caret: its folds
+        open and its row goes `top` pixels below the view's corner (None: the middle). The folds
+        one call opened close at the next (`Editor.peeked`), so showing place after place leaves
+        open only the last."""
+        self.ask('show', index, top)
+
     def find(self, delta=1):
         """Step to the next (`delta` 1) or the previous (-1) hit of the
         search term, around the ends: it is unfolded, brought into view and
@@ -194,6 +201,7 @@ class Editor:
         self.look = None           # the colour table (view/common/editor_view.py), as last painted
         self.handle = Pane(self)   # what callers may reach: `EditorState.pane`
         self.asks = []             # commands from the handle, run by the view
+        self.peeked = []           # the fold heads the last `Pane.show` opened
         # Repainting: a block view runs again when its stamp or `base` rises.
         self.tick = self.base = 0
         self.blocks = {}           # block key -> `Block`, of the blocks shown so far

@@ -42,7 +42,7 @@ hit rectangles then use one pitch independent of which rows are on screen.
 Levers: the sizes below, `expand=` (levels open by default; opening one costs a pass over its values).
 Not here yet: rows of different heights, sets, add / delete / reorder, search, undo of an edit.
 """
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 
 import meltygui_imgui as imgui
 
@@ -52,6 +52,7 @@ from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
+from meltygui.core.rendering.places import INSIDE, SHOWN, home, maps
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
 GAP = 2.                         # space above and below a row's value
@@ -333,7 +334,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     split = max(width * SPLIT, NARROW)
     wide = max(width - split - BAR - PAD, 1.)
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
-    line = _pitch(rows.top.deepest)
+    line = rows.line = _pitch(rows.top.deepest)      # (kept for `place_rows`: asked between runs)
     tall = line - 2. * GAP
     arrow = ARROW * line / ROW
     changed = False
@@ -404,3 +405,107 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, table.outline, 3.)
     rows.value = rows.top.value
     return changed, rows.value
+
+
+# --- places ------------------------------------------------------------------
+# Where a collection shows the value under a path of keys, declared or not: a row that is not in
+# sight, and the closed branch that holds it (core/rendering/places.py). Its values' own views say
+# nothing more: the rows are this view's.
+def running(view):
+    rows = getattr(view.state.get('tree'), 'rows', None)
+    return rows if rows is not None and getattr(rows, 'line', 0.) else None
+
+
+def find(rows, keys, opened=None):
+    """(row, state, node, entry index) of the value under `keys`: its own row, or the row of the
+    closed branch (the value drawn whole) that holds it. With a list for `opened` the branches
+    on the way are opened and their paths added to it. None: no such key."""
+    node, base, row, index = rows.top, 0, 0, 0
+    sought = rows.__dict__.setdefault('sought', {})
+    for depth, key in enumerate(keys):
+        # (A link is asked for in every frame it is drawn: where a key stands is kept while it stands there.)
+        index = sought.get((id(node), key), -1)
+        if not (0 <= index < len(node.keys) and node.keys[index] == key):
+            try:
+                index = node.keys.index(key)
+            except (ValueError, LookupError):
+                return None
+            if len(sought) > 256:
+                sought.clear()
+            sought[id(node), key] = index
+        at = bisect_left(node.order, index) - 1
+        before = node.starts[at] - node.order[at] + node.open[node.order[at]].rows if at >= 0 else 0
+        row = base + index + before
+        if depth == len(keys) - 1:
+            break
+        if index not in node.open:
+            if opened is None or rows.flip(row) is None or index not in node.open:
+                return row, INSIDE, node, index
+            opened.append(tuple(keys[:depth + 1]))
+        node, base = node.open[index], row + 1
+    return row, SHOWN, node, index
+
+
+def place_at(view, x, y):
+    rows = running(view)
+    if rows is None:
+        return None
+    found = rows.window(int((y + view.state.get('scroll_offset', (0., 0.))[1]) // rows.line), 1)
+    if not found:
+        return home(rows.value)
+    _, node, index = found[0]
+    return home(rows.value, node.path + (node.keys[index],))
+
+
+def place_rows(view, place):
+    rows = running(view)
+    keys = None if rows is None else view.cache.places.path(place, rows.value)
+    if keys is None:
+        return ()
+    width, height = view.size
+    if not keys:
+        return ((0., 0., width, height, SHOWN),)
+    found = find(rows, keys)
+    if found is None:
+        return ()
+    return ((0., found[0] * rows.line - view.state.get('scroll_offset', (0., 0.))[1], width - BAR, rows.line, found[1]),)
+
+
+def place_reveal(view, place, top):
+    """Bring a place level with `top`, opening the branches that hold it. What one step of a
+    gesture opened closes at the next, so moving along leaves open only where it stops (`place`
+    None: the gesture is over)."""
+    rows = running(view)
+    if rows is None or place is None:
+        if rows is not None:
+            rows.peeked = []
+        return False
+    keys = view.cache.places.path(place, rows.value)
+    if not keys:
+        return False
+    state, line, height = view.state, rows.line, view.size[1]
+    flipped = set(rows.flipped)
+    for path in reversed(getattr(rows, 'peeked', ())):
+        found = find(rows, path)
+        if found is not None and found[1] == SHOWN and found[3] in found[2].open:
+            rows.flip(found[0])
+    rows.peeked = []
+    found = find(rows, keys, rows.peeked)
+    if found is None:
+        return False
+    target = min(max(found[0] * line - min(max(top, 0.), height - line), 0.), max(rows.count * line - height, 0.))
+    if rows.flipped == flipped and target == state.get('scroll_offset', (0., 0.))[1]:
+        return False
+    if rows.flipped != flipped:
+        state.get('tree').flipped = sorted(rows.flipped, key=repr)
+    state.scroll_offset = (0., target)
+    view.cache.invalidate_id(view.node)
+    return True
+
+
+def place_subjects(view):
+    rows = running(view)
+    return () if rows is None else (home(rows.value).subject,)
+
+
+maps(draw_collection, what=place_at, where=place_rows, subjects=place_subjects, reveal=place_reveal)

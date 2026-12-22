@@ -63,6 +63,8 @@ WIDTH = 120
 TAB = '    '
 # Lever: characters looked back over for the start of the line a value is written on.
 REACH = 1000
+# Lever: what may not stand between a pointer and the value its name belongs to (`Tree.find`).
+STOPS = frozenset('(,\n')
 
 
 class Code(str):
@@ -388,8 +390,45 @@ def _plain(item):
     return item.plain() if isinstance(item, Branch) else item
 
 
+def carry(entries, low, high):
+    """The span (low, high) brought forward over the splices `entries` (`Source.since`). An edit that
+    touches it is taken into it: what a link is drawn around while its value is typed."""
+    for _, _, at, gone, came, _ in entries:
+        end = at + gone
+        if end < low or (end == low and gone and at < low):
+            low, high = low + came - gone, high + came - gone
+        elif at > high or (at == high and gone and end > high):
+            continue
+        else:
+            low, high = min(low, at), max(high, end) + came - gone
+    return low, high
+
+
 # How `draw_collection` reads a branch: its keys stay in Rust and cross for the rows in view.
 keyed_as(Branch, keys=Branch.keys, get=Branch.__getitem__, put=Branch.__setitem__, count=len)
+
+
+def _file_span(source, keys):
+    return source.grown.locate(keys) if source.grown is not None else None
+
+
+def _file_keys(source, offset):
+    # Only a text whose tree someone reads: a link is to a view of it, and growing one costs every reading.
+    return source.grown.find(offset) if source.grown is not None else None
+
+
+def _lenses():
+    """One piece of code under three names (core/rendering/places.py): a scope's keys and a branch's
+    are keys of their file, and a file's keys are characters of its text."""
+    from meltygui.core.rendering.places import lens
+    from meltygui.model.source_model import Source
+    from meltygui.model.source_scope_model import Scope
+    lens(Source, home=lambda source, keys: (source, keys), span=_file_span, keys=_file_keys)
+    lens(Scope, home=lambda scope, keys: (scope.file, scope.tree.path + keys))
+    lens(Branch, home=lambda branch, keys: (branch.tree.source, branch.path + keys))
+
+
+_lenses()
 
 
 class Tree:
@@ -521,6 +560,80 @@ class Tree:
                 readers.found.pop(key, None)
                 self.wakers.pop(key, None)
         return list(self.wakers.values())
+
+    # --- places (core/rendering/places.py) -------------------------------
+    def locate(self, keys):
+        """(low, high): where the value under the key path `keys` (a statement: its header) stands in
+        the text as it is now, or None when the code has no such key. Never reads: a span of the
+        last reading is carried over the splices made since (`carry`), so it holds while typing."""
+        self.sync()
+        native = self.source.native
+        node = 0 if self.shape is not None and keys else -1
+        for key in keys:
+            found = native.tree_find(node, key) if node >= 0 else None
+            if found is None:
+                return None
+            node = found[0]
+        if node < 0:
+            return None
+        write = self.pending.get((tuple(keys[:-1]), keys[-1]))
+        if write is not None:
+            _, version, low, high = write
+        else:
+            version, (*_, low, high) = self.version, native.tree_span(node)
+        entries = self.source.since(version)
+        return None if entries is None else carry(entries, low, high)
+
+    def find(self, offset):
+        """(keys, low, high) of the innermost value or statement at character `offset` of the text
+        as it is now: the literal under a pointer. A tuple is one value. Left of a value on its
+        line (`NAME = `) is that value. None between statements and while nothing is read."""
+        self.sync()
+        source, native = self.source, self.source.native
+        entries = source.since(self.version)
+        if self.shape is None or entries is None:
+            return None
+        for _, _, at, gone, came, _ in reversed(entries):
+            # Back to the text the tree was read from.
+            offset = offset + gone - came if offset >= at + came else min(offset, at)
+        line = native.place(offset)[0] if not entries else -1
+
+        def child(node, at):
+            key = native.tree_keys(node, at, 1)[0]
+            entry = native.tree_find(node, key)[0]
+            return key, entry, native.tree_span(entry)
+
+        def inside(node, path, around):
+            low, high = 0, native.tree_count(node)
+            count = high
+            while low < high:
+                middle = (low + high) // 2
+                if child(node, middle)[2][4] <= offset:
+                    low = middle + 1
+                else:
+                    high = middle
+            # The last entries that start at or before it: a `def`'s parameters and locals share its header.
+            for at in range(low - 1, max(low - 4, -1), -1):
+                key, entry, span = child(node, at)
+                kind = native.tree_item(node, key)[1]
+                if kind < LEAF and kind != TUPLE:
+                    found = inside(entry, path + (key,), span[4:6])
+                    if found is not None:
+                        return found
+                if span[4] <= offset <= span[5] and span[4:6] != around:
+                    return path + (key,), span[4], span[5]
+            if low < count:
+                key, entry, span = child(node, low)
+                # Its name on the same line (`NAME = `, `name=`): nothing that ends another item between.
+                if span[0] == line and span[4] - offset <= REACH and not set(native.slice(offset, span[4])) & STOPS:
+                    return path + (key,), span[4], span[5]
+            return None
+
+        found = inside(0, (), None)
+        if found is None:
+            return None
+        span = carry(entries, *found[1:])
+        return None if span is None else (found[0], *span)
 
     # --- writing ---------------------------------------------------------
     def where(self, path, key, entry):

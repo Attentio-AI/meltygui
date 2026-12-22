@@ -189,3 +189,24 @@ class Scope(_SourceMapping):
     def __repr__(self):
         name = '.'.join(key for key in self.key_path if key != 'locals') or 'the module'
         return f'<Source of {name} in {self.path}{f" at {self.at}" if self.at else ""}>'
+
+
+def _kept(thing, keys):
+    """Where a class keeps its attributes (core/rendering/places.py): one whose code is a scope's
+    (`Source(Knobs)`) keeps them in that file, so `Knobs.gain` is the file's ('Knobs', 'gain') and
+    a control drawn for it is the literal in the text. Any other class keeps its own."""
+    from meltygui.model.source_file_model import FILES
+    for file in list(FILES.values()):
+        for path, found in list(file.classes.items()):
+            if found is thing:
+                file.tree              # grown from here on: a link to the text needs its spans
+                return file, file.grown.under(path).path + keys
+    return thing, keys
+
+
+def _lens():
+    from meltygui.core.rendering.places import lens
+    lens(type, home=_kept)
+
+
+_lens()

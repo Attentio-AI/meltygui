@@ -34,6 +34,7 @@ import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import _window, gui
+from meltygui.core.rendering.places import INSIDE, SHOWN, Place, maps, pairs, reach
 from meltygui.editor import edit, keys, suggest, syntax
 from meltygui.editor.marks import problems, values, pause, given
 from meltygui.editor.suggest import ROWS
@@ -1184,6 +1185,21 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
             cache.focus.take(node)
         elif command[0] == 'find':
             ed.search.step(ed, command[1])
+        elif command[0] == 'show':
+            # The folds an earlier `show` opened close again; where the showing stops they stay open (`Pane.show`).
+            for head in reversed(ed.peeked):
+                found = ed.rows.fold(head)
+                if found is not None and not found[1]:
+                    ed.toggle(head)
+            ed.peeked = []
+            if command[1] is not None:
+                line = doc.line_of(min(command[1], doc.size))
+                while ed.rows.hidden(line):
+                    head = ed.rows.line(ed.rows.row(line))
+                    if not ed.toggle(head):
+                        break
+                    ed.peeked.append(head)
+                ed.scroll_to = ed.rows.row(line) * ed.lh - ((view - ed.lh) * .5 if command[2] is None else command[2])
     asked = bool(ed.asks)
     ed.asks.clear()
     # What Ctrl+B asked for, once its lookup is in: a jump, the picker, or a red flash.
@@ -1361,6 +1377,112 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     ed.echoes = (ed.gave, *ed.echoes[:1]) if done and typing else ()
     ed.gave = doc.text
     return done, ed.gave
+
+
+# --- places ------------------------------------------------------------------
+# Where the editor shows a character and which one is at a point (core/rendering/places.py). All of
+# it is the session's own geometry (`Editor.where`, `spot`, `rows`), read after the frame's views ran.
+def running(view):
+    """The session of an editor view that has drawn its text, or None."""
+    ed = getattr(view.state.get('state'), 'editor', None)
+    return None if ed is None or ed.standin or ed.pane is None else ed
+
+
+def place_at(view, x, y):
+    ed = running(view)
+    if ed is None or x < ed.gutter:
+        return None
+    scroll_y = ed.pane.scroll_offset[1]
+    if not 0 <= (y + scroll_y) // ed.lh < ed.rows.count:
+        return None
+    doc = ed.doc
+    line, column = ed.spot(x, y, scroll_y)
+    # The innermost value at the character, where the text's tree knows one (model/tree_model.py). Else,
+    # and past the end of a line, it is the line: what it assigns, and what another version pairs it with.
+    start = doc.index(line, 0)
+    index = doc.index(line, column) if column <= len(doc.line(line)) else start
+    place = view.cache.places.refine(Place(ed.source, (), (index, index)))
+    return place if place.keys else Place(ed.source, (), (start, min(doc.end(line) + 1, doc.size)))
+
+
+def place_rows(view, place):
+    ed = running(view)
+    if ed is None or place.subject is not ed.source:
+        return ()
+    span = reach(place)
+    if span is None:
+        return ()
+    doc, rows, lh = ed.doc, ed.rows, ed.lh
+    low, high = min(span[0], doc.size), min(max(span), doc.size)
+    (first, column), (last, end) = doc.place(low), doc.place(high)
+    lines = column == 0 and end == 0 and (last > first or low == high)      # whole lines, or the gap between two
+    if lines and last > first:
+        last -= 1
+    width = view.size[0] - BAR
+    top = rows.row(first) * lh - ed.pane.scroll_offset[1]
+    state = INSIDE if rows.hidden(first) else SHOWN
+    if low == high and lines:
+        return ((ed.gutter, top, width - ed.gutter, 0., state),)
+    if lines or last > first or state == INSIDE:
+        return ((ed.gutter, top, width - ed.gutter, (rows.row(last) + 1) * lh - ed.pane.scroll_offset[1] - top, state),)
+    left = min(max(ed.x(first, column) - ed.scroll_x, ed.gutter), width)
+    right = min(max(ed.x(first, end) - ed.scroll_x, left + 2.), width)
+    return ((left, top, right - left, lh, state),)
+
+
+def place_sight(view, subject):
+    ed = running(view)
+    if ed is None or subject is not ed.source or not ed.rows.count:
+        return None
+    first = int(ed.pane.scroll_offset[1] // ed.lh)
+    last = min(first + int(view.size[1] // ed.lh) + 1, ed.rows.count - 1)
+    return ed.doc.index(ed.rows.line(min(first, last)), 0), ed.doc.end(ed.rows.line(last))
+
+
+def place_reveal(view, place, top):
+    ed = running(view)
+    if ed is None or place is None:
+        if ed is not None and ed.peeked:
+            ed.peeked = []          # the gesture is over: what it left open stays open
+        return False
+    if place.subject is not ed.source:
+        return False
+    span = reach(place)
+    if span is None:
+        return False
+    index = min(span[0], ed.doc.size)
+    line = ed.doc.line_of(index)
+    top = min(max(top, 0.), view.size[1] - ed.lh)
+    scroll = ed.pane.scroll_offset[1]
+    reach_y = max(ed.rows.count * ed.lh - view.size[1], 0.)
+    # (Already there, or as near as its scroll range lets it: nothing to ask.)
+    if not ed.peeked and not ed.rows.hidden(line) and min(max(ed.rows.row(line) * ed.lh - top, 0.), reach_y) == scroll:
+        return False
+    ed.handle.show(index, top)
+    return True
+
+
+def place_caret(view):
+    ed = running(view)
+    return Place(ed.source, (), (ed.doc.caret, ed.doc.caret)) if ed is not None and ed.focused else None
+
+
+def place_subjects(view):
+    ed = running(view)
+    return () if ed is None else (ed.source,)
+
+
+maps(draw_editor, what=place_at, where=place_rows, subjects=place_subjects, sight=place_sight, reveal=place_reveal,
+     caret=place_caret)
+
+
+def _paired(a, b):
+    from meltygui.model.diff_model import similar
+    return similar(a, b)
+
+
+# Two texts on one surface that share most of their lines are paired by their diff.
+pairs(Source, _paired)
 
 
 def popovers(ed, x, y, width, height):

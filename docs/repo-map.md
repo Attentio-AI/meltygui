@@ -16,6 +16,7 @@ the frame sequence and [Contributing](../CONTRIBUTING.md) for ownership.
 | `Source` and `Source.tree` | `model/source_model.py`, `model/source_file_model.py`, `model/tree_model.py`, `native/source/src/` |
 | The code editor | `view/common/editor_view.py`, `editor/editor.py`, `editor/keys.py`, `editor/suggest.py`, `model/editor_model.py` |
 | Live editing and hotswap | `core/definition_hotswap.py`, `code/hotswap.py`, `core/automation/mcp_hotswap.py` |
+| Links between views of the same data (experiment) | `core/rendering/places.py`, `model/diff_model.py`, `tests/test_places.py`, `examples/links_diff.py` |
 | Relative styles | `core/styling/relative_style.py`, `core/styling/style_table.py`, `view/common/style_editor_view.py` |
 | Common style effects | [`meltygui.effects`](../meltygui/effects.py), [effects guide](GUI_STYLING.md#effects) and [pixel tests](../tests/test_style_effect.py) |
 | Colour and HDR | `hdr_color.py`, `view/common/color_picker_view.py`, `model/display_model.py`, `core/graphics/wayland_color.py` |
