@@ -272,6 +272,9 @@ and height. The compositor positions it. Pass `open_requested=True` on
 a repeat click to raise it on Hyprland. Use `on_close(surface)` to remove
 the call from the caller's next run. Omitting the call closes the window,
 and closing its parent dismisses it without changing saved open state.
+The window keeps the styles around its call, and an in-place edit of
+a shared value repaints its other views on every surface. A call that
+passes no value returns the one the view resolved once the window has drawn.
 
 Supply starting geometry once on a floating child through
 `initial={"left": 12, "top": 12, "width": 320, "height": 180}` on the

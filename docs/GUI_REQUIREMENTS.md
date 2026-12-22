@@ -23,6 +23,12 @@ contains open questions. A promising prototype alone does not settle them.
   desktop window on demand. This supersedes the restriction to startup
   roots for native windows. Keep `melty_window=True` for in-app windows.
   The calling view owns the window and receives its edits on the next run.
+- **2026-12-20** — A view opened with `os_window=True` is used as it was
+  inline. The styles around the call hold in its window. An in-place
+  edit of a shared value repaints its other views on every surface.
+  With no value passed, the caller reads the value the view resolved
+  once the window has drawn. Arguments bind as in Python, including
+  a parameter named `value`. See [window parity](../examples/window_parity.py).
 - **2026-12-17** — Keep [immediate mode local](DESIGN.md#keep-immediate-mode-local).
   A later call cannot ask an earlier one to leave room. Prefer fixed or
   wrapped controls before a filling control on one line. We declined

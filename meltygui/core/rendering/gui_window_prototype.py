@@ -44,7 +44,7 @@ class _GuiWindow:
         ids = self.cache.identities
         renderer = ids.renderer(_renderer_name(func, options.get('state_id')))
         key = arguments.pop('key', ABSENT)
-        name = arguments.pop('name', None)
+        name = arguments.get('name')        # stays an argument: the view may read its `name`
         unique = ids.resolve(renderer, None if key is ABSENT else key, name, key is not ABSENT)
         child = self.children.get(unique)
         if child is None:
@@ -92,7 +92,8 @@ class _GuiWindow:
         self.cache.origin = (0., top)
         self.cache.geometry.inset = top
 
-    def draw(self, surface, view, view_kwargs):
+    def draw(self, surface, view, view_kwargs, call=None):
+        """`call`: the (value, styles) of the `os_window=True` call this surface draws (ChildWindow.draw)."""
         import meltygui_imgui as imgui
         from meltygui.core.melty import Melty
         if self.closed:
@@ -100,7 +101,10 @@ class _GuiWindow:
         width, height = (Melty.root_fill[:2] if Melty.root_fill is not None
                          else imgui.get_content_region_available())
         arguments = dict(view_kwargs)
-        value = arguments.pop('value', ABSENT)
+        if call is None:
+            value = arguments.pop('value', ABSENT)
+        else:
+            value, self.cache.levels.carried = call
         arguments.setdefault('width', width)
         arguments.setdefault('height', height)
         self.cache.request_frame = surface.request_frame
@@ -115,6 +119,9 @@ class _GuiWindow:
         from meltygui.core.runtime.app import _state
         func, options = view.__gui_definition__
         self.hosted = options.get('use_cache', True)
+        if call is not None and not self.hosted:
+            # An immediate root is no view of the graph: `elsewhere` finds what it was passed here.
+            self.cache.borrowed = (value, *arguments.values())
         scope = (_state['app_id'], _renderer_name(func, options.get('state_id')))
         router = self.cache.imgui_input
         if router.root is None:
@@ -140,7 +147,8 @@ class _GuiWindow:
                 # The root is never under 1x1, however small the compositor makes the window.
                 arguments['width'],arguments['height']=max(1.,width),max(1.,height-top)
             with self.cache.frame():
-                result = view(value, **arguments)
+                # A call drawn here was stepped by the style tables where it was made: its binding runs as it is.
+                result = view(value, **arguments) if call is None else self.call(view, value, arguments)
                 settings = getattr(surface, 'settings', None)
                 settings_changed = settings is not None and settings.draw(arguments['width'])
                 if self.cache.imgui_input.menu is not None:
@@ -188,8 +196,8 @@ class _GuiWindow:
             self.closed = True
 
 
-def draw_gui_surface(surface, view, view_kwargs):
+def draw_gui_surface(surface, view, view_kwargs, call=None):
     if getattr(surface, '_gui_prototype', None) is None:
         surface._gui_prototype = _GuiWindow(
             state_registry=surface.session.draw_state_registry if surface.session is not None else None)
-    return surface._gui_prototype.draw(surface, view, view_kwargs)
+    return surface._gui_prototype.draw(surface, view, view_kwargs, call)

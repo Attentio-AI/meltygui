@@ -136,6 +136,8 @@ class _Binding:
 
 
 class RetainedGui:
+    borrowed = ()       # what an immediate window root was last called with (_GuiWindow.draw): `elsewhere` looks here
+
     def __init__(self, *, graphics=True, state_registry=None, calibration=True, input=ImGuiInput,
                  texture_bytes=None):
         # Lever: bytes of node textures the GPU cache may hold (None: the native default).
@@ -412,7 +414,7 @@ class RetainedGui:
         self.frame_roots = set()
         # The font an immediate root's `@style` gives, for the text its body draws.
         self.levels.readers.pop(0, None)
-        lettered = bool(relative_style.STYLES) and self.levels.enter()
+        lettered = (relative_style.STYLES or self.levels.carried) and self.levels.enter()
         try:
             yield self
         except BaseException:
@@ -1104,8 +1106,22 @@ class RetainedGui:
             if type(input_value) in _SCALARS:
                 return
             self._invalidate(input_value, node)
+            self.elsewhere(input_value)
         if self.request_frame:
             self.request_frame()
+
+    def elsewhere(self, value):
+        """A view of this surface edited `value` in place: its views on every other surface (a window
+        opened with `os_window=True`, the surface that opened it, another root) repaint too."""
+        alias = _alias(value)
+        for styles in tuple(relative_style.SURFACES):       # every open surface keeps one
+            other = styles.owner
+            if other is None or other is self:
+                continue
+            if other.graph.peers(alias):
+                other.invalidate(value)
+            elif other.request_frame and any(one is value for one in other.borrowed):
+                other.request_frame()       # an immediate window root reads it (_GuiWindow.draw)
 
     def _abort_execution(self, node, events):
         self.geometry.abort(node)

@@ -1563,7 +1563,8 @@ class Styles:
         # Effects (`ready`, `moved`, `move` below): the programs this surface linked, the views whose
         # effects move with no body run, and the views that read what is behind them.
         self.programs, self.next_trim, self.moving, self.glass, self.backdrops, self.demote = {}, 64, {}, {}, {}, set()
-        self.rooted = None
+        self.rooted = ()            # the layers `enter` brought into force for this frame, outer first
+        self.carried = None         # the Context around the `os_window=True` call this surface draws (_GuiWindow.draw)
 
     def ready(self, look):
         """Link each layout once per surface. Hot edits are swept after the finished packets land."""
@@ -1835,21 +1836,40 @@ class Styles:
 
     def enter(self):
         """The host's tree begins (RetainedGui.frame). An immediate root is no view: the style
-        above it is in force for the views its body calls. True when one is: `leave` ends it."""
+        above it is in force for the views its body calls. A surface that draws a call made on
+        another one (`os_window=True`) begins under the styles around that call (`carried`), the
+        root's own on top. True when one is in force: `leave` ends it."""
+        carried = context = self.carried or ROOT
         own = DECORATED.get(self.owner.imgui_input.root)
-        if own is None:
+        if own is None and carried is ROOT:
             return False
-        self.rooted = given = own.layer()
-        context = ROOT.enter(given)
-        switch(context)
-        if given.rules:
-            recheck(given)
-        loose(context, given, True)
+        trail = []
+        while context.parent is not None:       # the contexts on the way to it, each one layer more or a body
+            trail.append(context)
+            context = context.parent
+        trail.reverse()
+        # The layers a view's own call brought into force (`start`: a row that names it) are its
+        # capture's to letter, as inline. The ones around the call are opened here.
+        ahead = len(carried.layers) if carried.start is None else carried.start
+        self.rooted = [(one, one.layers[-1]) for one in trail if len(one.parent.layers) < len(one.layers) <= ahead]
+        for one in trail:
+            if len(one.layers) > len(one.parent.layers) and one.layers[-1].rules:
+                recheck(one.layers[-1])
+        if own is not None:
+            given = own.layer()
+            trail.append(carried.enter(given))
+            self.rooted.append((trail[-1], given))
+            if given.rules:
+                recheck(given)
+        switch(trail[-1])
+        for one, given in self.rooted:
+            loose(one, given, True)
         return True
 
     def leave(self):
-        loose(ROOT, self.rooted, False)
-        self.rooted = None
+        for one, given in reversed(self.rooted):
+            loose(one, given, False)
+        self.rooted = ()
         switch(ROOT)
 
     def turn(self, rule, node):
