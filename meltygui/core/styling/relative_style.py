@@ -963,7 +963,8 @@ def block(context, entered, other, opens):
     if ran is None:
         if opens and entered is not None and entered.rules:
             recheck(entered)
-        loose(context, entered, opens)
+        if entered is not None and entered.lettered:
+            loose(context, opens)
         return
     styles, scope, node = ran
     if opens and entered is not None and entered.rules:
@@ -1268,8 +1269,8 @@ def watch(cls):
 
 def letters(layers, start):
     """What the binding is told of the fonts of a view or block beside the layers of sizes and
-    weights (`Context.fonts`, which it folds per font): (family, level rule, place, on). These
-    three are the nearest style's. The layers from `start` on come into force here; a rule or
+    weights (`Context.fonts`, which it folds per font): family, level rule, place and the font
+    properties given here. The layers from `start` on come into force here. A rule or
     stops stay in force further in, so the nearest one before `start` is told too. `place`:
     where the layers here put their own text on the stops."""
     here, before = layers[start:], layers[:start]
@@ -1282,16 +1283,13 @@ def letters(layers, start):
     at = place(last['font_size'], last['weight'], last['font'], last['level'])
     if level is None:
         level = next((one.level for one in reversed(before) if callable(one.level)), None)
-    on = any(one.lettered for one in layers)
-    return found(face), level if callable(level) else None, at, on
+    return found(face), level if callable(level) else None, at, last
 
 
-def loose(context, entered, opens):
+def loose(context, opens, start=-1):
     """A block opens or closes outside any view (the body of an immediate root, or the style above
     one): the text drawn there is ImGui's own, so its font is pushed for it in the binding
     (open_style_font), and the views called there begin with that font."""
-    if entered is None or not entered.lettered:
-        return
     binding = sys.modules.get('meltygui_imgui')
     if binding is None:
         return
@@ -1300,10 +1298,10 @@ def loose(context, entered, opens):
     if not opens:
         binding.close_style_font()
         return
-    face, level, at, _ = letters(context.layers, len(context.layers) - 1)
+    face, level, at, given = letters(context.layers, start)
     baked(binding)
-    binding.open_style_font(None, None, entered.font_size is not None, entered.weight is not None, face, level,
-                            entered.font is not None, at is None and entered.level is not None, at, context.fonts)
+    binding.open_style_font(None, None, given['font_size'] is not None, given['weight'] is not None, face, level,
+                            given['font'] is not None, at is None and given['level'] is not None, at, context.fonts)
 
 
 def recheck(entered, styles=None, node=0):
@@ -1425,12 +1423,12 @@ def recorder(base):
                 if above is not None:
                     self.surround(above)
             if lettered or self.fonted:
-                face, level, at, on = letters(context.layers, start)
-                if on:
+                face, level, at, _ = letters(context.layers, start)
+                if lettered:
                     baked(owner.imgui)
                 # Sizes and weights are the context's layers, folded per font in the binding.
-                self.refont(None, None, on, above, face, level, at, context.fonts if on else None)
-                self.fonted = on
+                self.refont(None, None, lettered, above, face, level, at, context.fonts if lettered else None)
+                self.fonted = lettered
             if look is not None or self.told_own is not None:
                 # Told as each run begins: a reach that is a rule is asked here.
                 shown = None
@@ -1499,7 +1497,8 @@ def recorder(base):
                                    at is None and entered.level is not None, at)
                 else:
                     self.font_close()
-                    face, level, _, on = letters(context.layers, len(context.layers))
+                    face, level, _, _ = letters(context.layers, len(context.layers))
+                    on = context.lettered
                     self.fonts(None, None, on, face, level, context.fonts if on else None)
             # (Last: an effect that fails as it opens leaves a block that closes as any other.)
             if entered.effect is not None:
@@ -1563,7 +1562,7 @@ class Styles:
         # Effects (`ready`, `moved`, `move` below): the programs this surface linked, the views whose
         # effects move with no body run, and the views that read what is behind them.
         self.programs, self.next_trim, self.moving, self.glass, self.backdrops, self.demote = {}, 64, {}, {}, {}, set()
-        self.rooted = None
+        self.rooted = False
 
     def ready(self, look):
         """Link each layout once per surface. Hot edits are swept after the finished packets land."""
@@ -1833,23 +1832,28 @@ class Styles:
                 owner.graph.invalidate_node(node)
         return True
 
-    def enter(self):
-        """The host's tree begins (RetainedGui.frame). An immediate root is no view: the style
-        above it is in force for the views its body calls. True when one is: `leave` ends it."""
-        own = DECORATED.get(self.owner.imgui_input.root)
-        if own is None:
+    def enter(self, context=ROOT):
+        """Begin with the caller's styles, then apply any immediate root decorator."""
+        root = self.owner.imgui_input.root
+        own = DECORATED.get(root)
+        if own is None and context is ROOT:
             return False
-        self.rooted = given = own.layer()
-        context = ROOT.enter(given)
+        if own is not None:
+            given = own.layer()
+            context = context.enter(given)
         switch(context)
-        if given.rules:
+        if own is not None and given.rules:
             recheck(given)
-        loose(context, given, True)
+        # An immediate root starts on a fresh ImGui stack. All inherited layers open here.
+        if root and context.lettered:
+            loose(context, True, start=0)
+            self.rooted = True
         return True
 
     def leave(self):
-        loose(ROOT, self.rooted, False)
-        self.rooted = None
+        if self.rooted:
+            loose(ROOT, False)
+            self.rooted = False
         switch(ROOT)
 
     def turn(self, rule, node):

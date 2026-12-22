@@ -1,16 +1,20 @@
 """Window annotations own @gui dispatch and lifetime, not application code."""
 from types import SimpleNamespace
+
 import pytest
+from test_relative_style import typeface as typeface
 
-from meltygui.core.rendering.gui_prototype import gui, _window
-from meltygui.core.rendering.gui_window_prototype import _GuiWindow
 from meltygui.core.conversion.dict_conversion import DictConversion
+from meltygui.core.rendering.gui_prototype import _window, gui
+from meltygui.core.rendering.gui_window_prototype import _GuiWindow
 
 
-def host(monkeypatch):
+def host(monkeypatch, *, graphics=False):
     from meltygui.core.melty import Melty
     monkeypatch.setattr(Melty, 'root_fill', (400., 250., 30.), raising=False)
-    window = _GuiWindow(graphics=False)
+    window = _GuiWindow(graphics=graphics)
+    if graphics:
+        window.input_backend = SimpleNamespace(drag_mouse_pos=None)
     monkeypatch.setattr(window.cache, 'process_host_input', lambda **kwargs: None)
     monkeypatch.setattr(window.cache, 'present', lambda origin: None)
     surface = SimpleNamespace(_gui_prototype=window, request_frame=lambda: None)
@@ -377,23 +381,50 @@ def test_returned_edits_reach_uncached_window_caller(monkeypatch):
     window.close()
 
 
-@pytest.mark.parametrize('cached', [True, False])
-def test_native_child_lifetime_and_edits(monkeypatch, cached):
+@pytest.fixture
+def desktop_frames(monkeypatch):
     from meltygui.core.windowing import surface as desktop
-    window, parent = host(monkeypatch)
-    opened = []
+    windows = {}
+
+    def start(root, *, render=False):
+        class Surface:
+            session = None
+            closed = False
+
+            def __init__(self, name, body, **kwargs):
+                self.body = body
+                self.on_close = kwargs.get('on_close')
+                self._gui_prototype = host(monkeypatch, graphics=render)[0]
+                self.requested = False
+                windows[name] = self
+
+            def request_frame(self):
+                self.requested = True
+
+        def frame(name='parent'):
+            surface = windows[name]
+            surface.requested = False
+            window = surface._gui_prototype
+            with window.cache.capture_frame():
+                window.cache._take_later()
+                surface.body(surface)
+            window.sync_children()
+            return window.cache
+
+        monkeypatch.setattr(desktop, 'Surface', Surface)
+        Surface('parent', lambda s: s._gui_prototype.draw(s, root, {}))
+        frame()
+        return frame
+
+    start.windows = windows
+    yield start
+    for surface in windows.values():
+        surface._gui_prototype.close()
+
+
+@pytest.mark.parametrize('cached', [True, False])
+def test_native_child_lifetime_and_edits(desktop_frames, cached):
     values = {'a': 10, 'b': 20}
-
-    class Surface:
-        session = None
-        closed = False
-
-        def __init__(self, name, body, **kwargs):
-            self.title, self.body = name, body
-            self._gui_prototype, self.request_frame = host(monkeypatch)[0], lambda: None
-            opened.append(self)
-
-    monkeypatch.setattr(desktop, 'Surface', Surface)
 
     @gui
     def child(value, view_events=None):
@@ -401,40 +432,248 @@ def test_native_child_lifetime_and_edits(monkeypatch, cached):
 
     @gui(use_cache=cached)
     def root():
-        for key in values:
-            _, values[key] = child(values[key], key=key, name=key, os_window=True)
+        for key, value in values.items():
+            _, values[key] = child(value, key=key, name=key, os_window=True)
 
-    def frame():
-        window.cache._take_later()
-        window.draw(parent, root, {})
-        window.sync_children()
-
-    frame()
-    frame()
-    assert [s.title for s in opened] == ['a', 'b']
-    a, b = opened
+    frame = desktop_frames(root)
+    parent = frame()
+    assert list(desktop_frames.windows) == ['parent', 'a', 'b']
+    owner, a, b = desktop_frames.windows.values()
     assert not a.closed and not b.closed
-    a.body(a)
-    cache = a._gui_prototype.cache
+    cache = frame('a')
     cache.send(cache.graph.nodes()[0], 'plus')
-    a.body(a)
+    frame('a')
     frame()
     assert values == {'a': 11, 'b': 20}
     frame()
-    a.body(a)
+    frame('a')
     assert cache.invocations[cache.graph.nodes()[0]][0] == 11
     cache.send(cache.graph.nodes()[0], 'plus')
-    a.body(a)
+    frame('a')
     frame()
     assert values == {'a': 12, 'b': 20}
     del values['a']
-    window.cache.invalidate(root)
+    parent.invalidate(root)
     frame()
     assert a.closed and not b.closed
-    window.close()
+    owner._gui_prototype.close()
     assert b.closed
-    for surface in opened:
-        surface._gui_prototype.close()
+
+
+def test_native_child_receives_name(desktop_frames):
+    seen = []
+
+    @gui
+    def panel(value=0, name=''):
+        seen.append(name)
+
+    @gui
+    def root():
+        panel(name='inline')
+        panel(name='Inspector', key=1, os_window=True)
+
+    frame = desktop_frames(root)
+    frame('Inspector')
+    assert seen == ['inline', 'Inspector']
+
+
+@pytest.mark.parametrize('cached', [True, False])
+def test_native_child_close_wakes_caller(desktop_frames, cached):
+    opened = True
+    runs = []
+
+    def dismiss(surface):
+        nonlocal opened
+        opened = False
+
+    @gui
+    def panel():
+        pass
+
+    @gui(use_cache=cached)
+    def root():
+        runs.append(opened)
+        if opened:
+            panel(os_window=True, on_close=dismiss)
+
+    frame = desktop_frames(root)
+    frame()
+    child = desktop_frames.windows['panel']
+    assert child.on_close(child) is None
+    assert desktop_frames.windows['parent'].requested
+    frame()
+    assert runs[-1] is False and child.closed
+
+
+def test_native_child_keeps_secondary_value(desktop_frames):
+    seen = []
+
+    @gui
+    def field(label, value=0):
+        seen.append((label, value))
+
+    @gui
+    def root():
+        field('Amount', 42, os_window=True)
+
+    frame = desktop_frames(root)
+    frame('field')
+    assert seen == [('Amount', 42)]
+
+
+def test_native_child_returns_resolved_input(desktop_frames):
+    seen = []
+
+    @gui
+    def counter(count: int = 8, view_events=None):
+        if 'plus' in view_events:
+            return True, count + 1
+
+    @gui
+    def root():
+        seen.append(counter(os_window=True))
+
+    frame = desktop_frames(root)
+    cache = frame('counter')
+    frame()
+    assert seen == [(False, None), (False, 8)]
+    cache.send(cache.graph.nodes()[0], 'plus')
+    frame('counter')
+    frame()
+    frame()
+    assert seen[-2:] == [(True, 9), (False, 9)]
+    frame('counter')
+    frame()
+    assert len(seen) == 4
+
+
+@pytest.mark.parametrize('in_window, cached', [(True, True), (True, False), (False, True)])
+def test_native_child_edit_reaches_shared_readers(desktop_frames, in_window, cached):
+    shared = {'n': 0}
+    seen = []
+    edit = False
+
+    @gui
+    def reader(label, data):
+        seen.append((label, data['n']))
+
+    @gui(use_cache=cached)
+    def editor(model):
+        nonlocal edit
+        if edit:
+            edit = False
+            model['n'] += 1
+            return True, model
+
+    @gui
+    def root():
+        reader('inline', shared)
+        reader('desktop', shared, os_window=True)
+        editor(shared, os_window=in_window)
+
+    frame = desktop_frames(root)
+    frame('reader')
+    owner = 'editor' if in_window else 'parent'
+    cache = frame(owner)
+    edit = True
+    cache.invalidate(editor)
+    frame(owner)
+    for _ in range(2):
+        frame()
+        frame('reader')
+    assert seen == [('inline', 0), ('desktop', 0), ('inline', 1), ('desktop', 1)]
+    shared['n'] = 2
+    cache.invalidate(shared)
+    frame()
+    frame('reader')
+    assert seen[4:] == [('inline', 2), ('desktop', 2)]
+
+
+def test_native_child_wakes_only_immediate_readers_of_the_edit(desktop_frames):
+    shared, other = {}, {}
+
+    @gui(use_cache=False)
+    def reader(data, extra=None):
+        pass
+
+    @gui
+    def root():
+        reader(shared, name='primary', os_window=True)
+        reader(None, extra=shared, name='secondary', os_window=True)
+        reader(other, name='unrelated', os_window=True)
+
+    frame = desktop_frames(root)
+    parent = frame()
+    for name in ('primary', 'secondary', 'unrelated'):
+        frame(name)
+    parent.invalidate(shared)
+    assert [name for name, s in desktop_frames.windows.items() if s.requested] == ['primary', 'secondary']
+
+
+@pytest.mark.parametrize('selector', [False, True])
+def test_native_child_follows_caller_margin(desktop_frames, gl_context, style_rules, selector):
+    from meltygui import imgui, style
+    gaps = {}
+
+    @gui
+    def pair(label):
+        imgui.dummy(20, 8)
+        bottom = imgui.get_item_rect_max().y
+        imgui.dummy(20, 8)
+        gaps[label] = imgui.get_item_rect_min().y - bottom
+
+    margin = 4
+
+    @gui
+    def root():
+        look = style(margin=margin)
+        with style(inside={pair: look}) if selector else look:
+            pair('inline')
+            pair('desktop', os_window=True)
+
+    frame = desktop_frames(root, render=True)
+    frame('pair')
+    parent = frame()
+    frame('pair')
+    assert gaps == {'inline': 12, 'desktop': 12}
+    margin = 0
+    parent.invalidate(root)
+    frame()
+    frame('pair')
+    assert gaps == {'inline': 4, 'desktop': 4}
+
+
+@pytest.mark.parametrize('cached', [True, False])
+def test_native_child_inherits_font(typeface, desktop_frames, style_rules, cached):
+    from meltygui import imgui, style
+
+    seen = {}
+    offset = 6
+
+    @gui(use_cache=cached, height=36)
+    def label(where):
+        seen[where] = imgui.get_font_size()
+        imgui.text(where)
+
+    @gui
+    def root():
+        with style(font_size=offset), style(margin=2):
+            label('inline')
+            label('desktop', os_window=True)
+        seen['outside'] = imgui.get_font_size()
+
+    atlas = typeface(lambda: None)
+    frame = desktop_frames(root, render=True)
+    frame('label')
+    atlas.settle()
+    parent = frame()
+    frame('label')
+    assert seen == {'inline': 24, 'desktop': 24, 'outside': 18}
+    offset = 0
+    parent.invalidate(root)
+    frame()
+    frame('label')
+    assert seen == {'inline': 18, 'desktop': 18, 'outside': 18}
 
 
 def test_root_space_starts_under_the_title_bar(monkeypatch):

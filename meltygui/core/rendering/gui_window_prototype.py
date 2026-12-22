@@ -1,7 +1,8 @@
 """The host of an `@os_window` @gui root: one retained graph and native runtime per OS surface."""
 from meltygui.core.input import context_menu
+from meltygui.core.styling import relative_style
 from meltygui.core.rendering.gui_prototype import _bind_native, _new_native, _window, _renderer_name, ABSENT
-from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+from meltygui.core.rendering.retained_gui_prototype import RetainedGui, _SCALARS
 
 
 def _render_error(func, error, name=''):
@@ -44,7 +45,7 @@ class _GuiWindow:
         ids = self.cache.identities
         renderer = ids.renderer(_renderer_name(func, options.get('state_id')))
         key = arguments.pop('key', ABSENT)
-        name = arguments.pop('name', None)
+        name = arguments.get('name')
         unique = ids.resolve(renderer, None if key is ABSENT else key, name, key is not ABSENT)
         child = self.children.get(unique)
         if child is None:
@@ -92,7 +93,7 @@ class _GuiWindow:
         self.cache.origin = (0., top)
         self.cache.geometry.inset = top
 
-    def draw(self, surface, view, view_kwargs):
+    def draw(self, surface, view, view_kwargs, *, child=None):
         import meltygui_imgui as imgui
         from meltygui.core.melty import Melty
         if self.closed:
@@ -100,7 +101,8 @@ class _GuiWindow:
         width, height = (Melty.root_fill[:2] if Melty.root_fill is not None
                          else imgui.get_content_region_available())
         arguments = dict(view_kwargs)
-        value = arguments.pop('value', ABSENT)
+        # Only startup roots use 'value' as a host option. A child already bound its arguments.
+        value = child.value if child else arguments.pop('value', ABSENT)
         arguments.setdefault('width', width)
         arguments.setdefault('height', height)
         self.cache.request_frame = surface.request_frame
@@ -115,6 +117,8 @@ class _GuiWindow:
         from meltygui.core.runtime.app import _state
         func, options = view.__gui_definition__
         self.hosted = options.get('use_cache', True)
+        if child:
+            self.cache._join_window(child.cache, value, arguments, self.hosted)
         scope = (_state['app_id'], _renderer_name(func, options.get('state_id')))
         router = self.cache.imgui_input
         if router.root is None:
@@ -139,8 +143,11 @@ class _GuiWindow:
                 top=Melty.root_fill[2] if Melty.root_fill is not None else 0.
                 # The root is never under 1x1, however small the compositor makes the window.
                 arguments['width'],arguments['height']=max(1.,width),max(1.,height-top)
-            with self.cache.frame():
-                result = view(value, **arguments)
+            with self.cache.frame(child.context if child else relative_style.ROOT):
+                # Style selectors already ran at the child call site.
+                result = self.call(view, value, arguments) if child else view(value, **arguments)
+                if not self.hosted and result[0] and result[1] is value and type(value) not in _SCALARS:
+                    self.cache.invalidate(value)
                 settings = getattr(surface, 'settings', None)
                 settings_changed = settings is not None and settings.draw(arguments['width'])
                 if self.cache.imgui_input.menu is not None:
@@ -188,8 +195,8 @@ class _GuiWindow:
             self.closed = True
 
 
-def draw_gui_surface(surface, view, view_kwargs):
+def draw_gui_surface(surface, view, view_kwargs, *, child=None):
     if getattr(surface, '_gui_prototype', None) is None:
         surface._gui_prototype = _GuiWindow(
             state_registry=surface.session.draw_state_registry if surface.session is not None else None)
-    return surface._gui_prototype.draw(surface, view, view_kwargs)
+    return surface._gui_prototype.draw(surface, view, view_kwargs, child=child)

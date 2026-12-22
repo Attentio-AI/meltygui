@@ -44,7 +44,7 @@ The preview and the preset are independent. Add `outline = 1.0` to
 | Form | Where it applies |
 | --- | --- |
 | `@style(...)` above `@gui` or `@os_window` | Every use of that definition. An `inside` table starts inside the decorated view. |
-| `with style(...):` | Drawing and view calls in the block. Put the block around the call you want to select. |
+| `with style(...):` | Drawing and view calls in the block, including calls with `os_window=True`. Put the block around the call you want to select. |
 | `style(inside={selector: style(...)})` | Calls that match while this table is in force. Each property has its own winner. |
 | `look.push()` and `look.pop()` | The same scope when a block is awkward. Pop in reverse order, using `try/finally`. |
 
