@@ -66,6 +66,9 @@ class ImGuiInput:
         self.characters = []
         self.text = ()
         self.sample = None
+        # (view under the pointer, vertical steps) of a wheel turned in this frame, whether or not a scroll view
+        # took it: for a view that relates the one it turned over (`Shown.wheel`, gui_shown.py). None otherwise.
+        self.turned = None
         self.serial = 0
         self.active = set()
         # The views of `active` with a window ImGui owns (a combo's list, a popup): `hit`.
@@ -337,6 +340,12 @@ class ImGuiInput:
                     return node
         x, y = position[0] - cache.origin[0], position[1] - cache.origin[1]
         _, hits = cache.graph.hits(x, y)
+        inputs, cursors = cache.inputs, cache.cursors
+        for node, *_ in hits:
+            # A view that only paints (`listen=()`) and gives the pointer no shape lets it through to what lies
+            # beneath: a view drawn over others to relate them takes nothing from them.
+            if inputs.get(node) is not QUIET or node in cursors:
+                return node
         return hits[0][0] if hits else None
 
     def process(self, io, resizing=False):
@@ -349,6 +358,7 @@ class ImGuiInput:
         self.pressed_keys = frozenset(i for i, down in enumerate(keys) if down) if any(keys) else _NO_KEYS
         modifiers = tuple(getattr(io, 'key_' + name) for name in ('ctrl', 'shift', 'alt', 'super'))
         wheel = (io.mouse_wheel, io.mouse_wheel_horizontal)
+        self.turned = (self.hit(position), wheel[0]) if wheel[0] and self.cache.asking else None
         scrolled = any(wheel) and not any(buttons) and self.cache.scroll_at(position, (-wheel[1]*40., -wheel[0]*40.))
         if scrolled:
             wheel = (0., 0.)

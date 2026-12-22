@@ -208,6 +208,11 @@ class RetainedGui:
         self.woken = deque()
         # Views that asked, while running, to run on the next frame (`wake_next`); process_host_input hands them to `woken`.
         self.later = []
+        # Views that asked where a value is drawn (`shown`, gui_shown.py): node to what it was answered.
+        self.asking = {}
+        # What a relating view knows a part by (gui_shown.py): node to the `key=` or `name=` it was called with (a
+        # collection's row: its keys from the top), and node to the boxes its body said with `shows`.
+        self.named, self.showing = {}, {}
         # Those, from the input pass until the host's tree has run (`frame`): the ones no caller ran are woken
         # then. `since` is Executor.runs at that input pass; `hosted`: a host declares through `frame`.
         self.due, self.since, self.hosted = [], 0, False
@@ -365,6 +370,16 @@ class RetainedGui:
             if node in self.records and check():
                 self.wake(node)
         glfw_utils.ask(asked)
+
+    def soon(self, node):
+        """Run `node` in this frame when it has not run in it yet, else in the next: for a view another
+        view just wrote to (`Shown.run`, gui_shown.py). Render thread only."""
+        if node in self.stack or (self.paced and self.executor.ran_since(node, self.since)):
+            return self.wake_next(node)
+        self.geometry.frozen.discard(node)
+        self.graph.invalidate_node(node)
+        if self.request_frame:
+            self.request_frame()
 
     def wake_next(self, node):
         """Run `node` again on the next host frame: for a view that animates
@@ -619,11 +634,13 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            path = None
             if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
-                key = kwargs['key'] = str(key)
+                path, key = key.parts, str(key)
+                kwargs['key'] = key
             if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
                 outcome, kind = outcome[0], int
@@ -832,6 +849,7 @@ class RetainedGui:
                                       (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
+                self.named[node] = path if path is not None else key if keyed else arguments.get('name')
             pending, dirty = flags & 1, flags & 2
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
                     and levels.call(node, around)):
@@ -1361,9 +1379,24 @@ class RetainedGui:
         # A legitimate deep chain may need one upward layout wave per level.
         limit = max(64, len(self.records) * 2 + 1)
         for _ in range(limit):
+            if self.asking:
+                # A view that relates others runs when their places changed and after they ran, ahead of
+                # the ones about to run (gui_shown.py).
+                from meltygui.core.rendering.gui_shown import stale
+                stale(self)
             dirty = [node for node in self.graph.dirty_nodes() if node not in self.geometry.frozen]
             if not dirty:
                 break
+            if self.asking:
+                # (Not ahead of a view around it that is about to run too: that one calls it, with what it has for it now.)
+                about, parent = set(dirty), self.graph.parent
+
+                def inside(node):
+                    node = parent(node)
+                    while node and node not in about:
+                        node = parent(node)
+                    return bool(node)
+                dirty.sort(key=lambda node: node not in self.asking or inside(node))
             for node in dirty:
                 if self.graph.dirty(node):
                     self._execute(node, independent=True)
@@ -1393,7 +1426,8 @@ class RetainedGui:
             if leave is not None:
                 leave()
             for mapping in (self.invocations, self.events, self.regions, self.states, self.uniques, self.caller_keys,
-                            self.backgrounds, self.texture_refs, self.inputs, self.cursors):
+                            self.backgrounds, self.texture_refs, self.inputs, self.cursors, self.asking,
+                            self.named, self.showing):
                 mapping.pop(node, None)
             self.fresh.discard(node)
             self.root_ids.discard(node)

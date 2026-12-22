@@ -45,6 +45,8 @@ from meltygui.model.source_model import Source as Source
 from meltygui.model.live_dict_model import LiveDict as LiveDict
 from meltygui.core.rendering.gui_prototype import gui as gui
 from meltygui.core.rendering.gui_prototype import os_window as os_window
+from meltygui.core.rendering.gui_shown import shown as shown
+from meltygui.core.rendering.gui_shown import shows as shows
 from meltygui.core.input.context_menu import context_menu as context_menu
 from meltygui.core.styling.relative_style import style as style
 from meltygui.core.styling.layout_inspector import inspect_layout as inspect_layout

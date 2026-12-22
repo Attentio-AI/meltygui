@@ -1111,6 +1111,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     # file) runs this view in the next: it may have run in this one, and the keyboard it takes would run the view that
     # had it again (the double render mark).
     ed.later = lambda: cache.wake_next(node) if _window.get() is not None and cache.stack else cache.wake(node)
+    ed.soon = lambda: cache.soon(node)
     doc = ed.doc
     menu = ed.suggest
     pushed, _, _ = font(ed)
@@ -1285,7 +1286,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
             state.gaps = gaps
     # --- scroll: keep the caret in view, follow the bar ---
     x, y = ed.where(doc.caret)
-    reach = max(ed.rows.count * ed.lh - view, 0.)
+    reach = ed.reach = max(ed.rows.count * ed.lh - view, 0.)
     target = scroll_y if ed.scroll_to is None else ed.scroll_to
     # Only the user's own caret movement (or the caller's jump) scrolls: a widget or quick fix edit elsewhere does not.
     if (moved or edited) and (pressed or text or asked or (ed.hold is not None and ed.hold[0] == 'text')):

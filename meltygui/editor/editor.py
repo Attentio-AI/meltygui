@@ -89,6 +89,22 @@ class Pane:
         """Give the editor the keyboard."""
         self.ask('focus')
 
+    def scroll_to(self, y):
+        """Scroll the text to pixel `y`, kept within its range. Unlike a `jump` the caret stays, and
+        the view runs in this frame when it has not yet (`RetainedGui.soon`): a view that keeps two
+        editors level writes one as the other moves."""
+        ed = self.ed
+        y = float(int(min(max(y, 0.), ed.reach)))
+        if ed.pane is not None and ed.pane.scroll_offset[1] != y:
+            ed.pane.scroll_offset = (ed.pane.scroll_offset[0], y)
+            ed.soon()
+
+    def put(self, name, found):
+        """Show `found` (a `marks.Marks` in buffer lines; None clears) as the set `name`: decorations
+        from a view beside the editor, which follow the edits made after them."""
+        self.ed.put(name, found)
+        self.ed.soon()
+
     def find(self, delta=1):
         """Step to the next (`delta` 1) or the previous (-1) hit of the
         search term, around the ends: it is unfolded, brought into view and
@@ -144,6 +160,17 @@ class Pane:
         row = self.row(line)
         return row * self.ed.lh - self.scroll[1] if row is not None else None
 
+    def x(self, line, column):
+        """Left of `column` on file line `line` relative to the view's corner (past the cells of inline widgets), or None."""
+        line = self.ed.numbers.line(line)
+        return self.ed.x(line, column) - self.scroll[0] if line is not None and 0 <= line < self.ed.doc.lines else None
+
+    @property
+    def caret(self):
+        """(file line, column) of the caret."""
+        line, column = self.ed.doc.place(self.ed.doc.caret)
+        return self.ed.numbers.number(line), column
+
 
 class Block:
     """What the session keeps of a block it has shown (`Document.blocks`):
@@ -177,6 +204,8 @@ class Editor:
         self.step = self.landing = self.wake = self.path = None
         self.waker = None          # the view's (handle, token) for the source's reading thread (`RetainedCache.waker`)
         self.later = None          # runs the view for the caller's commands (`Pane.ask`)
+        self.soon = lambda: None   # runs the view in this frame when it can (`Pane.scroll_to`, `Pane.put`)
+        self.reach = 0.            # how far the text scrolls, in pixels, as of the view's last run
         self.peek = None           # a place Ctrl+B found in another file, shown in a popup without the caller's `on_open`
         self.peeked = None         # the `EditorState` of that popup's editor (`peek`, editor_view.py)
         self.dragging = self.closed = False

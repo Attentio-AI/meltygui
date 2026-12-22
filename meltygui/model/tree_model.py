@@ -370,6 +370,14 @@ class Branch:
         found = self.tree.source.native.tree_span(node) if node >= 0 else None
         return None if found is None else found[:4]
 
+    def where(self, key):
+        """(line, column, last line, end column) of the value under `key`, lines from 0, in the text as last
+        read; None when the code has no such key. Where a view beside an editor finds a key's literal."""
+        node = self.at()
+        native = self.tree.source.native
+        found = native.tree_find(node, key) if node >= 0 else None
+        return None if found is None else native.tree_span(found[0])[:4]
+
     def plain(self):
         """A copy as plain values: a list, a tuple or a set for those, a dict for the rest."""
         kind = self.kind
