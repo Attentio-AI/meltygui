@@ -188,6 +188,9 @@ class RetainedGui:
         self._scroll_tile_revision = 0
         self._eviction_inputs = None
         self.invocations = {}
+        self.outputs = {}
+        self.paths = {}
+        self.layers = set()
         # Node to its identity binding, so retirement can drop the memoized call.
         self.declarations = {}
         # Per-definition [runtime, renderer] pairs, emptied by close().
@@ -619,7 +622,9 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            path = None
             if key.__class__ is KeyPath:
+                path = key.parts
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
@@ -832,6 +837,13 @@ class RetainedGui:
                                       (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
+            if path is None and parent and not keyed and type(self.invocations[parent][0]) is dict:
+                from meltygui.core.rendering.render_output import direct_read
+                path = direct_read(self.records[parent][2], self.invocations[parent][0])
+            if path is not None:
+                self.paths[node] = path
+            elif node in self.paths:
+                del self.paths[node]
             pending, dirty = flags & 1, flags & 2
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
                     and levels.call(node, around)):
@@ -1392,12 +1404,18 @@ class RetainedGui:
             leave = self.retiring.pop(node, None)
             if leave is not None:
                 leave()
-            for mapping in (self.invocations, self.events, self.regions, self.states, self.uniques, self.caller_keys,
+            self.layers.discard(node)
+            for mapping in (self.outputs, self.paths, self.invocations, self.events, self.regions,
+                            self.states, self.uniques, self.caller_keys,
                             self.backgrounds, self.texture_refs, self.inputs, self.cursors):
                 mapping.pop(node, None)
             self.fresh.discard(node)
             self.root_ids.discard(node)
             self.levels.retire(node)
+
+    def publish(self, value):
+        """Replace this view's output, in local coordinates. Publish even when empty."""
+        self.outputs[self.current] = value
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""
@@ -1558,7 +1576,7 @@ class RetainedGui:
                 ('gui-pointer', id(self)), subscriptions)
 
     def _layers(self, dl, origin, windows):
-        for node in sorted(self.root_ids):
+        for node in sorted(self.root_ids, key=lambda n: (n in self.layers, n)):
             if not self.graph.is_portal(node):
                 self._image(dl, node, origin)
         self.geometry.paint(dl,origin)

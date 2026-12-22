@@ -16,7 +16,30 @@ edit or taking a fresh reading costs nothing per fold.
 
 `Numbers` maps buffer lines to the file lines the gutter shows.
 """
+from typing import NamedTuple
+
 from meltygui.model.source_model import Rows   # noqa: F401
+
+
+class Line(NamedTuple):
+    """One painted row in a block, including cells occupied by inline widgets."""
+    number: int
+    text: str
+    y: float
+    height: float
+    gutter: float
+    left: float
+    cell: float
+    inset: object
+
+    def x(self, column):
+        from meltygui.editor.syntax import shift
+        return self.left + (column + (shift(self.inset, column) if self.inset else 0)) * self.cell
+
+
+class Page(NamedTuple):
+    source: object
+    lines: list
 
 
 class Numbers:

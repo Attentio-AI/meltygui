@@ -38,6 +38,7 @@ class _GuiWindow:
         # Whether the root `draw` was last given is a view of the graph (not `use_cache=False`).
         self.hosted = True
         self.children = {}
+        self.output = None
 
     def child(self, view, value, arguments):
         from meltygui.core.rendering.gui_child_window import ChildWindow
@@ -153,6 +154,11 @@ class _GuiWindow:
                 if self.cache.imgui_input.menu is not None:
                     # The menu of an immediate root is no view's popup: the surface declares it.
                     context_menu.show(self.cache, 0)
+                if self.cache.graphics:
+                    if self.output is None:
+                        from meltygui.core.rendering.render_output import Output
+                        self.output = Output()
+                    self.output.draw(self.cache, arguments['width'], arguments['height'])
             self.cache.flush()
             if self.cache.graphics:
                 # Resolve ownership from this frame's actual ImGui items,

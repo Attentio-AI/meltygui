@@ -38,7 +38,7 @@ from meltygui.editor import edit, keys, suggest, syntax
 from meltygui.editor.marks import problems, values, pause, given
 from meltygui.editor.suggest import ROWS
 from meltygui.editor.editor import Editor, FLASH
-from meltygui.editor.rows import Numbers
+from meltygui.editor.rows import Line, Numbers, Page
 from meltygui.editor.inline import inline, for_token, for_value
 from meltygui.editor.syntax import shift
 from meltygui.core.runtime.toggles import Tint, Toggles
@@ -339,7 +339,7 @@ def recolour(runs, marks, colors):
     return found
 
 
-def paint(ed, block, first, top, width, numbers, show_scopes):
+def paint(ed, block, first, top, width, numbers, show_scopes, output):
     """Draw the lines of `block` (its first document line is `first`, its
     first row `top`) in block-local coordinates: per row the marks under the
     text, the selection, the text, the marks over it, then the gutter.
@@ -405,6 +405,7 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
         else:
             def cx(column, inset=inset):
                 return left + (column + shift(inset, column)) * cw
+        output.append(Line(line, text, y, lh, gutter, left, cw, inset))
         end = cx(len(text) - 1) + cw if text else left
         wide = max(wide, int((end - left) / cw))
         row.line, row.at, row.y, row.ty, row.text, row.cx, row.end = line, at, y, y + (lh - lh / LINE) * .5, text, cx, end
@@ -471,18 +472,20 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
 
 
 @gui(listen=(), cursor=mouse_cursor.TEXT)
-def block(input_value, at=0, stamp=0, first=0, width=0., height=0., widgets=True, numbers=True, scopes=True):
+def block(input_value, at=0, stamp=0, first=0, width=0., height=0., widgets=True, numbers=True, scopes=True, cache=None):
     """The lines of document block `at` (its key) and the inline widgets on
     them. `stamp` and `first` only exist to run the body again when the
     lines or their numbers changed."""
     ed = input_value
     found, placed = ed.blocks.get(at), ed.placed.get(at)
+    output = []
+    cache.publish(Page(ed.source, output))
     if found is None or placed is None:
         # An edit merged this block away: the pane is about to stop declaring it.
         return False, ed
     pushed, _, _ = grid(ed)
     try:
-        sites, values, ed.spots[at] = paint(ed, found, placed[0], placed[1], width, numbers, scopes)
+        sites, values, ed.spots[at] = paint(ed, found, placed[0], placed[1], width, numbers, scopes, output)
     finally:
         if pushed:
             imgui.pop_font()

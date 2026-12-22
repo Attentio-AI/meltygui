@@ -337,6 +337,8 @@ class ImGuiInput:
                     return node
         x, y = position[0] - cache.origin[0], position[1] - cache.origin[1]
         _, hits = cache.graph.hits(x, y)
+        if cache.layers:
+            return next((node for node, *_ in hits if node not in cache.layers), None)
         return hits[0][0] if hits else None
 
     def process(self, io, resizing=False):
