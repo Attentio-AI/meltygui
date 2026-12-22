@@ -47,6 +47,8 @@ from meltygui.core.rendering.gui_prototype import gui as gui
 from meltygui.core.rendering.gui_prototype import os_window as os_window
 from meltygui.core.input.context_menu import context_menu as context_menu
 from meltygui.core.styling.relative_style import style as style
+from meltygui.core.rendering.gui_shown import shown as shown
+from meltygui.core.rendering.gui_shown import part as part
 from meltygui.core.styling.layout_inspector import inspect_layout as inspect_layout
 from meltygui.core.styling.effect import effect as effect
 from meltygui.core.rendering.gui_module import gui_module as gui_module

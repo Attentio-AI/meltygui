@@ -21,6 +21,7 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+from meltygui.core.rendering import gui_shown
 
 
 
@@ -245,6 +246,13 @@ class RetainedGui:
         self.doubled = {}
         # Node to the callback its view registered with on_retire().
         self.retiring = {}
+        # Experiment (gui_shown.py), all empty until a view asks `shown`: reader node to what it read of
+        # other views, node to the `key=` or `name=` it was first called with, node to the parts its body
+        # named (`part`), and the (runs, geometry) the readers were last compared at (`stale`).
+        self.watch, self.keys, self.parts, self.watched = {}, {}, {}, None
+        # Experiment: the views declared `through=True`, which paint over others and take no pointer
+        # (`ImGuiInput.hit`), and the collection key of the call being declared, with its parts (keyed.py).
+        self.through, self.keypath = set(), None
         self.root_ids = set()
         self.origin = (0, 0)
         self.hover = None
@@ -479,7 +487,7 @@ class RetainedGui:
 
     def gui(self, func=None, *, left=None, top=None, width=FILL, height=FILL, min_height=0, max_height=8192,
             inject=None, events=(), state_id=None, no_save=(), scroll=False, listen=None,
-            cursor=None, **decoration):
+            cursor=None, through=False, **decoration):
         _check_position_arguments(decoration, no_save)
         if listen is not None and tuple(listen):
             raise TypeError(f'@gui(listen={listen!r}): events are no longer listed. Give the view an `event` parameter '
@@ -489,7 +497,7 @@ class RetainedGui:
             return lambda fn: self.gui(fn, left=left, top=top, width=width, height=height, min_height=min_height,
                                        max_height=max_height, inject=inject, events=events,
                                        state_id=state_id, no_save=no_save, scroll=scroll,
-                                       listen=listen, cursor=cursor, **decoration)
+                                       listen=listen, cursor=cursor, through=through, **decoration)
         decorated_left, decorated_top = left, top
         parameters = inspect.signature(func).parameters
         names, first = positional(func)
@@ -623,6 +631,7 @@ class RetainedGui:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
+                self.keypath = key
                 key = kwargs['key'] = str(key)
             if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
@@ -874,6 +883,10 @@ class RetainedGui:
             record = self.records.get(node)
             if record is None or record[2] is not func:
                 if record is None:
+                    if keyed or kwargs.get('name', decoration_name):
+                        # What `shown(view).parts` names this view by (gui_shown.py): a collection's key keeps its parts.
+                        path = self.keypath
+                        self.keys[node] = (path if keyed and path == key else key) if keyed else kwargs.get('name', decoration_name)
                     self.uniques[node] = binding.unique
                     self.declarations[node] = binding
                     self.states[node] = state
@@ -893,6 +906,8 @@ class RetainedGui:
                 self.executor.attach(node, binding.call, func, binding.unique, state, caller_keys)
                 if listen is not None and 'event' not in parameters:
                     self.inputs[node] = QUIET
+                if through:
+                    self.through.add(node)
                 if cursor is not None:
                     self.cursors[node] = cursor
                 self.associate(func, node)
@@ -1363,6 +1378,10 @@ class RetainedGui:
         for _ in range(limit):
             dirty = [node for node in self.graph.dirty_nodes() if node not in self.geometry.frozen]
             if not dirty:
+                # Views that read other views (`shown`, gui_shown.py) follow them once the frame's tree has
+                # run: ahead of it a reader would see a view's new value beside another's old one.
+                if self.watch and self.frame_roots is None and not self.marked and gui_shown.stale(self):
+                    continue
                 break
             for node in dirty:
                 if self.graph.dirty(node):
@@ -1393,9 +1412,11 @@ class RetainedGui:
             if leave is not None:
                 leave()
             for mapping in (self.invocations, self.events, self.regions, self.states, self.uniques, self.caller_keys,
-                            self.backgrounds, self.texture_refs, self.inputs, self.cursors):
+                            self.backgrounds, self.texture_refs, self.inputs, self.cursors,
+                            self.watch, self.keys, self.parts):
                 mapping.pop(node, None)
             self.fresh.discard(node)
+            self.through.discard(node)
             self.root_ids.discard(node)
             self.levels.retire(node)
 

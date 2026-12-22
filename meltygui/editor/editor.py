@@ -208,6 +208,7 @@ class Editor:
         self.inside = None         # (line, column) of the widget token the caret is in
         self.selection = (0, 0)    # as last painted
         self.scroll_x = 0.
+        self.fine = 0.             # the part of a pixel the last scroll left over (editor_view.py, the scroll)
         self.focused = False
         # Geometry in pixels, measured by the view under the code font.
         self.grid_font = None      # family, size and weight, valid across atlas rebuilds

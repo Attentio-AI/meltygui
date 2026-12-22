@@ -1286,7 +1286,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     # --- scroll: keep the caret in view, follow the bar ---
     x, y = ed.where(doc.caret)
     reach = max(ed.rows.count * ed.lh - view, 0.)
-    target = scroll_y if ed.scroll_to is None else ed.scroll_to
+    target = scroll_y + ed.fine if ed.scroll_to is None else ed.scroll_to
     # Only the user's own caret movement (or the caller's jump) scrolls: a widget or quick fix edit elsewhere does not.
     if (moved or edited) and (pressed or text or asked or (ed.hold is not None and ed.hold[0] == 'text')):
         target = min(target, y)
@@ -1297,7 +1297,11 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         if scroll_x != ed.scroll_x:
             ed.scroll_x = scroll_x
             ed.touch()
-    target = float(int(min(max(target, 0.), reach)))
+    # Whole pixels. What a wheel step finer than one leaves over is kept for the next (`ed.fine`), so
+    # fine steps add up and come back, where each alone was dropped going down and a whole pixel going up.
+    exact = min(max(target, 0.), reach)
+    target = float(round(exact))
+    ed.fine = exact - target
     pinned = {}
     if ed.pane is None:
         if ed.scroll_to is not None or target != scroll_y:

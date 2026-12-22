@@ -337,6 +337,9 @@ class ImGuiInput:
                     return node
         x, y = position[0] - cache.origin[0], position[1] - cache.origin[1]
         _, hits = cache.graph.hits(x, y)
+        if cache.through:
+            # Experiment: a view declared `through=True` paints over the others and the pointer is theirs.
+            return next((node for node, _, _ in hits if node not in cache.through), None)
         return hits[0][0] if hits else None
 
     def process(self, io, resizing=False):
