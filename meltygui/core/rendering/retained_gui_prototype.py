@@ -261,6 +261,9 @@ class RetainedGui:
         self.focus = Focus(self)
         from meltygui.core.rendering.gui_layout_prototype import GuiGeometry
         self.geometry = GuiGeometry(self)
+        # What the views of this surface show of the same things, and the ribbons between them (gui_links.py).
+        from meltygui.core.rendering.gui_links import Links
+        self.links = Links(self)
         # Runs one view execution natively over these same dictionaries and
         # calls the hooks below (_layout_begin, _background, ...) for the rest.
         from meltygui.core.rendering._gui_native import Executor
@@ -1420,6 +1423,7 @@ class RetainedGui:
         changed = self.graph.scroll_at(position[0]-self.origin[0], position[1]-self.origin[1], *delta)
         if changed:
             self._last_pointer = None
+            self.links.scrolled()
             if self.request_frame: self.request_frame()
         return changed
 
@@ -1612,6 +1616,8 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        if self.links.locators:
+            self.links.present(dl, origin)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)

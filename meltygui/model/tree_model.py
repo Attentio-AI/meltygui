@@ -44,6 +44,7 @@ for the editor's history); targets that are no single name (`self.x = 1`).
 """
 import sys
 
+from meltygui.core.rendering.gui_links import ABOVE
 from meltygui.core.rendering.keyed import LiveKeys, keyed_as
 from meltygui.model import _source_native
 
@@ -390,6 +391,8 @@ def _plain(item):
 
 # How `draw_collection` reads a branch: its keys stay in Rust and cross for the rows in view.
 keyed_as(Branch, keys=Branch.keys, get=Branch.__getitem__, put=Branch.__setitem__, count=len)
+# A branch knows what holds it: a row inside a closed one is found at the nearest open row (core/rendering/gui_links.py).
+ABOVE[Branch] = lambda branch: (branch.parent, branch.key)
 
 
 class Tree:

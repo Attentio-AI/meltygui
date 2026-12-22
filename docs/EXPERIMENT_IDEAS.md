@@ -86,6 +86,14 @@ binding each interpreter loads. Keep writable data isolated.
   matching dependencies. Prior briefs are in `melty-widget-waves`.
   Try plain list calls and item renderers before settling the list API.
   The reference controls live in [widget_designs.py](../examples/widget_designs.py).
+- **Links.** In `meltygui-links-layout-fable` run
+  `.venv/bin/python examples/links_shared_layout.py`, or the unchanged
+  `examples/gui_editor_tree.py`. Point at a literal or a control. Click
+  the knot at the foot of the divider and scroll: the rows stand level
+  with their lines. Open a branch whose rows outnumber its lines to see
+  what gives. The model is in [gui_links.py](../meltygui/core/rendering/gui_links.py).
+  Open questions: a gap in a text for an added run, links across OS
+  windows, saving a zip, and whether resting should scroll at all.
 - **Guidance.** Give independent authors the same everyday task.
   Preserve their first attempts without coaching. Vary one example
   between runs. Check repeated labels, reordered data, two instances,

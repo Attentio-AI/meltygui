@@ -40,6 +40,7 @@ from meltygui.editor.suggest import ROWS
 from meltygui.editor.editor import Editor, FLASH
 from meltygui.editor.rows import Numbers
 from meltygui.editor.inline import inline, for_token, for_value
+from meltygui.editor.links import Located
 from meltygui.editor.syntax import shift
 from meltygui.core.runtime.toggles import Tint, Toggles
 from meltygui.model.editor_model import Analysis
@@ -1329,6 +1330,13 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
                                **pinned)
     if pinned:
         ed.pane.scroll_offset = pinned['scroll_offset']
+    if not single_line:
+        # Where the text's values and lines stand, for the links between views (editor/links.py).
+        located = getattr(ed, 'located', None)
+        if located is None:
+            located = ed.located = Located(ed, cache)
+        located.width, located.height = width, height
+        cache.links.locator(node, located)
     if reach and not single_line:
         size = max(view * view / (reach + view), 24.)
         top = (view - size) * scroll_y / reach

@@ -32,9 +32,11 @@ Tests: tests/test_source_scope.py.
 import os
 import sys
 import types
+import weakref
 from bisect import bisect_left
 from typing import TYPE_CHECKING
 
+from meltygui.core.rendering.gui_links import CANON
 from meltygui.model.source_model import _SourceMapping
 
 if TYPE_CHECKING:
@@ -113,6 +115,22 @@ def where(thing):
     return path, () if module else keys_of(name)
 
 
+# A class someone made a Source of -> (its file, its keys): a field of the class is the same thing as the
+# value its code assigns, wherever a view shows `Knobs.gain` (core/rendering/gui_links.py, `canonical`).
+SCOPED = weakref.WeakKeyDictionary()
+
+
+def scoped(thing):
+    """The branch of the code of the class `thing`, once its tree is read; else the class."""
+    found = SCOPED.get(thing)
+    if found is None or found[0].grown is None:
+        return thing
+    return found[0].grown.under(found[1])
+
+
+CANON[type] = scoped
+
+
 class Scope(_SourceMapping):
     """Edit this definition by key or through .text. Its .file holds the entire source."""
     __slots__ = ('path', 'key_path', 'at', 'file')
@@ -127,6 +145,7 @@ class Scope(_SourceMapping):
         self.file = opened(self.path) if at in (None, 'disk') else version(self.path, at)
         if isinstance(thing, type) and not self.file.fixed:
             self.file.classes[self.key_path] = thing
+            SCOPED[thing] = self.file, self.key_path
 
     @property
     def tree(self) -> 'Branch':

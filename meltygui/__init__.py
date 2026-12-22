@@ -37,6 +37,7 @@ _LAZY_EXPORTS = {
     'rows': ('meltygui.core.rendering.gui_layout_prototype', 'rows'),
     'Source': ('meltygui.model.source_model', 'Source'),
     'LiveDict': ('meltygui.model.live_dict_model', 'LiveDict'),
+    'link': ('meltygui.core.rendering.gui_links', 'link'),
     'gui': ('meltygui.core.rendering.gui_prototype', 'gui'),
     'os_window': ('meltygui.core.rendering.gui_prototype', 'os_window'),
     'context_menu': ('meltygui.core.input.context_menu', 'context_menu'),

@@ -50,6 +50,7 @@ import weakref
 from collections import namedtuple
 from typing import TYPE_CHECKING
 
+from meltygui.core.rendering.gui_links import CANON
 from meltygui.core.rendering.keyed import keyed_as
 
 if TYPE_CHECKING:
@@ -116,6 +117,8 @@ class _SourceMapping:
 
 
 keyed_as(_SourceMapping, keys=_SourceMapping.keys, put=_SourceMapping.__setitem__, count=len)
+# A value of the code is named by its branch and key, in every view of it (core/rendering/gui_links.py).
+CANON[_SourceMapping] = lambda source: source.tree
 
 
 class Source(_SourceMapping):

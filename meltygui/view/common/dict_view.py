@@ -50,6 +50,7 @@ from meltygui.core.conversion.dict_conversion import DictConversion
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
+from meltygui.core.rendering.gui_links import ABOVE, BUCKET, CHANGED, SAME, Address, canonical, corresponds
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
@@ -67,6 +68,7 @@ BACK = (0., 0., 0.)    # the fill behind every collection
 EDGE = (.2, .2, .2)    # its outline
 LOCKED = {'editable': False}      # what the values of a dict that cannot be written are drawn with
 MISSING = object()
+DEEP = 64                        # closed branches a row is looked for above, at most
 
 
 def pitch(inside=0):
@@ -166,6 +168,7 @@ class Rows:
 
     def __init__(self, value, expand, flipped):
         self.value, self.expand, self.flipped = value, expand, set(flipped)
+        self.located = None        # where the rows stand, for the links between views (`Located`), once drawn
         self.top = self.grow(value, (), '')
 
     count = property(lambda self: self.top.rows)
@@ -271,6 +274,160 @@ class Rows:
         node.measure()
 
 
+class Located:
+    """Where the rows of one collection stand, for the links between views (core/rendering/gui_links.py).
+    A row is the address of its key in the dict it is a row of (`canonical`: a Source's rows are told by
+    its tree), so the same value is the same address under any collection that reaches it."""
+    __slots__ = ('rows', 'cache', 'node', 'line', 'width', 'height', 'runs', 'built', 'nodes', 'places', 'tops',
+                 'extent', 'laid', 'version', 'edits')
+
+    def __init__(self, rows, cache):
+        self.rows, self.cache = rows, cache
+        self.node, self.line, self.width, self.height = 0, ROW, 0., 0.
+        self.runs, self.built, self.nodes = 0, -1, {}      # `nodes`: id of an open dict -> (its Node, its first row)
+        self.places = {}                                   # id of a Node -> {key: its place}, for keys kept as a list
+        # The top of every row while a zipped view lays them out (`Links.lay`), and the height of the whole.
+        # None: a row stands at its number times `line`. `version` counts the layouts taken (`laid`: the last).
+        self.tops, self.extent, self.laid, self.version = None, 0., None, 0
+        self.edits = 0             # the edits made here: two linked dicts are compared again
+
+    pitch = property(lambda self: self.line)
+
+    def layout(self):
+        """What the rows are, whatever they are scrolled to."""
+        return id(self.rows.top), self.rows.count, frozenset(self.rows.flipped), self.line
+
+    def stamp(self):
+        return (*self.layout(), self.width, self.height, self.version, self.edits, self.scroll()[1] // BUCKET)
+
+    def scroll(self):
+        return self.cache.states[self.node].scroll_offset
+
+    def high(self):
+        """The height of all the rows."""
+        if self.tops:
+            return max(self.tops[-1] + self.line, self.extent)
+        return self.rows.count * self.line
+
+    def reach(self):
+        return max(self.high() - self.height, 0.)
+
+    def scroll_to(self, y):
+        state = self.cache.states[self.node]
+        state.scroll_offset = (state.scroll_offset[0], float(int(y)))
+        self.cache.wake(self.node)
+
+    def focus(self):
+        return None
+
+    def y(self, row):
+        """The top of row `row` in the content."""
+        tops = self.tops
+        return tops[row] if tops is not None and row < len(tops) else row * self.line
+
+    def window(self, top, height):
+        """(first row, how many) of the rows that show between `top` and `top + height`."""
+        if self.tops is None:
+            return int(top // self.line), int(height // self.line) + 2
+        first = max(bisect_right(self.tops, top) - 1, 0)
+        return first, bisect_right(self.tops, top + height) - first + 1
+
+    def index(self, node, base):
+        self.nodes[id(canonical(node.value))] = (node, base)
+        for at, entry in enumerate(node.order):
+            self.index(node.open[entry], base + node.starts[at] + 1)
+
+    def every(self):
+        """The address of every row, in order."""
+        found, subjects = [], {}
+        for _, node, index in self.rows.window(0, self.rows.count):
+            subject = subjects.get(id(node))
+            if subject is None:
+                subject = subjects[id(node)] = canonical(node.value)
+            found.append(Address(subject, node.keys[index]))
+        return found
+
+    def visible(self, margin):
+        top = self.scroll()[1] // BUCKET * BUCKET
+        first, count = self.window(max(top - margin, 0.), self.height + BUCKET + 2. * margin)
+        found, subjects = [], {}
+        for row, node, index in self.rows.window(first, count):
+            subject = subjects.get(id(node))
+            if subject is None:
+                subject = subjects[id(node)] = canonical(node.value)
+            found.append((Address(subject, node.keys[index]), (0., self.y(row), self.width, self.line)))
+        return found
+
+    def locate(self, address):
+        if self.built != self.runs:
+            self.built = self.runs
+            self.nodes.clear()
+            self.places.clear()
+            self.index(self.rows.top, 0)
+        subject, key, exact = address.subject, address.key, True
+        found = self.nodes.get(id(subject))
+        for _ in range(DEEP):
+            if found is not None:
+                break
+            # Inside a closed branch: the nearest open row above stands in, for a container that says what
+            # holds it (`ABOVE`: a Branch of the code does; a plain dict does not know).
+            climb = ABOVE.get(subject.__class__)
+            held = climb(subject) if climb is not None else None
+            if held is None or held[0] is None:
+                return None
+            (subject, key), exact = held, False
+            found = self.nodes.get(id(subject))
+        if found is None:
+            return None
+        node, base = found
+        if canonical(node.value) is not subject:
+            return None
+        keys = node.keys
+        try:
+            if keys.__class__ is list:
+                # (A list is searched from its start: 20,000 keys were two seconds a reading.)
+                places = self.places.get(id(node))
+                if places is None:
+                    places = self.places[id(node)] = {name: at for at, name in enumerate(keys)}
+                index = places[key]
+            else:
+                index = keys.index(key)
+        except (ValueError, TypeError, KeyError):
+            return None
+        row = base + index + sum(node.open[entry].rows for entry in node.order if entry < index)
+        return (0., self.y(row), self.width, self.line), exact
+
+
+@corresponds(dict, dict)
+def matching(a, b):
+    """The keys two linked dicts share, at every depth: changed where the values differ. Read whenever
+    the rows of either are (a dict has no version to compare)."""
+    found, stack, seen = [], [(a, b)], set()
+    while stack:
+        old, new = stack.pop()
+        if (id(old), id(new)) in seen:
+            continue               # a dict that holds itself
+        seen.add((id(old), id(new)))
+        for name in old:
+            if name in new:
+                first, second = old[name], new[name]
+                nested = isinstance(first, dict) and isinstance(second, dict)
+                if nested:
+                    stack.append((first, second))
+                    kind = SAME
+                elif first is second:
+                    kind = SAME
+                else:
+                    try:
+                        equal = first == second
+                        # (Values that compare item by item, such as arrays: every item.)
+                        kind = SAME if (equal.all() if hasattr(equal, 'all') else equal) else CHANGED
+                    except Exception:
+                        kind = CHANGED
+                found.append((Address(old, name), Address(new, name), kind))
+    return found
+
+
 @no_save_exclude('rows')
 class Tree(DictConversion):
     """Which branches of one collection are open: `flipped` holds the paths (tuples of keys) whose
@@ -337,17 +494,28 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     tall = line - 2. * GAP
     arrow = ARROW * line / ROW
     changed = False
-    first, count = int(top // line), int(height // line) + 2
+    # Where the rows stand: each at its number times `line`, or where a view this one is zipped to has what
+    # they show (`Links.lay`, core/rendering/gui_links.py). `place.y(row)` is the one answer, read below.
+    place = rows.located
+    if place is None:
+        place = rows.located = Located(rows, cache)
+    place.node, place.line, place.width, place.height = cache.current, line, width, height
+    place.runs += 1
+    if cache.links.lay(place) is not place.laid:
+        place.laid, place.version = place.tops, place.version + 1
+    first, count = place.window(top, height)
     shown = rows.window(first, count)
     items = [node.item(node.keys[index]) for _, node, index in shown]
     if any(item is MISSING for item in items):
         # A key in view is gone: the dict changed outside.
         rows.top = rows.grow(rows.value, (), '')
+        cache.links.lay(place)
+        first, count = place.window(top, height)
         shown = rows.window(first, count)
         items = [node.item(node.keys[index]) for _, node, index in shown]
     # The dicts that began above the first row in view; one whose row is in view is boxed at that row.
     for row, node in rows.above(first):
-        box(draw_list, (node.depth - 1) * INDENT, row * line - top, width, (row + 1 + node.rows) * line - top)
+        box(draw_list, (node.depth - 1) * INDENT, place.y(row) - top, width, place.y(row + node.rows) + line - top)
     at = 0
     while at < len(shown):
         (row, node, index), value = shown[at], items[at]
@@ -358,13 +526,13 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         view = default_for(value, key)
         inner = keyed(value.__class__) if view is draw_collection else None
         label, name = str(key)[:LABEL], named(node.name, key)
-        y, x = row * line - top, PAD + node.depth * INDENT
+        y, x = place.y(row) - top, PAD + node.depth * INDENT
         if inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
             size = imgui.core._box_text(label, node.depth + 2)
             text_y = (line - size.y) * .5
             wide_key = min(arrow + size.x + PAD, max(split - PAD - x, 1.))
-            flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=line)
+            flipped, _ = branch(index in node.open, key=name, left=x, top=place.y(row), width=wide_key, height=line)
             if flipped:
                 # A flip moves only the rows below this one: they are read again, and this same
                 # run declares them where they are now.
@@ -372,12 +540,17 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
                 if _pitch(rows.top.deepest) != line:
                     cache.wake_next(cache.current)
                 tree.flipped = sorted(rows.flipped, key=repr)
-                shown = rows.window(first, count)
+                if cache.links.lay(place) is not None:
+                    cache.wake_next(cache.current)      # a shared layout moves the rows above as well
+                first, count = place.window(top, height)
+                y = place.y(row) - top
+                shown = [found for found in rows.window(first, count) if found[0] >= row]
+                at = 1
                 items = [node.item(node.keys[index]) for _, node, index in shown]
             # Its box, around its own row and its open rows, which are painted after it. To inset
             # the boxes, change the left and right here and in the loop above.
             below = node.open[index].rows if index in node.open else 0
-            box(draw_list, node.depth * INDENT, y, width, y + (1 + below) * line)
+            box(draw_list, node.depth * INDENT, y, width, place.y(row + below) + line - top)
             draw_list.push_clip_rect(0., y, x + wide_key, y + line, True)
             draw_list.add_text(x + arrow, y + text_y, table.text, label)
             draw_list.pop_clip_rect()
@@ -390,13 +563,16 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.add_text(x + arrow, y + text_y, table.text, label)
         draw_list.pop_clip_rect()
         # (The identity as it always was, with the keys that lead to the value: keyed.py, KeyPath.)
-        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row * line + GAP, width=wide, height=tall,
+        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=place.y(row) + GAP, width=wide, height=tall,
                              **({} if editable and node.writable else LOCKED))
         if edited and editable and node.writable:
             node.put(key, value)
             changed = True
-    end(None, name='end', left=0., top=max(rows.count - 1, 0) * line, width=1., height=line)
-    reach = rows.count * line - height
+            place.edits += 1
+    end(None, name='end', left=0., top=max(place.high() - line, 0.), width=1., height=line)
+    place.runs += 1                # a flip above moved the rows: what was read of them before is read again
+    cache.links.locator(cache.current, place)
+    reach = place.high() - height
     if reach > 0:
         # The scroll thumb: where the rows in view are among all of them.
         size = max(height * height / (reach + height), 24.)
