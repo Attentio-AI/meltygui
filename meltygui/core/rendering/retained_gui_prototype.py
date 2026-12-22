@@ -159,6 +159,7 @@ class RetainedGui:
         self.uniques = {}
         self.caller_keys = {}
         self.graph = RetainedGraph()
+        self.windows = ()
         # Remembered resolutions of repeated declarations, declared natively.
         self.declared = Declarations(self.graph, self.identities, self.imgui)
         self.declared.exempt(PLACED)
@@ -1092,6 +1093,11 @@ class RetainedGui:
         if node in geometry.transactions:
             geometry.commit(node)
 
+    def _invalidate_windows(self, value):
+        for cache in self.windows:
+            if cache is not self and not cache.closed:
+                cache.invalidate(value)
+
     def _propagate(self, node, input_value):
         # A returned edit made in place (the value returned is the input): other views of the same
         # input repaint. An edit that returned another value changed nothing they show: the caller
@@ -1104,6 +1110,7 @@ class RetainedGui:
             if type(input_value) in _SCALARS:
                 return
             self._invalidate(input_value, node)
+            self._invalidate_windows(input_value)
         if self.request_frame:
             self.request_frame()
 

@@ -437,6 +437,153 @@ def test_native_child_lifetime_and_edits(monkeypatch, cached):
         surface._gui_prototype.close()
 
 
+@pytest.fixture
+def desktop(monkeypatch, gl_context):
+    from meltygui.core.windowing import surface
+    from meltygui.core.melty import Melty
+    monkeypatch.setattr(Melty, 'root_fill', (400., 250., 30.), raising=False)
+
+    class Surface:
+        session = None
+        closed = False
+        all = []
+
+        def __init__(self, title, body, **kwargs):
+            self.body = body
+            self.pending = False
+            self._gui_prototype = window = _GuiWindow()
+            window.input_backend = SimpleNamespace(drag_mouse_pos=None)
+            self.cache = window.cache
+            self.cache.register_host_pointer = lambda *args: None
+            self.cache.present = lambda origin: None
+            self.all.append(self)
+
+        def request_frame(self):
+            self.pending = True
+
+        def frame(self):
+            self.pending = False
+            with self.cache.capture_frame():
+                self.body(self)
+            self._gui_prototype.sync_children()
+
+        def edit(self):
+            node, = self.cache.root_ids
+            self.cache.send(node, 'plus')
+            self.frame()
+
+    monkeypatch.setattr(surface, 'Surface', Surface)
+    yield Surface
+    for item in Surface.all:
+        item._gui_prototype.close()
+
+
+def test_native_child_style(desktop, style_rules):
+    from contextlib import nullcontext
+    from meltygui import imgui, style
+    gaps = []
+
+    @gui
+    def pair():
+        imgui.dummy(10, 10)
+        bottom = imgui.get_item_rect_max().y
+        imgui.dummy(10, 10)
+        gaps.append(imgui.get_item_rect_min().y - bottom)
+
+    @gui
+    def root(margin):
+        with style(margin=margin) if margin else nullcontext():
+            pair(height=60)
+            pair(os_window=True)
+
+    parent = desktop('main', lambda s: s._gui_prototype.draw(s, root, {'value': margin}))
+    for margin in (4, 2, None):
+        parent.frame()
+        child = desktop.all[1]
+        assert child.pending
+        child.frame()
+        assert gaps[-2:] == [imgui.get_style().item_spacing.y + 2 * (margin or 0)] * 2
+
+
+@pytest.mark.parametrize('separate', [True, False])
+def test_native_child_shared_edit(desktop, separate):
+    model, seen, editors = {}, [], []
+
+    @gui
+    def reader(place, options):
+        seen.append((place, options.get('count', 0)))
+
+    @gui
+    def editor(data, view_events=None, cache=None):
+        editors.append(cache.current)
+        if 'plus' in view_events:
+            data['count'] = 1
+            return True, data
+        return False, data
+
+    @gui
+    def root():
+        reader('inline', model, height=30)
+        editor(model, os_window=separate)
+        reader('window', model, os_window=True)
+
+    parent = desktop('main', lambda s: s._gui_prototype.draw(s, root, {}))
+    parent.frame()
+    edit, other = desktop.all[-2:]
+    if separate:
+        edit.frame()
+    other.frame()
+    edit.cache.send(editors[0], 'plus')
+    edit.frame()
+    if separate:
+        assert parent.pending
+        parent.frame()
+    assert other.pending
+    other.frame()
+    assert seen == [('inline', 0), ('window', 0), ('inline', 1), ('window', 1)]
+
+
+def test_native_child_omitted_input(desktop):
+    results = []
+
+    @gui
+    def counter(count: int = 8, view_events=None):
+        plus = 'plus' in view_events
+        return plus, count + plus
+
+    @gui
+    def root():
+        results.append(counter(os_window=True))
+
+    parent = desktop('main', lambda s: s._gui_prototype.draw(s, root, {}))
+    parent.frame()
+    child = desktop.all[1]
+    child.frame()
+    assert parent.pending
+    parent.frame()
+    child.edit()
+    parent.frame()
+    child.frame()
+    parent.frame()
+    assert results == [(False, None), (False, 8), (True, 9), (False, 9)]
+
+
+def test_native_child_second_parameter_named_value(desktop):
+    seen = []
+
+    @gui
+    def field(label, value=0):
+        seen.append((label, value))
+
+    @gui
+    def root():
+        field('Amount', 42, os_window=True)
+
+    desktop('main', lambda s: s._gui_prototype.draw(s, root, {})).frame()
+    desktop.all[1].frame()
+    assert seen == [('Amount', 42)]
+
+
 def test_root_space_starts_under_the_title_bar(monkeypatch):
     """A view at top=0 of the root sits below the window's 30 px title bar and one that takes the
     root's height ends at the surface's bottom, so no app adds the bar's height."""

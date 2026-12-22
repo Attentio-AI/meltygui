@@ -92,7 +92,7 @@ class _GuiWindow:
         self.cache.origin = (0., top)
         self.cache.geometry.inset = top
 
-    def draw(self, surface, view, view_kwargs):
+    def draw(self, surface, view, view_kwargs, child=None):
         import meltygui_imgui as imgui
         from meltygui.core.melty import Melty
         if self.closed:
@@ -100,7 +100,7 @@ class _GuiWindow:
         width, height = (Melty.root_fill[:2] if Melty.root_fill is not None
                          else imgui.get_content_region_available())
         arguments = dict(view_kwargs)
-        value = arguments.pop('value', ABSENT)
+        value = child.value if child else arguments.pop('value', ABSENT)
         arguments.setdefault('width', width)
         arguments.setdefault('height', height)
         self.cache.request_frame = surface.request_frame
@@ -140,7 +140,7 @@ class _GuiWindow:
                 # The root is never under 1x1, however small the compositor makes the window.
                 arguments['width'],arguments['height']=max(1.,width),max(1.,height-top)
             with self.cache.frame():
-                result = view(value, **arguments)
+                result = child.call(self, arguments) if child else view(value, **arguments)
                 settings = getattr(surface, 'settings', None)
                 settings_changed = settings is not None and settings.draw(arguments['width'])
                 if self.cache.imgui_input.menu is not None:
@@ -188,8 +188,8 @@ class _GuiWindow:
             self.closed = True
 
 
-def draw_gui_surface(surface, view, view_kwargs):
+def draw_gui_surface(surface, view, view_kwargs, child=None):
     if getattr(surface, '_gui_prototype', None) is None:
         surface._gui_prototype = _GuiWindow(
             state_registry=surface.session.draw_state_registry if surface.session is not None else None)
-    return surface._gui_prototype.draw(surface, view, view_kwargs)
+    return surface._gui_prototype.draw(surface, view, view_kwargs, child)
