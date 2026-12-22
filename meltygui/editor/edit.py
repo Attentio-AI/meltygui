@@ -59,12 +59,19 @@ def vertical(doc, rows, delta, select=False):
     line, column = doc.place(doc.caret)
     goal = column if doc.goal is None else doc.goal
     row = rows.row(line) + delta
-    if row < 0:
-        index = 0
-    elif row >= rows.count:
-        index = doc.size
+    line = rows.line(row) if 0 <= row < rows.count else None
+    if line is not None and rows.row(line) != row:
+        # An empty row (`rows.Spaced`) answers the line below it, or the last line when none is.
+        # Going up continues to the line above the empty rows. Going down past the last line ends the text.
+        if delta < 0:
+            above = rows.before(line) - 1
+            line = rows.line(above) if above >= 0 else None
+        elif rows.row(line) < row:
+            line = None
+    if line is None:
+        index = 0 if delta < 0 else doc.size
     else:
-        index = doc.index(rows.line(row), goal)
+        index = doc.index(line, goal)
     move(doc, index, select)
     doc.goal = goal
 

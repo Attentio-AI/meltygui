@@ -280,7 +280,8 @@ class Source(_SourceMapping):
         sessions = self.each()
         keys = [self.site_keys] + [session.keys for session in sessions]
         keys = None if all(found is None for found in keys) else list({key for found in keys for key in found or ()})
-        others = [(session.term, session.rows) for session in sessions if session.rows is not rows]
+        folds = lambda found: getattr(found, 'text', found)     # the native map under a session's empty rows (`rows.Spaced`)
+        others = [(session.term, folds(session.rows)) for session in sessions if session.rows is not rows]
         # The reading thread holds no interpreter: it wakes by handle (`RetainedCache.waker`), never by calling Python.
         wakers = [found for found in [self.waker] + [session.waker for session in sessions] if found is not None]
         grown = self.grown
@@ -288,7 +289,7 @@ class Source(_SourceMapping):
             # The tree is grown with the reading, and the views that read it are woken for it.
             wakers.extend(grown.waking())
         self.inline = now
-        self.native.ask(wakers, term, Toggles.TextEditor.block_fold_ranges, rest, rows, now, self.lint, keys, others, grown is not None)
+        self.native.ask(wakers, term, Toggles.TextEditor.block_fold_ranges, rest, folds(rows), now, self.lint, keys, others, grown is not None)
         if now:
             # Read already: the sessions that did not ask find it on their next run.
             for session in sessions:

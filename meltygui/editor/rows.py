@@ -16,7 +16,57 @@ edit or taking a fresh reading costs nothing per fold.
 
 `Numbers` maps buffer lines to the file lines the gutter shows.
 """
+from bisect import bisect_left, bisect_right
+from itertools import accumulate
+
 from meltygui.model.source_model import Rows   # noqa: F401
+
+
+class Spaced:
+    """A `Rows` with empty rows above some of its text rows: where the other
+    side of a comparison has lines this text lacks. Only the mapping between
+    lines and displayed rows changes. Folds, edits and everything else stay
+    with `text`, the `Rows` underneath. Lookups are O(log spacers).
+
+        ed.rows = Spaced(ed.rows)
+        ed.rows.space([(text row, empty rows above it), ...])    # ascending; () clears
+
+    Prototype: the layer belongs in native/source/src/rows.rs beside the folds."""
+
+    def __init__(self, text):
+        self.text = text
+        self.space(())
+
+    def __getattr__(self, name):
+        return getattr(self.text, name)
+
+    def space(self, spacers):
+        self.spacers = tuple(spacers)
+        self.at = [row for row, _ in self.spacers]
+        self.sums = list(accumulate(count for _, count in self.spacers))    # empty rows through each spacer
+        self.ends = [row + total for row, total in zip(self.at, self.sums)]  # displayed row of each spacer's text row
+
+    def shift(self, row, own=True):
+        """Displayed row of text row `row`. `own=False` gives the top of the empty rows directly above it."""
+        through = bisect_right(self.at, row) if own else bisect_left(self.at, row)
+        return row + (self.sums[through - 1] if through else 0)
+
+    @property
+    def count(self):
+        return self.text.count + (self.sums[-1] if self.sums else 0)
+
+    def row(self, line):
+        return self.shift(self.text.row(line))
+
+    def before(self, line, own=False):
+        """Rows above `line` and its empty rows: where a block or a changed run starts. `own=True` counts those too."""
+        return self.shift(self.text.before(line), own)
+
+    def line(self, row):
+        """The line on displayed `row`. An empty row answers the line below it."""
+        above = bisect_right(self.ends, row)
+        row -= self.sums[above - 1] if above else 0
+        return self.text.line(min(row, self.at[above]) if above < len(self.at) else row)
 
 
 class Numbers:

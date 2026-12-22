@@ -37,6 +37,7 @@ from meltygui.editor.syntax import Syntax, structure, shift, unshift
 # Levers, in rows: how far past the viewport blocks stay declared, and how
 # close the viewport may come to the end of them before they are chosen again.
 REACH = BLOCK * 3
+TALL = 8192.                     # the tallest view there is, in pixels (`max_height` in retained_gui_prototype.py)
 EDGE = BLOCK // 2
 # Lever: texts up to this many characters get their first fold scan and
 # their searches at once; larger ones on the source's thread.
@@ -149,10 +150,11 @@ class Block:
     """What the session keeps of a block it has shown (`Document.blocks`):
     how it was last painted. `edit` is the version of the edit that last
     rewrote its lines, `stamp` the tick it was last asked to repaint at."""
-    __slots__ = ('key', 'count', 'edit', 'stamp', 'open', 'wide')
+    __slots__ = ('key', 'count', 'edit', 'stamp', 'open', 'wide', 'skip')
 
     def __init__(self, key):
         self.key, self.count, self.edit, self.stamp = key, 0, 0, 0
+        self.skip = 0              # rows of the block left out above its view (`Editor.window`)
         self.open = None           # the string state its first line was last painted in
         self.wide = 0              # longest line in cells, known once painted
 
@@ -264,6 +266,7 @@ class Editor:
         if not (self.held[0] <= max(low - EDGE, 0) and high + EDGE <= self.held[1]):
             self.held = (low - REACH, high + REACH)
         blocks, shown = self.blocks, []
+        limit = int(TALL // lh)
         for key, line, count, edit in doc.blocks(rows.line(self.held[0]), rows.line(self.held[1])):
             block = blocks.get(key)
             if block is None:
@@ -271,8 +274,16 @@ class Editor:
             block.count, block.edit = count, edit
             row = rows.before(line)
             height = rows.before(line + count) - row
-            if height:
-                shown.append((block, line, row, height))
+            # Empty rows (`rows.Spaced`) can stretch a block past what one view shows. Then its view
+            # starts near the viewport, a quarter of a view at a time, and it repaints at each step.
+            skip = max((low - row) // (limit // 4) - 1, 0) * (limit // 4) if height > limit else 0
+            if skip != block.skip:
+                block.skip = skip
+                self.tick += 1
+                block.stamp = self.tick
+            height = min(height - skip, limit)
+            if height > 0:
+                shown.append((block, line, row + skip, height))
         if self.syntax.live:
             if not self.coloured:
                 self.coloured = True

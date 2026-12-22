@@ -372,7 +372,10 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
             if shape is not None:
                 layers[shape[0]].setdefault(line, []).append((shape[1], mark))
     under, match, glyph, over, edge = layers
-    dl.push_clip_rect(gutter, 0, width, len(lines) * lh, True)
+    # Each line's row in the block. Empty rows (`rows.Spaced`) leave gaps between them.
+    offsets = [rows.row(line) - top for line in lines]
+    tall = (offsets[-1] + 1) * lh
+    dl.push_clip_rect(gutter, 0, width, tall, True)
     if show_scopes:
         for start, last, indent, definition in rows.guides(head, tail):
             y0 = (rows.row(max(start, head)) - top) * lh
@@ -390,7 +393,7 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
     row.dl, row.ed, row.look, row.lh, row.cw, row.left, row.width, row.gutter = dl, ed, look, lh, cw, left, width, gutter
     sites, row.values, row.spots = [], [], []
     wide = 0
-    for at, line in enumerate(lines):
+    for at, line in zip(offsets, lines):
         y = at * lh
         local = line - first
         text = texts[local]
@@ -452,8 +455,8 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
     block.wide = wide
     dl.pop_clip_rect()
     if gutter:
-        dl.add_rect_filled(0, 0, gutter, len(lines) * lh, look.gutter)
-        for at, line in enumerate(lines):
+        dl.add_rect_filled(0, 0, gutter, tall, look.gutter)
+        for at, line in zip(offsets, lines):
             row.line, row.at, row.y, row.number = line, at, at * lh, look.number
             for draw, mark in edge.get(line, ()):
                 draw(row, mark)
@@ -850,6 +853,8 @@ def begin(ed, event, desk, scroll_y, width, widgets, line, index):
     if x >= width - BAR and not desk.single:
         ed.hold = ('bar', y, scroll_y)
         return
+    if ed.rows.row(line) != int((y + scroll_y) // ed.lh):
+        return      # an empty row (`rows.Spaced`): no text to press, and the caret's line may be far away
     if x < ed.gutter:
         found = spot(ed, x, y + scroll_y)
         if found is not None:
@@ -1306,6 +1311,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         ed.pane.scroll_offset = (0., target)
     scroll_y = target
     ed.window(scroll_y, view)
+    cache.editors[node] = ed
     # The pointer is the editor's over its rows; the empty space below the last one is the window's (a left drag moves it).
     below = min(ed.rows.count * ed.lh - scroll_y, height)
     if single_line:
