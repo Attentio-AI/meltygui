@@ -273,7 +273,7 @@ def fold(ed, close, every=False):
                  for at in (doc.caret, doc.anchor)))
     if anchored and ed.pane is not None:
         # Many rows moved: the caret's row stays where it is on screen.
-        ed.scroll_to = ed.pane.scroll_offset[1] + (rows.row(doc.line_of(doc.caret)) - row) * ed.lh
+        ed.scroll_to = ed.pane.scroll_offset[1] + ed.track.y(rows.row(doc.line_of(doc.caret))) - ed.track.y(row)
     ed.touch()
     return True
 

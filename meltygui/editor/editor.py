@@ -26,6 +26,7 @@ import re
 import sys
 import time
 
+from meltygui.core.rendering.linked_layout import Track
 from meltygui.editor import inline, marks
 from meltygui.editor.document import Document, BLOCK
 from meltygui.editor.find import Find
@@ -142,7 +143,7 @@ class Pane:
     def y(self, line):
         """Top of file line `line` relative to the view's corner, or None."""
         row = self.row(line)
-        return row * self.ed.lh - self.scroll[1] if row is not None else None
+        return self.ed.track.y(row) - self.scroll[1] if row is not None else None
 
 
 class Block:
@@ -212,6 +213,7 @@ class Editor:
         # Geometry in pixels, measured by the view under the code font.
         self.grid_font = None      # family, size and weight, valid across atlas rebuilds
         self.cw, self.lh, self.gutter = 8., 18., 0.
+        self.track = Track(self.lh)
         # Decorations: set name -> `Marks` (None: nothing), in paint order.
         self.marks = dict.fromkeys(ORDER)
         self.sources = {}          # set name -> the values it was built from
@@ -259,8 +261,8 @@ class Editor:
     def window(self, top, height):
         """The viewport is at `top`: choose the blocks to declare and settle
         their string state. Bumps the tick when the view has to run again."""
-        doc, rows, lh = self.doc, self.rows, self.lh
-        low, high = int(top // lh), int((top + height) // lh)
+        doc, rows = self.doc, self.rows
+        low, high = self.track.at(top), self.track.at(top + height)
         if not (self.held[0] <= max(low - EDGE, 0) and high + EDGE <= self.held[1]):
             self.held = (low - REACH, high + REACH)
         blocks, shown = self.blocks, []
@@ -556,7 +558,7 @@ class Editor:
                 (line, marks.Mark('flash')) for line in range(first, min(last, first + 200) + 1)]
             self.put('flash', marks.Marks(found))
             self.flash = time.monotonic() + FLASH
-        y0, y1 = self.rows.row(first) * lh, (self.rows.row(last) + 1) * lh
+        y0, y1 = self.track.y(self.rows.row(first)), self.track.y(self.rows.row(last)) + lh
         if y0 >= top and y1 <= top + height:
             return None
         return max(y0 - (height - min(y1 - y0, 6 * lh)) / 2, 0.)
@@ -710,13 +712,13 @@ class Editor:
 
     def spot(self, x, y, scroll_y):
         """(line, column) under a point of the view."""
-        line = self.rows.line(int((y + scroll_y) // self.lh))
+        line = self.rows.line(self.track.at(y + scroll_y))
         return line, self.column(line, x + self.scroll_x)
 
     def where(self, index):
         """(x, y) of an offset in content pixels, before horizontal scroll."""
         line, column = self.doc.place(index)
-        return self.x(line, column), self.rows.row(line) * self.lh
+        return self.x(line, column), self.track.y(self.rows.row(line))
 
     def widget(self, line, x, aside=True):
         """(entry, column, length) of the inline widget under content x on

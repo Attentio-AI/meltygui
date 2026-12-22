@@ -41,6 +41,7 @@ from meltygui.editor.editor import Editor, FLASH
 from meltygui.editor.rows import Numbers
 from meltygui.editor.inline import inline, for_token, for_value
 from meltygui.editor.syntax import shift
+from meltygui.core.rendering.linked_layout import Sheet, Site
 from meltygui.core.runtime.toggles import Tint, Toggles
 from meltygui.model.editor_model import Analysis
 from meltygui.model.source_file_model import File, opened
@@ -348,6 +349,10 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
     dl = imgui.get_window_draw_list()
     doc, rows, colors, look = ed.doc, ed.rows, palette(), ed.look
     cw, lh, gutter = ed.cw, ed.lh, ed.gutter
+    base = ed.track.y(top)
+
+    def row_top(at):
+        return ed.track.y(top + at) - base
     texts, states = doc.rows(first, block.count), ed.syntax.states(first, block.count)
     lines = [line for line in range(first, first + block.count) if not rows.hidden(line)] if rows.runs \
         else range(first, first + block.count)
@@ -372,11 +377,11 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
             if shape is not None:
                 layers[shape[0]].setdefault(line, []).append((shape[1], mark))
     under, match, glyph, over, edge = layers
-    dl.push_clip_rect(gutter, 0, width, len(lines) * lh, True)
+    dl.push_clip_rect(gutter, 0, width, row_top(len(lines) - 1) + lh, True)
     if show_scopes:
         for start, last, indent, definition in rows.guides(head, tail):
-            y0 = (rows.row(max(start, head)) - top) * lh
-            y1 = (rows.row(min(last, tail)) - top + 1) * lh
+            y0 = row_top(rows.row(max(start, head)) - top)
+            y1 = row_top(rows.row(min(last, tail)) - top) + lh
             x = left + indent * cw
             if definition:
                 # A tinted definition is the scope headed by a 'tint' mark.
@@ -391,7 +396,7 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
     sites, row.values, row.spots = [], [], []
     wide = 0
     for at, line in enumerate(lines):
-        y = at * lh
+        y = row_top(at)
         local = line - first
         text = texts[local]
         start = starts[local]
@@ -452,9 +457,9 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
     block.wide = wide
     dl.pop_clip_rect()
     if gutter:
-        dl.add_rect_filled(0, 0, gutter, len(lines) * lh, look.gutter)
+        dl.add_rect_filled(0, 0, gutter, row_top(len(lines) - 1) + lh, look.gutter)
         for at, line in enumerate(lines):
-            row.line, row.at, row.y, row.number = line, at, at * lh, look.number
+            row.line, row.at, row.y, row.number = line, at, row_top(at), look.number
             for draw, mark in edge.get(line, ()):
                 draw(row, mark)
             number = ed.numbers.number(line) if numbers and row.number is not None else None
@@ -488,6 +493,10 @@ def block(input_value, at=0, stamp=0, first=0, width=0., height=0., widgets=True
             imgui.pop_font()
     changed = False
     cw, lh = ed.cw, ed.lh
+
+    def row_top(row):
+        return ed.track.y(placed[1] + row) - ed.track.y(placed[1])
+
     if widgets:
         for row, line, column, x, text, entry in sites:
             # Where the widget sits: its own cells before or after the token, or the token's.
@@ -500,7 +509,7 @@ def block(input_value, at=0, stamp=0, first=0, width=0., height=0., widgets=True
                 continue        # the caret is in this token: it edits as text
             if x < ed.gutter or x + cells * cw > width:
                 continue
-            edited, value = entry.view(text, key=(row, column), left=x, top=row * lh, width=cells * cw, height=lh)
+            edited, value = entry.view(text, key=(row, column), left=x, top=row_top(row), width=cells * cw, height=lh)
             if edited and isinstance(value, str) and value != text:
                 # One undo step for a whole drag: the pointer is the widget's until it lets go.
                 ed.dragging = True
@@ -509,7 +518,7 @@ def block(input_value, at=0, stamp=0, first=0, width=0., height=0., widgets=True
                 changed = True
     for row, line, x, value, entry in values:
         if x >= ed.gutter and x + entry.cells * cw <= width:
-            entry.view(value.value, key=('live', row, value.name), left=x, top=row * lh, width=entry.cells * cw, height=lh)
+            entry.view(value.value, key=('live', row, value.name), left=x, top=row_top(row), width=entry.cells * cw, height=lh)
     return changed, ed
 
 
@@ -569,10 +578,11 @@ def pane(input_value, stamp=0, width=0., height=0., widgets=True, numbers=True, 
     base = ed.base
     for found, first, row, count in ed.shown:
         edited, _ = block(ed, key=found.key, at=found.key, stamp=max(found.stamp, base) + found.edit, first=first if numbers else 0,
-                          left=0., top=row * lh, width=width, height=count * lh, widgets=widgets, numbers=numbers,
+                          left=0., top=ed.track.y(row), width=width, height=ed.track.y(row + count - 1) + lh - ed.track.y(row),
+                          widgets=widgets, numbers=numbers,
                           scopes=scopes)
         changed |= edited
-    end(None, name='end', left=0., top=(ed.rows.count - 1) * lh, width=1., height=lh)
+    end(None, name='end', left=0., top=ed.track.y(ed.rows.count) - lh, width=1., height=lh)
     # A ghost suggestion: its first line after the caret, the others over the rows below (Tab inserts all of it).
     ghost, *rest = ghost.split('\n')[:1 if single else None]
     _, _, ed.caret = caret(ed, name='caret', shown=focused, ghost=ghost, color=ed.look.caret, faint=ed.look.ghost,
@@ -797,7 +807,7 @@ def session(state, value, language, fold_defaults, wake, path, waker=None):
 def spot(ed, x, y):
     """(action, line) of what was painted besides text at view x and content
     y (a fold label, an error's chip in the gutter), or None."""
-    row = int(y // ed.lh)
+    row = ed.track.at(y)
     for found, _, top, count in ed.shown:
         if top <= row < top + count:
             for at, low, high, action, line in ed.spots.get(found.key, ()):
@@ -924,10 +934,10 @@ def press(ed, event, desk, scroll_y, width, height, widgets):
         if rows:
             ed.creep = (ed.creep[0] - rows, now)
             edge = scroll_y if beyond < 0 else scroll_y + height - ed.lh
-            edit.extend(doc, doc.index(ed.rows.line(int(edge // ed.lh) + rows), column), *ed.hold[1:])
+            edit.extend(doc, doc.index(ed.rows.line(ed.track.at(edge) + rows), column), *ed.hold[1:])
     if held == 'bar' and (drag or rest or up):
-        reach = max(ed.rows.count * ed.lh - height, 0.)
-        ed.scroll_to = min(max(ed.hold[2] + (y - ed.hold[1]) * ed.rows.count * ed.lh / max(height, 1.), 0.), reach)
+        reach = max(ed.track.y(ed.rows.count) - height, 0.)
+        ed.scroll_to = min(max(ed.hold[2] + (y - ed.hold[1]) * ed.track.y(ed.rows.count) / max(height, 1.), 0.), reach)
     if held == 'widget' and up and ed.hold[1] is not None:
         if abs(x - ed.hold[2]) + abs(y - ed.hold[3]) < 3:
             edit.move(doc, ed.hold[1])
@@ -1134,6 +1144,10 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     # Background results first: what the source finished reading since the last run.
     ed.land()
     own = ed.own
+    track = cache.links.track(node, ed.lh)
+    if ed.track.gaps != track.gaps:
+        ed.touch()
+    ed.track = track
     if own is not None:
         # A code file: what the caller does not pass is its source's own (`Own`), read after the landing.
         if roster is None:
@@ -1150,7 +1164,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     ed.scroll_to = None
     if canvas.height is None:
         # Wrapped (`height=None`): as high as the text, up to the room there is; past that it scrolls.
-        height = min(height, max(ed.rows.count, 1) * ed.lh)
+        height = min(height, ed.track.y(max(ed.rows.count, 1)))
     view = height
     editable = editable and not ed.standin
     desk = keys.Desk(editable, single_line, on_submit, imgui.set_clipboard_text, imgui.get_clipboard_text,
@@ -1285,7 +1299,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
             state.gaps = gaps
     # --- scroll: keep the caret in view, follow the bar ---
     x, y = ed.where(doc.caret)
-    reach = max(ed.rows.count * ed.lh - view, 0.)
+    reach = max(ed.track.y(ed.rows.count) - view, 0.)
     target = scroll_y if ed.scroll_to is None else ed.scroll_to
     # Only the user's own caret movement (or the caller's jump) scrolls: a widget or quick fix edit elsewhere does not.
     if (moved or edited) and (pressed or text or asked or (ed.hold is not None and ed.hold[0] == 'text')):
@@ -1307,7 +1321,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     scroll_y = target
     ed.window(scroll_y, view)
     # The pointer is the editor's over its rows; the empty space below the last one is the window's (a left drag moves it).
-    below = min(ed.rows.count * ed.lh - scroll_y, height)
+    below = min(ed.track.y(ed.rows.count) - scroll_y, height)
     if single_line:
         event.reach(0.0, 0.0, width, height)
     else:
@@ -1327,6 +1341,10 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
                                widgets=widgets and editable, numbers=bool(line_numbers), scopes=scopes,
                                focused=ed.focused and not ed.search.focused, ghost=shown, single=single_line, return_extras=True,
                                **pinned)
+    if isinstance(source, Source) and not single_line:
+        cache.links.sheets[node] = _sheet(ed, width)
+    else:
+        cache.links.retire(node)
     if pinned:
         ed.pane.scroll_offset = pinned['scroll_offset']
     if reach and not single_line:
@@ -1363,6 +1381,48 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     return done, ed.gave
 
 
+def _sheet(ed, width):
+    doc, rows, source = ed.doc, ed.rows, ed.source
+
+    def field(path):
+        # Use the native address and the same splice rebasing as a property write.
+        tree = source.grown
+        if tree is None or not path:
+            return
+        node = tree.top.entry()
+        for key in path:
+            found = source.native.tree_find(node, key) if node >= 0 else None
+            if not found:
+                return
+            node = found[0]
+        where = tree.where(path[:-1], path[-1], node)
+        if where:
+            (line, col), (last, end) = map(doc.place, where)
+            if rows.hidden(line):
+                header = rows.row(line)
+                head = rows.line(header)
+                edge = ed.x(head, len(doc.line(head))) - ed.scroll_x
+                return Site(header, header + 1, ed.gutter, edge, lambda: ed.show(where[0]))
+            left = ed.x(line, col) - ed.scroll_x
+            right = ed.x(line, end) - ed.scroll_x if last == line else width - BAR
+            first = rows.row(line)
+            return Site(first, first + 1, max(ed.gutter, left - 2), min(width - BAR, right + 3))
+
+    def lines():
+        if doc.lines <= 800 and doc.size <= 100000:
+            return doc.rows(0, doc.lines)
+
+    def span(first, stop):
+        if first < doc.lines and rows.hidden(first):
+            return
+        start, end = rows.before(first), rows.before(stop)
+        return Site(start, end, 0, float('inf'))
+
+    stamp = (id(source), doc.version, source.stamp, rows.stamp, ed.lh, ed.cw, ed.scroll_x, ed.gutter, width)
+    return Sheet(source, ed.track, ed.pane, stamp, find=field, revision=source.path, lines=lines, span=span,
+                 revision_stamp=(id(source), doc.version, rows.stamp, ed.lh))
+
+
 def popovers(ed, x, y, width, height):
     """Declare the open popovers at the caret: suggestions, the usage picker,
     the signature hint, an error's detail with its quick fixes."""
@@ -1388,7 +1448,7 @@ def popovers(ed, x, y, width, height):
         wide = (max(len(item) for item in lines) + 2) * cw
         tall, list_tall = len(lines) * lh + DETAIL, min(len(fixes), ROWS) * lh
         left = ed.gutter - FOLD + DETAIL if roomy(ed) else ed.gutter      # (the session has a row's `gutter` and `cw`)
-        line_y = ed.rows.row(ed.detail) * lh - (ed.pane.scroll_offset[1] if ed.pane is not None else 0.)
+        line_y = ed.track.y(ed.rows.row(ed.detail)) - (ed.pane.scroll_offset[1] if ed.pane is not None else 0.)
         top = line_y - tall - list_tall - 2
         if top < 0:
             top = line_y + lh + 2

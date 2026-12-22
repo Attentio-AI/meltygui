@@ -51,6 +51,7 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
+from meltygui.core.rendering.linked_layout import Sheet, Site
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
@@ -331,13 +332,15 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     table, draw_list = look(SLATE), imgui.get_window_draw_list()
     box(draw_list, 0., 0., width, height)
     split = max(width * SPLIT, NARROW)
-    wide = max(width - split - BAR - PAD, 1.)
+    inset = min(110., width * .18) if cache.current in cache.links.inset else 0.
+    wide = max(width - split - BAR - PAD - inset, 1.)
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
     line = _pitch(rows.top.deepest)
     tall = line - 2. * GAP
     arrow = ARROW * line / ROW
     changed = False
-    first, count = int(top // line), int(height // line) + 2
+    track = cache.links.track(cache.current, line)
+    first, count = track.at(top), int(height // line) + 2
     shown = rows.window(first, count)
     items = [node.item(node.keys[index]) for _, node, index in shown]
     if any(item is MISSING for item in items):
@@ -347,7 +350,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         items = [node.item(node.keys[index]) for _, node, index in shown]
     # The dicts that began above the first row in view; one whose row is in view is boxed at that row.
     for row, node in rows.above(first):
-        box(draw_list, (node.depth - 1) * INDENT, row * line - top, width, (row + 1 + node.rows) * line - top)
+        box(draw_list, (node.depth - 1) * INDENT, track.y(row) - top, width, track.y(row + node.rows) + line - top)
     at = 0
     while at < len(shown):
         (row, node, index), value = shown[at], items[at]
@@ -358,13 +361,13 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         view = default_for(value, key)
         inner = keyed(value.__class__) if view is draw_collection else None
         label, name = str(key)[:LABEL], named(node.name, key)
-        y, x = row * line - top, PAD + node.depth * INDENT
+        y, x = track.y(row) - top, PAD + node.depth * INDENT
         if inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
             size = imgui.core._box_text(label, node.depth + 2)
             text_y = (line - size.y) * .5
             wide_key = min(arrow + size.x + PAD, max(split - PAD - x, 1.))
-            flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=line)
+            flipped, _ = branch(index in node.open, key=name, left=x, top=track.y(row), width=wide_key, height=line)
             if flipped:
                 # A flip moves only the rows below this one: they are read again, and this same
                 # run declares them where they are now.
@@ -377,7 +380,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             # Its box, around its own row and its open rows, which are painted after it. To inset
             # the boxes, change the left and right here and in the loop above.
             below = node.open[index].rows if index in node.open else 0
-            box(draw_list, node.depth * INDENT, y, width, y + (1 + below) * line)
+            box(draw_list, node.depth * INDENT, y, width, track.y(row + below) - top + line)
             draw_list.push_clip_rect(0., y, x + wide_key, y + line, True)
             draw_list.add_text(x + arrow, y + text_y, table.text, label)
             draw_list.pop_clip_rect()
@@ -390,17 +393,56 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.add_text(x + arrow, y + text_y, table.text, label)
         draw_list.pop_clip_rect()
         # (The identity as it always was, with the keys that lead to the value: keyed.py, KeyPath.)
-        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row * line + GAP, width=wide, height=tall,
+        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=track.y(row) + GAP, width=wide, height=tall,
                              **({} if editable and node.writable else LOCKED))
         if edited and editable and node.writable:
             node.put(key, value)
             changed = True
-    end(None, name='end', left=0., top=max(rows.count - 1, 0) * line, width=1., height=line)
-    reach = rows.count * line - height
+    end(None, name='end', left=0., top=track.y(max(rows.count - 1, 0)), width=1., height=line)
+    reach = track.y(rows.count) - height
     if reach > 0:
         # The scroll thumb: where the rows in view are among all of them.
         size = max(height * height / (reach + height), 24.)
         at = (height - size) * min(top / reach, 1.)
         draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, table.outline, 3.)
     rows.value = rows.top.value
+    cache.links.sheets[cache.current] = _sheet(tree, track, cache.states[cache.current], split, wide)
     return changed, rows.value
+
+
+def _sheet(tree, track, viewport, split, wide):
+    from meltygui.model.source_model import Source
+    from meltygui.model.source_scope_model import Scope
+    from meltygui.model.tree_model import Branch
+    rows = tree.rows
+    model, path = rows.value, ()
+    if isinstance(model, (Source, Scope)):
+        model = model.tree
+    if isinstance(model, Branch):
+        model, path = model.tree.source, model.path
+
+    def fields():
+        if rows.count > 1000:
+            return {}
+        sites = {}
+        for row, node, index in rows.window(0, rows.count):
+            key = node.keys[index]
+            address = path + node.path + (key,)
+            sites[address] = Site(row, row + 1, split, split + wide)
+            if index in node.open or not isinstance(model, Source) or len(sites) >= 1000:
+                continue
+            # A closed branch can still reveal an immediate child on demand.
+            child = node.item(key)
+            if isinstance(child, Branch):
+                def reveal(at=row):
+                    rows.flip(at)
+                    tree.flipped = sorted(rows.flipped, key=repr)
+
+                for subkey in child:
+                    sites[address + (subkey,)] = Site(row, row + 1, 2, split - 2, reveal)
+                    if len(sites) >= 1000:
+                        break
+        return sites
+
+    stamp = (id(model), path, id(rows.top), rows.count, frozenset(rows.flipped), split, wide, track.step)
+    return Sheet(model, track, viewport, stamp, fields=fields)

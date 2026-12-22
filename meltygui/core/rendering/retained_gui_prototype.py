@@ -20,6 +20,7 @@ from meltygui.core.rendering.gui_prototype import (
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
+from meltygui.core.rendering.linked_layout import Links
 from meltygui.core.rendering.keyed import KeyPath
 
 
@@ -188,6 +189,7 @@ class RetainedGui:
         self._scroll_tile_revision = 0
         self._eviction_inputs = None
         self.invocations = {}
+        self.links = Links()
         # Node to its identity binding, so retirement can drop the memoized call.
         self.declarations = {}
         # Per-definition [runtime, renderer] pairs, emptied by close().
@@ -878,6 +880,8 @@ class RetainedGui:
                     self.declarations[node] = binding
                     self.states[node] = state
                     graph.associate(node, f'renderer:{renderer_id}', func)
+                    if parent and not keyed and type(self.invocations[parent][0]) is dict:
+                        self.links.observe(self.records[parent][2], parent, node)
                 else:
                     # A style swapped the function (drawn). Keep the identity and forget the old capture.
                     self.inputs.pop(node, None)
@@ -1380,6 +1384,7 @@ class RetainedGui:
     def _retire(self):
         for node in self.graph.take_retired():
             self.calibration.retire(node)
+            self.links.retire(node)
             self.geometry.retire(node)
             self._last_pointer = None
             self.records.pop(node, None)
@@ -1571,7 +1576,8 @@ class RetainedGui:
                 left,top,right,bottom=(math.floor(v+.5) for v in (x,y,x+w,y+title+h))
                 dl.add_rect_filled(left+5,top+5,right+5,bottom+5,0x66000000,5)
                 dl.add_rect_filled(left,top,right,top+title,0xFF65513B,5)
-                dl.add_text(left+9,top+5,0xFFFFFFFF,'Owned @gui window (drag title)')
+                label = self.invocations[node][1].get('name') if node in self.links.sheets else None
+                dl.add_text(left+9,top+5,0xFFFFFFFF,label or 'Owned @gui window (drag title)')
             self._draw_image(dl,node,x,y+title,w,h)
             self.geometry.paint(dl,origin,portal=node)
 
@@ -1612,6 +1618,7 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        self.links.present(self, dl, origin, windows)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
