@@ -193,6 +193,8 @@ class RetainedGui:
         # Per-definition [runtime, renderer] pairs, emptied by close().
         self.shared_natives = []
         self.regions = {}
+        self.editors, self.fields = {}, {}
+        self._scroll_handler = None
         self.staged_regions = {}
         # Node to what `send` and the hit regions left for its next run: its `view_events`.
         self.events = {}
@@ -1392,7 +1394,7 @@ class RetainedGui:
             leave = self.retiring.pop(node, None)
             if leave is not None:
                 leave()
-            for mapping in (self.invocations, self.events, self.regions, self.states, self.uniques, self.caller_keys,
+            for mapping in (self.invocations, self.events, self.regions, self.editors, self.fields, self.states, self.uniques, self.caller_keys,
                             self.backgrounds, self.texture_refs, self.inputs, self.cursors):
                 mapping.pop(node, None)
             self.fresh.discard(node)
@@ -1417,6 +1419,8 @@ class RetainedGui:
     def scroll_at(self, position, delta):
         """Scroll the innermost viewport able to consume this content-space delta."""
         self.calibration.input()
+        if self._scroll_handler and self._scroll_handler(position, delta):
+            return True
         changed = self.graph.scroll_at(position[0]-self.origin[0], position[1]-self.origin[1], *delta)
         if changed:
             self._last_pointer = None
@@ -1612,6 +1616,7 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        self._links(dl, *origin)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
@@ -1620,6 +1625,65 @@ class RetainedGui:
             self.calibration.maintenance(self.gpu, frame_seconds=time.monotonic()-self._frame_started,
                 pressure=bool(self.drag or self.imgui_input.active or self.imgui_input.capture is not None))
         self._frame_started = None
+
+    def link(self, owner, *keys):
+        """Connect this view to the named fields. Call with no keys to clear."""
+        self.fields[self.current] = [(owner, key, None) for key in keys]
+
+    def _links(self, dl, ox, oy):
+        if not self.fields or self.focus.stack or len(self.fields) + len(self.editors) < 2:
+            return
+        from meltygui.model.tree_model import Branch
+        groups = defaultdict(set)
+        mx, my = self.imgui.get_mouse_pos()
+
+        def place(group, node, x, y, w, h):
+            left, top = self.position(node)
+            x, y = x + left, y + top
+            if self._inside_clip(node, x + w / 2, y + h / 2):
+                # Leave space for any more code on the line.
+                stem = h - 2 if node in self.editors else h / 2
+                groups[group].add((x + ox, y + oy, x + ox + w, y + oy + h, y + oy + stem))
+
+        for node, fields in self.fields.items():
+            for owner, key, rect in fields:
+                group = id(owner), key
+                place(group, node, *(rect or (0., 0., *self.graph.rect(node)[2:])))
+                if not self.editors or not isinstance(owner, Branch) or owner.entry() < 0:
+                    continue
+                tree = owner.tree
+                found = tree.source.native.tree_find(owner.entry(), key)
+                span = found and tree.where(owner.path, key, found[0])
+                for editor, ed in self.editors.items():
+                    if not span or tree.source is not ed.source:
+                        continue
+                    line = ed.doc.line_of(span[0])
+                    y = ed.rows.row(line) * ed.lh - ed.handle.scroll[1]
+                    if ed.rows.hidden(line) or y + ed.lh <= 0 or y >= self.graph.rect(editor)[3]:
+                        continue
+                    x, _ = ed.where(span[0])
+                    end, _ = ed.where(min(span[1], ed.doc.end(line)))
+                    place(group, editor, x - ed.scroll_x, y, max(end - x, ed.cw), ed.lh)
+
+        hits = (box for boxes in groups.values() for box in boxes
+                if box[0] <= mx < box[2] and box[1] <= my < box[3])
+        focus = min(hits, key=lambda box: box[2] - box[0], default=None)
+        for boxes in groups.values():
+            if len(boxes) < 2:
+                continue
+            hot = focus in boxes
+            ink = (.15, .8, 1., 1. if hot else .14)
+            if hot:
+                boxes = {box for box in boxes if box == focus or box[0] != focus[0]}
+                for box in boxes:
+                    dl.add_rect(*box[:4], ink, 3.)
+            # Join neighboring columns and let a field feed several results.
+            for u, _, _, _, v in boxes:
+                left = max((box[2] for box in boxes if box[2] <= u), default=None)
+                for _, _, x, _, y in boxes:
+                    if x == left:
+                        mid = (x + u) / 2
+                        dl.add_bezier_cubic(x, y, mid, y, mid, v, u, v, ink, 2.2 if hot else 1.4)
 
     def _doubles(self, dl, origin, again):
         """Outline, in red with a tag in the top right corner, every view that ran more than once
@@ -1689,6 +1753,7 @@ class RetainedGui:
             self.imgui_input.characters.clear()
             self.imgui_input.text = ()
             self.imgui_input.cache = None
+            self._scroll_handler = None
             # (No cycle may outlive close(): a collector thread would drop the native objects.)
             self.focus.stack.clear()
             self.focus.open.clear()
