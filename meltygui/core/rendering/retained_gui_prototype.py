@@ -230,6 +230,7 @@ class RetainedGui:
         # The relative styles of this surface (`@style`, core/styling/relative_style.py): it makes the
         # captures, which hand their draw lists to it, and moves a tint with its level.
         self.levels = relative_style.Styles(self)
+        self.layers = None          # gui_layers.Layers, once a view reads `behind`
         self.states = {}
         self.backgrounds = {}
         self.texture_refs = {}
@@ -1223,7 +1224,15 @@ class RetainedGui:
             # The complete bottom-up replay, including one save/restore of host
             # GL state for the batch, runs natively. Views still executing are
             # skipped: their packets are incomplete.
-            touched = self.graph.compose(self.gpu, self.backgrounds, self.stack)
+            # Experiment (gui_layers.py): a view that reads `behind` in a floating window sees the app under it.
+            layers = self.layers
+            if self.levels.glass or layers is not None and layers.seen:
+                if layers is None:
+                    from meltygui.core.rendering.gui_layers import Layers
+                    layers = self.layers = Layers()
+                touched = layers.compose(self)
+            else:
+                touched = self.graph.compose(self.gpu, self.backgrounds, self.stack)
             if len(self.levels.programs) >= self.levels.next_trim and not self.stack:
                 self.levels.trim()
             tiles = self.scroll_tiles
@@ -1235,6 +1244,8 @@ class RetainedGui:
     def _drop_capture(self, node):
         self.executor.forget_capture(node)
         self.levels.forget(node)
+        if self.layers is not None:
+            self.layers.forget(node)
         self.raster_policy.retire(node)
         info = self.capture_info.pop(node, None)
         if info is not None:
@@ -1627,6 +1638,9 @@ class RetainedGui:
             self.executor.clear()
             self.executor = None
             if self.gpu:
+                if self.layers is not None:
+                    self.layers.close()
+                    self.layers = None
                 self.gpu.close()
                 self.gpu = None
             self.imgui_input.characters.clear()

@@ -76,7 +76,11 @@ KINDS = (None, 'float', 'vec2', 'vec3', 'vec4')
 TAPS = 32
 # What every program begins with. `rect` is the shape in the pass, `corners` its radii (top left,
 # top right, bottom right, bottom left), `whole` the pass's size, `pointer` the pointer in the pass.
+# Experiment (core/rendering/gui_layers.py): `layers` is the app under a floating window and
+# `layer_at` where this pass is in it (x, y, then 1; all 0 in a pass that is no window's). Their units
+# are written here since the raster sets no uniform it does not know (gui_layers.SCENE, AT).
 GIVEN = f'''#version 330 core
+#extension GL_ARB_shading_language_420pack : require
 in vec2 Pos; in vec4 Color;
 uniform vec4 rect; uniform vec4 corners; uniform vec2 whole; uniform vec2 pointer; uniform float time;
 uniform sampler2D backdrop;
@@ -94,17 +98,31 @@ vec2 normal(vec2 q) {{
     vec2 g = vec2(shape(q + e.xy) - shape(q - e.xy), shape(q + e.yx) - shape(q - e.yx));
     return g / max(length(g), 1e-6);
 }}
+layout(binding = 2) uniform sampler2D layers;
+layout(binding = 3) uniform sampler2D layer_at;
+vec4 behind(vec2 q, vec4 place) {{
+    vec2 at = q + rect.xy;
+    vec4 own = texture(backdrop, vec2(at.x / whole.x, 1.0 - at.y / whole.y));
+    if (place.z > 0.5) {{
+        // Past the window's rectangle its pass holds nothing (the copy would repeat its edge there).
+        if (at.x < 0.0 || at.y < 0.0 || at.x > whole.x || at.y > whole.y) own = vec4(0.0);
+        // The pass so far, over what the app drew under this window.
+        vec2 all = vec2(textureSize(layers, 0));
+        own += (1.0 - own.a) * texture(layers, vec2((at.x + place.x) / all.x, 1.0 - (at.y + place.y) / all.y));
+    }}
+    return own;
+}}
 vec4 behind(vec2 q) {{
-    vec2 at = (q + rect.xy) / whole;
-    return texture(backdrop, vec2(at.x, 1.0 - at.y));
+    return behind(q, texelFetch(layer_at, ivec2(0), 0));
 }}
 vec4 behind(vec2 q, float blur) {{
-    vec4 sum = behind(q);
+    vec4 place = texelFetch(layer_at, ivec2(0), 0);
+    vec4 sum = behind(q, place);
     if (blur < 0.5) return sum;
     float total = 1.0;
     for (int i = 1; i <= {TAPS}; ++i) {{
         float t = float(i) / {TAPS}.0, turn = float(i) * 2.39996323, weight = exp(-2.0 * t);
-        sum += weight * behind(q + sqrt(t) * blur * vec2(cos(turn), sin(turn)));
+        sum += weight * behind(q + sqrt(t) * blur * vec2(cos(turn), sin(turn)), place);
         total += weight;
     }}
     return sum / total;
