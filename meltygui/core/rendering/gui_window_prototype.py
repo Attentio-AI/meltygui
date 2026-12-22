@@ -32,6 +32,7 @@ class _GuiWindow:
         self.native = _new_native(graphics=graphics, identities=self.cache.identities)
         self.bindings = {}
         self.closed = False
+        self.links = None
         self.input_backend = None
         # The size the host gave the last frame: a different one is a window resize (`draw`).
         self.size = None
@@ -125,6 +126,10 @@ class _GuiWindow:
             # An immediate root is no view of the graph: the router adds its context menu by name.
             # (A cached root is found like any view: '' names no menu.)
             router.root = '' if options.get('use_cache', True) else _renderer_name(func)
+            session = _state.get('session')
+            if session and 'links/' + str(scope[1]) in session.app_state:
+                from meltygui.core.styling.links import Links
+                self.links = Links(scope)
         self.native.begin_frame(scope=scope, width=width, cache=self.cache)
         try:
             if self.cache.inputs or self.cache.focus.stack:
@@ -159,6 +164,12 @@ class _GuiWindow:
                 # after all dirty views ran, rather than from cache bounds.
                 self.cache.register_host_pointer(Melty.event_handler, imgui.get_mouse_pos())
             self.cache.present(self.cache.origin)
+            if (self.links or self.cache.link_panes or self.cache.link_paths
+                    or self.cache.levels.links or Melty.frame_key_events):
+                if self.links is None:
+                    from meltygui.core.styling.links import Links
+                    self.links = Links(scope)
+                self.links.paint(self.cache, Melty.frame_key_events)
             # Settings edit their dict after the root has already drawn this frame.
             if settings_changed and not self.cache.invalidate(view):
                 surface.request_frame()
@@ -185,6 +196,8 @@ class _GuiWindow:
             for child in self.children.values():
                 child.close()
             self.children.clear()
+            if self.links:
+                self.links.close()
             self.cache.close()
             self.cache.request_frame = None
             self.native.clear()

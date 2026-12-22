@@ -57,7 +57,7 @@ from meltygui.core.styling.style_table import EMPTY, Table
 
 FILLS = ('background', 'radius', 'outline')         # folded by the binding, per shape
 LETTERS = ('font_size', 'weight', 'font', 'level')  # carried by the binding's FontRun
-GIVEN = FILLS + ('margin',) + LETTERS + ('hierarchy', 'effect', 'inside', 'view')
+GIVEN = FILLS + ('margin',) + LETTERS + ('hierarchy', 'effect', 'inside', 'view', 'links')
 ABSENT = inspect.Parameter.empty                    # what a view is called with when no value is passed
 
 SERIAL = [0]                                # the last number given to a layer or a context
@@ -835,6 +835,11 @@ def sized(name, value):
     return _palette(value, None, float) if value.__class__ is tuple else value
 
 
+def link_mode(value):
+    if value not in ('all', 'hover', 'off'):
+        raise ValueError("style(links=...) takes 'all', 'hover' or 'off'")
+    return value
+
 def read(values):
     """The Layer of what a style was written with: each keyword as the engine keeps it."""
     def given(name, check, *more):
@@ -852,6 +857,7 @@ def read(values):
         'weight': None if weight is MISSING or weight is None else _checked(sized, 'weight', weight),
         'font': given('font', faced), 'level': level, 'hierarchy': given('hierarchy', _hierarchy),
         'effect': given('effect', effects.looked), 'view': given('view', _view),
+        'links': given('links', link_mode),
         'inside': None if inside is MISSING or inside is None else _checked(kept if callable(inside) else table_of, inside)
     })
 
@@ -1548,6 +1554,7 @@ class Styles:
         self.owner = owner
         self.kind = None            # the capture class of this surface's binding (`recorder`)
         self.contexts = {}          # view -> the Context it was last called under
+        self.links = {}            # resolved relationship style on this call, including inherited layers
         self.gaps = {}              # view -> its margin as written where it was called, under a margin rule
         self.led = {}               # leading sides spent at each call, x=1 and y=2
         self.painted = set()        # views whose body opens a block that gives fills or effects: styled runs
@@ -1743,6 +1750,11 @@ class Styles:
             again = True
         self.leading = None
         if self.contexts.get(node, ROOT) is not context:
+            mode = next((layer.links for layer in reversed(context.layers) if layer.links is not None), None)
+            if mode is None:
+                self.links.pop(node, None)
+            else:
+                self.links[node] = mode
             if context is ROOT:
                 del self.contexts[node]
             else:
@@ -1947,6 +1959,7 @@ class Styles:
         self.readers.pop(node, None)
         self.lettered.pop(node, None)
         self.contexts.pop(node, None)
+        self.links.pop(node, None)
         self.gaps.pop(node, None)
         self.led.pop(node, None)
 

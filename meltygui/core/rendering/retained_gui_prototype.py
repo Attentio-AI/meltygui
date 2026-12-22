@@ -158,6 +158,9 @@ class RetainedGui:
         self.identities = Identities(state_registry)
         self.uniques = {}
         self.caller_keys = {}
+        self.link_keys = {}
+        self.link_paths = {}
+        self.link_panes = {}
         self.graph = RetainedGraph()
         self._windows = {}  # Cache -> immediate root arguments, shared by one desktop window tree.
         # Remembered resolutions of repeated declarations, declared natively.
@@ -623,7 +626,7 @@ class RetainedGui:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
-                key = kwargs['key'] = str(key)
+                kwargs['key'] = str(key)
             if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
                 outcome, kind = outcome[0], int
@@ -875,6 +878,15 @@ class RetainedGui:
             if record is None or record[2] is not func:
                 if record is None:
                     self.uniques[node] = binding.unique
+                    if keyed or kwargs.get('name', decoration_name) is not None:
+                        self.link_keys[node] = key if keyed else kwargs.get('name', decoration_name)
+                    if parent and not isinstance(key, KeyPath) and type(input_value) in _SCALARS:
+                        model = type(self.invocations[parent][0])
+                        if model in (dict, list, tuple) or hasattr(model, '__dataclass_fields__'):
+                            from meltygui.core.rendering.field_path import argument_path
+                            path = argument_path(self.records[parent][2])
+                            if path:
+                                self.link_paths[node] = path
                     self.declarations[node] = binding
                     self.states[node] = state
                     graph.associate(node, f'renderer:{renderer_id}', func)
@@ -1393,6 +1405,7 @@ class RetainedGui:
             if leave is not None:
                 leave()
             for mapping in (self.invocations, self.events, self.regions, self.states, self.uniques, self.caller_keys,
+                            self.link_keys, self.link_panes, self.link_paths,
                             self.backgrounds, self.texture_refs, self.inputs, self.cursors):
                 mapping.pop(node, None)
             self.fresh.discard(node)
