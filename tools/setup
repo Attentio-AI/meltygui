@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+unset CDPATH VIRTUAL_ENV PYTHONPATH
+if [ "$#" -eq 0 ]; then
+    set -- "$(dirname "$0")/.."
+fi
+
+for tree do
+    (
+        cd -- "$tree"
+        if [ ! -f tools/setup_native.py ] || [ ! -f uv.lock ] || [ -L .venv ]; then
+            echo "Expected a MeltyGUI checkout with a private .venv at $PWD" >&2
+            exit 1
+        fi
+        echo "Setting up $PWD"
+        export UV_PROJECT_ENVIRONMENT="$PWD/.venv"
+        python=.venv/bin/python
+        if [ ! -x "$python" ]; then
+            python=3.12
+        fi
+
+        # The cache handles both Rust extensions. Don't rebuild the shared Cython binding.
+        HATCH_BUILD_NO_HOOKS=true uv sync --frozen --inexact --quiet --python "$python" \
+            --no-install-package meltygui-imgui
+        .venv/bin/python tools/setup_native.py
+        exec .venv/bin/python -I -c '
+from pathlib import Path
+import meltygui_imgui, melty_meta
+from meltygui.core.rendering import _gui_native
+from meltygui.model import _source_native
+root = Path.cwd()
+for module, parent in ((_gui_native, root), (_source_native, root),
+                       (meltygui_imgui, root.parent / "meltygui-imgui"), (melty_meta, root.parent / "melty-meta")):
+    if not Path(module.__file__).resolve().is_relative_to(parent.resolve()):
+        raise SystemExit(f"Unexpected import {module.__file__}, expected under {parent}")
+'
+    )
+done

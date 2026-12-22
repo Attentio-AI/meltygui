@@ -14,17 +14,28 @@ For the local editable workflow, keep the matching `meltygui-imgui` and
 `melty-meta` checkouts beside `meltygui` as specified by `tool.uv.sources`.
 
 ```sh
-uv venv --python 3.12
-uv pip install --python .venv/bin/python -e . --group dev
-.venv/bin/python tools/build_gui_prototype.py
+tools/setup
 .venv/bin/python examples/gui_editor_tree.py
+tests/run -q tests/test_gui_value.py
 ```
 
-Editable install builds [Source](../native/source/README.md) against
-the stable ABI. Rebuild with `.venv/bin/python tools/build_source.py`
-after Rust changes. The [view host](../native/gui_prototype/README.md)
-builds separately for the exact interpreter running the app. Restart
-a consuming process after rebuilding a native library.
+For several sibling worktrees, run `tools/setup ../experiment-a ../experiment-b`.
+Each target needs uv and the [binding built](#the-imgui-binding) for its
+Python version (3.12 by default) on Linux or macOS. Each gets its
+own editable `.venv` from `uv.lock`, including pytest and the dev group.
+Setup keeps extra packages and the existing interpreter on reruns. It
+links the sibling binding without compiling it. Build the binding once
+per Python version. Use `uv lock` first if you changed requirements.
+
+Rerun `tools/setup` after Rust changes and restart any consuming process.
+The first setup builds [Source](../native/source/README.md) and the
+[view host](../native/gui_prototype/README.md) with two Cargo jobs.
+Others copy matching binaries under a lock from
+`$XDG_CACHE_HOME/meltygui/native` (default `~/.cache/meltygui/native`).
+Each crate uses its own source, build script, lockfile, compiler and
+Python version as cache inputs. For a manual build or custom Cargo
+configuration, use `.venv/bin/python tools/build_source.py` and
+`.venv/bin/python tools/build_gui_prototype.py`.
 
 ### The imgui binding
 
@@ -38,7 +49,7 @@ checkout with the matching Python. For example on 3.12:
 
 ```sh
 cd ../meltygui-imgui
-uv run --no-project --python 3.12 --with Cython==0.29.37 --with setuptools python setup.py build_ext --inplace
+uv run --no-project --python 3.12 --with Cython==0.29.37 --with setuptools python setup.py egg_info build_ext --inplace
 ```
 
 ### Optional tensor support
@@ -56,24 +67,28 @@ environment can use several GB.
 
 ## Run and check
 
-Start with [the closest test](repo-map.md). For example, check value and
-identity behavior directly.
+Start with [the closest test](repo-map.md). `tests/run` forwards all
+arguments to the checkout's `python -m pytest`. With no arguments it
+runs the full suite. The whole-tree Source checks share two spawned
+workers by default. Set `MELTY_TEST_WORKERS=1` for a busy machine.
+`tests/run` defaults `OPENBLAS_NUM_THREADS` to one per process.
+Install [tensor support](#optional-tensor-support) for tests that import Torch.
 
 ```sh
-.venv/bin/pytest -q tests/test_gui_value.py tests/test_gui_identity.py
+tests/run -q tests/test_gui_value.py tests/test_gui_identity.py
 ```
 
 After changing a public view, run `.venv/bin/python stubs.py` and
-`.venv/bin/pytest -q tests/test_stubs.py`. For graphics checks
+`tests/run -q tests/test_stubs.py`. For graphics checks
 use a reserved desktop with isolated XDG state, cache, data, config
 and private source copies. Keep source-backed edits and app pickles
 beside the private scripts. Use the project's interpreter without path
 overrides. Run these from the root in that environment:
 
 ```sh
-MELTY_README_SMOKE=1 .venv/bin/pytest -q tests/test_readme_examples.py
+MELTY_README_SMOKE=1 tests/run -q tests/test_readme_examples.py
 MELTY_BENCH=1 .venv/bin/python examples/gui_editor_tree.py
-.venv/bin/pytest -q tests/test_tabs_view.py tests/test_gui_edit_delivery.py
+tests/run -q tests/test_tabs_view.py tests/test_gui_edit_delivery.py
 ```
 
 `MELTY_BENCH=1` exits after the first frame. Also use the real app.
