@@ -24,8 +24,8 @@ What a body is given (`NAMES`):
 - `behind(q)`: what is already drawn at `q`, as if the shape were not there, and `behind(q, blur)`
   the same blurred over `blur` pixels. It is what the pass that draws the shape holds. A view
   that reads it is kept in the pass of the view around it (the cache gives it no texture of its
-  own: `Styles.backdrops`); a view that is rastered by itself all the same (a root, a popup, a
-  floating window, every view with `Toggles.Rust.auto_cache` off) has only its own pixels behind it.
+  own: `Styles.backdrops`). With auto caching, floating windows can also sample lower window
+  textures and roots in this surface (glass_regions.py). Disable auto caching to compare isolation.
 - `time`: seconds, which keeps the frames coming. `mouse`: the pointer, in the pixels of `p`.
 - Each keyword of the call, as a value of that name: a number is a float, a tuple of two, three or
   four a vec2, vec3 or vec4. Calling the effect gives the same one with other values, and there
@@ -74,9 +74,33 @@ NAMES = ('p', 'color', 'size', 'time', 'mouse', 'shape', 'normal', 'behind')
 KINDS = (None, 'float', 'vec2', 'vec3', 'vec4')
 # Lever: the taps of `behind(q, blur)`, on a spiral out to `blur` pixels, weighted as a bell.
 TAPS = 32
+# GLSL 330 only allows constant sampler indices. Keep this count aligned with Regions.layers.
+SAMPLES = '\n'.join(
+    f'    if (info.z <= {i}. || result.a >= 1.) return result;\n'
+    f'    regionSample(result, at, {i}, regionImage[{i}]);' for i in range(12))
 # What every program begins with. `rect` is the shape in the pass, `corners` its radii (top left,
 # top right, bottom right, bottom left), `whole` the pass's size, `pointer` the pointer in the pass.
 GIVEN = f'''#version 330 core
+#if defined(GL_ARB_shading_language_420pack) && defined(MELTY_REGIONS)
+#extension GL_ARB_shading_language_420pack : enable
+layout(binding=2) uniform sampler1D regionMap;
+layout(binding=3) uniform sampler2D regionImage[12];
+
+// Front to back. Never fetch a lower texture past opaque cover.
+void regionSample(inout vec4 result, vec2 at, int i, sampler2D layer) {{
+    vec4 box = texelFetch(regionMap, i + 1, 0);
+    vec2 here = at - box.xy;
+    if (any(lessThan(here, vec2(0))) || any(greaterThanEqual(here, box.zw))) return;
+    vec2 uv = here / vec2(textureSize(layer, 0));
+    vec4 c = textureLod(layer, vec2(uv.x, 1.0 - uv.y), 0.);
+    result += vec4(c.rgb * c.a, c.a) * (1. - result.a);
+}}
+vec4 regions(vec2 at, vec4 result, vec4 info) {{
+    at += info.xy;
+{SAMPLES}
+    return result;
+}}
+#endif
 in vec2 Pos; in vec4 Color;
 uniform vec4 rect; uniform vec4 corners; uniform vec2 whole; uniform vec2 pointer; uniform float time;
 uniform sampler2D backdrop;
@@ -96,7 +120,17 @@ vec2 normal(vec2 q) {{
 }}
 vec4 behind(vec2 q) {{
     vec2 at = (q + rect.xy) / whole;
-    return texture(backdrop, vec2(at.x, 1.0 - at.y));
+    vec4 local = texture(backdrop, vec2(at.x, 1.0 - at.y));
+#if defined(GL_ARB_shading_language_420pack) && defined(MELTY_REGIONS)
+    if (textureSize(regionMap, 0) == 13) {{
+        vec4 info = texelFetch(regionMap, 0, 0);
+        if (info.w == float(0x474C53)) {{
+            if (any(lessThan(at, vec2(0))) || any(greaterThanEqual(at, vec2(1)))) local = vec4(0.);
+            return regions(q + rect.xy, local, info);
+        }}
+    }}
+#endif
+    return local;
 }}
 vec4 behind(vec2 q, float blur) {{
     vec4 sum = behind(q);
@@ -206,7 +240,10 @@ def fragment(effects):
     """The fragment shader of the effects of one part, in their order: each body a function that
     is handed its values under the names they were written with (parameters, so a name is the
     body's own: `rgba.rgb` stays a swizzle), each a uniform of its own (`e0_blur`)."""
-    source, uniforms, calls = [GIVEN], [], []
+    given = GIVEN
+    if any('behind' in one.body for one in effects):
+        given = given.replace('#version 330 core', '#version 330 core\n#define MELTY_REGIONS', 1)
+    source, uniforms, calls = [given], [], []
     for at, one in enumerate(effects):
         kinds = [(name, KINDS[len(one.written[name])]) for name in one.written]
         for name, kind in kinds:

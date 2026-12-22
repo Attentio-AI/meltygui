@@ -230,6 +230,7 @@ class RetainedGui:
         # The relative styles of this surface (`@style`, core/styling/relative_style.py): it makes the
         # captures, which hand their draw lists to it, and moves a tint with its level.
         self.levels = relative_style.Styles(self)
+        self.glass_regions = None
         self.states = {}
         self.backgrounds = {}
         self.texture_refs = {}
@@ -1223,7 +1224,13 @@ class RetainedGui:
             # The complete bottom-up replay, including one save/restore of host
             # GL state for the batch, runs natively. Views still executing are
             # skipped: their packets are incomplete.
-            touched = self.graph.compose(self.gpu, self.backgrounds, self.stack)
+            if self.levels.glass and self.glass_regions is None and self._auto_cache:
+                from meltygui.core.rendering.glass_regions import Regions
+                self.glass_regions = Regions()
+            if self.glass_regions is not None and not self.stack:
+                touched = self.glass_regions.compose(self)
+            else:
+                touched = self.graph.compose(self.gpu, self.backgrounds, self.stack)
             if len(self.levels.programs) >= self.levels.next_trim and not self.stack:
                 self.levels.trim()
             tiles = self.scroll_tiles
@@ -1538,6 +1545,12 @@ class RetainedGui:
             handler.register_hovered(
                 ('gui-pointer', id(self)), subscriptions)
 
+    @staticmethod
+    def _window_frame(dl, left, top, right, bottom, title):
+        dl.add_rect_filled(left+5, top+5, right+5, bottom+5, 0x66000000, 5)
+        dl.add_rect_filled(left, top, right, top+title, 0xFF65513B, 5)
+        dl.add_text(left+9, top+5, 0xFFFFFFFF, 'Owned @gui window (drag title)')
+
     def present(self, origin):
         import meltygui_imgui as imgui
         self.origin = origin
@@ -1553,9 +1566,7 @@ class RetainedGui:
             title=self.title_height(node)
             if title:
                 left,top,right,bottom=(math.floor(v+.5) for v in (x,y,x+w,y+title+h))
-                dl.add_rect_filled(left+5,top+5,right+5,bottom+5,0x66000000,5)
-                dl.add_rect_filled(left,top,right,top+title,0xFF65513B,5)
-                dl.add_text(left+9,top+5,0xFFFFFFFF,'Owned @gui window (drag title)')
+                self._window_frame(dl, left, top, right, bottom, title)
             self._draw_image(dl,node,x,y+title,w,h)
             self.geometry.paint(dl,origin,portal=node)
         again = self.executor.end_frame()
@@ -1627,6 +1638,8 @@ class RetainedGui:
             self.executor.clear()
             self.executor = None
             if self.gpu:
+                if self.glass_regions is not None:
+                    self.glass_regions.close()
                 self.gpu.close()
                 self.gpu = None
             self.imgui_input.characters.clear()
