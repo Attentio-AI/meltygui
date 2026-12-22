@@ -222,6 +222,81 @@ Declare fixed GLSL parameter types with numbers or tuples on
 `lens(zoom=lambda: settings.zoom)`. Reuse the shader source while
 dragging. A lens can only sample earlier pixels in its own pass.
 
+## Links
+
+**Experiment in the `links-style-fable` worktree.** `link=` joins the places
+on screen that show one thing, or compares two views. Run
+`.venv/bin/python examples/links_style.py`. The ribbons are placed in every
+frame from where each view is at that moment. No view body runs for them.
+
+```python
+from meltygui import Source, columns, links, os_window, style
+from meltygui.rust import draw_editor
+
+old, new = Source("before.py"), Source("after.py")
+
+
+@os_window
+def review():
+    with style(link=links.diff):
+        with columns(("before", "after")) as panes:
+            with panes.cell("before"):
+                draw_editor(old)
+            with panes.cell("after"):
+                draw_editor(new)
+```
+
+| Value | What is joined |
+| --- | --- |
+| no `link` anywhere | A part under the pointer, or at the caret, to the other places that show that part. `draw_editor(source)` beside `draw_any(source)` needs nothing. |
+| `links.same` or `True` | The same. A view that tells nothing of its parts is also joined whole to the other views of its value. |
+| `links.same(show="always")` | Every part in sight. |
+| `links.diff` | Views of different things of one kind, pairwise from left to right. Texts are compared by line and keyed values by key. |
+| `links.none` or `False` | Nothing drawn in this scope, as an end or a start. |
+
+`link` follows the [scope rules](#choose-a-scope) of every property: a
+block, a decorator, a row of `inside` and a class read by `style(Look)`,
+where it can be a word (`"same"`, `"always"`, `"diff"`, `"none"`).
+`color=` gives a variant its own ribbon colour. `group=` tells two
+comparisons in one body apart.
+
+**What counts as the same thing.** An object and the keys that lead to a
+part of it, never an equal value. Two fields holding `12` are two things.
+
+- A row of `draw_any(source)` is the literal at its key path in the text.
+- A dict, list or dataclass is itself. Its rows are its keys.
+- A number has no identity, so the call says what it is.
+  `draw_int(input_value["height"])` in a view shows the item `height` of
+  that view's value. `draw_float(Knobs.gain)` shows the field of the class,
+  and its literal once a `Source(Knobs)` exists. Only a first argument
+  written with literal keys on the view's own value or a global is read.
+  A local alias or a computed key gives nothing.
+
+A closed branch or a fold stands in for what it hides. An end that is
+scrolled away leaves the view through an arrow at that edge.
+
+**Without code.** A middle click on a part follows its link: an end that
+is out of sight is unfolded, opened and scrolled to. With every end in
+sight the link is pinned, and the next click lets it go. A middle drag
+from one view to another joins the two: the same thing part by part, two
+things of a kind compared. The same drag parts them. Pins and joins are
+kept with the session.
+
+**A view of your own** that paints the parts of its value itself tells
+where they are in its body, as the editor and `draw_collection` do. See
+`meters` in [the example](../examples/links_style.py).
+
+```python
+cache.links.put(cache.current, links.Places(value, where=where, at=at))
+```
+
+`where(path)` answers `(x0, y0, x1, y1, exact)` in the view's own
+coordinates as it is drawn now, and `at(x, y)` the path at a point.
+
+**Limits.** Ribbons stay inside one desktop window. A place under a
+floating window gets none. A comparison of more than 6000 changed lines
+is one block. Three or more compared views are joined pairwise.
+
 ## When a live edit appears
 
 | What changed | When the runtime sees it |

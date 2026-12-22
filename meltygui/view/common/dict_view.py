@@ -52,6 +52,7 @@ from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
+from meltygui.core.styling.links import AFTER, INSIDE, Places, rooted
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
 GAP = 2.                         # space above and below a row's value
@@ -271,6 +272,112 @@ class Rows:
         node.measure()
 
 
+class Spots:
+    """Where the rows of a collection are, for what joins them to other views
+    (core/styling/links.py, `Places`). A path is the keys from the top; (AFTER, *path) is the gap
+    below an item and its open rows, (INSIDE, *path) the gap under a branch's own row. The scroll
+    is read from the view's state when asked, so a ribbon follows a scroll that ran no body."""
+    __slots__ = ('rows', 'state', 'tree', 'cache', 'node', 'line', 'split', 'wide', 'width', 'height')
+
+    def row(self, path):
+        """(row, exact, its open rows, leaf) of the item at `path`. A closed branch on the way
+        stands in for what it hides: its row, `exact` False. None when the keys lead nowhere."""
+        node, base = self.rows.top, 0
+        for depth, key in enumerate(path):
+            try:
+                index = node.keys.index(key)
+            except (ValueError, LookupError, TypeError):
+                return None
+            row = base + index + sum(child.rows for at, child in node.open.items() if at < index)
+            child = node.open.get(index)
+            if depth == len(path) - 1:
+                item = node.item(key)
+                return row, True, child.rows if child is not None else 0, item is MISSING or not nests(item, key)
+            if child is None:
+                return row, False, 0, False
+            node, base = child, row + 1
+        return None
+
+    def where(self, path):
+        line, top = self.line, self.state.scroll_offset[1]
+        mark = path[0] if path else None
+        if mark is AFTER or mark is INSIDE:
+            found = self.row(path[1:]) if len(path) > 1 else (-1, True, 0, False)
+            if found is None:
+                return None
+            row, exact, below, _ = found
+            y = (row + 1 + below * (mark is AFTER and exact)) * line - top
+            return 0., y, self.width - BAR, y, exact
+        found = self.row(path)
+        if found is None:
+            return None
+        row, exact, _, _ = found
+        y = row * line - top
+        return 0., y, self.width - BAR, y + line, exact
+
+    def at(self, x, y):
+        if not (0. <= x < self.width - BAR and 0. <= y < self.height):
+            return None
+        row = int((y + self.state.scroll_offset[1]) // self.line)
+        found = self.rows.window(row, 1)
+        if not found or found[0][0] != row:
+            return None
+        _, node, index = found[0]
+        return node.path + (node.keys[index],)
+
+    def shown(self):
+        first = int(self.state.scroll_offset[1] // self.line)
+        return [node.path + (node.keys[index],) for _, node, index in self.rows.window(first, int(self.height // self.line) + 1)]
+
+    def content(self):
+        return None, self.rows.value
+
+    def reveal(self, path):
+        """Open the branches that hide the item at `path` and scroll its row into sight."""
+        rows, opened = self.rows, False
+        node, base = rows.top, 0
+        for key in path[:-1]:
+            try:
+                index = node.keys.index(key)
+            except (ValueError, LookupError, TypeError):
+                return
+            row = base + index + sum(child.rows for at, child in node.open.items() if at < index)
+            if index not in node.open:
+                if rows.flip(row) is None or index not in node.open:
+                    return
+                opened = True
+            node, base = node.open[index], row + 1
+        if opened:
+            self.tree.flipped = sorted(rows.flipped, key=repr)
+        found = self.row(path)
+        if found is not None:
+            y, top = found[0] * self.line, self.state.scroll_offset[1]
+            if y < top or y + self.line > top + self.height:
+                self.state.scroll_offset = (0., max(y - .5 * (self.height - self.line), 0.))
+        self.cache.invalidate_id(self.node)
+
+
+def tell(cache, value, rows, tree, line, split, wide, width, height):
+    """The surface is told where the rows of this collection are (`Spots`): once a value, the
+    sizes at every run."""
+    node = cache.current
+    told = cache.links.places.get(node)
+    thing = rooted(value)
+    if thing is None:
+        if told is not None:
+            cache.links.retire(node)
+        return
+    root, prefix = thing
+    if told is None or told.root is not root or told.prefix != tuple(prefix):
+        spots = Spots()
+        spots.state, spots.cache, spots.node = cache.states[node], cache, node
+        told = Places(root, spots.where, spots.at, spots.shown, None, None, 'keys', spots.content, spots.reveal, prefix)
+        cache.links.put(node, told)
+    spots = told.where.__self__
+    spots.rows, spots.tree, spots.line, spots.split, spots.wide = rows, tree, line, split, wide
+    spots.width, spots.height = width, height
+
+
 @no_save_exclude('rows')
 class Tree(DictConversion):
     """Which branches of one collection are open: `flipped` holds the paths (tuples of keys) whose
@@ -403,4 +510,5 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         at = (height - size) * min(top / reach, 1.)
         draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, table.outline, 3.)
     rows.value = rows.top.value
+    tell(cache, input_value, rows, tree, line, split, wide, width, height)
     return changed, rows.value

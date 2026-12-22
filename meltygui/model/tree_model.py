@@ -45,6 +45,7 @@ for the editor's history); targets that are no single name (`self.x = 1`).
 import sys
 
 from meltygui.core.rendering.keyed import LiveKeys, keyed_as
+from meltygui.core.styling.links import linked_as
 from meltygui.model import _source_native
 
 KINDS = tuple(_source_native.TREE_KINDS)
@@ -390,6 +391,8 @@ def _plain(item):
 
 # How `draw_collection` reads a branch: its keys stay in Rust and cross for the rows in view.
 keyed_as(Branch, keys=Branch.keys, get=Branch.__getitem__, put=Branch.__setitem__, count=len)
+# A branch is a part of its source: what joins its rows to the text (core/styling/links.py).
+linked_as(Branch, root=lambda branch: (branch.tree.source, branch.path))
 
 
 class Tree:
@@ -545,6 +548,50 @@ class Tree:
             elif not (at > high or (at == high and gone)):
                 return None
         return low, high
+
+    def span(self, branch, key):
+        """(low, high) of the value under `key` of `branch` in the text as it is now, or None while
+        the reading is behind an edit that touched it. Reads nothing: for what is asked in every
+        frame (core/styling/links.py)."""
+        node = branch.at()
+        found = self.source.native.tree_find(node, key) if node >= 0 else None
+        return None if found is None else self.where(branch.path, key, found[0])
+
+    def find(self, offset, branch=None, around=None):
+        """The key path of the innermost entry whose own text holds the character `offset`, or None.
+        An entry's text is its value, or the header of a statement: the body of a `def` is its
+        entries. A bisection per level, so the cost is the depth and not the size."""
+        branch = self.top if branch is None else branch
+        native, node = self.source.native, branch.at()
+        count = native.tree_count(node) if node >= 0 else 0
+        low, high = 0, count
+        while low < high:                       # the entries that start at or before `offset` are [0, low)
+            middle = (low + high) // 2
+            span = self.span(branch, native.tree_keys(node, middle, 1)[0])
+            if span is None:
+                return None
+            if span[0] <= offset:
+                low = middle + 1
+            else:
+                high = middle
+        best = start = None
+        for at in range(low - 1, -1, -1):
+            key = native.tree_keys(node, at, 1)[0]
+            span = self.span(branch, key)
+            if span is None or (start is not None and span[0] != start):
+                break               # (a def's `parameters` and `locals` start where it does: both are looked into)
+            start = span[0]
+            try:
+                child = branch[key]
+            except KeyError:
+                break
+            if isinstance(child, Branch):
+                deeper = self.find(offset, child, span)
+                if deeper is not None:
+                    return deeper
+            if best is None and span != around and span[0] <= offset <= span[1]:
+                best = branch.path + (key,)
+        return best
 
     def spot(self, branch, key):
         """(entry, low, high) of the value under `key` of `branch` in the text as it is now."""

@@ -32,9 +32,11 @@ Tests: tests/test_source_scope.py.
 import os
 import sys
 import types
+import weakref
 from bisect import bisect_left
 from typing import TYPE_CHECKING
 
+from meltygui.core.styling.links import linked_as
 from meltygui.model.source_model import _SourceMapping
 
 if TYPE_CHECKING:
@@ -113,6 +115,9 @@ def where(thing):
     return path, () if module else keys_of(name)
 
 
+SCOPED = weakref.WeakKeyDictionary()        # a class that has a scope -> (its file, its key path): see `linked_as` below
+
+
 class Scope(_SourceMapping):
     """Edit this definition by key or through .text. Its .file holds the entire source."""
     __slots__ = ('path', 'key_path', 'at', 'file')
@@ -127,6 +132,7 @@ class Scope(_SourceMapping):
         self.file = opened(self.path) if at in (None, 'disk') else version(self.path, at)
         if isinstance(thing, type) and not self.file.fixed:
             self.file.classes[self.key_path] = thing
+            SCOPED[thing] = self.file, tuple(self.key_path)
 
     @property
     def tree(self) -> 'Branch':
@@ -189,3 +195,9 @@ class Scope(_SourceMapping):
     def __repr__(self):
         name = '.'.join(key for key in self.key_path if key != 'locals') or 'the module'
         return f'<Source of {name} in {self.path}{f" at {self.at}" if self.at else ""}>'
+
+
+# A scope is a part of its file: what joins its tree to the file's text (core/styling/links.py).
+linked_as(Scope, root=lambda scope: (scope.file, tuple(scope.key_path)))
+# And so is a class that has one: a view called with `Knobs.gain` shows the literal of that assignment.
+linked_as(type, root=lambda cls: SCOPED.get(cls) or (cls, ()))

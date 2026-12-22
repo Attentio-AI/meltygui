@@ -13,6 +13,7 @@ from . import examples as examples
 from . import graphics as graphics
 from . import hdr_color as hdr_color
 from . import image_load as image_load
+from . import links as links
 from . import model as model
 from . import models as models
 from . import platforms as platforms

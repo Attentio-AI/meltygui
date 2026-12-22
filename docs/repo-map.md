@@ -18,6 +18,7 @@ the frame sequence and [Contributing](../CONTRIBUTING.md) for ownership.
 | Live editing and hotswap | `core/definition_hotswap.py`, `code/hotswap.py`, `core/automation/mcp_hotswap.py` |
 | Relative styles | `core/styling/relative_style.py`, `core/styling/style_table.py`, `view/common/style_editor_view.py` |
 | Common style effects | [`meltygui.effects`](../meltygui/effects.py), [effects guide](GUI_STYLING.md#effects) and [pixel tests](../tests/test_style_effect.py) |
+| Links between views (experiment) | `core/styling/links.py`, [`meltygui.links`](../meltygui/links.py), [links guide](GUI_STYLING.md#links), `Spots` in `view/common/editor_view.py` and `view/common/dict_view.py`, `tests/test_links.py` |
 | Colour and HDR | `hdr_color.py`, `view/common/color_picker_view.py`, `model/display_model.py`, `core/graphics/wayland_color.py` |
 | Tensors and volumes | `core/graphics/tensor_core.py`, `core/graphics/cuda_march_core.py`, `model/tensor_model.py`, `model/cuda_texture_model.py` |
 | Textures | `model/texture_model.py`, `view/common/texture_view.py`, `graphics/` |

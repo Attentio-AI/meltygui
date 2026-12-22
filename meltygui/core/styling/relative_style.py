@@ -52,12 +52,12 @@ from meltygui.core.rendering import gui_prototype
 from meltygui.core.rendering.gui_prototype import _renderer_name, _window
 from meltygui.core.rendering.keyed import KeyPath, keyed
 from meltygui.core.runtime import dispatch
-from meltygui.core.styling import effect as effects, style_table
+from meltygui.core.styling import effect as effects, links, style_table
 from meltygui.core.styling.style_table import EMPTY, Table
 
 FILLS = ('background', 'radius', 'outline')         # folded by the binding, per shape
 LETTERS = ('font_size', 'weight', 'font', 'level')  # carried by the binding's FontRun
-GIVEN = FILLS + ('margin',) + LETTERS + ('hierarchy', 'effect', 'inside', 'view')
+GIVEN = FILLS + ('margin',) + LETTERS + ('hierarchy', 'effect', 'inside', 'view', 'link')
 ABSENT = inspect.Parameter.empty                    # what a view is called with when no value is passed
 
 SERIAL = [0]                                # the last number given to a layer or a context
@@ -725,7 +725,7 @@ class Context:
     as ((layer id, entry), ...) each, or None), `spaces` the same for margins, `lettered` and
     `hierarchy`. `steps` remembers what each kind of call runs under."""
     __slots__ = ('layers', 'table', 'start', 'stamp', 'kids', 'steps', 'fills', 'spaces', 'lettered', 'hierarchy',
-                 'effect', 'parent', 'fonts', '__weakref__')
+                 'effect', 'parent', 'fonts', 'link', '__weakref__')
 
     def __init__(self, layers, table, start=None, effect=None, parent=None):
         self.layers, self.table, self.start, self.effect = layers, table, start, effect
@@ -746,6 +746,8 @@ class Context:
         self.fonts = tuple(tuple((one.id, getattr(one, name)) for one in layers if getattr(one, name) is not None)
                            for name in ('font_size', 'weight'))
         self.hierarchy = next((one.hierarchy for one in reversed(layers) if one.hierarchy is not None), None)
+        # What joins the things drawn here (core/styling/links.py): the nearest style's, None for the default.
+        self.link = next((one.link for one in reversed(layers) if one.link is not None), None)
 
     def __repr__(self):
         return f'Context({", ".join(map(repr, self.layers))}; {self.table!r})'
@@ -851,7 +853,7 @@ def read(values):
         'font_size': None if font_size is MISSING or font_size is None else _checked(sized, 'font_size', font_size),
         'weight': None if weight is MISSING or weight is None else _checked(sized, 'weight', weight),
         'font': given('font', faced), 'level': level, 'hierarchy': given('hierarchy', _hierarchy),
-        'effect': given('effect', effects.looked), 'view': given('view', _view),
+        'effect': given('effect', effects.looked), 'view': given('view', _view), 'link': given('link', links.linked),
         'inside': None if inside is MISSING or inside is None else _checked(kept if callable(inside) else table_of, inside)
     })
 

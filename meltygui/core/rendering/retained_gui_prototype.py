@@ -19,7 +19,7 @@ from meltygui.core.rendering.gui_prototype import (
     _bind_native, _new_native, _renderer_name, _check_position_arguments, ABSENT, FILLED, VIEWS, positional, bind_positional)
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
-from meltygui.core.styling import relative_style
+from meltygui.core.styling import links, relative_style
 from meltygui.core.rendering.keyed import KeyPath
 
 
@@ -233,6 +233,8 @@ class RetainedGui:
         # The relative styles of this surface (`@style`, core/styling/relative_style.py): it makes the
         # captures, which hand their draw lists to it, and moves a tint with its level.
         self.levels = relative_style.Styles(self)
+        # What joins the things on this surface (`style(link=...)`, core/styling/links.py): drawn in `present`.
+        self.links = links.Links(self)
         self.states = {}
         self.backgrounds = {}
         self.texture_refs = {}
@@ -874,6 +876,8 @@ class RetainedGui:
             record = self.records.get(node)
             if record is None or record[2] is not func:
                 if record is None:
+                    # Where the call is written: what joins a view of `value["key"]` to that item (core/styling/links.py).
+                    self.links.site(node)
                     self.uniques[node] = binding.unique
                     self.declarations[node] = binding
                     self.states[node] = state
@@ -1398,6 +1402,7 @@ class RetainedGui:
             self.fresh.discard(node)
             self.root_ids.discard(node)
             self.levels.retire(node)
+            self.links.retire(node)
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""
@@ -1612,6 +1617,8 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        # Over the views, from where each is now: no body runs for a ribbon (core/styling/links.py).
+        self.links.present(dl, origin)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
@@ -1707,5 +1714,6 @@ class RetainedGui:
             self.shared_natives.clear()
             self.identities.clear()
             self.levels.release()
+            self.links.release()
             self.graph = None
             self.closed = True

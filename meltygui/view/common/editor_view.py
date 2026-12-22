@@ -34,6 +34,7 @@ import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import _window, gui
+from meltygui.core.styling.links import LINES, Places
 from meltygui.editor import edit, keys, suggest, syntax
 from meltygui.editor.marks import problems, values, pause, given
 from meltygui.editor.suggest import ROWS
@@ -1346,6 +1347,8 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         ed.rest()
     if ed.standin:
         return False, input_value
+    if ed.given is ed.source:
+        tell(ed, cache, node, width, height)
     if ed.tick != ed.kept:
         # What is shown changed: keep the viewport snapshot for the next session's first frame.
         ed.kept = ed.tick
@@ -1361,6 +1364,117 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     ed.echoes = (ed.gave, *ed.echoes[:1]) if done and typing else ()
     ed.gave = doc.text
     return done, ed.gave
+
+
+class Spots:
+    """Where the parts of a session's text are, for what joins them to other views
+    (core/styling/links.py, `Places`). All of it is asked as the text is drawn now: the
+    scroll, the folds and the columns are read when a ribbon is placed, and nothing is kept.
+    A path is the keys of an entry of the source's tree, or (LINES, first, stop)."""
+    __slots__ = ('ed', 'width', 'height')
+
+    def __init__(self, ed):
+        self.ed, self.width, self.height = ed, 0., 0.
+
+    def top(self):
+        pane = self.ed.pane
+        return pane.scroll_offset[1] if pane is not None else 0.
+
+    def rows(self, first, stop):
+        """(y0, y1, exact) of the lines `first .. stop` in content pixels. A fold's row stands in
+        for the lines it hides (`exact` False); no lines is the gap above `first`."""
+        ed = self.ed
+        rows, lh, lines = ed.rows, ed.lh, ed.doc.lines
+        if stop <= first:
+            y = rows.row(first) * lh if first < lines else rows.count * lh
+            return y, y, True
+        first, last = min(first, lines - 1), min(stop, lines) - 1
+        row = rows.row(first)
+        return row * lh, (rows.row(last) + 1) * lh, rows.line(row) == first
+
+    def where(self, path):
+        ed = self.ed
+        top = self.top()
+        if path[0] is LINES:
+            y0, y1, exact = self.rows(path[1], path[2])
+            if len(path) > 3:
+                # The characters `path[3] .. path[4]` of the line `path[1]`: nowhere while a fold hides it.
+                if not exact:
+                    return None
+                x0, x1 = ed.x(path[1], path[3]) - ed.scroll_x, ed.x(path[1], path[4]) - ed.scroll_x
+                return x0, y0 - top, max(x1, x0 + 2.), y1 - top, True
+            return ed.gutter, y0 - top, self.width - BAR, y1 - top, exact
+        tree = ed.source.grown
+        branch = None if tree is None else tree.top.down(path[:-1])
+        span = None if branch is None else tree.span(branch, path[-1])
+        if span is None:
+            return None
+        doc, cw = ed.doc, ed.cw
+        (line, column), (last, end) = doc.place(span[0]), doc.place(span[1])
+        y0, y1, exact = self.rows(line, last + 1)
+        if not exact:
+            # Folded away: the row of its fold, as far as that line's text goes.
+            head = ed.rows.line(ed.rows.row(line))
+            text = doc.line(head)
+            x0, x1 = ed.x(head, len(text) - len(text.lstrip())), ed.x(head, len(text))
+        elif last == line:
+            x0, x1 = ed.x(line, column), max(ed.x(line, end), ed.x(line, column) + .5 * cw)
+        else:
+            texts = doc.rows(line, min(last - line + 1, 40))
+            x0 = min(ed.x(line, column), *(ed.x(line + at, len(text) - len(text.lstrip()))
+                                          for at, text in enumerate(texts[1:], 1) if text.strip()))
+            x1 = max(ed.x(line + at, len(text)) for at, text in enumerate(texts))
+        return x0 - ed.scroll_x, y0 - top, x1 - ed.scroll_x, y1 - top, exact
+
+    def at(self, x, y):
+        ed = self.ed
+        tree = ed.source.grown
+        if tree is None or not (ed.gutter <= x < self.width - BAR and 0. <= y < self.height):
+            return None
+        row = int((y + self.top()) // ed.lh)
+        if row >= ed.rows.count:
+            return None
+        line = ed.rows.line(row)
+        column = ed.column(line, x + ed.scroll_x - .5 * ed.cw)
+        if column >= len(ed.doc.line(line)):
+            return None
+        return tree.find(ed.doc.start(line) + column)
+
+    def active(self):
+        ed = self.ed
+        tree = ed.source.grown
+        return tree.find(ed.doc.caret) if ed.focused and tree is not None else None
+
+    def content(self):
+        doc = self.ed.doc
+        return doc.version, lambda: doc.rows(0, doc.lines)
+
+    def reveal(self, path):
+        ed = self.ed
+        if path[0] is LINES:
+            line = path[1]
+        else:
+            tree = ed.source.grown
+            branch = None if tree is None else tree.top.down(path[:-1])
+            span = None if branch is None else tree.span(branch, path[-1])
+            if span is None:
+                return
+            line = ed.doc.place(span[0])[0]
+        number = ed.numbers.number(min(line, ed.doc.lines - 1))
+        if number is not None:
+            ed.handle.jump(number, flash=True)
+
+
+def tell(ed, cache, node, width, height):
+    """The surface is told where the parts of this editor's text are (`Spots`), once a session."""
+    told = cache.links.places.get(node)
+    spots = getattr(getattr(told, 'where', None), '__self__', None)
+    if spots.__class__ is not Spots or spots.ed is not ed:
+        spots = Spots(ed)
+        told = Places(ed.source, spots.where, spots.at, None, spots.active, None, 'text', spots.content, spots.reveal)
+        cache.links.put(node, told)
+    spots.width, spots.height = width, height
+    told.clip = (ed.gutter, 0., width - BAR, height)
 
 
 def popovers(ed, x, y, width, height):
