@@ -114,6 +114,9 @@ class _SourceMapping:
     def get(self, key, default=None):
         return self.tree.get(key, default)
 
+    def __link__(self, key):
+        return self.tree.__link__(key)          # the token of an item: core/rendering/gui_links.py
+
 
 keyed_as(_SourceMapping, keys=_SourceMapping.keys, put=_SourceMapping.__setitem__, count=len)
 

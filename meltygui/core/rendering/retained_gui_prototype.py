@@ -21,6 +21,7 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+from meltygui.core.rendering import gui_links
 
 
 
@@ -246,6 +247,9 @@ class RetainedGui:
         # Node to the callback its view registered with on_retire().
         self.retiring = {}
         self.root_ids = set()
+        # What the views said they show (gui_links.py): node -> [run, (token, rect, color) ...], the run count at
+        # the last drawing of them and the tokens lit then.
+        self.links, self.linked, self.held = {}, 0, ()
         self.origin = (0, 0)
         self.hover = None
         self.drag = None
@@ -1612,6 +1616,8 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        if self.links:
+            gui_links.draw(self, dl, origin)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)

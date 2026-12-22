@@ -342,6 +342,45 @@ class Branch:
         except KeyError:
             return default
 
+    def __link__(self, key):
+        """The token of the value under `key`, what the views of it are linked by (core/rendering/gui_links.py):
+        its place, (source, key path), or a relation of that with the place of everything it is made from (`origins`)."""
+        source = self.tree.source
+        own, made = (source, self.path + (key,)), self.origins(key)
+        return (own, *((source, path) for path in made)) if made else own
+
+    def bound(self, name):
+        """The key path of what the name `name` means in this branch: the nearest block, function or
+        module around it that binds it. None for a name the text does not bind (a builtin, an import)."""
+        branch = self
+        while branch is not None:
+            kind = branch.kind
+            scope = branch.get('parameters') if kind == 'def' else branch
+            if isinstance(scope, Branch) and name in scope and (kind != 'class' or branch is self):
+                return scope.path + (name,)
+            branch = branch.parent
+
+    def origins(self, key):
+        """The key paths of what the value under `key` is made from: the binding of every name its code
+        reads, and for an argument of a call the parameter or class attribute it is passed to.
+        To follow more of the code (attributes, imports, the order of assignments): here."""
+        value, found = self.get(key), []
+        if isinstance(value, Code):
+            import ast
+            try:
+                names = sorted({node.id for node in ast.walk(ast.parse(value.strip(), mode='eval')) if isinstance(node, ast.Name)})
+            except SyntaxError:
+                names = ()
+            found = [path for path in map(self.bound, names) if path is not None and path != self.path + (key,)]
+        if self.kind == 'call':
+            callee = self.tree.top.down(self.parent.bound(self.text.partition('(')[0].strip()) or ('',))
+            takes = callee.get('parameters') if callee is not None and callee.kind == 'def' else callee
+            if isinstance(takes, Branch):
+                name = key if isinstance(key, str) else next((name for at, name in enumerate(takes) if at == key), None)
+                if name in takes:
+                    found.append(takes.path + (name,))
+        return found
+
     def down(self, keys):
         """The branch under the path `keys`, or None where the code has no branch there."""
         found = self
@@ -545,6 +584,18 @@ class Tree:
             elif not (at > high or (at == high and gone)):
                 return None
         return low, high
+
+    def span(self, path):
+        """(low, high) of the value at the key path `path` in the text as it is now, read or not: None
+        where the code has none, or an edit since the reading touches its ends."""
+        self.sync()
+        node = self.top.entry()
+        for key in path:
+            found = self.source.native.tree_find(node, key) if node >= 0 else None
+            if found is None:
+                return None
+            node = found[0]
+        return self.where(path[:-1], path[-1], node)
 
     def spot(self, branch, key):
         """(entry, low, high) of the value under `key` of `branch` in the text as it is now."""

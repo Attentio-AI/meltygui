@@ -50,6 +50,7 @@ from meltygui.core.conversion.dict_conversion import DictConversion
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
+from meltygui.core.rendering.gui_links import link, place
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
@@ -90,6 +91,16 @@ def named(name, key):
     if kind is str or kind is int:
         return f'{name}{SEPARATOR}{key!r}'
     return f'{name}{SEPARATOR}{key!r}{SEPARATOR}{hash(key)}'
+
+
+def token(node, key):
+    """What the item `key` of `node`'s value is linked by (core/rendering/gui_links.py): its `place`.
+    A tuple is no place of its own (one object may stand under many keys): its items are parts of
+    the item that holds it, one key further down its path where it has one."""
+    if node.parent is None:
+        return place(node.value, key)
+    model, part = token(node.parent, node.path[-1])
+    return (model, part + (key,)) if type(part) is tuple else ((model, part), key)
 
 
 def nests(value, key):
@@ -359,6 +370,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         inner = keyed(value.__class__) if view is draw_collection else None
         label, name = str(key)[:LABEL], named(node.name, key)
         y, x = row * line - top, PAD + node.depth * INDENT
+        link(token(node, key), (0., y, width, line))
         if inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
             size = imgui.core._box_text(label, node.depth + 2)
