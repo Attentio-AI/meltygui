@@ -144,6 +144,38 @@ class Pane:
         row = self.row(line)
         return row * self.ed.lh - self.scroll[1] if row is not None else None
 
+    def line_at(self, y):
+        row = int((y + self.scroll[1]) // self.line_height)
+        return self.ed.rows.line(row) if 0 <= row < self.rows else None
+
+    def reveal(self, span):
+        line, column = (span.start, 0) if isinstance(span, range) else self.ed.doc.place(span.start)
+        self.jump(self.ed.numbers.number(min(line, self.ed.doc.lines - 1)), column=column)
+
+    def bounds(self, span, width):
+        """Local pixels of a run of lines or a character slice. Hidden text has no hit area."""
+        ed = self.ed
+        if ed.seen != self.version:
+            return
+        sx, sy = self.scroll
+        lh = self.line_height
+        if isinstance(span, range):
+            y = ed.rows.before(span.start) * lh - sy
+            bottom = ed.rows.before(span.stop) * lh - sy
+            if not span:
+                return 0., y - 1., width, y + 1.
+            if bottom > y:
+                return 0., y, width, bottom
+            return
+        first, col = ed.doc.place(span.start)
+        last, end = ed.doc.place(max(span.start, span.stop - 1))
+        if ed.rows.hidden(first):
+            return
+        x = max(ed.gutter, ed.x(first, col) - sx)
+        right = width if first != last else ed.x(last, end) - sx + (ed.cw if span.stop > span.start else 2.)
+        if right > x:
+            return x, ed.rows.row(first) * lh - sy, right, (ed.rows.row(last) + 1) * lh - sy
+
 
 class Block:
     """What the session keeps of a block it has shown (`Document.blocks`):

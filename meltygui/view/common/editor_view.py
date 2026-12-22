@@ -557,9 +557,10 @@ def end(input_value):
 
 @gui(scroll=True, listen=())
 def pane(input_value, stamp=0, width=0., height=0., widgets=True, numbers=True, scopes=True,
-         focused=False, ghost='', single=False):
+         focused=False, ghost='', single=False, cache=None):
     """The scrolling viewport: the blocks near it, in content coordinates."""
     ed = input_value
+    cache.links.pages[cache.current] = ed.source, ed.handle
     lh = ed.lh
     x, y = ed.where(ed.doc.caret)
     if not single:

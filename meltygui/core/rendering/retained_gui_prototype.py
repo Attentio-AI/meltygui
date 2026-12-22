@@ -21,6 +21,8 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+from meltygui.core.rendering.gui_links import Links, subscript
+from meltygui.model.comparison_model import Comparison
 
 
 
@@ -159,6 +161,7 @@ class RetainedGui:
         self.uniques = {}
         self.caller_keys = {}
         self.graph = RetainedGraph()
+        self.links = Links()
         self._windows = {}  # Cache -> immediate root arguments, shared by one desktop window tree.
         # Remembered resolutions of repeated declarations, declared natively.
         self.declared = Declarations(self.graph, self.identities, self.imgui)
@@ -619,7 +622,9 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            path = None
             if key.__class__ is KeyPath:
+                path = key.parts
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
@@ -832,6 +837,11 @@ class RetainedGui:
                                       (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
+            if path is not None:
+                self.links.paths[node] = parent, path
+            elif parent and node not in self.records and type(self.invocations[parent][0]) in (dict, list):
+                if path := subscript(self.records[parent][2]):
+                    self.links.paths[node] = parent, path
             pending, dirty = flags & 1, flags & 2
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
                     and levels.call(node, around)):
@@ -868,6 +878,10 @@ class RetainedGui:
                 graph.associate(node, _alias(input_value))
             if previous is None or new_input or old_args is not arguments:
                 invocations[node] = input_value, arguments
+                if isinstance(input_value, Comparison):
+                    self.links.comparisons[node] = input_value
+                elif self.links.comparisons:
+                    self.links.comparisons.pop(node, None)
                 if previous is not None and self.caller_keys[node] != caller_keys:
                     self.executor.set_caller_keys(node, caller_keys)
                 self.caller_keys[node] = caller_keys
@@ -1383,6 +1397,7 @@ class RetainedGui:
             self.geometry.retire(node)
             self._last_pointer = None
             self.records.pop(node, None)
+            self.links.retire(node)
             binding = self.declarations.pop(node, None)
             if binding is not None:
                 # A retired view no longer pins its last caller arguments.
@@ -1612,6 +1627,7 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        self.links.paint(self, dl, origin, windows, _alias)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
