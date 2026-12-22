@@ -39,19 +39,19 @@ class _GuiWindow:
         self.hosted = True
         self.children = {}
 
-    def child(self, view, value, arguments):
+    def child(self, view, value, arguments, renderer):
         from meltygui.core.rendering.gui_child_window import ChildWindow
         func, options = view.__gui_definition__
         ids = self.cache.identities
-        renderer = ids.renderer(_renderer_name(func, options.get('state_id')))
+        renderer_id = ids.renderer(_renderer_name(func, options.get('state_id')))
         key = arguments.pop('key', ABSENT)
         name = arguments.get('name')
-        unique = ids.resolve(renderer, None if key is ABSENT else key, name, key is not ABSENT)
+        unique = ids.resolve(renderer_id, None if key is ABSENT else key, name, key is not ABSENT)
         child = self.children.get(unique)
         if child is None:
             child = ChildWindow(self.cache, unique, name or func.__name__, view)
             self.children[unique] = child
-        return child.declare(value, arguments)
+        return child.declare(value, arguments, renderer)
 
     def sync_children(self):
         # Creating a surface switches GL and ImGui contexts. Finish the caller's frame first.
@@ -69,17 +69,25 @@ class _GuiWindow:
         geometry.native.hosted=self.hosted
         geometry.native.begin(adapter)
 
-    def call(self, view, input_value, kwargs, more=()):
+    def call(self, view, input_value, kwargs, more=(), renderer=None):
         if self.closed:
             raise RuntimeError('GUI window is closed')
-        if view not in self.bindings:
+        key = view if renderer is None or renderer is view else (view, renderer)
+        if key not in self.bindings:
             func, options = view.__gui_definition__
-            options = dict(options)
-            cached = options.pop('use_cache', True)
+            cached = options.get('use_cache', True)
+            if key is not view:
+                # The child owns its scope, storage and cache policy across renderer changes.
+                identity = _renderer_name(func, options.get('state_id'))
+                func, options = renderer.__gui_definition__
+                options = dict(options, state_id=identity)
+            else:
+                options = dict(options)
+            options.pop('use_cache', None)
             options.pop('live', None)
-            self.bindings[view] = (self.cache.gui(func, **options) if cached
-                                   else _bind_native(self.native, func, **options))
-        return self.bindings[view](input_value, *more, **kwargs)
+            self.bindings[key] = (self.cache.gui(func, **options) if cached
+                                  else _bind_native(self.native, func, **options))
+        return self.bindings[key](input_value, *more, **kwargs)
 
     def title_bar(self):
         """The window's title bar is the window's, not the app's: the root view and everything it
@@ -145,7 +153,7 @@ class _GuiWindow:
                 arguments['width'],arguments['height']=max(1.,width),max(1.,height-top)
             with self.cache.frame(child.context if child else relative_style.ROOT):
                 # Style selectors already ran at the child call site.
-                result = self.call(view, value, arguments) if child else view(value, **arguments)
+                result = self.call(view, value, arguments, renderer=child.renderer) if child else view(value, **arguments)
                 if not self.hosted and result[0] and result[1] is value and type(value) not in _SCALARS:
                     self.cache.invalidate(value)
                 settings = getattr(surface, 'settings', None)

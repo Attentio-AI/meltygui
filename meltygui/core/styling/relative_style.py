@@ -47,6 +47,7 @@ import sys
 import types
 import weakref
 from contextvars import ContextVar
+from functools import partial
 
 from meltygui.core.rendering import gui_prototype
 from meltygui.core.rendering.gui_prototype import _renderer_name, _window
@@ -99,7 +100,7 @@ def same(before, after):
     return type(after) in (int, float, str) and before == after
 
 
-def drawer(called, view):
+def drawer(called, view, kwargs):
     """(what runs `view` in place of a call of `called`, whether that is a view of the graph).
     One `@gui` view in place of another is bound under the identity of the one the code called,
     so the thing keeps its node and the state it holds across the swap and back
@@ -107,6 +108,9 @@ def drawer(called, view):
     else is called as it is, past its own dispatcher: its rows were found with the call."""
     theirs, ours = getattr(called, '__gui_definition__', None), getattr(view, '__gui_definition__', None)
     if theirs is not None and ours is not None:
+        if kwargs.pop('os_window', False):
+            # Declare the original child here. Only its own surface can bind the replacement.
+            return partial(gui_prototype._desktop, called, view), True
         window = _window.get()
         bindings, cache = getattr(window, 'bindings', None), getattr(window, 'cache', None)
         if bindings is not None and hasattr(cache, 'gui') and theirs[1].get('use_cache', True) and ours[1].get('use_cache', True):
@@ -1202,7 +1206,7 @@ class Calls:
             return record.original(*args, **kwargs)
         target = record.original
         if view is not None:
-            target, retained = drawer(function, view)
+            target, retained = drawer(function, view, kwargs)
             if not retained and self.kind == 'view':
                 context = context.body()
         if retained:

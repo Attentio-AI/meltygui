@@ -17,7 +17,7 @@ class ChildWindow:
         self.title = title
         self.view = view
 
-    def declare(self, value, arguments):
+    def declare(self, value, arguments, renderer):
         self.seen = True
         self.initial = arguments.pop('initial', None) or {}
         self.raise_requested = arguments.pop('open_requested', False)
@@ -26,10 +26,11 @@ class ChildWindow:
         arguments['key'] = self.key
         context = relative_style.NOW[0]
         if self.surface and not self.surface.closed and (
-                context is not self.context or not _same(value, self.value)
+                renderer is not self.renderer or context is not self.context or not _same(value, self.value)
                 or self.arguments.keys() != arguments.keys()
                 or any(not _same(v, self.arguments[k]) for k, v in arguments.items())):
             self.surface.request_frame()
+        self.renderer = renderer
         self.context, self.value, self.arguments = context, value, arguments
         if value is not ABSENT:
             self.resolved = None

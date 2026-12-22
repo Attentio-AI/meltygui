@@ -460,6 +460,59 @@ def test_native_child_lifetime_and_edits(desktop_frames, cached):
     assert b.closed
 
 
+@pytest.mark.parametrize('cached', [True, False])
+@pytest.mark.parametrize('alternate_cached', [True, False])
+def test_native_child_swap_renderer(desktop_frames, style_rules, cached, alternate_cached):
+    from meltygui import style
+    seen, values = {}, {'A': 2, 'B': 5}
+    swapped = False
+    edit = False
+
+    @gui(use_cache=cached, state_id='preview')
+    def original(value, label, draw_state=None):
+        seen[label] = 'original', value, draw_state
+        if edit:
+            return True, value + 1
+
+    @gui(use_cache=alternate_cached)
+    def alternate(value, label, draw_state=None):
+        seen[label] = 'alternate', value, draw_state
+        if edit:
+            return True, value + 10
+
+    @gui
+    def root():
+        for key in ('BA' if swapped else 'AB'):
+            with style(inside={original: style(view=alternate)} if swapped and key == 'A' else {}):
+                _, values[key] = original(values[key], key, key=key, name=key, os_window=True)
+
+    frame = desktop_frames(root)
+    parent = frame()
+    surfaces = desktop_frames.windows.copy()
+    a = frame('A')
+    frame('B')
+    state = seen['A'][2]
+    assert state is not seen['B'][2]
+    swapped = True
+    parent.invalidate(root)
+    frame()
+    assert desktop_frames.windows == surfaces and not surfaces['A'].closed
+    assert surfaces['A'].requested
+    assert seen['A'][0] == 'original'
+    edit = True
+    assert frame('A') is a
+    assert seen['A'] == ('alternate', 2, state)
+    edit = swapped = False
+    frame()  # Accept the pending edit in the same declaration that restores the original.
+    assert values == {'A': 12, 'B': 5}
+    frame()
+    frame('A')
+    frame('B')
+    assert seen['A'] == ('original', 12, state)
+    assert seen['B'][:2] == ('original', 5)
+    assert desktop_frames.windows == surfaces and not surfaces['A'].closed
+
+
 def test_native_child_receives_name(desktop_frames):
     seen = []
 

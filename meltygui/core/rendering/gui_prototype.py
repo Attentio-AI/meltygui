@@ -145,6 +145,29 @@ def _check_position_arguments(arguments, no_save=()):
         raise TypeError('@gui uses relative left and top, not window_pos')
 
 
+def _desktop(called, renderer, input_value, /, *more, **kwargs):
+    func = called.__gui_definition__[0]
+    try:
+        if more or input_value is ABSENT:
+            names, first = positional(func)
+            if more:
+                bind_positional(func, names, first, more, kwargs)
+            elif first in kwargs:
+                input_value = kwargs.pop(first)
+        return _window.get().child(called, input_value, kwargs, renderer)
+    except Exception as error:
+        return _declaration_error(func, error, input_value, kwargs)
+
+
+def _declaration_error(func, error, input_value, kwargs):
+    # A bad declaration can fail before the child has a capture of its own.
+    from meltygui.core.rendering.gui_window_prototype import _render_error
+    if not _render_error(func, error):
+        raise
+    result = False, None if input_value is ABSENT else input_value
+    return (*result, None) if kwargs.get('return_extras') else result
+
+
 def os_window(func=None, **decoration):
     """An OS-window @gui root: shorthand for ``gui(glfw_window=True, ...)``."""
     return gui(func, **{**decoration, 'glfw_window': True})
@@ -218,15 +241,9 @@ def gui(func=None, *, glfw_window=False, **decoration):
         window = _window.get()
         if window is None:
             raise RuntimeError('@gui must be called inside @os_window (or a @glfw_window hosted @gui root)')
+        if kwargs.pop('os_window', False):
+            return _desktop(wrapper, wrapper, input_value, *more, **kwargs)
         try:
-            if kwargs.pop('os_window', False):
-                if more or input_value is ABSENT:
-                    names, first = positional(func)
-                    if more:
-                        bind_positional(func, names, first, more, kwargs)
-                    elif first in kwargs:
-                        input_value = kwargs.pop(first)
-                return window.child(wrapper, input_value, kwargs)
             bound = window.bindings.get(wrapper)
             if bound is None:
                 return window.call(wrapper, input_value, kwargs, more)
@@ -234,12 +251,7 @@ def gui(func=None, *, glfw_window=False, **decoration):
                 return bound(input_value, *more, **kwargs)
             return bound(input_value, **kwargs)
         except Exception as error:
-            # A bad declaration can fail before the child has a capture of its own.
-            from meltygui.core.rendering.gui_window_prototype import _render_error
-            if not _render_error(func, error):
-                raise
-            result = False, None if input_value is ABSENT else input_value
-            return (*result, None) if kwargs.get('return_extras') else result
+            return _declaration_error(func, error, input_value, kwargs)
 
     wrapper.__gui__ = True
     wrapper.__gui_definition__ = (func, decoration)
