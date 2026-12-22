@@ -22,11 +22,20 @@ def host(monkeypatch, *, graphics=False):
 
 
 def test_public_gui_requires_window_scope():
+    from meltygui import style
+
     @gui
     def view(input_value: object):
         return False, input_value
 
     with pytest.raises(RuntimeError, match='@glfw_window'):
+        view(None)
+
+    @gui
+    def other(value):
+        pass
+
+    with style(inside={view: style(view=other)}), pytest.raises(RuntimeError, match='@glfw_window'):
         view(None)
 
 
@@ -458,6 +467,51 @@ def test_native_child_lifetime_and_edits(desktop_frames, cached):
     assert a.closed and not b.closed
     owner._gui_prototype.close()
     assert b.closed
+
+
+@pytest.mark.parametrize('original_cached', [True, False])
+@pytest.mark.parametrize('alternate_cached', [True, False])
+def test_native_child_swaps_renderer_in_place(desktop_frames, original_cached, alternate_cached):
+    from meltygui import style
+    seen = []
+    swap = False
+    value = 7
+
+    @gui(use_cache=original_cached)
+    def original(amount, name=''):
+        seen.append(('original', amount, name))
+
+    @gui(use_cache=alternate_cached)
+    def alternate(amount, name=''):
+        seen.append(('alternate', amount, name))
+        return True, amount + 1
+
+    @gui
+    def root():
+        nonlocal value
+        with style(inside={original: style(view=alternate)} if swap else {}):
+            _, value = original(value, key=3, name='Preview', os_window=True)
+
+    frame = desktop_frames(root)
+    preview = desktop_frames.windows['Preview']
+    frame('Preview')
+    assert seen == [('original', 7, 'Preview')]
+    parent = frame()
+    swap = True
+    parent.invalidate(root)
+    frame()
+    assert not preview.closed and desktop_frames.windows['Preview'] is preview
+    assert preview.requested and len(seen) == 1
+    frame('Preview')
+    assert seen[-1] == ('alternate', 7, 'Preview')
+    frame()
+    assert value == 8
+    swap = False
+    parent.invalidate(root)
+    frame()
+    assert not preview.closed and desktop_frames.windows['Preview'] is preview
+    frame('Preview')
+    assert seen[-1] == ('original', 8, 'Preview')
 
 
 def test_native_child_receives_name(desktop_frames):

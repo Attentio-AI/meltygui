@@ -39,6 +39,8 @@ _window = ContextVar('prototype_gui_window', default=None)
 # Every view made: the public ones (`gui`) and the ones a surface makes (RetainedGui.gui). A table of
 # styles that names things by type has every view call seen (core/styling/relative_style.py: `watch_views`).
 VIEWS = weakref.WeakSet()
+# A renderer selected for a call lives as long as a window uses it.
+_REPLACEMENTS = weakref.WeakValueDictionary()
 
 
 def constructor(annotation):
@@ -213,6 +215,24 @@ def gui(func=None, *, glfw_window=False, **decoration):
             name: value for name, value in decoration.items()
             if name not in ('use_cache', 'live', 'inject', 'events', 'state_id', 'no_save')})
 
+    view = _view(func, decoration)
+    VIEWS.add(view)
+    return view
+
+
+def _replacement(called, view):
+    """Keep the call's identity. The selected view still needs a host before it can bind."""
+    selected = _REPLACEMENTS.get((called, view))
+    if selected is None:
+        original, options = called.__gui_definition__
+        func, decoration = view.__gui_definition__
+        identity = _renderer_name(original, options.get('state_id'))
+        selected = _REPLACEMENTS[called, view] = _view(func, dict(decoration, state_id=identity))
+        selected.__name__ = called.__name__
+    return selected
+
+
+def _view(func, decoration):
     @wraps(func)
     def wrapper(input_value=ABSENT, /, *more, **kwargs):
         window = _window.get()
@@ -243,7 +263,6 @@ def gui(func=None, *, glfw_window=False, **decoration):
 
     wrapper.__gui__ = True
     wrapper.__gui_definition__ = (func, decoration)
-    VIEWS.add(wrapper)
     return wrapper
 
 

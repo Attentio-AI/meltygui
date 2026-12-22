@@ -49,7 +49,7 @@ import weakref
 from contextvars import ContextVar
 
 from meltygui.core.rendering import gui_prototype
-from meltygui.core.rendering.gui_prototype import _renderer_name, _window
+from meltygui.core.rendering.gui_prototype import _renderer_name
 from meltygui.core.rendering.keyed import KeyPath, keyed
 from meltygui.core.runtime import dispatch
 from meltygui.core.styling import effect as effects, style_table
@@ -101,21 +101,11 @@ def same(before, after):
 
 def drawer(called, view):
     """(what runs `view` in place of a call of `called`, whether that is a view of the graph).
-    One `@gui` view in place of another is bound under the identity of the one the code called,
-    so the thing keeps its node and the state it holds across the swap and back
-    (retained_gui_prototype.py: the wrapper rebinds an identity that another view drew). Anything
-    else is called as it is, past its own dispatcher: its rows were found with the call."""
-    theirs, ours = getattr(called, '__gui_definition__', None), getattr(view, '__gui_definition__', None)
-    if theirs is not None and ours is not None:
-        window = _window.get()
-        bindings, cache = getattr(window, 'bindings', None), getattr(window, 'cache', None)
-        if bindings is not None and hasattr(cache, 'gui') and theirs[1].get('use_cache', True) and ours[1].get('use_cache', True):
-            bound = bindings.get((called, view))
-            if bound is None:
-                options = {name: option for name, option in ours[1].items() if name not in ('use_cache', 'live')}
-                options['state_id'] = gui_prototype._renderer_name(theirs[0], theirs[1].get('state_id'))
-                bound = bindings[called, view] = cache.gui(ours[0], **options)
-            return bound, True
+    Two public views share the identity of the call. A plain callable runs past its own
+    dispatcher because the rows were already found for this call."""
+    ours = getattr(view, '__gui_definition__', None)
+    if ours is not None and hasattr(called, '__gui_definition__'):
+        return gui_prototype._replacement(called, view), ours[1].get('use_cache', True)
     record = dispatch.recorded(view) if isinstance(view, types.FunctionType) else None
     target = view if record is None else record.defaults(view)
     marks = getattr(view, '__dict__', {})
