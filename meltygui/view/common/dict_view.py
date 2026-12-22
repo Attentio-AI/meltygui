@@ -102,7 +102,7 @@ class Node:
     and the rows it shows (`rows`, its own row excluded). `order` and `starts` are the open entries
     and the row each one stands at, for `entry`. `path` is its keys from the top, `name` the same as
     the prefix of its rows' view identities. `keyed` is how the dict is read and written."""
-    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent', 'writable', 'live')
+    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent', 'writable', 'live', 'branch')
 
     def __init__(self, value, path, name, parent):
         self.keyed = keyed(value.__class__)
@@ -112,6 +112,10 @@ class Node:
         self.live = (self.keys,) if isinstance(self.keys, LiveKeys) else ()
         self.path, self.name, self.depth = path, name, len(path)
         self.parent = parent if type(value) is tuple else None
+        self.branch = getattr(self.keys, 'branch', None)
+        # A literal tuple is plain Python, but its source branch stays with its parent.
+        if self.parent and self.parent.branch is not None:
+            self.branch = self.parent.branch.kids.get(path[-1])
         self.writable = (parent is None or parent.writable) if type(value) is tuple else self.keyed.put is not None
 
     def put(self, key, value):
@@ -334,6 +338,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     wide = max(width - split - BAR - PAD, 1.)
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
     line = _pitch(rows.top.deepest)
+    fields = cache.fields[cache.current] = []
     tall = line - 2. * GAP
     arrow = ARROW * line / ROW
     changed = False
@@ -359,6 +364,8 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         inner = keyed(value.__class__) if view is draw_collection else None
         label, name = str(key)[:LABEL], named(node.name, key)
         y, x = row * line - top, PAD + node.depth * INDENT
+        owner = node.branch if node.branch is not None else node.value
+        fields.append((owner, key, (0., y, width, line)))
         if inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
             size = imgui.core._box_text(label, node.depth + 2)
