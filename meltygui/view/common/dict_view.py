@@ -50,6 +50,7 @@ from meltygui.core.conversion.dict_conversion import DictConversion
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
+from meltygui.core.rendering.gui_links import links, overlays
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
@@ -404,3 +405,6 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, table.outline, 3.)
     rows.value = rows.top.value
     return changed, rows.value
+
+
+overlays[draw_collection.__wrapped__] = links

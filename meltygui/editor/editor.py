@@ -713,6 +713,17 @@ class Editor:
         line = self.rows.line(int((y + scroll_y) // self.lh))
         return line, self.column(line, x + self.scroll_x)
 
+    def literal(self, start, stop):
+        """Local pixels of the first visible token on the literal's opening line."""
+        line, col = self.doc.place(start)
+        if self.rows.hidden(line):
+            return
+        last, end = self.doc.place(stop - 1)
+        x = max(self.gutter, self.x(line, col) - self.scroll_x)
+        right = self.x(line, end + 1 if line == last else col + 1) - self.scroll_x
+        y = self.rows.row(line) * self.lh - self.handle.scroll[1]
+        return x, y, right, y + self.lh
+
     def where(self, index):
         """(x, y) of an offset in content pixels, before horizontal scroll."""
         line, column = self.doc.place(index)

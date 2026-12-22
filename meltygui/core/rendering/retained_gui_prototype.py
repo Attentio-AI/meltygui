@@ -21,6 +21,7 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+from meltygui.core.rendering.gui_links import overlays
 
 
 
@@ -126,7 +127,7 @@ class _Binding:
     """One view identity: the definition's shared native engine, this
     identity's handle and state. The native declaration table remembers the
     identity's last resolved call under the same handle."""
-    __slots__ = ('native', 'renderer', 'call', 'func', 'state', 'unique', 'handle')
+    __slots__ = ('native', 'renderer', 'call', 'func', 'state', 'unique', 'handle', 'key')
 
     def __init__(self, native, renderer, func, state, unique, handle):
         self.native, self.renderer, self.func = native, renderer, func
@@ -299,6 +300,9 @@ class RetainedGui:
     def associate(self, value, node=None):
         self.graph.associate(node or self.current, _alias(value), ABSENT if value is None else value)
 
+    def _peers(self, value):
+        return (n for n in self.graph.peers(_alias(value))
+                if self.invocations[n][0] is value and self.graph.visible(n))
     def _join_window(self, parent, value, arguments, retained):
         # Immediate roots have no graph node. Track their arguments with the same alias rules.
         if self._windows is not parent._windows:
@@ -623,7 +627,7 @@ class RetainedGui:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
-                key = kwargs['key'] = str(key)
+                kwargs['key'] = str(key)
             if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
                 outcome, kind = outcome[0], int
@@ -876,6 +880,7 @@ class RetainedGui:
                 if record is None:
                     self.uniques[node] = binding.unique
                     self.declarations[node] = binding
+                    binding.key = key if keyed else None
                     self.states[node] = state
                     graph.associate(node, f'renderer:{renderer_id}', func)
                 else:
@@ -1387,6 +1392,7 @@ class RetainedGui:
             if binding is not None:
                 # A retired view no longer pins its last caller arguments.
                 self.declared.forget(binding.handle)
+                binding.key = None
             self._drop_capture(node)
             self.executor.forget(node)
             leave = self.retiring.pop(node, None)
@@ -1612,6 +1618,11 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        if all(self.title_height(n) for n in windows):
+            for renderer, draw in overlays.items():
+                for node in self.graph.peers(_alias(renderer)):
+                    if self.graph.visible(node):
+                        draw(self, node, dl, origin)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
