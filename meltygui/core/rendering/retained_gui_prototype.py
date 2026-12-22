@@ -170,6 +170,9 @@ class RetainedGui:
         from meltygui.core.runtime.toggles import Toggles
         self._toggles = Toggles
         self._auto_cache = Toggles.Rust.auto_cache
+        self._glass_windows = set()
+        self._scene = self._scene_key = None
+        self._scene_dirty = False
         from meltygui.core.rendering.gui_cache_policy import RasterPolicy
         self.raster_policy = RasterPolicy()
         self.bakes = None       # the font atlas bake the retained packets were recorded against (`flush`)
@@ -1163,9 +1166,22 @@ class RetainedGui:
                     self.graph.request_composition(node)
                     self._track_capture(node)
             self.gpu.shared_pass(enabled)
+        graph, gpu, backgrounds = self.graph, self.gpu, self.backgrounds
+        if self._glass_windows or self.levels.glass:
+            # Keep ordinary window rasters. Expand only windows that sample the scene.
+            readers = {graph.portal_owner(node) for node in self.levels.glass} if enabled else set()
+            readers.discard(None)
+            for node in self._glass_windows | readers:
+                if node in backgrounds and gpu.raster(node, node not in readers):
+                    graph.request_composition(node)
+                    self._track_capture(node)
+            self._glass_windows = readers
+            if not readers and self._scene is not None:
+                self._scene.close()
+                self._scene = self._scene_key = None
+                gpu.remove(0)
         if not enabled:
             return
-        graph, gpu, backgrounds = self.graph, self.gpu, self.backgrounds
         # A newly transparent subtree can already have a raster, even with no policy sample due.
         levels = self.levels
         while levels.demote:
@@ -1179,8 +1195,7 @@ class RetainedGui:
             node = observation[0]
             if node not in backgrounds:
                 continue
-            # Roots and portals stay rasters. One crossing answers whether a
-            # rasterized ancestor covers this view, its pixels and current form.
+            # Only inline views participate in automatic raster selection.
             context = graph.raster_context(gpu, node)
             if context is None:
                 continue
@@ -1223,6 +1238,8 @@ class RetainedGui:
             # The complete bottom-up replay, including one save/restore of host
             # GL state for the batch, runs natively. Views still executing are
             # skipped: their packets are incomplete.
+            if self._glass_windows and not self._scene_dirty and self.graph.composition_order():
+                self._scene_dirty = True
             touched = self.graph.compose(self.gpu, self.backgrounds, self.stack)
             if len(self.levels.programs) >= self.levels.next_trim and not self.stack:
                 self.levels.trim()
@@ -1538,15 +1555,12 @@ class RetainedGui:
             handler.register_hovered(
                 ('gui-pointer', id(self)), subscriptions)
 
-    def present(self, origin):
-        import meltygui_imgui as imgui
-        self.origin = origin
-        dl = imgui.get_window_draw_list()
+    def _layers(self, dl, origin, windows):
         for node in sorted(self.root_ids):
             if not self.graph.is_portal(node):
                 self._image(dl, node, origin)
         self.geometry.paint(dl,origin)
-        for node in self.graph.windows():
+        for node in windows:
             x, y, w, h = self.window_rect(node)
             x += origin[0]
             y += origin[1]
@@ -1558,6 +1572,44 @@ class RetainedGui:
                 dl.add_text(left+9,top+5,0xFFFFFFFF,'Owned @gui window (drag title)')
             self._draw_image(dl,node,x,y+title,w,h)
             self.geometry.paint(dl,origin,portal=node)
+
+    def _stack(self, dl, origin, windows):
+        # Node zero is the surface. Capture the normal presentation list, including
+        # titles and dividers, so native shared replay sees each lower layer in order.
+        w, h = (max(1, math.ceil(span - inset))
+                for span, inset in zip(self.imgui.get_io().display_size, origin))
+        roots = tuple((n, self.graph.rect(n)) for n in sorted(self.root_ids))
+        panels = tuple((n, self.window_rect(n), self.title_height(n)) for n in windows)
+        key = w, h, roots, panels
+        # Image references survive edits to the views. Only chrome paints into
+        # this list directly, so a uniform change can usually just replay it.
+        chrome = self.geometry.layouts or any(title for _, _, title in panels)
+        if key != self._scene_key or (self._scene_dirty and chrome):
+            if self._scene is None:
+                self._scene = self.imgui.DrawCapture(f'stack-{id(self)}')
+            scene = self._scene
+            scene.begin(w, h, *origin)
+            try:
+                self._layers(self.imgui.get_window_draw_list(), (0, 0), windows)
+            finally:
+                scene.end()
+            self.gpu.capture(0, w, h, True, True, scene.buffers())
+            self._scene_key = key
+            self._scene_dirty = True
+        if self._scene_dirty:
+            self.gpu.render(0)
+            self._scene_dirty = False
+        self._draw_image(dl, 0, *origin, w, h)
+
+    def present(self, origin):
+        import meltygui_imgui as imgui
+        self.origin = origin
+        dl = imgui.get_window_draw_list()
+        windows = self.graph.windows()
+        if self._glass_windows:
+            self._stack(dl, origin, windows)
+        else:
+            self._layers(dl, origin, windows)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
@@ -1624,6 +1676,9 @@ class RetainedGui:
             # Released here, on the owning thread, rather than by a later collection.
             self.declared.clear()
             self.declared = None
+            if self._scene is not None:
+                self._scene.close()
+                self._scene = None
             self.executor.clear()
             self.executor = None
             if self.gpu:

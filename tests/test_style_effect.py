@@ -777,6 +777,63 @@ def test_behind_is_what_is_already_drawn_there_and_a_blur_of_it(stage):
     close(image[40, 95], light(0.8), atol=0.03)
 
 
+@pytest.mark.parametrize('blur', [False, True])
+def test_floating_stack(stage, blur):
+    cache = stage.cache
+    level = [4.]
+    lower = stage.view('lower', lambda dl: dl.add_rect_filled(0, 0, 100, 80, WHITE), 100, 80)
+    stage.above('lower', effect=effect(TONE, level=1.)(level=lambda: level[0]))
+    look = 'return behind(p - vec2(40., 0.), 5.);' if blur else 'return behind(p - vec2(40., 0.));'
+
+    def lens(dl):
+        with style(effect=look):
+            dl.add_rect_filled(0, 0, 140, 80, WHITE)
+
+    if blur:
+        inset = stage.view('inset', lens, 140, 80)
+        upper = stage.view('upper', lambda dl: inset(left=0, top=0), 120, 80)
+    else:
+        upper = stage.view('upper', lens, 120, 80)
+
+    def paint(dl):
+        lower(melty_window=True, content_offset=(0, 0), initial=dict(left=30, top=20))
+        upper(melty_window=True, content_offset=(0, 0), initial=dict(left=90, top=30))
+
+    def present():
+        with cache.capture_frame():
+            cache.present((0, 0))
+        _, w, h = cache.gpu.image(0)
+        return pixels(cache, 0, w, h)
+
+    stage.show(paint, 300, 180)
+    image = present()
+    close(image[60, 105], (4., 0., 0.))  # the sample is outside the upper window
+    close(image[60, 150], (4., 0., 0.))  # the lower window extends through the lens
+    close(image[60, 195], light(.1))
+    assert (.1 < image[60, 170, 0] < 3.9) == blur
+    before = cache.gpu.stats()
+    assert stage.frame() == [] and stage.asked == 0
+    present()
+    assert cache.gpu.stats() == before
+    level[0] = 2.
+    assert stage.frame() == []
+    close(present()[60, 150], (2., 0., 0.))
+    cache.graph.state(stage.nodes['lower']).left = 78
+    cache.flush()
+    image = present()
+    close(image[60, 105], light(.1))
+    close(image[60, 195], (2., 0., 0.))
+    close(image[60, 211], light(.1))
+    cache.graph.raise_window(stage.nodes['lower'])
+    close(present()[60, 195], light(.1))
+    Toggles.Rust.auto_cache = False
+    cache.flush()
+    assert cache.gpu.image(0) is None and cache.gpu.is_raster(stage.nodes['upper'])
+    Toggles.Rust.auto_cache = True
+    cache.flush()
+    close(present()[60, 195], light(.1))
+
+
 def test_behind_in_a_view_is_what_the_views_around_it_drew_there(stage):
     """A view over the seam its caller painted, in the pass that holds both: glass on a panel
     that is a view of its own."""

@@ -22,10 +22,10 @@ What a body is given (`NAMES`):
 - `shape(q)`: the distance from `q` to the shape's edge in pixels, negative inside, with its round
   corners. `normal(q)`: the direction out of the shape there.
 - `behind(q)`: what is already drawn at `q`, as if the shape were not there, and `behind(q, blur)`
-  the same blurred over `blur` pixels. It is what the pass that draws the shape holds. A view
-  that reads it is kept in the pass of the view around it (the cache gives it no texture of its
-  own: `Styles.backdrops`); a view that is rastered by itself all the same (a root, a popup, a
-  floating window, every view with `Toggles.Rust.auto_cache` off) has only its own pixels behind it.
+  the same blurred over `blur` pixels. A floating window or popup that reads it shares a pass
+  with the retained roots and the windows below it. The sample can be outside the window.
+  A root sees its own earlier pixels. With `Toggles.Rust.auto_cache` off each view sees only
+  its own earlier pixels.
 - `time`: seconds, which keeps the frames coming. `mouse`: the pointer, in the pixels of `p`.
 - Each keyword of the call, as a value of that name: a number is a float, a tuple of two, three or
   four a vec2, vec3 or vec4. Calling the effect gives the same one with other values, and there
