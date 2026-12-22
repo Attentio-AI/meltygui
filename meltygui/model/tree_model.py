@@ -45,6 +45,7 @@ for the editor's history); targets that are no single name (`self.x = 1`).
 import sys
 
 from meltygui.core.rendering.keyed import LiveKeys, keyed_as
+from meltygui.core.rendering.gui_links import ELSEWHERE, routed
 from meltygui.model import _source_native
 
 KINDS = tuple(_source_native.TREE_KINDS)
@@ -390,6 +391,15 @@ def _plain(item):
 
 # How `draw_collection` reads a branch: its keys stay in Rust and cross for the rows in view.
 keyed_as(Branch, keys=Branch.keys, get=Branch.__getitem__, put=Branch.__setitem__, count=len)
+
+
+@routed(Branch)
+def between(root, branch):
+    """The keys from `root` down to `branch` (core/rendering/gui_links.py): a branch is a path, so a
+    collection finds its row without looking for it."""
+    if root.__class__ is not Branch or root.tree is not branch.tree or branch.path[:len(root.path)] != root.path:
+        return ELSEWHERE
+    return branch.path[len(root.path):]
 
 
 class Tree:

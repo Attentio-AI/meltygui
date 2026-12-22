@@ -45,12 +45,14 @@ whole tables as plain values at once. To add one: collect it in `Facts::read`
 this class a `fact` property.
 """
 import builtins
+from bisect import bisect_left
 import sys
 import weakref
 from collections import namedtuple
 from typing import TYPE_CHECKING
 
 from meltygui.core.rendering.keyed import keyed_as
+from meltygui.core.rendering.gui_links import KeyDiff, Relation, Run, changed_runs, relation, stands_for
 
 if TYPE_CHECKING:
     from meltygui.model.tree_model import Branch, Keys
@@ -473,3 +475,137 @@ class Source(_SourceMapping):
     def close(self):
         """End the reading thread. The next `ask` starts one again."""
         self.native.close()
+
+
+# --- links (core/rendering/gui_links.py) ---------------------------------------
+@stands_for(_SourceMapping)
+def code(value):
+    """What a view of a Source shows: its branch of the tree once someone reads the tree, else its text."""
+    file = getattr(value, 'file', value)
+    grown = file.grown
+    return file if grown is None else grown.under(getattr(value, 'key_path', ()))
+
+
+def text_of(value):
+    """The Source whose text `value` is a part of (a Source, a Scope, a Branch of a tree), or None."""
+    if isinstance(value, _SourceMapping):
+        return getattr(value, 'file', value)
+    tree = getattr(value, 'tree', None)
+    found = getattr(tree, 'source', None)
+    return found if isinstance(found, Source) else None
+
+
+def respan(spans, old, new, side):
+    """The runs between `new[0]` and `new[1]` after one of the two lists of lines changed (`side`),
+    from the runs before it: [(kind, low, high, low2, high2)] as `changed_runs` gives them. The
+    runs before the edit stand, the ones after it move by the lines it added, and only the
+    stretch between those is compared again. So a typed character costs the lines around it."""
+    was, now = old[side], new[side]
+    head, most = 0, min(len(was), len(now))
+    while head < most and was[head] == now[head]:
+        head += 1
+    tail = 0
+    while tail < most - head and was[len(was) - 1 - tail] == now[len(now) - 1 - tail]:
+        tail += 1
+    end, grew = len(was) - tail, len(now) - len(was)        # was[head:end] is what the edit replaced
+    low, high = 1 + 2 * side, 2 + 2 * side                  # where a run holds this side's lines
+    first, last = 0, len(spans)
+    while first < last and spans[first][high] < head:       # (a line that is the same lies between)
+        first += 1
+    while last > first and spans[last - 1][low] > end:
+        last -= 1
+    before, after = spans[:first], spans[last:]
+    start = (before[-1][2], before[-1][4]) if before else (0, 0)
+    stop = [after[0][1], after[0][3]] if after else [len(old[0]), len(old[1])]
+    stop[side] += grew
+    between = [(kind, i + start[0], j + start[0], k + start[1], l + start[1])
+               for kind, i, j, k, l in changed_runs(new[0][start[0]:stop[0]], new[1][start[1]:stop[1]])]
+    moved = [(kind, i + grew, j + grew, k, l) if side == 0 else (kind, i, j, k + grew, l + grew) for kind, i, j, k, l in after]
+    found = []
+    for kind, i, j, k, l in before + between + moved:
+        if found and found[-1][2] == i and found[-1][4] == k:
+            # It begins where the run before it ends: one run.
+            _, i, _, k, _ = found.pop()
+            kind = 'changed' if i < j and k < l else 'added' if k < l else 'removed'
+        found.append((kind, i, j, k, l))
+    return found
+
+
+@relation(lambda a, b: text_of(a) is not None and text_of(b) is not None)
+class TextDiff(Relation):
+    """Two texts. What a view of the text shows of it: the runs of lines that differ (lines are
+    buffer lines from 0; an added or removed run is empty on the side that lacks it). What a
+    view of the tree shows of it: the keys whose values differ. Both follow either text: the
+    runs at once (`respan`: an edit compares the lines around it again, not the files), the keys
+    once the tree has read it."""
+    # Lever: the most lines either text may have for its keys to be compared too (a walk of both trees per edit).
+    KEYED = 1500
+
+    def __init__(self, a, b):
+        Relation.__init__(self, text_of(a), text_of(b))
+        self.heads, self.lines, self.spans, self.runs = (None, None), [None, None], [], []
+        self.read, self.found = None, ()
+        for source in self.sides:
+            source.tree                     # the keys are compared too: both trees are read from here on
+            source.models.add(self)         # (and `feed` is told when one has been)
+
+    def feed(self):
+        """A text or its tree moved on (any thread): the next frame compares them again."""
+        from meltygui.core.windowing.glfw_utils import request_render
+        request_render()
+
+    def pairs(self):
+        a, b = self.sides
+        if not (getattr(a, 'loaded', True) and getattr(b, 'loaded', True)):
+            return ()
+        heads = a.head, b.head
+        if heads != self.heads:
+            moved = [side for side in (0, 1) if heads[side] != self.heads[side]]
+            old, new = self.lines, list(self.lines)
+            for side in moved:
+                new[side] = self.sides[side].text.split('\n')
+            self.spans = respan(self.spans, old, new, moved[0]) if len(moved) == 1 and old[0] is not None \
+                else changed_runs(new[0], new[1])
+            self.heads, self.lines = heads, new
+            self.runs = [(Run(a, i, j), Run(b, k, l), kind) for kind, i, j, k, l in self.spans]
+            self.read = None
+        now = a.grown.stamp, b.grown.stamp
+        if now != self.read:
+            self.read = now
+            keys = ()
+            if max(len(self.lines[0]), len(self.lines[1])) <= self.KEYED:
+                a.grown.sync(), b.grown.sync()
+                keys = KeyDiff(a.grown.top, b.grown.top).pairs()
+            self.keys = list(keys)
+            self.found = self.runs + self.keys
+        return self.found
+
+    def near(self, windows):
+        """The pairs that can show in a frame: the runs that reach into the lines a view of either
+        text has in sight (`windows(source)`: [(first, last)]), and the keys. The runs are in the
+        order of both texts: a bisection per window."""
+        found = self.pairs()
+        spans = self.spans
+        if len(spans) <= 24:
+            return found
+        keep = set()
+        for side, source in enumerate(self.sides):
+            low, high = 1 + 2 * side, 2 + 2 * side
+            for first, last in windows(source):
+                at = bisect_left(spans, first, key=lambda span: span[high])
+                while at < len(spans) and spans[at][low] <= last:
+                    keep.add(at)
+                    at += 1
+        return [self.runs[at] for at in sorted(keep)] + self.keys
+
+    def close(self):
+        Relation.close(self)
+        for source in self.sides:
+            source.models.discard(self)
+
+    @staticmethod
+    def implied(a, b):
+        """Two versions of one file (`Source(thing, at='launch')` beside `Source(thing)`), old then new."""
+        a, b = text_of(a), text_of(b)
+        return (a is not b and a.path is not None and a.path == b.path
+                and a.fixed and (not b.fixed or id(a) < id(b)))

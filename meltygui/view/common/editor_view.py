@@ -34,10 +34,11 @@ import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import _window, gui
+from meltygui.core.rendering.gui_links import Part, Run, parts
 from meltygui.editor import edit, keys, suggest, syntax
 from meltygui.editor.marks import problems, values, pause, given
 from meltygui.editor.suggest import ROWS
-from meltygui.editor.editor import Editor, FLASH
+from meltygui.editor.editor import Editor, FLASH, Pane
 from meltygui.editor.rows import Numbers
 from meltygui.editor.inline import inline, for_token, for_value
 from meltygui.editor.syntax import shift
@@ -46,6 +47,7 @@ from meltygui.model.editor_model import Analysis
 from meltygui.model.source_file_model import File, opened
 from meltygui.model.source_model import Source
 from meltygui.model.source_scope_model import Scope
+from meltygui.model.tree_model import Branch
 from meltygui.model.spell_model import Spelling
 from meltygui.state.editor_state import EditorState, LOADING
 import meltygui.core.windowing.window_constants as glfw
@@ -582,6 +584,145 @@ def pane(input_value, stamp=0, width=0., height=0., widgets=True, numbers=True, 
         trail(ed, name='trail', lines=tuple(rest), shift=ed.scroll_x, color=ed.look.ghost,
               left=ed.gutter, top=y + lh, width=max(width - ed.gutter - BAR, 1.), height=len(rest) * lh)
     return changed, ed
+
+
+# --- links ----------------------------------------------------------------
+def span_at(branch, at):
+    """(key, low, high) of entry `at` of a branch in the text as it is now, or None while the
+    tree is behind the text. Never reads the text: a frame asks this."""
+    tree = branch.tree
+    key = branch.keys()[at]
+    found = tree.source.native.tree_find(branch.at(), key)
+    where = None if found is None else tree.where(branch.path, key, found[0])
+    return None if where is None else (key, *where)
+
+
+def under(branch, index):
+    """The Part of the innermost key of `branch` whose code holds the offset `index`, or None.
+    The keys of a branch stand in the order of the text: a bisection per level."""
+    if branch.at() < 0:
+        return None
+    low, high = 0, len(branch)
+    while low < high:
+        middle = (low + high) // 2
+        found = span_at(branch, middle)
+        if found is None:
+            return None
+        if found[1] <= index:
+            low = middle + 1
+        else:
+            high = middle
+    at, inside = low - 1, None
+    while at >= 0:
+        found = span_at(branch, at)
+        if found is None or (inside is not None and found[1] != inside[1]):
+            break
+        key, start, end = inside = found
+        value = branch.get(key)         # (reading it is what makes the branch of a container)
+        kid = branch.kids.get(key)
+        if kid is not None:
+            deeper = under(kid, index)
+            if deeper is not None:
+                # An item of a tuple is a part of the nearest container that is not one, as a collection names it.
+                return Part(branch, (key,) + deeper.keys) if type(value) is tuple and deeper.anchor is kid else deeper
+        if start <= index < end and not (kid is not None and kid.kind in ('parameters', 'locals')):
+            return Part(kid) if kid is not None and type(value) is not tuple else Part(branch, (key,))
+        at -= 1                         # (a def's 'parameters' and 'locals' share its header: the def answers for it)
+    return None
+
+
+@parts(pane)
+class Code:
+    """Where the code of a Part stands in an editor: the value a key of its source's tree is
+    assigned, a branch's header, or a `Run` of the lines or characters of the text itself."""
+
+    @staticmethod
+    def shows(shown):
+        source = shown.value.source
+        return source if isinstance(source, Source) else None
+
+    @staticmethod
+    def lines(shown):
+        """(first, last) line of the text in sight: what a relation looks near (`TextDiff.near`)."""
+        ed, top = shown.value, shown.scroll[1]
+        return ed.rows.line(int(top // ed.lh)), ed.rows.line(int((top + shown.size[1]) // ed.lh) + 1)
+
+    @staticmethod
+    def span(ed, part):
+        """(low, high, whether they are lines) of `part` in the text of `ed`, or None."""
+        source, anchor, keys = ed.source, part.anchor, part.keys
+        if part.__class__ is Run:
+            return (part.low, part.high, part.lines) if anchor is source else None
+        if not isinstance(anchor, Branch) or anchor.tree.source is not source:
+            return None
+        if not keys:
+            if anchor.parent is None:
+                return None
+            anchor, keys = anchor.parent, (anchor.key,)
+        tree = anchor.tree
+        for key in keys[:-1]:
+            if key not in anchor.kids:
+                anchor.get(key)             # (reading it is what makes the branch of a container)
+            anchor = anchor.kids.get(key)
+            if anchor is None:
+                return None
+        found = source.native.tree_find(anchor.at(), keys[-1]) if anchor.at() >= 0 else None
+        where = None if found is None else tree.where(anchor.path, keys[-1], found[0])
+        return None if where is None else (*where, False)
+
+    @staticmethod
+    def what(shown, x, y):
+        ed = shown.value
+        source = ed.source
+        if ed.standin or not isinstance(source, Source) or source.grown is None or x < ed.gutter or y < 0.:
+            return None
+        row = int((y + shown.scroll[1]) // ed.lh)
+        if row >= ed.rows.count:
+            return None
+        line = ed.rows.line(row)
+        column = ed.column(line, x + ed.scroll_x - ed.cw * .5)
+        if column >= len(ed.doc.line(line)):
+            return None
+        return under(source.grown.top, ed.doc.index(line, column))
+
+    @staticmethod
+    def where(shown, part):
+        ed = shown.value
+        found = None if ed.standin else Code.span(ed, part)
+        if found is None:
+            return ()
+        low, high, lines = found
+        doc, rows, lh, top = ed.doc, ed.rows, ed.lh, -shown.scroll[1]
+        right = shown.size[0] - BAR
+        if lines:
+            if low >= high:
+                # An empty run: the line above the row the other side's lines would stand before.
+                y = top + (rows.row(low) if low < doc.lines else rows.count) * lh
+                return [(ed.gutter, y, right, y, True)]
+            return [(ed.gutter, top + rows.row(low) * lh, right, top + (rows.row(high - 1) + 1) * lh, not rows.hidden(low))]
+        (line, column), (last, end) = doc.place(low), doc.place(high)
+        first, final = rows.row(line), rows.row(last)
+        if rows.hidden(line):
+            # Folded away: the row of the fold that holds it.
+            return [(ed.gutter, top + first * lh, right, top + (first + 1) * lh, False)]
+        if first != final:
+            return [(ed.gutter, top + first * lh, right, top + (final + 1) * lh, True)]
+        left = max(ed.x(line, column) - ed.scroll_x, ed.gutter)
+        return [(left, top + first * lh, max(ed.x(last, end) - ed.scroll_x, left + 2.), top + (first + 1) * lh, True)]
+
+
+    @staticmethod
+    def reveal(shown, part):
+        """Bring the code of `part` into view: what folds hide it open, it is centred and flashed.
+        The caret goes there, as for any jump (`Pane.jump`)."""
+        ed = shown.value
+        found = None if ed.standin else Code.span(ed, part)
+        if found is None or ed.later is None:
+            return False
+        low, _, lines = found
+        line, column = (min(low, ed.doc.lines - 1), 0) if lines else ed.doc.place(low)
+        Pane(ed).jump(ed.numbers.number(line), column=column)
+        return True
 
 
 # --- popovers -------------------------------------------------------------

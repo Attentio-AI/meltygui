@@ -21,6 +21,7 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+from meltygui.core.rendering import gui_links
 
 
 
@@ -261,6 +262,7 @@ class RetainedGui:
         self.focus = Focus(self)
         from meltygui.core.rendering.gui_layout_prototype import GuiGeometry
         self.geometry = GuiGeometry(self)
+        self.links = gui_links.Links(self)
         # Runs one view execution natively over these same dictionaries and
         # calls the hooks below (_layout_begin, _background, ...) for the rest.
         from meltygui.core.rendering._gui_native import Executor
@@ -1612,6 +1614,9 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        # What the views in sight show in common, joined over them (gui_links.py). Lever: gui_links.ON.
+        if gui_links.ON:
+            self.links.present(dl, origin)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)

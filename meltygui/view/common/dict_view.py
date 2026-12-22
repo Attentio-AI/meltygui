@@ -50,6 +50,7 @@ from meltygui.core.conversion.dict_conversion import DictConversion
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
+from meltygui.core.rendering.gui_links import ELSEWHERE, Part, container, parts, route
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
@@ -334,6 +335,8 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     wide = max(width - split - BAR - PAD, 1.)
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
     line = _pitch(rows.top.deepest)
+    # (What the rows were laid out with, for who asks where a row is: `Rows` below, gui_links.py.)
+    rows.line, rows.split, rows.wide = line, split, wide
     tall = line - 2. * GAP
     arrow = ARROW * line / ROW
     changed = False
@@ -404,3 +407,187 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, table.outline, 3.)
     rows.value = rows.top.value
     return changed, rows.value
+
+
+# --- links ------------------------------------------------------------------
+def below(node, index):
+    """The row of entry `index` of an open dict, counted from the dict's first row."""
+    at = bisect_right(node.order, index - 1)
+    if not at:
+        return index
+    last = node.order[at - 1]
+    return index + node.starts[at - 1] - last + node.open[last].rows
+
+
+def opened(top):
+    """(node, row of its first key) of every open dict, outermost first."""
+    found = [(top, 0)]
+    for node, base in found:
+        for at, index in enumerate(node.order):
+            found.append((node.open[index], base + node.starts[at] + 1))
+    return found
+
+
+def holds(value, anchor, left):
+    """Whether the container `anchor` is `value` or inside it: asked of a closed branch, so a
+    part of it is found at the branch's row. `left` is how many items may still be looked at."""
+    stack = [value]
+    while stack and left > 0:
+        value = stack.pop()
+        if container(value) is anchor:
+            return True
+        how = keyed(value.__class__)
+        if how is None:
+            continue
+        try:
+            keys = how.keys(value)
+            left -= len(keys)
+            for key in keys[:left] if left < 0 else keys:
+                item = how.get(value, key)
+                if keyed(item.__class__) is not None:
+                    stack.append(item)
+        except Exception:
+            continue
+    return False
+
+
+@parts(draw_collection)
+class RowParts:
+    """Where the items of a collection are drawn: each key of each open dict has a row. A key
+    under a closed branch is found at that branch's row."""
+    # Lever: how many items of the closed branches are searched for a part before giving up.
+    SEARCH = 4000
+
+    @staticmethod
+    def rows(shown):
+        tree = shown.state('tree')
+        rows = getattr(tree, 'rows', None)
+        return rows if rows is not None and hasattr(rows, 'line') else None
+
+    @staticmethod
+    def what(shown, x, y):
+        rows = RowParts.rows(shown)
+        if rows is None or y < 0.:
+            return None
+        found = rows.window(int((y + shown.scroll[1]) // rows.line), 1)
+        if not found:
+            return None
+        return RowParts.part(*found[0][1:])
+
+    @staticmethod
+    def part(node, index):
+        keys = (node.keys[index],)
+        # An item of a tuple is a part of the nearest container that is not one.
+        while type(node.value) is tuple and node.parent is not None:
+            keys, node = (node.path[-1],) + keys, node.parent
+        return Part(container(node.value), keys)
+
+    @staticmethod
+    def sight(shown):
+        """The Part of every row in view."""
+        rows = RowParts.rows(shown)
+        if rows is None:
+            return ()
+        first = int(shown.scroll[1] // rows.line)
+        return [RowParts.part(node, index) for _, node, index in rows.window(first, int(shown.size[1] // rows.line) + 2)]
+
+    @staticmethod
+    def where(shown, part):
+        rows = RowParts.rows(shown)
+        if rows is None or part.__class__ is not Part:
+            return ()
+        row, exact = RowParts.locate(shown, rows, part)
+        if row is None:
+            return ()
+        keys = part.keys
+        top = row * rows.line - shown.scroll[1]
+        # The whole row, key and value: a ribbon ends at its side, not across its key.
+        return [(0., top, shown.size[0], top + rows.line, exact)]
+
+    @staticmethod
+    def locate(shown, rows, part):
+        """(row, exact) of a part among the rows as they are open now, or (None, False)."""
+        anchor, keys = part.anchor, part.keys
+        found = route(container(rows.top.value), anchor)
+        if found is ELSEWHERE:
+            return None, False
+        if found is not None:
+            return RowParts.follow(rows.top, 0, found + keys)
+        return RowParts.find(shown, rows, anchor, keys)
+
+    @staticmethod
+    def reveal(shown, part):
+        """Bring the row of `part` into view: the closed branches above it open, and the rows
+        scroll until it shows."""
+        rows = RowParts.rows(shown)
+        if rows is None or part.__class__ is not Part:
+            return False
+        row = None
+        for _ in range(64):
+            row, exact = RowParts.locate(shown, rows, part)
+            if row is None:
+                return False
+            if exact or rows.flip(row) is None:
+                break
+        shown.state('tree').flipped = sorted(rows.flipped, key=repr)
+        top, line, height = shown.scroll[1], rows.line, shown.size[1]
+        cache = shown.cache
+        if row * line < top or (row + 1) * line > top + height:
+            reach = max(rows.count * line - height, 0.)
+            cache.states[shown.node].scroll_offset = (0., min(max(row * line - (height - line) * .5, 0.), reach))
+        cache.graph.invalidate_node(shown.node)
+        if cache.request_frame:
+            cache.request_frame()
+        return True
+
+    @staticmethod
+    def follow(node, base, keys):
+        """(row, exact) of the keys `keys` from an open dict down, whose first row is `base`: the
+        row of the last key, or of the closed branch on the way that holds it."""
+        row = None
+        for at, key in enumerate(keys):
+            try:
+                index = node.keys.index(key)
+            except (ValueError, LookupError):
+                return None, False
+            row = base + below(node, index)
+            if at + 1 < len(keys):
+                if index not in node.open:
+                    return row, False
+                node, base = node.open[index], row + 1
+        return row, True
+
+    @staticmethod
+    def find(shown, rows, anchor, keys):
+        """(row, exact) of a part whose container says nothing of where it is: the container is
+        looked for among the open dicts, then inside the closed ones (kept until a view runs)."""
+        nodes = opened(rows.top)
+        for node, base in nodes:
+            if type(node.value) is not tuple and container(node.value) is anchor:
+                if keys:
+                    return RowParts.follow(node, base, keys)
+                return (base - 1, True) if base else (None, False)      # (the top has no row of its own)
+        if keyed(anchor.__class__) is None:
+            return None, False          # nothing with rows of its own: no branch holds it
+        stamp = shown.cache.executor.runs, id(rows.top), rows.count
+        if getattr(rows, 'sought', None) != stamp:
+            rows.sought, rows.memo = stamp, {}
+        if id(anchor) not in rows.memo:
+            row, left = None, RowParts.SEARCH
+            for node, base in nodes:
+                for index, key in enumerate(node.keys):
+                    if index in node.open:
+                        continue
+                    item = node.item(key)
+                    if item is MISSING or keyed(item.__class__) is None or type(item) is tuple:
+                        continue
+                    left -= 1
+                    if holds(item, anchor, min(left, 400)):
+                        row = base + below(node, index), container(item) is anchor
+                        break
+                if row is not None or left <= 0:
+                    break
+            rows.memo[id(anchor)] = row
+        row = rows.memo[id(anchor)]
+        # (The closed branch is the thing itself only when the branch was asked for, not a key of it.)
+        return (row[0], row[1] and not keys) if row is not None else (None, False)

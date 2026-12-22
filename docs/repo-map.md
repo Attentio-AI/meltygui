@@ -12,6 +12,7 @@ the frame sequence and [Contributing](../CONTRIBUTING.md) for ownership.
 | `@gui` and `@os_window` | `core/rendering/gui_prototype.py`, `core/rendering/retained_gui_prototype.py`, `native/gui_prototype/src/` |
 | Views opened with `os_window=True` | `core/rendering/gui_child_window.py`, `core/rendering/gui_window_prototype.py`, `tests/test_gui_window_prototype.py` |
 | Rows, columns and tiles | `core/rendering/gui_layout_prototype.py`, `core/layout/edge_constraints.py`, `view/common/tiles_view.py` |
+| Links between views (experiment) | `core/rendering/gui_links.py`, the `# --- links` sections of `view/common/editor_view.py`, `view/common/dict_view.py` and `model/source_model.py`, `tests/test_gui_links.py`, `examples/gui_links.py` |
 | `@save` and saved sessions | `core/runtime/app_save.py`, `core/runtime/app_session.py`, `core/conversion/load_save_v2.py` |
 | `Source` and `Source.tree` | `model/source_model.py`, `model/source_file_model.py`, `model/tree_model.py`, `native/source/src/` |
 | The code editor | `view/common/editor_view.py`, `editor/editor.py`, `editor/keys.py`, `editor/suggest.py`, `model/editor_model.py` |

@@ -11,6 +11,7 @@ from meltygui.core.rendering.gui_any import is_default_for as is_default_for
 from meltygui.core.rendering.shaped import Shaped as Shaped
 from meltygui.core.rendering.keyed import Keyed as Keyed
 from meltygui.core.rendering.keyed import keyed_as as keyed_as
+from meltygui.core.rendering.gui_links import relate as relate
 
 
 def draw_any(input_value=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ..., **arguments) -> tuple:
