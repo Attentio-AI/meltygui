@@ -67,6 +67,7 @@ class ImGuiInput:
         self.text = ()
         self.sample = None
         self.serial = 0
+        self.on_scroll = None
         self.active = set()
         # The views of `active` with a window ImGui owns (a combo's list, a popup): `hit`.
         self.floats = set()
@@ -349,6 +350,11 @@ class ImGuiInput:
         self.pressed_keys = frozenset(i for i, down in enumerate(keys) if down) if any(keys) else _NO_KEYS
         modifiers = tuple(getattr(io, 'key_' + name) for name in ('ctrl', 'shift', 'alt', 'super'))
         wheel = (io.mouse_wheel, io.mouse_wheel_horizontal)
+        # An immediate host can route vertical motion before either viewport chooses its rows.
+        on_scroll, self.on_scroll = self.on_scroll, None
+        if wheel[0] and on_scroll and not any(buttons):
+            if on_scroll(self.owner(self.hit(position), SCROLL), -wheel[0] * 40.):
+                wheel = (0., wheel[1])
         scrolled = any(wheel) and not any(buttons) and self.cache.scroll_at(position, (-wheel[1]*40., -wheel[0]*40.))
         if scrolled:
             wheel = (0., 0.)
