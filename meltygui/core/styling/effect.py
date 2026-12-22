@@ -80,6 +80,7 @@ GIVEN = f'''#version 330 core
 in vec2 Pos; in vec4 Color;
 uniform vec4 rect; uniform vec4 corners; uniform vec2 whole; uniform vec2 pointer; uniform float time;
 uniform sampler2D backdrop;
+uniform sampler2D underlay; uniform vec4 underlayMap; uniform int underlaid;
 layout(location=0) out vec4 Out;
 vec2 size; vec2 mouse;
 float shape(vec2 q) {{
@@ -96,7 +97,14 @@ vec2 normal(vec2 q) {{
 }}
 vec4 behind(vec2 q) {{
     vec2 at = (q + rect.xy) / whole;
-    return texture(backdrop, vec2(at.x, 1.0 - at.y));
+    if (underlaid == 0) return texture(backdrop, vec2(at.x, 1.0 - at.y));
+    // Experiment (glass-replay): a floating window. The layers under it (texture.rs: `compose_under`,
+    // out to a margin past its edge), and over them what the window itself drew so far.
+    vec2 under = (q + rect.xy + underlayMap.xy) / underlayMap.zw;
+    vec4 below = texture(underlay, vec2(under.x, 1.0 - under.y));
+    if (at.x < 0.0 || at.y < 0.0 || at.x > 1.0 || at.y > 1.0) return below;
+    vec4 own = texture(backdrop, vec2(at.x, 1.0 - at.y));
+    return own + below * (1.0 - own.a);
 }}
 vec4 behind(vec2 q, float blur) {{
     vec4 sum = behind(q);

@@ -1535,6 +1535,16 @@ def recorder(base):
                 styles.seat(self)
             return ended
 
+    # Experiment (glass-replay): a floating window's draw list begins with the layers under it.
+    styled = Capture.begin_view
+
+    def begin_view(self, width, height, x, y, label):
+        route = styled(self, width, height, x, y, label)
+        if self.portal:
+            self.styles().owner.underlay.begin(self)
+        return route
+    Capture.begin_view = begin_view
+
     return Capture
 
 

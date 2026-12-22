@@ -275,6 +275,8 @@ struct LookProgram {
     rect: i32, corners: i32, pass: i32, pointer: i32, time: i32,
     values: Vec<(i32, usize)>,
     backdrop: i32,
+    // Experiment (glass-replay): the layers under a floating window (`compose_under`).
+    underlay: i32, underlay_map: i32, underlaid: i32,
 }
 // The pass's vertex stage with the position handed on: a body's `p` is pixels of the pass.
 const VERTEX_LOOK: &str = "#version 330 core
@@ -300,10 +302,13 @@ struct LookPass {
     behind: bool,
     dirty: (i32, i32, i32, i32),
     unit: Option<(i32, i32)>,
+    // Experiment (glass-replay): the pass is a floating window's, with the layers under it on the
+    // third unit: the margin around the pass in that texture, and the texture's size.
+    under: Option<(f32, f32, f32, f32)>,
 }
 impl LookPass {
     // A pass begins with all of it to copy: the clear is what is behind its first shape.
-    fn new(behind: bool, w: i32, h: i32) -> Self { Self { program: None, behind, dirty: (0, 0, w, h), unit: None } }
+    fn new(behind: bool, w: i32, h: i32) -> Self { Self { program: None, behind, dirty: (0, 0, w, h), unit: None, under: None } }
     // A command drew in this scissor rectangle (x, y from the bottom, width, height).
     fn drew(&mut self, x: i32, y: i32, w: i32, h: i32) {
         let d = self.dirty;
@@ -376,6 +381,11 @@ pub struct TextureCache {
     look_programs: HashMap<u32, Option<LookProgram>>,
     look_vertex: u32,
     backdrop: Option<Target>,
+    // Experiment (glass-replay): the layers under each floating window whose effect reads `behind`
+    // (`underlay`: the margin, then each layer with where it is in the window and the part of it
+    // that shows), and the texture they are composed into (`compose_under`).
+    underlays: HashMap<u64, (i32, Vec<(u64, f32, f32, (f32, f32, f32, f32))>)>,
+    unders: HashMap<u64, Target>,
     pointers: HashMap<u64, (f32, f32)>,
     started: std::time::Instant,
 }
@@ -515,6 +525,8 @@ impl TextureCache {
                 look_programs: HashMap::default(),
                 look_vertex: 0,
                 backdrop: None,
+                underlays: HashMap::default(),
+                unders: HashMap::default(),
                 pointers: HashMap::default(),
                 started: std::time::Instant::now(),
             };
@@ -923,7 +935,23 @@ impl TextureCache {
     pub(crate) fn image(&self, id: u64) -> Option<(u32, i32, i32)> {
         self.targets.get(&id).map(|t| (t.tex, t.w, t.h))
     }
+    /// Experiment (glass-replay). The layers under the floating window `id`, bottom first: each a
+    /// view with a texture, where it is in the window's own pixels and the part of it that shows
+    /// there (left, top, right, bottom). `behind` then reads them under what the window drew, out
+    /// to `margin` pixels past its edge. No layers: the window holds only its own pixels again.
+    #[pyo3(signature=(id, margin=0, layers=None))]
+    fn underlay(&mut self, id: u64, margin: i32, layers: Option<Vec<(u64, f32, f32, (f32, f32, f32, f32))>>) {
+        match layers {
+            Some(layers) => { self.underlays.insert(id, (margin.clamp(0, 512), layers)); }
+            None => {
+                self.underlays.remove(&id);
+                if let Some(t) = self.unders.remove(&id) { unsafe { t.delete(); } }
+            }
+        }
+    }
     fn remove(&mut self, id: u64) {
+        self.underlays.remove(&id);
+        if let Some(t) = self.unders.remove(&id) { unsafe { t.delete(); } }
         self.looks.remove(&id);
         self.pointers.remove(&id);
         self.packets.remove(&id);
@@ -982,6 +1010,8 @@ impl TextureCache {
                 t.delete();
             }
             if let Some(t) = self.backdrop.take() { t.delete(); }
+            for (_, t) in self.unders.drain() { t.delete(); }
+            self.underlays.clear();
             for (_, program) in self.look_programs.drain() {
                 if let Some(program) = program { glDeleteProgram(program.id); }
             }
@@ -1075,6 +1105,7 @@ impl TextureCache {
             rect: at("rect"), corners: at("corners"), pass: at("whole"), pointer: at("pointer"), time: at("time"),
             values: uniforms.iter().map(|(name, count)| (at(name), *count)).collect(),
             backdrop: at("backdrop"),
+            underlay: at("underlay"), underlay_map: at("underlayMap"), underlaid: at("underlaid"),
         })
     }
     /// Draw one effect command of the pass `w` by `h` that is being accumulated (and is bound): the
@@ -1113,6 +1144,13 @@ impl TextureCache {
         if pass.program != Some(row.program) {
             glUseProgram(program.id);
             if program.backdrop >= 0 { glUniform1i(program.backdrop, 1); }
+            if program.underlaid >= 0 {
+                glUniform1i(program.underlaid, pass.under.is_some() as i32);
+                if let Some((x, y, uw, uh)) = pass.under {
+                    glUniform1i(program.underlay, 2);
+                    glUniform4f(program.underlay_map, x, y, uw, uh);
+                }
+            }
             glUniform2f(program.size, w as f32, h as f32);
             glUniform1i(program.melty, self.packed as i32);
             glUniform2f(program.hdr, self.hdr.0, self.hdr.1);
@@ -1146,6 +1184,70 @@ impl TextureCache {
         glDrawElementsBaseVertex(4, count, 0x1405, (offset * 4) as *const c_void, base);
         if pass.behind { pass.drew(clip.0, clip.1, clip.2, clip.3); }
         true
+    }
+    /// Experiment (glass-replay). Compose the layers under the window `id` (`underlay`) into a
+    /// texture of its own: the window's rectangle and its margin around it, premultiplied, drawn
+    /// by the pass's own program as `replay` set it up. The pass (`fbo`, `w` by `h`) is bound again
+    /// and the texture is left on the third unit for `behind`. Returns what `draw_look` hands a
+    /// program (the margin, the texture's size) and the host's texture and sampler of that unit.
+    #[allow(clippy::type_complexity)]
+    unsafe fn compose_under(&mut self, id: u64, w: i32, h: i32, fbo: u32) -> PyResult<Option<((f32, f32, f32, f32), (i32, i32))>> {
+        let (margin, layers) = match self.underlays.get(&id) {
+            Some((margin, layers)) => (*margin, layers.clone()),
+            None => return Ok(None),
+        };
+        let (uw, uh) = (w + 2 * margin, h + 2 * margin);
+        if !self.unders.get(&id).is_some_and(|t| t.w == uw && t.h == uh) {
+            if let Some(old) = self.unders.remove(&id) { old.delete(); }
+            let made = Target::new(uw, uh, self.format)?;
+            self.unders.insert(id, made);
+        }
+        let (texture, target) = match self.unders.get(&id) {
+            Some(t) => (t.tex, t.fbo),
+            None => return Ok(None),
+        };
+        glBindFramebuffer(FB, target);
+        glViewport(0, 0, uw, uh);
+        glUniform2f(self.size_loc, uw as f32, uh as f32);
+        glDisable(0x0C11);
+        glClearColor(0., 0., 0., 0.);
+        glClear(0x4000);
+        glEnable(0x0C11);
+        glUniform1i(self.resolve_loc, 0);
+        glUniform1i(self.atlas_loc, 0);
+        let indices: [u32; 6] = [0, 1, 2, 0, 2, 3];
+        glBufferData(ELEMENT, 24, indices.as_ptr().cast(), 0x88E0);
+        let m = margin as f32;
+        for (layer, x, y, clip) in &layers {
+            let Some(image) = self.targets.get(layer) else { continue; };
+            if image.fbo == 0 { continue; }
+            let (left, top) = ((*x + 0.5).floor() + m, (*y + 0.5).floor() + m);
+            let (clip_left, clip_top) = ((clip.0 + m).floor().max(0.), (clip.1 + m).floor().max(0.));
+            let (right, bottom) = ((clip.2 + m).ceil().min(uw as f32), (clip.3 + m).ceil().min(uh as f32));
+            if right <= clip_left || bottom <= clip_top { continue; }
+            let (iw, ih) = (image.w as f32, image.h as f32);
+            let mut vertices = [0_u8; 80];
+            for (i, (px, py, u, v)) in [(left, top, 0_f32, 1_f32), (left + iw, top, 1., 1.),
+                (left + iw, top + ih, 1., 0.), (left, top + ih, 0., 0.)].into_iter().enumerate() {
+                for (j, f) in [px, py, u, v].into_iter().enumerate() {
+                    vertices[i * 20 + j * 4..i * 20 + j * 4 + 4].copy_from_slice(&f.to_ne_bytes());
+                }
+                vertices[i * 20 + 16..i * 20 + 20].fill(255);
+            }
+            glBufferData(ARRAY, 80, vertices.as_ptr().cast(), 0x88E0);
+            glScissor(clip_left as i32, uh - bottom as i32, (right - clip_left) as i32, (bottom - clip_top) as i32);
+            glBindTexture(TEX, image.tex);
+            glDrawElementsBaseVertex(4, 6, 0x1405, ptr::null(), 0);
+        }
+        glBindFramebuffer(FB, fbo);
+        glViewport(0, 0, w, h);
+        glUniform2f(self.size_loc, w as f32, h as f32);
+        glActiveTexture(0x84C2);
+        let host = (integer(0x8069), integer(0x8919));
+        glBindSampler(2, 0);
+        glBindTexture(TEX, texture);
+        glActiveTexture(0x84C0);
+        Ok(Some(((m, m, uw as f32, uh as f32), host)))
     }
     /// Draw the `at`th command of `extra`: the reach of the ground of a view this pass draws as a
     /// texture (shared_replay.rs: `reaches`). Its indices and vertices were uploaded after
@@ -1246,6 +1348,9 @@ impl TextureCache {
             glBindBuffer(ELEMENT, self.ebo);
             glBindSampler(0, 0);
             glEnable(0x0C11);
+            // Experiment (glass-replay): a floating window's `behind` reads the layers under it.
+            let beneath = self.compose_under(id, w, h, scratch_fbo)?;
+            let layered = beneath.map(|(map, _)| map);
             if self.shared {
                 let packet = self.flatten(id, (0.,0.), (0.,0.,w as f32,h as f32), false)?;
                 for (node,_,_) in &packet.spans {
@@ -1263,6 +1368,7 @@ impl TextureCache {
                 } else {None};
                 let mut sampling=false;
                 let mut looks = LookPass::new(false, w, h);
+                looks.under = layered;
                 if !packet.looks.is_empty() {
                     let wanted: Vec<(u64, u32)> = packet.looks.iter().map(|(node, row, _, _)| (*node, *row)).collect();
                     looks.behind = self.ready_looks(&wanted, w, h)?;
@@ -1309,6 +1415,7 @@ impl TextureCache {
                 self.end_looks(&mut looks);
             } else {
             let mut looks = LookPass::new(false, w, h);
+            looks.under = layered;
             // What goes under the ground of the views this one draws as textures, past their
             // rectangles: drawn by this pass, before each texture. A surface with no effect has none.
             let under = if self.looks.is_empty() { Vec::new() } else { self.reaches(id, (0., 0., w as f32, h as f32)) };
@@ -1434,6 +1541,12 @@ impl TextureCache {
                 }
             }
             self.end_looks(&mut looks);
+            }
+            if let Some((_, (texture, sampler))) = beneath {
+                glActiveTexture(0x84C2);
+                glBindTexture(TEX, texture as u32);
+                glBindSampler(2, sampler as u32);
+                glActiveTexture(0x84C0);
             }
             // Resolve premultiplied accumulation to straight-alpha ImGui textures.
             // This prevents double-multiplication at nested cache boundaries.

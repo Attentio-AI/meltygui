@@ -20,6 +20,7 @@ from meltygui.core.rendering.gui_prototype import (
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
+from meltygui.core.rendering import glass_underlay
 from meltygui.core.rendering.keyed import KeyPath
 
 
@@ -230,6 +231,8 @@ class RetainedGui:
         # The relative styles of this surface (`@style`, core/styling/relative_style.py): it makes the
         # captures, which hand their draw lists to it, and moves a tint with its level.
         self.levels = relative_style.Styles(self)
+        # Experiment (glass-replay): what a floating window's `behind` reads (glass_underlay.py).
+        self.underlay = glass_underlay.Underlay(self)
         self.states = {}
         self.backgrounds = {}
         self.texture_refs = {}
@@ -1223,7 +1226,7 @@ class RetainedGui:
             # The complete bottom-up replay, including one save/restore of host
             # GL state for the batch, runs natively. Views still executing are
             # skipped: their packets are incomplete.
-            touched = self.graph.compose(self.gpu, self.backgrounds, self.stack)
+            touched = self.underlay.compose()
             if len(self.levels.programs) >= self.levels.next_trim and not self.stack:
                 self.levels.trim()
             tiles = self.scroll_tiles
@@ -1344,6 +1347,8 @@ class RetainedGui:
         for _ in range(limit):
             dirty = [node for node in self.graph.dirty_nodes() if node not in self.geometry.frozen]
             if not dirty:
+                if self.graphics and self.underlay.stale():
+                    continue
                 break
             for node in dirty:
                 if self.graph.dirty(node):
