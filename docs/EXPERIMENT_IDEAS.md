@@ -86,6 +86,17 @@ binding each interpreter loads. Keep writable data isolated.
   matching dependencies. Prior briefs are in `melty-widget-waves`.
   Try plain list calls and item renderers before settling the list API.
   The reference controls live in [widget_designs.py](../examples/widget_designs.py).
+- **Links as data.** In `meltygui-links-data-fable` relations are plain
+  values ([link_model.py](../meltygui/model/link_model.py)) and an overlay
+  finds their ends in the views on screen
+  ([gui_links.py](../meltygui/core/rendering/gui_links.py)). Run
+  `.venv/bin/python examples/gui_diff_ribbons.py`, then the unchanged
+  `examples/gui_editor_tree.py`. Hover a value, drag it, scroll one side
+  and middle-click a linked part. `examples/gui_links_for_nothing.py`
+  shows what is left without the editor's and the collection's answers.
+  Open: equal small numbers are one object until one is edited, bands
+  crowd a narrow gap when the sides are far apart, and every link in
+  sight is found again each frame.
 - **Guidance.** Give independent authors the same everyday task.
   Preserve their first attempts without coaching. Vary one example
   between runs. Check repeated labels, reordered data, two instances,

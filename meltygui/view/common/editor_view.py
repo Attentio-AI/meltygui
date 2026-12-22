@@ -33,6 +33,7 @@ from collections import namedtuple
 import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
+from meltygui.core.rendering import gui_links
 from meltygui.core.rendering.gui_prototype import _window, gui
 from meltygui.editor import edit, keys, suggest, syntax
 from meltygui.editor.marks import problems, values, pause, given
@@ -1527,6 +1528,53 @@ def colour_hex(input_value: str, width=0., height=0.):
     quote = input_value[0]
     return _swatch(input_value, width, height, rgb,
                    lambda picked: quote + '#' + ''.join(f'{int(part * 255 + .5):02x}' for part in picked) + quote)
+
+
+# --- places: where characters of the text are, for links drawn between views (core/rendering/gui_links.py) ---
+def shows(view, root):
+    """The running editor of `view` when its text is `root`'s: the source, its file, or a scope of that file."""
+    ed = getattr(view.state.state, 'editor', None)
+    if ed is None or ed.standin or ed.pane is None or root is None:
+        return None
+    return ed if getattr(root, 'file', root) is getattr(ed.source, 'file', ed.source) else None
+
+
+@gui_links.where(draw_editor)
+def text_where(view, place):
+    """Characters `place.span` of the text: the box around them on one row, the rows from the first to
+    the last over several, the gap above a row for an empty span at a line's start. A folded line
+    is its fold's row."""
+    ed = shows(view, place.root)
+    if ed is None or place.path or place.span is None:
+        return None
+    doc, size = ed.doc, ed.doc.size
+    low = min(max(place.span[0], 0), size)
+    high = min(max(place.span[1], low), size)
+    scroll, right = ed.pane.scroll_offset[1], view.width - BAR
+    (first, column), (last, end) = doc.place(low), doc.place(high)
+    top, bottom = ed.rows.row(first) * ed.lh - scroll, ed.rows.row(last) * ed.lh - scroll
+    if low == high and not column:
+        return [(ed.gutter, top, right, top)]
+    if ed.rows.hidden(first) and top == bottom:
+        return [(ed.gutter, top, right, top + ed.lh)]         # inside a fold: the fold's row, not a column of it
+    if first == last:
+        left = max(ed.x(first, column) - ed.scroll_x, ed.gutter)
+        return [(left, top, max(ed.x(last, end) - ed.scroll_x, left + 2.), top + ed.lh)]
+    return [(ed.gutter, top, right, max(bottom + ed.lh * bool(end), top + ed.lh * (bottom == top)))]
+
+
+@gui_links.at(draw_editor)
+def text_at(view, x, y):
+    """The character under a point of the editor, as an empty span of its text."""
+    ed = shows(view, view.value)
+    if ed is None or x >= view.width - BAR:
+        return None
+    scroll = ed.pane.scroll_offset[1]
+    if y + scroll >= ed.rows.count * ed.lh:
+        return None
+    line, column = ed.spot(max(x, ed.gutter), y, scroll)      # (the gutter: the line's first character)
+    offset = ed.doc.index(line, column)
+    return (), (offset, offset)
 
 
 # The icon picker registers itself for 'icon' tokens (it reads this module's look and font, so it is imported last).

@@ -48,10 +48,12 @@ import meltygui_imgui as imgui
 
 from meltygui.core.conversion.dict_conversion import DictConversion
 from meltygui.core.input import mouse_cursor
+from meltygui.core.rendering import gui_links
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
+from meltygui.model import link_model
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
 GAP = 2.                         # space above and below a row's value
@@ -333,7 +335,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     split = max(width * SPLIT, NARROW)
     wide = max(width - split - BAR - PAD, 1.)
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
-    line = _pitch(rows.top.deepest)
+    line = rows.pitch = _pitch(rows.top.deepest)       # (kept for `row_where`: asked outside a body, under another font)
     tall = line - 2. * GAP
     arrow = ARROW * line / ROW
     changed = False
@@ -404,3 +406,63 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, table.outline, 3.)
     rows.value = rows.top.value
     return changed, rows.value
+
+
+# --- places: where an item's row is, for links drawn between views (core/rendering/gui_links.py) ---
+def row_of(rows, path, span=None):
+    """(row, rows it covers) of the item at `path`: its own row, or the row of the nearest branch
+    above it that is closed. With `span`, the rows of entries low..high of the dict at `path`
+    (none for an empty span: the gap above entry `low`). None when the keys are gone."""
+    node, row = rows.top, 0
+    for depth, key in enumerate(path):
+        try:
+            index = node.keys.index(key)
+        except ValueError:
+            return None
+        row += index + sum(node.open[at].rows for at in node.order if at < index)
+        child = node.open.get(index)
+        if child is None:
+            return row, 1
+        if depth == len(path) - 1 and span is None:
+            return row, 1 + child.rows
+        node, row = child, row + 1
+    if span is None:
+        return None
+    def before(index):
+        return index + sum(node.open[at].rows for at in node.order if at < index)
+    low, high = (min(max(index, 0), len(node.keys)) for index in span)
+    return row + before(low), before(high) - before(low)
+
+
+def listed(view):
+    rows = view.state.tree.rows if view.state.tree is not None else None
+    return rows if rows is not None and getattr(rows, 'pitch', 0.) else None
+
+
+@gui_links.where(draw_collection)
+def row_where(view, place):
+    """The row of an item, across the view; a closed branch stands in for what is inside it."""
+    rows = listed(view)
+    if rows is None or view.value is not place.root:
+        return None
+    if place.span is not None and not place.path and link_model.textual(place.root):
+        return None             # characters of a text, not entries: the editor's to answer
+    found = row_of(rows, place.path, place.span)
+    if found is None:
+        return None
+    top = found[0] * rows.pitch - view.state.scroll_offset[1]
+    return [(0., top, view.width - BAR, top + found[1] * rows.pitch)]
+
+
+@gui_links.at(draw_collection)
+def row_at(view, x, y):
+    """The item whose row is under a point of the view."""
+    rows = listed(view)
+    if rows is None:
+        return None
+    row = int((y + view.state.scroll_offset[1]) // rows.pitch)
+    found = rows.window(row, 1) if row >= 0 else None
+    if not found or found[0][0] != row:
+        return None
+    _, node, index = found[0]
+    return node.path + (node.keys[index],), None

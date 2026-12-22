@@ -21,6 +21,7 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+from meltygui.core.rendering import gui_links
 
 
 
@@ -261,6 +262,8 @@ class RetainedGui:
         self.focus = Focus(self)
         from meltygui.core.rendering.gui_layout_prototype import GuiGeometry
         self.geometry = GuiGeometry(self)
+        # The links between views that show related values (gui_links.py), drawn after them in `present`.
+        self.links = gui_links.Links(self)
         # Runs one view execution natively over these same dictionaries and
         # calls the hooks below (_layout_begin, _background, ...) for the rest.
         from meltygui.core.rendering._gui_native import Executor
@@ -619,7 +622,9 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            linked = None
             if key.__class__ is KeyPath:
+                linked = key.parts          # which item of its collection the view shows (gui_links.py)
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
@@ -833,6 +838,8 @@ class RetainedGui:
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
             pending, dirty = flags & 1, flags & 2
+            if linked is not None:
+                self.links.keyed(node, parent, linked)
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
                     and levels.call(node, around)):
                 graph.invalidate_node(node)
@@ -897,6 +904,8 @@ class RetainedGui:
                     self.cursors[node] = cursor
                 self.associate(func, node)
                 self.associate(me[0], node)
+                if func in gui_links.WHERE:
+                    self.links.answering.add(node)
 
             if popup:
                 self.focus.push(identity_handle, node, parent)
@@ -1398,6 +1407,7 @@ class RetainedGui:
             self.fresh.discard(node)
             self.root_ids.discard(node)
             self.levels.retire(node)
+            self.links.retire(node)
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""
@@ -1612,6 +1622,7 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        self.links.paint(dl, origin)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
@@ -1699,6 +1710,7 @@ class RetainedGui:
             self.geometry._snapshot_value = self.geometry._snapshot_stamp = None
             self.geometry.native = None
             self.geometry.cache = None
+            self.links.cache = None
             self.renderers.clear()
             for binding in self.bindings.values(): binding.native.clear()
             self.bindings.clear()
