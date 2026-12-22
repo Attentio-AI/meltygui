@@ -7,6 +7,25 @@ both native extensions.
 
 ## Setup
 
+For sibling worktrees, use the main checkout as a seed. Run the first
+command in a new tree or prepare a batch from one checkout.
+
+```sh
+tools/setup
+tools/setup --seed ../meltygui ../experiment-a ../experiment-b
+.venv/bin/python examples/gui_editor_tree.py
+```
+
+Each tree gets a private `.venv` from `uv.lock`, the seed's Python and
+the existing editable binding in `../meltygui-imgui`. Matching Rust
+extensions are copied into each tree. Rerun after native edits to
+build changed crates locally. A batch builds each distinct crate once.
+Optional packages like Torch stay local. Full pytest collection needs
+[Torch](#optional-tensor-support) for `tests/test_cuda_direct_lines.py`.
+The CUDA palette test in `tests/test_lut_model.py` also imports it.
+Use a trusted working seed with up-to-date builds. To bootstrap one
+from scratch, follow the steps below.
+
 Use CPython 3.11–3.13 and Cargo on `PATH` or in `~/.cargo/bin`.
 The Linux desktop setup uses OpenGL 4.3. On Apple Silicon use Xcode
 Command Line Tools for native builds and an OpenGL 4.1 core context.
@@ -60,8 +79,14 @@ Start with [the closest test](repo-map.md). For example, check value and
 identity behavior directly.
 
 ```sh
-.venv/bin/pytest -q tests/test_gui_value.py tests/test_gui_identity.py
+tests/run -q tests/test_gui_value.py tests/test_gui_identity.py
+tests/run -q                       # full pytest suite
+MELTY_TEST_WORKERS=1 tests/run -q tests/test_source.py
 ```
+
+`tests/run` passes arguments to pytest from the checkout root. The two
+whole-tree Source checks share two spawned workers by default. Set
+`MELTY_TEST_WORKERS=1` to stay in the pytest process when running many trees.
 
 After changing a public view, run `.venv/bin/python stubs.py` and
 `.venv/bin/pytest -q tests/test_stubs.py`. For graphics checks
