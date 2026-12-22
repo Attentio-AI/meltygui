@@ -49,8 +49,10 @@ class _GuiWindow:
         unique = ids.resolve(renderer, None if key is ABSENT else key, name, key is not ABSENT)
         child = self.children.get(unique)
         if child is None:
-            child = ChildWindow(self.cache, unique, name or func.__name__, view)
+            child = ChildWindow(self.cache, unique, name or view.__name__, view)
             self.children[unique] = child
+        else:
+            child.view = view
         return child.declare(value, arguments)
 
     def sync_children(self):

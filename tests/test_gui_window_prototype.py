@@ -460,6 +460,54 @@ def test_native_child_lifetime_and_edits(desktop_frames, cached):
     assert b.closed
 
 
+@pytest.mark.parametrize('cached', [True, False])
+@pytest.mark.parametrize('alternate_cached', [True, False])
+def test_native_child_renderer_swap(desktop_frames, style_rules, cached, alternate_cached):
+    from meltygui import style
+    seen = []
+    value = 7
+    swap = False
+
+    @gui(use_cache=cached)
+    def original(value, name='', draw_state=None):
+        seen.append(('original', value, name, draw_state))
+
+    @gui(use_cache=alternate_cached)
+    def alternate(value, name='', draw_state=None):
+        seen.append(('alternate', value, name, draw_state))
+        return True, value + 1
+
+    @gui
+    def root():
+        nonlocal value
+        with style(inside={original: style(view=alternate)} if swap else {}):
+            _, value = original(value, key=1, name='Preview', os_window=True)
+
+    frame = desktop_frames(root)
+    parent = frame()
+    preview = desktop_frames.windows['Preview']
+    frame('Preview')
+    assert len(seen) == 1 and seen[0][:3] == ('original', 7, 'Preview')
+    swap = True
+    parent.invalidate(root)
+    frame()
+    assert not preview.closed and desktop_frames.windows['Preview'] is preview
+    assert preview.requested and len(seen) == 1
+    frame('Preview')
+    assert seen[-1][:3] == ('alternate', 7, 'Preview')
+    if cached and alternate_cached:
+        assert seen[-1][3] is seen[0][3]
+    frame()
+    assert value == 8
+    swap = False
+    parent.invalidate(root)
+    frame()
+    assert not preview.closed and desktop_frames.windows['Preview'] is preview
+    assert preview.requested and len(seen) == 2
+    frame('Preview')
+    assert seen[-1][:3] == ('original', 8, 'Preview')
+
+
 def test_native_child_receives_name(desktop_frames):
     seen = []
 

@@ -99,7 +99,7 @@ def same(before, after):
     return type(after) in (int, float, str) and before == after
 
 
-def drawer(called, view):
+def drawer(called, view, desktop=False):
     """(what runs `view` in place of a call of `called`, whether that is a view of the graph).
     One `@gui` view in place of another is bound under the identity of the one the code called,
     so the thing keeps its node and the state it holds across the swap and back
@@ -109,7 +109,16 @@ def drawer(called, view):
     if theirs is not None and ours is not None:
         window = _window.get()
         bindings, cache = getattr(window, 'bindings', None), getattr(window, 'cache', None)
-        if bindings is not None and hasattr(cache, 'gui') and theirs[1].get('use_cache', True) and ours[1].get('use_cache', True):
+        if desktop and bindings is not None:
+            # Only the child can bind its renderer. Keep the called view's desktop identity and title.
+            key = called, view, 'desktop'
+            bound = bindings.get(key)
+            if bound is None:
+                options = dict(ours[1], state_id=_renderer_name(theirs[0], theirs[1].get('state_id')))
+                bound = bindings[key] = gui_prototype.gui(ours[0], **options)
+                bound.__name__ = called.__name__
+            view = bound
+        elif bindings is not None and hasattr(cache, 'gui') and theirs[1].get('use_cache', True) and ours[1].get('use_cache', True):
             bound = bindings.get((called, view))
             if bound is None:
                 options = {name: option for name, option in ours[1].items() if name not in ('use_cache', 'live')}
@@ -1202,7 +1211,7 @@ class Calls:
             return record.original(*args, **kwargs)
         target = record.original
         if view is not None:
-            target, retained = drawer(function, view)
+            target, retained = drawer(function, view, kwargs.get('os_window', False))
             if not retained and self.kind == 'view':
                 context = context.body()
         if retained:
