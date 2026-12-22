@@ -15,7 +15,7 @@ view to `@gui` yet.
 
 ## Try it
 
-[Set up the checkout](docs/DEVELOPMENT.md#setup), then save this as
+Run [`tools/setup`](docs/DEVELOPMENT.md#setup) in a checkout, then save this as
 `settings.py` and run it with the environment's Python. It edits an
 in-memory example. Try changing `gain` from each side, then drag the divider.
 
