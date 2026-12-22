@@ -12,6 +12,7 @@ from pathlib import Path
 from types import FunctionType
 import math
 import inspect
+import sys
 import time
 
 from meltygui.core.rendering.gui_size import FILL, FILL_FROM, UNBOUNDED, canvas as _canvas
@@ -21,10 +22,27 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+from meltygui.core.rendering.provenance import origins
 
 
 
 _SCALARS = (str, int, float, bool, type(None))
+# The modules whose frames stand between a view's caller and its wrapper here (gui_prototype.py: `_view_call`, `draw_any`).
+_ROUTES = ('meltygui.core.rendering.gui_prototype', 'meltygui.core.rendering.gui_window_prototype',
+           'meltygui.core.rendering.gui_any')
+# The framework's own views: what they compute from their state is no datum of the app, so their calls are not read.
+_OWN = ('meltygui.core.', 'meltygui.view.')
+
+
+def _read(value, first):
+    """(exact, [(container, key), ..]): where the app's code read the scalar it passes a view (provenance.py).
+    A scalar has no identity, so the expression at the call is its place. Called from the wrapper only."""
+    frame = sys._getframe(2)
+    while frame.f_globals.get('__name__') in _ROUTES:
+        frame = frame.f_back
+    if frame.f_globals.get('__name__', '').startswith(_OWN):
+        return False, ()
+    return origins(frame, value, first)
 
 
 def _same(a, b):
@@ -188,6 +206,8 @@ class RetainedGui:
         self._scroll_tile_revision = 0
         self._eviction_inputs = None
         self.invocations = {}
+        # Node to (holder, what) of what links may join: a collection's rows and editors (links.py).
+        self.fields = {}
         # Node to its identity binding, so retirement can drop the memoized call.
         self.declarations = {}
         # Per-definition [runtime, renderer] pairs, emptied by close().
@@ -619,6 +639,7 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            parts = key.parts if key.__class__ is KeyPath else None
             if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
@@ -867,6 +888,15 @@ class RetainedGui:
                 # A path-like object's text can change while its identity stays the same.
                 graph.associate(node, _alias(input_value))
             if previous is None or new_input or old_args is not arguments:
+                # Read where a scalar came from when its view is first called, and again for another value only
+                # where a place was found: a view without one costs a changed value nothing.
+                if ((previous is None or new_input and node in self.fields) and not parts
+                        and type(input_value) in _SCALARS):
+                    found = _read(input_value, first)
+                    if found[1]:
+                        self.fields[node] = None, found
+                    else:
+                        self.fields.pop(node, None)
                 invocations[node] = input_value, arguments
                 if previous is not None and self.caller_keys[node] != caller_keys:
                     self.executor.set_caller_keys(node, caller_keys)
@@ -874,6 +904,8 @@ class RetainedGui:
             record = self.records.get(node)
             if record is None or record[2] is not func:
                 if record is None:
+                    if parts:
+                        self.fields[node] = parent, parts
                     self.uniques[node] = binding.unique
                     self.declarations[node] = binding
                     self.states[node] = state
@@ -1383,6 +1415,7 @@ class RetainedGui:
             self.geometry.retire(node)
             self._last_pointer = None
             self.records.pop(node, None)
+            self.fields.pop(node, None)
             binding = self.declarations.pop(node, None)
             if binding is not None:
                 # A retired view no longer pins its last caller arguments.
@@ -1612,6 +1645,9 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        if len(self.fields) > 1 and not (windows and self.focus.stack):
+            from meltygui.core.rendering import links
+            links.present(self, dl, origin)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
