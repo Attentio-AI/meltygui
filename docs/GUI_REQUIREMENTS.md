@@ -102,12 +102,9 @@ contains open questions. A promising prototype alone does not settle them.
   I/O and the tree. Use `draw_editor(source)` and `draw_any(source)`.
   Direct indexing and held branches must update cached readers. This
   supersedes requiring `source.tree`. The tree is still available.
-- **2026-12-21** — The visual debugger should let people inspect intermediate
-  values where they occur in code. Extend the inline controls that
-  `draw_editor` attaches to tokens by using `draw_any(value)` to show
-  arbitrary runtime values. A floating window anchored to the token is
-  one possible presentation. This extends the December 15–17 decision
-  about inspecting a `Source`.
+- **2026-12-22** — Let people inspect intermediate values in their
+  computation without modifying the code they would have written anyway.
+  This supersedes the December 21 debugger guidance.
 - **2026-12-17** — For a preset inspector make one saved source class
   per look. Create `Source(Dusk)` once for `draw_any`. Apply `style(Dusk)`
   around the preview. Adding a field should supply its own editor.

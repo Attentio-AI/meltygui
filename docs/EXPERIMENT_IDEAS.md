@@ -6,11 +6,10 @@ live separately. These ideas carry no implementation requirement.
 
 ## See the answer beside the symbol
 
-Start with an ordinary PyTorch expression. Which minimum set of views
-would let you explore how the result changes with respect to a parameter?
-Try a slice, a derivative and the original side by side. What would you
-want to adjust without leaving the result? Keep the
-[tensor on its own GPU](TENSOR_RENDERING_REQUIREMENTS.md).
+Given `y = f(x)`, let me explore how `y` changes with respect to `x`.
+How little additional Python do I need to write?
+
+Keep the [tensor on its own GPU](TENSOR_RENDERING_REQUIREMENTS.md).
 
 ## Edit a running design
 
