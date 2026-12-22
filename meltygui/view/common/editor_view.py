@@ -33,6 +33,7 @@ from collections import namedtuple
 import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
+from meltygui.core.rendering.gui_links import link
 from meltygui.core.rendering.gui_prototype import _window, gui
 from meltygui.editor import edit, keys, suggest, syntax
 from meltygui.editor.marks import problems, values, pause, given
@@ -1316,6 +1317,8 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         ed.caret.left, ed.caret.top = x - ed.scroll_x, y
     if ed.band is not None:
         ed.band.top = y
+    if isinstance(source, Source):
+        link(source, lambda part: locate(ed, source, part))
     # --- views ---
     if ed.detail is not None and ed.mark('errors', ed.detail, 'error') is None:
         ed.detail = None        # its error went: the detail closes
@@ -1361,6 +1364,22 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     ed.echoes = (ed.gave, *ed.echoes[:1]) if done and typing else ()
     ed.gave = doc.text
     return done, ed.gave
+
+
+def locate(ed, source, part):
+    """Where `part` of the source stands in the editor's view, for a link (core/rendering/gui_links.py):
+    the key path of a value in the source's tree (the first line of it)."""
+    doc, rows, lh = ed.doc, ed.rows, ed.lh
+    top = ed.pane.scroll_offset[1] if ed.pane is not None else 0.
+    span = source.grown.span(part) if source.grown is not None else None
+    if span is None:
+        return None
+    (line, column), (last, end) = doc.place(span[0]), doc.place(span[1])
+    if rows.hidden(line):
+        return ed.gutter, rows.row(line) * lh - top, 1e5, lh        # in a closed fold: the line that stands for it
+    left = max(ed.x(line, column) - ed.scroll_x, ed.gutter)
+    right = max(ed.x(line, end if last == line else len(doc.line(line))) - ed.scroll_x, ed.gutter)
+    return left, rows.row(line) * lh - top, right - left, lh
 
 
 def popovers(ed, x, y, width, height):
