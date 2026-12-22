@@ -245,6 +245,9 @@ class RetainedGui:
         self.doubled = {}
         # Node to the callback its view registered with on_retire().
         self.retiring = {}
+        self.watches = {}
+        self.watched = None
+        self.through = set()
         self.root_ids = set()
         self.origin = (0, 0)
         self.hover = None
@@ -479,7 +482,7 @@ class RetainedGui:
 
     def gui(self, func=None, *, left=None, top=None, width=FILL, height=FILL, min_height=0, max_height=8192,
             inject=None, events=(), state_id=None, no_save=(), scroll=False, listen=None,
-            cursor=None, **decoration):
+            cursor=None, through=False, **decoration):
         _check_position_arguments(decoration, no_save)
         if listen is not None and tuple(listen):
             raise TypeError(f'@gui(listen={listen!r}): events are no longer listed. Give the view an `event` parameter '
@@ -489,7 +492,7 @@ class RetainedGui:
             return lambda fn: self.gui(fn, left=left, top=top, width=width, height=height, min_height=min_height,
                                        max_height=max_height, inject=inject, events=events,
                                        state_id=state_id, no_save=no_save, scroll=scroll,
-                                       listen=listen, cursor=cursor, **decoration)
+                                       listen=listen, cursor=cursor, through=through, **decoration)
         decorated_left, decorated_top = left, top
         parameters = inspect.signature(func).parameters
         names, first = positional(func)
@@ -893,6 +896,10 @@ class RetainedGui:
                 self.executor.attach(node, binding.call, func, binding.unique, state, caller_keys)
                 if listen is not None and 'event' not in parameters:
                     self.inputs[node] = QUIET
+                if through:
+                    self.through.add(node)
+                else:
+                    self.through.discard(node)
                 if cursor is not None:
                     self.cursors[node] = cursor
                 self.associate(func, node)
@@ -1363,6 +1370,8 @@ class RetainedGui:
         for _ in range(limit):
             dirty = [node for node in self.graph.dirty_nodes() if node not in self.geometry.frozen]
             if not dirty:
+                if self.watches and self.frame_roots is None and not self.marked and self._follow():
+                    continue
                 break
             for node in dirty:
                 if self.graph.dirty(node):
@@ -1396,8 +1405,51 @@ class RetainedGui:
                             self.backgrounds, self.texture_refs, self.inputs, self.cursors):
                 mapping.pop(node, None)
             self.fresh.discard(node)
+            self.watches.pop(node, None)
+            self.through.discard(node)
             self.root_ids.discard(node)
             self.levels.retire(node)
+
+    def watch(self, state, *, scroll=None):
+        """Follow a returned state and get its local box. Optional scroll(dy) can consume vertical pixels."""
+        reader = self.current
+        node = next((n for n in self.graph.peers(_alias(state)) if self.states.get(n) is state), None)
+        if node is None:
+            return None
+        if node == reader:
+            raise ValueError('A view cannot watch itself')
+        run = self.graph.info(reader)['executions'] + 1
+        if reader not in self.watches or self.watches[reader][0] != run:
+            self.watches[reader] = run, {}
+        box = self._box(node, reader)
+        self.watches[reader][1][node] = self.executor.runs, box, state.scroll_offset, scroll
+        return box
+
+    def _box(self, node, reader):
+        return (*self.graph.origin(node, reader), *self.graph.rect(node)[2:])
+
+    def _follow(self):
+        # Compare only after layout settles. A move may replay the producer without running it.
+        gate = self.executor.runs, self.graph.visibility_revision()
+        if self.watched == gate:
+            return False
+        self.watched = gate
+        again = False
+        for reader, (run, reads) in tuple(self.watches.items()):
+            if self.graph.info(reader)['executions'] != run:
+                del self.watches[reader]
+                continue
+            for node, (since, box, scroll, _) in reads.items():
+                if (node in self.states and not self.executor.ran_since(node, since)
+                        and self.states[node].scroll_offset == scroll and self._box(node, reader) == box):
+                    continue
+                if self.hosted and self.paced and self.executor.ran_since(reader, self.since):
+                    self.wake_next(reader)
+                else:
+                    self.graph.invalidate_node(reader)
+                    again = True
+                break
+        return again
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""

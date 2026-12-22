@@ -620,8 +620,9 @@ def draw_notifications():
         line_height = imgui.get_text_line_height()
         title_color = (1, 1, 0, 1)
 
-        tagged_columns = [(tag, notifications) for tag, notifications
-                          in NotificationCenter.tagged_notifications.items()
+        # A worker can post its wake while a column is being painted.
+        tagged_columns = [(tag, tuple(notifications)) for tag, notifications
+                          in tuple(NotificationCenter.tagged_notifications.items())
                           if tag not in NotificationCenter.ignore_tags]
         live_entries = [(tag + " ", value_str)
                         for tag, (value_str, _c, _t, _a) in NotificationCenter.live_values.items()]

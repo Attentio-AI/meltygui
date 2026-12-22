@@ -81,6 +81,13 @@ class Pane:
         the line open, it is centred when out of sight, and flashed."""
         self.ask('jump', line, token, column, select, flash)
 
+    def scroll_to(self, y):
+        """Set vertical scroll in pixels and ask for the newly visible blocks."""
+        pane = self.ed.pane
+        if pane is not None and pane.scroll_offset[1] != y:
+            pane.scroll_offset = (0., y)
+            self.ed.wake()
+
     def select(self, caret, anchor=None):
         """Set the caret (and the other end of the selection) by offset."""
         self.ask('select', caret, anchor)

@@ -69,6 +69,13 @@ def draw_context_menu(input_value: list = ..., index=None, *, name: str = ..., k
     ones around it run again (the function may have changed what they show), and the menu closes."""
 
 
+def draw_diff(before: Source = ..., after: Source = ..., mark=..., split=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Edit two Sources side by side. Call mark(kind, old, new) for each visible change.
+    The old and new spans carry source, first, stop, box, top and bottom.
+    Line ranges are zero-based and exclude stop. Edits update each Source
+    directly. The returned change flag refers to the first Source."""
+
+
 def draw_dropdown(input_value=..., choices=(), label=..., *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """Returns (True, choice) in the run another one is picked. The box shows what the list
     returned, so a pick is seen in the run it is made in."""

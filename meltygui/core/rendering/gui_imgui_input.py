@@ -337,7 +337,18 @@ class ImGuiInput:
                     return node
         x, y = position[0] - cache.origin[0], position[1] - cache.origin[1]
         _, hits = cache.graph.hits(x, y)
+        if cache.through:
+            return next((node for node, _, _ in hits if node not in cache.through), None)
         return hits[0][0] if hits else None
+
+    def scroll(self, position, dx, dy):
+        # Resolve linked viewports before either one chooses its visible content.
+        if dy and self.cache.watches:
+            node = self.owner(self.hit(position), SCROLL | WHEEL)
+            for _, reads in self.cache.watches.values():
+                if node in reads and (move := reads[node][3]) and move(dy):
+                    return True
+        return self.cache.scroll_at(position, (dx, dy))
 
     def process(self, io, resizing=False):
         self.serial += 1
@@ -349,7 +360,7 @@ class ImGuiInput:
         self.pressed_keys = frozenset(i for i, down in enumerate(keys) if down) if any(keys) else _NO_KEYS
         modifiers = tuple(getattr(io, 'key_' + name) for name in ('ctrl', 'shift', 'alt', 'super'))
         wheel = (io.mouse_wheel, io.mouse_wheel_horizontal)
-        scrolled = any(wheel) and not any(buttons) and self.cache.scroll_at(position, (-wheel[1]*40., -wheel[0]*40.))
+        scrolled = any(wheel) and not any(buttons) and self.scroll(position, -wheel[1]*40., -wheel[0]*40.)
         if scrolled:
             wheel = (0., 0.)
         old = self.sample

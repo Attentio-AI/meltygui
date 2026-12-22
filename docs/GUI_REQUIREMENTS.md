@@ -54,6 +54,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-22** — Use [Pair](DIFF_PAIR.md) for view comparisons.
+  Follow the exact call returned by `return_extras=True` with
+  `cache.watch(handle)`. A view can expose positions through its
+  ordinary typed state. For two Sources use `draw_diff(before, after)`.
+  A marker can replace the ribbons without reimplementing the comparison.
+  This selects Pair over the experimental publication and lookup APIs.
+
 - **2026-11-06 to 2026-11-17** — Identity comes from the parent, view and
   stable key, name or ordinal. Avoid deriving it from the input or source
   line. Read caller values through the framework. Preserve live values

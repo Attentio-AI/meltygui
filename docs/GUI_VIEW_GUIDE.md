@@ -95,6 +95,7 @@ expressions within an app.
 | Choose a preset | `draw_tabs(preset, options=presets)` |
 | Inspect values | `draw_any(value)`, `draw_collection(mapping)` |
 | Inspect and edit code | `draw_any(source)`, `draw_editor(source)` on the same [Source](NATIVE_EDITOR.md) |
+| Compare editable revisions | [`draw_diff(before, after)`](DIFF_PAIR.md) with two Source objects |
 | Pick a color | `draw_color(rgb)` for a chip, `draw_color_picker(rgb)` for the field |
 | Trigger an action | `draw_button("Run", width=None)`, `draw_function(f)` for a fast function with editable arguments |
 | Paint a background | `draw_texture("grid", scale=24.0)` before the content |

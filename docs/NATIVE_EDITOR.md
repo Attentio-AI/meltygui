@@ -39,6 +39,10 @@ or a rooted path can select a file. Give both text and a filename for
 scratch code. Use the [split editor](../README.md#try-it) to put the
 code and properties side by side.
 
+For two revisions, use [`draw_diff(before, after)`](DIFF_PAIR.md).
+It draws two editors with linked scrolling. Pass `mark=` to supply a
+control or a different rendering for each visible change.
+
 ## Read and edit properties
 
 After loading, an action can update a value through a held branch.
