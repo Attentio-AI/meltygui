@@ -21,6 +21,7 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+from meltygui.core.rendering.links import Links, access
 
 
 
@@ -188,6 +189,7 @@ class RetainedGui:
         self._scroll_tile_revision = 0
         self._eviction_inputs = None
         self.invocations = {}
+        self.links = Links()
         # Node to its identity binding, so retirement can drop the memoized call.
         self.declarations = {}
         # Per-definition [runtime, renderer] pairs, emptied by close().
@@ -619,10 +621,12 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            path = None
             if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
+                path = key.parts
                 key = kwargs['key'] = str(key)
             if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
@@ -832,6 +836,8 @@ class RetainedGui:
                                       (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
+            if path is not None:
+                self.links.paths[node] = path
             pending, dirty = flags & 1, flags & 2
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
                     and levels.call(node, around)):
@@ -875,6 +881,10 @@ class RetainedGui:
             if record is None or record[2] is not func:
                 if record is None:
                     self.uniques[node] = binding.unique
+                    if parent and path is None and type(invocations[parent][0]) in (dict, list, tuple):
+                        field = access(self.records[parent][2])
+                        if field is not None:
+                            self.links.paths[node] = field
                     self.declarations[node] = binding
                     self.states[node] = state
                     graph.associate(node, f'renderer:{renderer_id}', func)
@@ -1381,6 +1391,7 @@ class RetainedGui:
         for node in self.graph.take_retired():
             self.calibration.retire(node)
             self.geometry.retire(node)
+            self.links.retire(node)
             self._last_pointer = None
             self.records.pop(node, None)
             binding = self.declarations.pop(node, None)
@@ -1562,6 +1573,8 @@ class RetainedGui:
             if not self.graph.is_portal(node):
                 self._image(dl, node, origin)
         self.geometry.paint(dl,origin)
+        if not self._glass_windows:
+            self.links.collect(self, origin, self.imgui.get_mouse_pos(), dl)
         for node in windows:
             x, y, w, h = self.window_rect(node)
             x += origin[0]
@@ -1612,6 +1625,8 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        if self._glass_windows:
+            self.links.collect(self, origin, imgui.get_mouse_pos(), dl)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)

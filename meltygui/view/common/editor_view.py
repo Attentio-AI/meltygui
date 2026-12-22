@@ -38,6 +38,7 @@ from meltygui.editor import edit, keys, suggest, syntax
 from meltygui.editor.marks import problems, values, pause, given
 from meltygui.editor.suggest import ROWS
 from meltygui.editor.editor import Editor, FLASH
+from meltygui.editor.links import Page, replace_lines
 from meltygui.editor.rows import Numbers
 from meltygui.editor.inline import inline, for_token, for_value
 from meltygui.editor.syntax import shift
@@ -1107,6 +1108,12 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         if any(source is earlier for earlier in state.editor.echoes):
             source = state.editor.gave
     ed = session(state, source, language if not single_line else None, fold_defaults, wake, path, cache.waker(node))
+    if single_line or ed.standin:
+        cache.links.maps.pop(node, None)
+    elif node not in cache.links.maps or cache.links.maps[node].ed is not ed:
+        cache.links.maps[node] = Page(ed)
+    if node in cache.links.maps:
+        cache.links.maps[node].editable = editable
     # A command asked in a frame (`state.pane` from a view's body, such as an `on_open` that jumps the editor on another
     # file) runs this view in the next: it may have run in this one, and the keyboard it takes would run the view that
     # had it again (the double render mark).
@@ -1178,6 +1185,10 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         if command[0] == 'jump':
             found = ed.jump(*command[1:5])
             ed.landing = found and (*found, command[5])
+        elif command[0] == 'replace_lines' and editable and command[1] == doc.version:
+            ed.step = None
+            replace_lines(doc, *command[2:])
+            cache.focus.take(node)
         elif command[0] == 'select':
             doc.select(*command[1:])
         elif command[0] == 'focus':
