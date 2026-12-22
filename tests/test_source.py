@@ -9,6 +9,7 @@ at are pinned by explicit cases: the values the Python editor and lint
 """
 import ast
 import multiprocessing
+import os
 import random
 import threading
 import time
@@ -35,7 +36,8 @@ def pmap(fn, items):
     test, so the workers import meltygui once (spawn: fork hangs on the parent's live threads)."""
     global _POOL
     if _POOL is None:
-        _POOL = ProcessPoolExecutor(mp_context=multiprocessing.get_context('spawn'))
+        workers = int(os.environ.get('MELTY_TEST_WORKERS', 2))
+        _POOL = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn'))
     return list(_POOL.map(fn, items, chunksize=8))
 
 
