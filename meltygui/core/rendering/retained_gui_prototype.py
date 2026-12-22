@@ -21,6 +21,7 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+from meltygui.core.rendering import gui_links
 
 
 
@@ -178,6 +179,11 @@ class RetainedGui:
         self.bakes = None       # the font atlas bake the retained packets were recorded against (`flush`)
         self.stack = []
         self.records = {}
+        # What gui_links.py joins. `places`: node to the keys a collection gave its row (a KeyPath's parts).
+        # `flows`: the view that edited to the views whose value changed with it; `edit` is that view and
+        # the frame (`frames`: input passes so far) it first edited in. `reads`: node to the places the
+        # calling code spells its value from.
+        self.places, self.flows, self.reads, self.edit, self.frames = {}, {}, {}, (0, -2), 0
         self.bindings = {}
         self.scroll_tiles = OrderedDict()
         self.capture_children = defaultdict(set)
@@ -385,6 +391,7 @@ class RetainedGui:
         # A frame after the app's first push (Styles.refresh): the recorders are swapped here, ahead
         # of the input pass, so a view the input runs has one and the tree leaves it alone.
         self.since, self.paced = self.executor.runs, True
+        self.frames += 1
         if self.hosted:
             self.marked = True
             self.confirming = self.graph.confirm(self.graphics)
@@ -619,11 +626,13 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            parts = None
             if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
-                key = kwargs['key'] = str(key)
+                parts, key = key.parts, str(key)
+                kwargs['key'] = key
             if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
                 outcome, kind = outcome[0], int
@@ -833,6 +842,8 @@ class RetainedGui:
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
             pending, dirty = flags & 1, flags & 2
+            if parts is not None:
+                self.places[node] = parts
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
                     and levels.call(node, around)):
                 graph.invalidate_node(node)
@@ -852,6 +863,8 @@ class RetainedGui:
                         or (old_args is not arguments and (old_args.keys() != arguments.keys()
                             or any(not _same(old_args[k], v) for k, v in arguments.items()
                                    if k not in PLACED)))):
+                    if new_input and (self.flows or self.frames - self.edit[1] < 2):
+                        gui_links.changed(self, node, old_input, input_value)
                     # A second run for fresh arguments would overwrite an undelivered edit.
                     # A caller can also normalize the value after the input pass.
                     if pending or (new_input and not dirty and self.hosted and self.paced
@@ -863,6 +876,7 @@ class RetainedGui:
             # A remembered call (including a new placement) keeps all its other data arguments.
             if previous is None or new_input or kind is not list:
                 graph.set_inputs(node, _references(input_value, arguments, caller_keys))
+                gui_links.read(self, node)
             elif isinstance(input_value, (str, Path)):
                 # A path-like object's text can change while its identity stays the same.
                 graph.associate(node, _alias(input_value))
@@ -1115,6 +1129,8 @@ class RetainedGui:
         # input repaint. An edit that returned another value changed nothing they show: the caller
         # passes the new one where it belongs. Two views of an equal number or text share no model.
         self.geometry.frozen.clear()
+        if self.edit[1] != self.frames:
+            self.edit = node, self.frames       # the first edit of a frame is the one the others follow
         if input_value is ABSENT:
             self.wake_next(node)
             return
@@ -1393,7 +1409,8 @@ class RetainedGui:
             if leave is not None:
                 leave()
             for mapping in (self.invocations, self.events, self.regions, self.states, self.uniques, self.caller_keys,
-                            self.backgrounds, self.texture_refs, self.inputs, self.cursors):
+                            self.backgrounds, self.texture_refs, self.inputs, self.cursors, self.places, self.flows,
+                            self.reads):
                 mapping.pop(node, None)
             self.fresh.discard(node)
             self.root_ids.discard(node)
@@ -1615,6 +1632,7 @@ class RetainedGui:
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
+        gui_links.paint(self, dl, origin)
 
         if self.gpu and self._frame_started is not None:
             self.calibration.maintenance(self.gpu, frame_seconds=time.monotonic()-self._frame_started,
