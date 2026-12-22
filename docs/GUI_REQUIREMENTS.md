@@ -28,6 +28,12 @@ contains open questions. A promising prototype alone does not settle them.
   resolved value once drawn. A desktop close request wakes the caller
   after its callback. This extends the December 19 decision and supersedes limiting
   shared object invalidation to one surface within a window tree.
+- **2026-12-21** — A [window](GUI_VIEW_GUIDE.md#windows-and-popups) is an
+  ordinary immediate-mode `@gui` call. Melty can render it separately from
+  the inline hierarchy and out of order. The framework tracks inputs and
+  routes results back to the caller. Test the view inline first and fix
+  window-specific bugs in the framework. This extends the December 19–20
+  decisions and preserves the desktop window's next-run edit delivery.
 - **2026-12-20** — Swapping one `@gui` renderer for another with `style(view=...)`
   keeps the original call's identity, compatible state and desktop window.
   This extends the desktop style decision above and supersedes separate

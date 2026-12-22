@@ -265,6 +265,11 @@ frame after release, the render thread can request it once with
 
 ## Windows and popups
 
+Any `@gui` view can be a window. Get `draw_view(value)` working inline,
+then add `melty_window=True` or `os_window=True` to the same call. Keep
+the view code the same. If a bug appears only in a window, fix it in
+the framework. See [the same view inline and in a window](../examples/window_parity.py).
+
 Use bare `@os_window` for the desktop root. Use `melty_window=True` for a
 floating child inside it. Use
 `viewer(value, key=seat, name=seat, os_window=True)` for a separate desktop
