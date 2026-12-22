@@ -159,6 +159,8 @@ class RetainedGui:
         self.uniques = {}
         self.caller_keys = {}
         self.graph = RetainedGraph()
+        self._windows = None
+        self._immediate_inputs = ()
         # Remembered resolutions of repeated declarations, declared natively.
         self.declared = Declarations(self.graph, self.identities, self.imgui)
         self.declared.exempt(PLACED)
@@ -1104,8 +1106,19 @@ class RetainedGui:
             if type(input_value) in _SCALARS:
                 return
             self._invalidate(input_value, node)
+            self._share_edit(input_value)
         if self.request_frame:
             self.request_frame()
+
+    def _share_edit(self, value):
+        if self._windows is None:
+            return
+        for cache in self._windows:
+            if cache is self or cache.closed:
+                continue
+            if cache._invalidate(value) or any(obj is value for obj in cache._immediate_inputs):
+                cache.geometry.frozen.clear()
+                cache.request_frame()
 
     def _abort_execution(self, node, events):
         self.geometry.abort(node)
@@ -1602,6 +1615,7 @@ class RetainedGui:
     def close(self):
         if not self.closed:
             self.prepare_save()
+            self._immediate_inputs = ()
             self.graph.clear()
             self._retire()
             self.calibration.close()

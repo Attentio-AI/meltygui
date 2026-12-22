@@ -7,13 +7,16 @@ from meltygui.core.rendering.gui_window_prototype import _GuiWindow
 from meltygui.core.conversion.dict_conversion import DictConversion
 
 
-def host(monkeypatch):
+def host(monkeypatch, *, graphics=False):
     from meltygui.core.melty import Melty
     monkeypatch.setattr(Melty, 'root_fill', (400., 250., 30.), raising=False)
-    window = _GuiWindow(graphics=False)
+    window = _GuiWindow(graphics=graphics)
     monkeypatch.setattr(window.cache, 'process_host_input', lambda **kwargs: None)
     monkeypatch.setattr(window.cache, 'present', lambda origin: None)
     surface = SimpleNamespace(_gui_prototype=window, request_frame=lambda: None)
+    if graphics:
+        monkeypatch.setattr(window.cache, 'register_host_pointer', lambda *args: None)
+        surface.impl = SimpleNamespace(drag_mouse_pos=None)
     return window, surface
 
 
@@ -377,23 +380,48 @@ def test_returned_edits_reach_uncached_window_caller(monkeypatch):
     window.close()
 
 
-@pytest.mark.parametrize('cached', [True, False])
-def test_native_child_lifetime_and_edits(monkeypatch, cached):
+@pytest.fixture
+def desktop_windows(monkeypatch, request):
     from meltygui.core.windowing import surface as desktop
-    window, parent = host(monkeypatch)
+    graphics = 'gl_context' in request.fixturenames
+    monkeypatch.setattr('meltygui.core.rendering.gui_window_prototype._render_error', lambda *args: False)
+    window, parent = host(monkeypatch, graphics=graphics)
     opened = []
-    values = {'a': 10, 'b': 20}
 
     class Surface:
         session = None
         closed = False
+        requested = False
 
         def __init__(self, name, body, **kwargs):
             self.title, self.body = name, body
-            self._gui_prototype, self.request_frame = host(monkeypatch)[0], lambda: None
+            self._gui_prototype, stub = host(monkeypatch, graphics=graphics)
+            if graphics:
+                self.impl = stub.impl
             opened.append(self)
 
+        def request_frame(self):
+            self.requested = True
+
     monkeypatch.setattr(desktop, 'Surface', Surface)
+
+    def frame(root):
+        window.cache._take_later()
+        window.draw(parent, root, {})
+        window.sync_children()
+
+    try:
+        yield window, opened, frame
+    finally:
+        window.close()
+        for surface in opened:
+            surface._gui_prototype.close()
+
+
+@pytest.mark.parametrize('cached', [True, False])
+def test_native_child_lifetime_and_edits(desktop_windows, cached):
+    window, opened, frame = desktop_windows
+    values = {'a': 10, 'b': 20}
 
     @gui
     def child(value, view_events=None):
@@ -404,13 +432,8 @@ def test_native_child_lifetime_and_edits(monkeypatch, cached):
         for key in values:
             _, values[key] = child(values[key], key=key, name=key, os_window=True)
 
-    def frame():
-        window.cache._take_later()
-        window.draw(parent, root, {})
-        window.sync_children()
-
-    frame()
-    frame()
+    frame(root)
+    frame(root)
     assert [s.title for s in opened] == ['a', 'b']
     a, b = opened
     assert not a.closed and not b.closed
@@ -418,23 +441,178 @@ def test_native_child_lifetime_and_edits(monkeypatch, cached):
     cache = a._gui_prototype.cache
     cache.send(cache.graph.nodes()[0], 'plus')
     a.body(a)
-    frame()
+    frame(root)
     assert values == {'a': 11, 'b': 20}
-    frame()
+    frame(root)
     a.body(a)
     assert cache.invocations[cache.graph.nodes()[0]][0] == 11
     cache.send(cache.graph.nodes()[0], 'plus')
     a.body(a)
-    frame()
+    frame(root)
     assert values == {'a': 12, 'b': 20}
     del values['a']
     window.cache.invalidate(root)
-    frame()
+    frame(root)
     assert a.closed and not b.closed
     window.close()
     assert b.closed
+
+
+def test_native_child_keeps_named_value_argument(desktop_windows):
+    _, opened, frame = desktop_windows
+    seen = []
+
+    @gui
+    def field(label, value=0):
+        seen.append((label, value))
+
+    @gui
+    def root():
+        field('Amount', 42, os_window=True)
+        field('Other', value=17, os_window=True)
+
+    frame(root)
     for surface in opened:
-        surface._gui_prototype.close()
+        surface.body(surface)
+    assert seen == [('Amount', 42), ('Other', 17)]
+
+
+def test_native_child_reports_resolved_value_and_keeps_it_after_edit(desktop_windows):
+    _, opened, frame = desktop_windows
+    replies = []
+
+    @gui
+    def counter(count: int = 8, view_events=None):
+        plus = 'plus' in view_events
+        return plus, count + plus
+
+    @gui
+    def root():
+        replies.append(counter(os_window=True))
+
+    frame(root)
+    child, = opened
+    child.body(child)
+    frame(root)
+    cache = child._gui_prototype.cache
+    cache.send(cache.graph.nodes()[0], 'plus')
+    child.body(child)
+    frame(root)
+    frame(root)
+    assert replies == [(False, None), (False, 8), (True, 9), (False, 9)]
+    child.body(child)
+    frame(root)
+    assert len(replies) == 4
+
+
+@pytest.mark.parametrize('cached', [True, False])
+def test_native_child_edit_wakes_inline_and_other_window_readers(desktop_windows, cached):
+    _, opened, frame = desktop_windows
+    model = {}
+    reads = []
+    editing = False
+
+    @gui(use_cache=cached)
+    def edit(obj):
+        if editing:
+            obj['count'] = obj.get('count', 0) + 1
+            return True, obj
+
+    @gui(use_cache=cached)
+    def read(label, obj):
+        reads.append((label, obj.get('count', 0)))
+
+    @gui
+    def root():
+        read('inline', model)
+        edit(model, os_window=True)
+        read('other', model, os_window=True)
+
+    frame(root)
+    editor, other = opened
+    editor.body(editor)
+    other.body(other)
+    other.requested = False
+    editing = True
+    editor._gui_prototype.cache.invalidate(edit)
+    editor.body(editor)
+    frame(root)
+    if other.requested:
+        other.body(other)
+    assert reads == [('inline', 0), ('other', 0), ('inline', 1), ('other', 1)]
+
+
+def test_native_child_sees_inline_edit_but_unrelated_child_sleeps(desktop_windows):
+    window, opened, frame = desktop_windows
+    shared, unrelated, reads = {}, {}, []
+    editing = False
+
+    @gui
+    def edit(obj):
+        if editing:
+            obj['count'] = 1
+            return True, obj
+
+    @gui
+    def read(obj):
+        reads.append(obj.get('count', 0))
+
+    @gui
+    def root():
+        edit(shared)
+        read(shared, os_window=True)
+        read(unrelated, os_window=True)
+
+    frame(root)
+    for child in opened:
+        child.body(child)
+        child.requested = False
+    editing = True
+    window.cache.invalidate(edit)
+    frame(root)
+    other, idle = opened
+    assert other.requested and not idle.requested
+    other.body(other)
+    assert reads == [0, 0, 1]
+
+
+@pytest.mark.parametrize('selector', [False, True])
+def test_native_child_receives_live_caller_margin(gl_context, style_rules, desktop_windows, selector):
+    from conftest import begin_frame, end_frame
+    from meltygui import style
+    import meltygui_imgui as imgui
+
+    window, opened, frame = desktop_windows
+    gaps = {}
+
+    @gui
+    def pair(label):
+        imgui.dummy(10, 10)
+        bottom = imgui.get_item_rect_max().y
+        imgui.dummy(10, 10)
+        gaps[label] = imgui.get_item_rect_min().y - bottom
+
+    @gui
+    def root():
+        layer = style(margin=margin)
+        with style(inside={pair: layer}) if selector else layer:
+            pair('inline', height=80)
+            pair('child', os_window=True)
+
+    for margin in (4, 1, 0):
+        begin_frame()
+        imgui.begin('spacing')
+        try:
+            window.cache.invalidate(root)
+            frame(root)
+            child, = opened
+            if child.requested:
+                child.requested = False
+                child.body(child)
+            assert gaps['child'] == gaps['inline'] == imgui.get_style().item_spacing.y + 2 * margin
+        finally:
+            imgui.end()
+            end_frame()
 
 
 def test_root_space_starts_under_the_title_bar(monkeypatch):
