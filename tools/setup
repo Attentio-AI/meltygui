@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Prepare sibling worktrees from a working MeltyGUI checkout."""
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PYTHON = Path('.venv/bin/python')
+
+
+def fingerprint(root, crate):
+    folder = root / 'native' / crate
+    paths = [folder / 'Cargo.toml', folder / 'Cargo.lock', root / f'tools/build_{crate}.py',
+             *folder.glob('*.rs'), *(folder / 'src').rglob('*.rs')]
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        digest.update(os.fsencode(path.relative_to(root)))
+        digest.update(path.read_bytes())
+    return digest.hexdigest(), max(p.stat().st_mtime_ns for p in paths)
+
+
+def native(root, crate, path, builds, *, seed=False):
+    library = root / path
+    stamp = root / '.venv' / f'{crate}.sha256'
+    key, modified = fingerprint(root, crate)
+
+    def signature():
+        return key + hashlib.sha256(library.read_bytes()).hexdigest()
+
+    if library.is_file() and not library.is_symlink():
+        # Manual seed builds predate stamps. Check the last edit against the build.
+        valid = stamp.read_text() == signature() if stamp.exists() else library.stat().st_mtime_ns >= modified
+        if valid:
+            builds[key] = library
+            if not seed and not stamp.exists():
+                stamp.write_text(signature())
+            return
+    if seed:
+        return
+    if key in builds:
+        print(f'  Copying {builds[key]}', flush=True)
+        temporary = library.with_suffix('.building')
+        shutil.copy(builds[key], temporary)
+        temporary.replace(library)
+    else:
+        subprocess.run([root / PYTHON, f'tools/build_{crate}.py'], cwd=root, check=True)
+    stamp.write_text(signature())
+    builds[key] = library
+
+
+def binding(root, seed, site):
+    # Keep the sibling's editable finder and metadata. Installing it again runs Cython.
+    packages = tomllib.loads((root / 'uv.lock').read_text())['package']
+    version = next(p['version'] for p in packages if p['name'] == 'meltygui-imgui')
+    info = f'meltygui_imgui-{version}.dist-info'
+    direct = seed / site / info / 'direct_url.json'
+    if not direct.exists() or json.loads(direct.read_text()) != {
+        'dir_info': {'editable': True}, 'url': (root.parent / 'meltygui-imgui').resolve().as_uri()
+    }:
+        sys.exit(f'Expected editable meltygui-imgui {version} in {seed}. See docs/DEVELOPMENT.md')
+    if (root / site / info).exists():
+        return
+    for file in (seed / site).glob('__editable__*meltygui_imgui*'):
+        shutil.copy(file, root / site)
+    shutil.copytree(direct.parent, root / site / info)
+
+
+def setup(root, seed, site, libraries, builds):
+    print(root, flush=True)
+    env = root / '.venv'
+    if not (root / 'tools/build_gui_prototype.py').is_file():
+        sys.exit(f'Expected a MeltyGUI checkout at {root}')
+    if env.is_symlink() or (env.exists() and (root / PYTHON).resolve() != (seed / PYTHON).resolve()):
+        sys.exit(f'Use a private environment matching {seed / PYTHON} at {env}')
+    subprocess.run(['uv', 'sync', '--locked', '--inexact', '--quiet', '--python', seed / PYTHON,
+                    '--no-install-package', 'meltygui-imgui'], cwd=root, check=True,
+                   env={**os.environ, 'UV_PROJECT_ENVIRONMENT': str(env), 'HATCH_BUILD_NO_HOOKS': '1'})
+    binding(root, seed, site)
+    for crate, path in libraries.items():
+        native(root, crate, path, builds)
+    subprocess.run([root / PYTHON, '-I', '-c', """
+from pathlib import Path
+import meltygui, melty_meta
+from meltygui import imgui
+from meltygui.model import _source_native
+from meltygui.core.rendering import _gui_native
+root = Path.cwd()
+for module in (meltygui, _source_native, _gui_native):
+    assert Path(module.__file__).resolve().is_relative_to(root / 'meltygui'), module
+for module, name in [(imgui, 'meltygui-imgui'), (melty_meta, 'melty-meta')]:
+    assert Path(module.__file__).resolve().is_relative_to((root.parent / name).resolve()), module
+"""], cwd=root, check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--seed', type=Path, help='working checkout (default: main worktree)')
+    parser.add_argument('trees', nargs='*', type=Path, help='worktrees (default: this checkout)')
+    args = parser.parse_args()
+    seed = args.seed or Path(subprocess.check_output(
+        ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=ROOT, text=True).strip()).parent
+    seed = seed.resolve()
+    if not (seed / PYTHON).is_file():
+        sys.exit('Pass --seed PATH to a working checkout. See docs/DEVELOPMENT.md')
+    site, suffix = subprocess.check_output([seed / PYTHON, '-I', '-c', """
+import sysconfig
+from pathlib import Path
+print(Path(sysconfig.get_path('purelib')).relative_to(Path.cwd()))
+print(sysconfig.get_config_var('EXT_SUFFIX'))
+"""], cwd=seed, text=True).splitlines()
+    os.environ.setdefault('CARGO_BUILD_JOBS', '2')
+    libraries = {'source': 'meltygui/model/_source_native.abi3.so',
+                 'gui_prototype': 'meltygui/core/rendering/_gui_native' + suffix}
+    builds = {}
+    for crate, path in libraries.items():
+        native(seed, crate, path, builds, seed=True)
+    for tree in args.trees or [ROOT]:
+        setup(tree.resolve(), seed, site, libraries, builds)
+
+
+if __name__ == '__main__':
+    main()
