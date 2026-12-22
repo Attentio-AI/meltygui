@@ -193,6 +193,7 @@ class RetainedGui:
         # Per-definition [runtime, renderer] pairs, emptied by close().
         self.shared_natives = []
         self.regions = {}
+        self.editors, self.fields = {}, {}
         self.staged_regions = {}
         # Node to what `send` and the hit regions left for its next run: its `view_events`.
         self.events = {}
@@ -1392,7 +1393,7 @@ class RetainedGui:
             leave = self.retiring.pop(node, None)
             if leave is not None:
                 leave()
-            for mapping in (self.invocations, self.events, self.regions, self.states, self.uniques, self.caller_keys,
+            for mapping in (self.invocations, self.events, self.regions, self.editors, self.fields, self.states, self.uniques, self.caller_keys,
                             self.backgrounds, self.texture_refs, self.inputs, self.cursors):
                 mapping.pop(node, None)
             self.fresh.discard(node)
@@ -1612,6 +1613,7 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        self._links(dl, *origin)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)
@@ -1620,6 +1622,29 @@ class RetainedGui:
             self.calibration.maintenance(self.gpu, frame_seconds=time.monotonic()-self._frame_started,
                 pressure=bool(self.drag or self.imgui_input.active or self.imgui_input.capture is not None))
         self._frame_started = None
+
+    def _links(self, dl, ox, oy):
+        mx, my = self.imgui.get_mouse_pos()
+        for node, ed in self.editors.items():
+            ex, ey = self.position(node)
+            for owner, fields in self.fields.items():
+                px, py, width, _ = self.window_rect(owner)
+                for source, version, (line, start, last, end), row, height in fields:
+                    if source is not ed.source or version != ed.doc.version:
+                        continue
+                    at = ed.rows.row(line)
+                    if line != last or ed.rows.line(at) != line:
+                        continue
+                    x = ex + ed.x(line, end) - ed.scroll_x
+                    y = ey + (at + .5) * ed.lh - ed.pane.scroll_offset[1]
+                    if not self._inside_clip(node, x, y) or not self._inside_clip(owner, px, py + row):
+                        continue
+                    a, b, c, d = x + ox + 5, y + oy, px + ox + 3, py + row + oy
+                    hot = (c - 3 <= mx < c + width - 3 and abs(my - d) < height / 2 or
+                           a - 6 - (end - start) * ed.cw <= mx <= a and abs(my - b) < ed.lh / 2)
+                    ink = (0.15, .8, 1., 1. if hot else .14)
+                    mid = (a + c) / 2
+                    dl.add_bezier_cubic(a, b, mid, b, mid, d, c, d, ink, 2.5 if hot else 1.3)
 
     def _doubles(self, dl, origin, again):
         """Outline, in red with a tag in the top right corner, every view that ran more than once

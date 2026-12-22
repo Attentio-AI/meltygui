@@ -334,6 +334,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     wide = max(width - split - BAR - PAD, 1.)
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
     line = _pitch(rows.top.deepest)
+    fields = cache.fields[cache.current] = []
     tall = line - 2. * GAP
     arrow = ARROW * line / ROW
     changed = False
@@ -359,6 +360,10 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         inner = keyed(value.__class__) if view is draw_collection else None
         label, name = str(key)[:LABEL], named(node.name, key)
         y, x = row * line - top, PAD + node.depth * INDENT
+        if (branch_key := getattr(node.keys, 'branch', None)) is not None:
+            tree = branch_key.tree
+            entry, _ = tree.source.native.tree_find(branch_key.entry(), key)
+            fields.append((tree.source, tree.version, tree.source.native.tree_span(entry)[:4], y + line / 2, line))
         if inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
             size = imgui.core._box_text(label, node.depth + 2)
