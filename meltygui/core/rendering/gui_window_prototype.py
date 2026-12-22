@@ -49,9 +49,9 @@ class _GuiWindow:
         unique = ids.resolve(renderer, None if key is ABSENT else key, name, key is not ABSENT)
         child = self.children.get(unique)
         if child is None:
-            child = ChildWindow(self.cache, unique, name or func.__name__, view)
+            child = ChildWindow(self.cache, unique, name or view.__name__)
             self.children[unique] = child
-        return child.declare(value, arguments)
+        return child.declare(view, value, arguments)
 
     def sync_children(self):
         # Creating a surface switches GL and ImGui contexts. Finish the caller's frame first.

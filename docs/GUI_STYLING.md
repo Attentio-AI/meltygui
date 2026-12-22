@@ -145,6 +145,7 @@ A collection supplies the data path to a leaf. A flattened branch may
 have no separate view call to replace. Use `view=` on a matching row for
 a renderer swap. Preserve the call's key, compatible state fields,
 arguments and return contract. Subsequent steps see the replacement.
+A swapped `os_window=True` call stays in its desktop window.
 If it calls the original, narrow the inner table to avoid recursive swaps.
 A plain Python function can be selected by function identity. A native
 ImGui function cannot.

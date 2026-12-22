@@ -676,6 +676,160 @@ def test_native_child_inherits_font(typeface, desktop_frames, style_rules, cache
     assert seen == {'inline': 18, 'desktop': 18, 'outside': 18}
 
 
+@pytest.mark.parametrize('cached', [True, False])
+def test_native_child_keeps_its_window_through_a_renderer_swap(desktop_frames, style_rules, cached):
+    """A style that swaps the view of an open desktop child draws the other view in that window."""
+    from meltygui import style
+    seen = []
+    swap = False
+
+    @gui
+    def original(value, name='', view_events=None):
+        seen.append(('original', value, name))
+        return 'plus' in view_events, value + int('plus' in view_events)
+
+    @gui
+    def alternate(value, name='', view_events=None):
+        seen.append(('alternate', value, name))
+        return 'plus' in view_events, value + 10 * int('plus' in view_events)
+
+    values = {'n': 7}
+    opened = True
+
+    @gui(use_cache=cached)
+    def root():
+        with style(inside={original: style(view=alternate)}) if swap else style():
+            if opened:
+                _, values['n'] = original(values['n'], key='preview', name='Preview', os_window=True)
+
+    frame = desktop_frames(root)
+    parent = frame()
+    cache = frame('Preview')
+    child = desktop_frames.windows['Preview']
+    node = cache.graph.nodes()[0]
+    assert seen == [('original', 7, 'Preview')]
+    for swap, drawn, step in ((True, 'alternate', 10), (False, 'original', 1), (True, 'alternate', 10)):
+        del seen[:]
+        before = values['n']
+        parent.invalidate(root)
+        frame()
+        # Nothing is drawn by the caller, and the window it opened is the one that stays.
+        assert seen == [] and not child.closed and child.requested
+        assert list(desktop_frames.windows) == ['parent', 'Preview']
+        frame('Preview')
+        assert seen == [(drawn, before, 'Preview')]
+        assert cache.graph.nodes() == [node]            # the thing keeps its node across the swap
+        cache.send(node, 'plus')
+        frame('Preview')
+        frame()
+        assert values['n'] == before + step             # the swapped view's edit reaches the caller
+        frame()
+        frame('Preview')
+    # The swapped call still closes its window when it is omitted.
+    opened = False
+    parent.invalidate(root)
+    frame()
+    assert child.closed
+
+
+@pytest.mark.parametrize('immediate', [None, 'original', 'alternate'])
+def test_native_child_opened_under_a_swap_is_the_window_of_the_view_called(desktop_frames, style_rules, immediate):
+    """The window is the call's: titled by the view called and kept when either view runs every frame."""
+    from meltygui import style
+    seen = []
+    swap = True
+
+    @gui(use_cache=immediate != 'original')
+    def original(value, runs=0, draw_state=None):
+        draw_state.runs = runs + 1
+        seen.append(('original', runs))
+
+    @gui(use_cache=immediate != 'alternate')
+    def alternate(value, runs=0, draw_state=None):
+        draw_state.runs = runs + 1
+        seen.append(('alternate', runs))
+
+    @gui
+    def root():
+        with style(inside={original: style(view=alternate)}) if swap else style():
+            original(7, key='preview', os_window=True)
+
+    frame = desktop_frames(root)
+    parent = frame()
+    frame('original')
+    child = desktop_frames.windows['original']
+    assert seen == [('alternate', 0)]
+    for swap, drawn in ((False, 'original'), (True, 'alternate')):
+        del seen[:]
+        parent.invalidate(root)
+        frame()
+        assert list(desktop_frames.windows) == ['parent', 'original']
+        assert desktop_frames.windows['original'] is child and not child.closed and child.requested
+        frame('original')
+        assert [name for name, _ in seen] == [drawn]
+        assert seen[0][1] > 0               # the views share the state of the thing
+
+
+def test_native_child_swaps_the_views_its_body_calls(desktop_frames, style_rules):
+    """The table in force where a desktop child is called is in force in its window."""
+    from meltygui import style
+    seen = []
+
+    @gui
+    def leaf(value):
+        seen.append(('leaf', value))
+
+    @gui
+    def other(value):
+        seen.append(('other', value))
+
+    @gui
+    def panel(value):
+        leaf(value)
+        leaf(value + 1, name='Detached', os_window=True)
+
+    @gui
+    def root():
+        with style(inside={leaf: style(view=other)}):
+            panel(1, os_window=True)
+
+    frame = desktop_frames(root)
+    frame('panel')
+    frame('Detached')
+    assert seen == [('other', 1), ('other', 2)]
+
+
+@pytest.mark.parametrize('immediate', ['original', 'alternate'])
+def test_inline_swap_with_an_immediate_view_keeps_the_state_of_the_thing(desktop_frames, style_rules, immediate):
+    """A cached view and one that runs every frame share the state of the thing, as two cached views do."""
+    from meltygui import style
+    seen = []
+    swap = False
+
+    @gui(use_cache=immediate != 'original')
+    def original(value, runs=0, draw_state=None):
+        draw_state.runs = runs + 1
+        seen.append(('original', runs))
+
+    @gui(use_cache=immediate != 'alternate')
+    def alternate(value, runs=0, draw_state=None):
+        draw_state.runs = runs + 1
+        seen.append(('alternate', runs))
+
+    @gui
+    def root():
+        with style(inside={original: style(view=alternate)}) if swap else style():
+            original(7, key='preview')
+
+    frame = desktop_frames(root)
+    parent = frame()
+    for swap in (True, False, True, False):
+        parent.invalidate(root)
+        frame()
+        desktop_frames.windows['parent']._gui_prototype.prepare_save()
+    assert seen == [('original', 0), ('alternate', 1), ('original', 2), ('alternate', 3), ('original', 4)]
+
+
 def test_root_space_starts_under_the_title_bar(monkeypatch):
     """A view at top=0 of the root sits below the window's 30 px title bar and one that takes the
     root's height ends at the surface's bottom, so no app adds the bar's height."""

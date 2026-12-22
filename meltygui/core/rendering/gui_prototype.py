@@ -212,7 +212,18 @@ def gui(func=None, *, glfw_window=False, **decoration):
         return host_window(view, **host_options, **{
             name: value for name, value in decoration.items()
             if name not in ('use_cache', 'live', 'inject', 'events', 'state_id', 'no_save')})
+    wrapper = public(func, decoration)
+    VIEWS.add(wrapper)
+    return wrapper
 
+
+def public(func, decoration):
+    """The call of a view as application code writes it: the window in scope routes it to a desktop
+    window of its own (`os_window=True`) or to its binding on this surface.
+    Lever: a style that draws one view in place of another makes a call here too, the body of the
+    one under the `state_id` of the other (core/styling/relative_style.py: `drawer`), so a swapped
+    call is routed like any other. That one is no view of its own: it is not in `VIEWS`, and
+    nothing asks for its style a second time."""
     @wraps(func)
     def wrapper(input_value=ABSENT, /, *more, **kwargs):
         window = _window.get()
@@ -243,7 +254,6 @@ def gui(func=None, *, glfw_window=False, **decoration):
 
     wrapper.__gui__ = True
     wrapper.__gui_definition__ = (func, decoration)
-    VIEWS.add(wrapper)
     return wrapper
 
 
