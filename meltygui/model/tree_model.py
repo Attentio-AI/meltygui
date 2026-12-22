@@ -342,6 +342,10 @@ class Branch:
         except KeyError:
             return default
 
+    def __link__(self, key):
+        """The token of the value under `key`: what the views of it are linked by (core/rendering/gui_links.py)."""
+        return self.tree.source, self.path + (key,)
+
     def down(self, keys):
         """The branch under the path `keys`, or None where the code has no branch there."""
         found = self
@@ -545,6 +549,14 @@ class Tree:
             elif not (at > high or (at == high and gone)):
                 return None
         return low, high
+
+    def span(self, path):
+        """(low, high) of the value at the key path `path` in the text as it is now, read or not: None
+        where the code has none, or an edit since the reading touches its ends."""
+        branch = self.top.down(path[:-1])
+        node = -1 if branch is None else branch.entry()
+        found = self.source.native.tree_find(node, path[-1]) if node >= 0 else None
+        return None if found is None else self.where(branch.path, path[-1], found[0])
 
     def spot(self, branch, key):
         """(entry, low, high) of the value under `key` of `branch` in the text as it is now."""

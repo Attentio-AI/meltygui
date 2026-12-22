@@ -18,6 +18,8 @@ CORE = {
     'Shaped': 'meltygui.core.rendering.shaped',
     'Keyed': 'meltygui.core.rendering.keyed',
     'keyed_as': 'meltygui.core.rendering.keyed',
+    'link': 'meltygui.core.rendering.gui_links',
+    'place': 'meltygui.core.rendering.gui_links',
 }
 
 # stubs.py writes the lines down to `# end`
