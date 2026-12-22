@@ -794,6 +794,42 @@ def session(state, value, language, fold_defaults, wake, path, waker=None):
     return ed
 
 
+def _fields(ed, height, paths):
+    """Project only requested tree paths. Use the same offsets as a property write."""
+    result = {}
+    tree = ed.source.grown
+    if tree is None or ed.standin or tree.took != ed.source.stamp:
+        return result
+    native = ed.source.native
+    scroll = ed.handle.scroll[1]
+    for path in paths:
+        if not path:
+            continue
+        entry = 0
+        for key in path:
+            found = native.tree_find(entry, key)
+            if not found:
+                break
+            entry = found[0]
+        else:
+            span = tree.where(path[:-1], path[-1], entry)
+            if span is None:
+                continue
+            low, high = span
+            line, start = ed.doc.place(low)
+            if ed.rows.hidden(line):
+                continue
+            y = ed.rows.row(line) * ed.lh - scroll
+            if y >= height or y + ed.lh <= 0:
+                continue
+            last, end = ed.doc.place(high)
+            # Start after the preceding cell so inline widgets before the token belong to it.
+            x = ed.x(line, start - 1) + ed.cw - ed.scroll_x
+            right = ed.x(line, end if line == last else len(ed.doc.line(line))) - ed.scroll_x
+            result[path] = max(ed.gutter, x), y, max(right, x + ed.cw), y + ed.lh
+    return result
+
+
 def spot(ed, x, y):
     """(action, line) of what was painted besides text at view x and content
     y (a fold label, an error's chip in the gutter), or None."""
@@ -1329,6 +1365,10 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
                                **pinned)
     if pinned:
         ed.pane.scroll_offset = pinned['scroll_offset']
+    if isinstance(source, Source):
+        cache.relate(source, lambda paths: _fields(ed, height, paths))
+    else:
+        cache.relate(None, {})
     if reach and not single_line:
         size = max(view * view / (reach + view), 24.)
         top = (view - size) * scroll_y / reach

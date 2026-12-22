@@ -193,6 +193,7 @@ class RetainedGui:
         # Per-definition [runtime, renderer] pairs, emptied by close().
         self.shared_natives = []
         self.regions = {}
+        self.relations = {}
         self.staged_regions = {}
         # Node to what `send` and the hit regions left for its next run: its `view_events`.
         self.events = {}
@@ -1392,12 +1393,21 @@ class RetainedGui:
             leave = self.retiring.pop(node, None)
             if leave is not None:
                 leave()
-            for mapping in (self.invocations, self.events, self.regions, self.states, self.uniques, self.caller_keys,
+            for mapping in (self.invocations, self.events, self.regions, self.relations, self.states, self.uniques, self.caller_keys,
                             self.backgrounds, self.texture_refs, self.inputs, self.cursors):
                 mapping.pop(node, None)
             self.fresh.discard(node)
             self.root_ids.discard(node)
             self.levels.retire(node)
+
+    def relate(self, owner, fields):
+        """Replace this view's path -> local (left, top, right, bottom) map each run.
+        None covers the view. A function can project the other view's paths on demand.
+        """
+        if owner is None:
+            self.relations.pop(self.current, None)
+        else:
+            self.relations[self.current] = owner, fields
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""
@@ -1612,6 +1622,9 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        if len(self.relations) > 1:
+            from meltygui.core.rendering.relations import paint
+            paint(self, dl, origin, imgui.get_mouse_pos(), imgui.get_io().key_shift)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)

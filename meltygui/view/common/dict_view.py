@@ -348,6 +348,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     # The dicts that began above the first row in view; one whose row is in view is boxed at that row.
     for row, node in rows.above(first):
         box(draw_list, (node.depth - 1) * INDENT, row * line - top, width, (row + 1 + node.rows) * line - top)
+    fields = {}
     at = 0
     while at < len(shown):
         (row, node, index), value = shown[at], items[at]
@@ -359,6 +360,8 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         inner = keyed(value.__class__) if view is draw_collection else None
         label, name = str(key)[:LABEL], named(node.name, key)
         y, x = row * line - top, PAD + node.depth * INDENT
+        path = node.path + (key,)
+        fields[path] = (x, y + GAP, width - BAR, y + line - GAP)
         if inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
             size = imgui.core._box_text(label, node.depth + 2)
@@ -390,7 +393,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.add_text(x + arrow, y + text_y, table.text, label)
         draw_list.pop_clip_rect()
         # (The identity as it always was, with the keys that lead to the value: keyed.py, KeyPath.)
-        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row * line + GAP, width=wide, height=tall,
+        edited, value = view(value, key=KeyPath(name, path), left=split, top=row * line + GAP, width=wide, height=tall,
                              **({} if editable and node.writable else LOCKED))
         if edited and editable and node.writable:
             node.put(key, value)
@@ -402,5 +405,14 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         size = max(height * height / (reach + height), 24.)
         at = (height - size) * min(top / reach, 1.)
         draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, table.outline, 3.)
+    owner = input_value
+    if isinstance(rows.top.keys, LiveKeys):
+        from meltygui.model.tree_model import Keys
+        if isinstance(rows.top.keys, Keys):
+            root = rows.top.keys.branch
+            owner = root.tree.source
+            if root.path:
+                fields = {root.path + path: box for path, box in fields.items()}
+    cache.relate(owner, fields)
     rows.value = rows.top.value
     return changed, rows.value
