@@ -243,6 +243,8 @@ class RetainedGui:
         # Node to the callback its view registered with on_retire().
         self.retiring = {}
         self.root_ids = set()
+        self.glass_windows = set()
+        self.scene = None
         self.origin = (0, 0)
         self.hover = None
         self.drag = None
@@ -1163,9 +1165,19 @@ class RetainedGui:
                     self.graph.request_composition(node)
                     self._track_capture(node)
             self.gpu.shared_pass(enabled)
+        graph, gpu, backgrounds = self.graph, self.gpu, self.backgrounds
+        if self.levels.glass or self.glass_windows:
+            windows = {graph.portal_owner(node) for node in self.levels.glass} if enabled else set()
+            windows.discard(None)
+            for node in self.glass_windows - windows:
+                if node in backgrounds and gpu.raster(node, True):
+                    graph.request_composition(node)
+            for node in windows:
+                if node in backgrounds:
+                    gpu.raster(node, False)
+            self.glass_windows = windows
         if not enabled:
             return
-        graph, gpu, backgrounds = self.graph, self.gpu, self.backgrounds
         # A newly transparent subtree can already have a raster, even with no policy sample due.
         levels = self.levels
         while levels.demote:
@@ -1179,7 +1191,7 @@ class RetainedGui:
             node = observation[0]
             if node not in backgrounds:
                 continue
-            # Roots and portals stay rasters. One crossing answers whether a
+            # Roots and portals have their own policy. One crossing answers whether a
             # rasterized ancestor covers this view, its pixels and current form.
             context = graph.raster_context(gpu, node)
             if context is None:
@@ -1542,6 +1554,40 @@ class RetainedGui:
         import meltygui_imgui as imgui
         self.origin = origin
         dl = imgui.get_window_draw_list()
+        if self.glass_windows:
+            # Node zero is outside the view graph. Its packet places cached roots, window
+            # chrome and glass in paint order, so behind() sees just the layers below it.
+            if self.scene is None:
+                self.scene = imgui.DrawCapture(f'glass-{id(self)}')
+            w, h = map(math.ceil, imgui.get_io().display_size)
+            self.scene.begin(w, h)
+            try:
+                self._layers(imgui.get_window_draw_list(), origin)
+            finally:
+                self.scene.end()
+            self.gpu.capture(0, w, h, True, True, self.scene.buffers())
+            self.gpu.render(0, _CLEAR)
+            self._draw_image(dl, 0, 0, 0, w, h)
+        else:
+            if self.scene is not None:
+                self._release_scene()
+            self._layers(dl, origin)
+        again = self.executor.end_frame()
+        if again or self.doubled:
+            self._doubles(dl, origin, again)
+
+        if self.gpu and self._frame_started is not None:
+            self.calibration.maintenance(self.gpu, frame_seconds=time.monotonic()-self._frame_started,
+                pressure=bool(self.drag or self.imgui_input.active or self.imgui_input.capture is not None))
+        self._frame_started = None
+
+    def _release_scene(self):
+        if self.scene is not None:
+            self.scene.close()
+            self.scene = None
+            self.gpu.remove(0)
+
+    def _layers(self, dl, origin):
         for node in sorted(self.root_ids):
             if not self.graph.is_portal(node):
                 self._image(dl, node, origin)
@@ -1558,14 +1604,6 @@ class RetainedGui:
                 dl.add_text(left+9,top+5,0xFFFFFFFF,'Owned @gui window (drag title)')
             self._draw_image(dl,node,x,y+title,w,h)
             self.geometry.paint(dl,origin,portal=node)
-        again = self.executor.end_frame()
-        if again or self.doubled:
-            self._doubles(dl, origin, again)
-
-        if self.gpu and self._frame_started is not None:
-            self.calibration.maintenance(self.gpu, frame_seconds=time.monotonic()-self._frame_started,
-                pressure=bool(self.drag or self.imgui_input.active or self.imgui_input.capture is not None))
-        self._frame_started = None
 
     def _doubles(self, dl, origin, again):
         """Outline, in red with a tag in the top right corner, every view that ran more than once
@@ -1624,6 +1662,7 @@ class RetainedGui:
             # Released here, on the owning thread, rather than by a later collection.
             self.declared.clear()
             self.declared = None
+            self._release_scene()
             self.executor.clear()
             self.executor = None
             if self.gpu:

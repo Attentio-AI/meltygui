@@ -795,6 +795,49 @@ def test_behind_in_a_view_is_what_the_views_around_it_drew_there(stage):
     close(image[40, 60], light(0.8))                    # stands in the pass, not at its own origin
 
 
+def test_floating_glass_reads_the_root_and_lower_window_in_stacking_order(stage):
+    cache = stage.cache
+    def window(draw_list):
+        with style(effect='return behind(p + vec2(-20., 0.));'):
+            draw_list.add_rect_filled(0, 0, 60, 40, WHITE)
+
+    glass = stage.view('glass', window, 60, 40)
+    base = stage.view('base', lambda dl: dl.add_rect_filled(0, 0, 40, 40, WHITE), 40, 40)
+
+    def scene(draw_list):
+        seam(draw_list)
+        base(melty_window=True, left=10, top=10, content_offset=(0, 0))
+        glass(melty_window=True, left=40, top=10, content_offset=(0, 0))
+
+    stage.show(scene)
+    def composite():
+        with cache.capture_frame():
+            cache.present((0, 0))
+        return pixels(cache, 0, *map(int, imgui.get_io().display_size))
+
+    image = composite()
+    close(image[30, 55], light(1.0))  # x=35, outside glass, on the other window
+    close(image[30, 75], light(0.2))  # x=55, left of the seam
+    close(image[30, 90], light(0.8))
+    assert stage.frame() == [] and stage.asked == 0
+    cache.graph.raise_window(stage.nodes['base'])
+    image = composite()
+    close(image[30, 45], light(1.0))
+    close(image[30, 55], light(0.2))  # the upper window cannot be in the glass
+    assert not stage.runs
+
+    # Switching back to isolated rendering restores the portal without running its body.
+    cache._toggles.Rust.auto_cache = False
+    assert stage.frame() == []
+    with cache.capture_frame():
+        cache.present((0, 0))
+    assert cache.gpu.texture(0) is None
+    assert cache.gpu.is_raster(stage.nodes['glass'])
+    cache._toggles.Rust.auto_cache = True
+    assert stage.frame() == []
+    close(composite()[30, 55], light(0.2))
+
+
 # --- Values ---------------------------------------------------------------------------------------
 
 def test_a_keyword_is_a_value_of_that_name_and_its_type_is_how_it_is_written(stage):
