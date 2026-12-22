@@ -12,6 +12,7 @@ from pathlib import Path
 from types import FunctionType
 import math
 import inspect
+import sys
 import time
 
 from meltygui.core.rendering.gui_size import FILL, FILL_FROM, UNBOUNDED, canvas as _canvas
@@ -21,6 +22,7 @@ from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
+from meltygui.core.rendering.call_site import site
 
 
 
@@ -261,6 +263,9 @@ class RetainedGui:
         self.focus = Focus(self)
         from meltygui.core.rendering.gui_layout_prototype import GuiGeometry
         self.geometry = GuiGeometry(self)
+        # What this surface drew, as data a view can read (gui_render.py): where each item is shown.
+        from meltygui.core.rendering.gui_render import Render
+        self.render = Render(self)
         # Runs one view execution natively over these same dictionaries and
         # calls the hooks below (_layout_begin, _background, ...) for the rest.
         from meltygui.core.rendering._gui_native import Executor
@@ -619,10 +624,12 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            parts = None
             if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
+                parts = key.parts
                 key = kwargs['key'] = str(key)
             if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
@@ -833,6 +840,9 @@ class RetainedGui:
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
             pending, dirty = flags & 1, flags & 2
+            if parts:
+                # The keys that lead to the item this view shows: where the item is, for a link (gui_render.py).
+                self.render.paths[node] = parts
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
                     and levels.call(node, around)):
                 graph.invalidate_node(node)
@@ -874,6 +884,12 @@ class RetainedGui:
             record = self.records.get(node)
             if record is None or record[2] is not func:
                 if record is None:
+                    if parts is None:
+                        # The call that declares the view, kept unread: what it spelled its value as
+                        # names the item the view shows, for a link (call_site.py, gui_render.py).
+                        found = site(sys._getframe(1))
+                        if found is not None:
+                            self.render.sites[node] = found
                     self.uniques[node] = binding.unique
                     self.declarations[node] = binding
                     self.states[node] = state
@@ -1398,6 +1414,14 @@ class RetainedGui:
             self.fresh.discard(node)
             self.root_ids.discard(node)
             self.levels.retire(node)
+            self.render.retire(node)
+
+    def shows(self, obj, guide):
+        """The running view draws the parts of `obj` itself (a text): `guide.where(part)` gives the
+        rectangles of a part relative to the view's corner, as it is drawn now, and `guide.at(x, y)`
+        the part under a point of the view (None: nothing). Asked when a link is drawn, never by
+        the view: it holds until the view retires (gui_render.py)."""
+        self.render.guides[self.current] = (obj, guide)
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""
@@ -1707,5 +1731,6 @@ class RetainedGui:
             self.shared_natives.clear()
             self.identities.clear()
             self.levels.release()
+            self.render.close()
             self.graph = None
             self.closed = True

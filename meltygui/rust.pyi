@@ -151,6 +151,14 @@ def draw_int(input_value: int = ..., editable=True, field=None, start=None, *, n
     """A whole number: drag sideways to change it, click to type it."""
 
 
+def draw_links(input_value=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Room where the surface's ribbons can be pressed: a press on one brings both of its ends into
+    sight, in the views that can scroll to a part (an editor). Put it where ribbons cross, such as
+    a cell between two editors. The ribbons themselves are the surface's (`overlay`); this lights
+    the one under the pointer. It reads where things are (`Render.read`), so it runs again when a
+    ribbon moved under a resting pointer."""
+
+
 def draw_none(input_value: None = None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple: ...
 
 

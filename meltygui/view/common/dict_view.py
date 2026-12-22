@@ -364,7 +364,9 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             size = imgui.core._box_text(label, node.depth + 2)
             text_y = (line - size.y) * .5
             wide_key = min(arrow + size.x + PAD, max(split - PAD - x, 1.))
-            flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=line)
+            # (Its key carries the keys that lead to the dict, as a leaf's does: where it is, for a link.)
+            flipped, _ = branch(index in node.open, key=KeyPath(name, node.path + (key,)), left=x, top=row * line,
+                                width=wide_key, height=line)
             if flipped:
                 # A flip moves only the rows below this one: they are read again, and this same
                 # run declares them where they are now.

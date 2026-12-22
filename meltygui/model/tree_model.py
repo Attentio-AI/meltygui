@@ -45,6 +45,7 @@ for the editor's history); targets that are no single name (`self.x = 1`).
 import sys
 
 from meltygui.core.rendering.keyed import LiveKeys, keyed_as
+from meltygui.core.rendering.named import Span, same_as
 from meltygui.model import _source_native
 
 KINDS = tuple(_source_native.TREE_KINDS)
@@ -392,6 +393,16 @@ def _plain(item):
 keyed_as(Branch, keys=Branch.keys, get=Branch.__getitem__, put=Branch.__setitem__, count=len)
 
 
+def text_of(branch, key):
+    """The item under `key` of `branch` by its other name: the characters of the source that are it
+    (`Tree.reach`). What links a row of the tree to the text an editor shows (core/rendering/named.py)."""
+    found = branch.tree.reach(branch, key)
+    return None if found is None else (branch.tree.source, Span(*found))
+
+
+same_as(Branch, name=text_of)
+
+
 class Tree:
     """The tree of one `Source` (`Source.tree` is its `top`): which reading the branches answer
     from, the values written since, and who reads it. One per source, made when the tree is first
@@ -544,6 +555,29 @@ class Tree:
                 high += came - gone                 # the value itself was replaced, or edited inside
             elif not (at > high or (at == high and gone)):
                 return None
+        return low, high
+
+    def reach(self, branch, key):
+        """(low, high) of the item under `key` of `branch` in the text as it is now: its value, or
+        for one with items of its own (a class, a function, a block) from its header to the end of
+        its last item. None while the text has to be read first. Unlike `spot` it never reads: it
+        is asked on every frame a link is drawn."""
+        native = self.source.native
+        node = branch.at()
+        found = native.tree_find(node, key) if node >= 0 else None
+        where = None if found is None else self.where(branch.path, key, found[0])
+        if where is None:
+            return None
+        low, high = where
+        if native.tree_text(found[0])[0] < LEAF:
+            kid = branch.kids.get(key)
+            if kid is None:
+                kid = branch.kids[key] = Branch(self, branch, key)
+            count = len(kid)
+            if count:
+                last = self.reach(kid, Keys(kid)[count - 1])
+                if last is not None:
+                    high = max(high, last[1])
         return low, high
 
     def spot(self, branch, key):

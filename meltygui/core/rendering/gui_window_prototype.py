@@ -143,6 +143,8 @@ class _GuiWindow:
                 top=Melty.root_fill[2] if Melty.root_fill is not None else 0.
                 # The root is never under 1x1, however small the compositor makes the window.
                 arguments['width'],arguments['height']=max(1.,width),max(1.,height-top)
+            render = self.cache.render
+            render.begin()
             with self.cache.frame(child.context if child else relative_style.ROOT):
                 # Style selectors already ran at the child call site.
                 result = self.call(view, value, arguments) if child else view(value, **arguments)
@@ -153,12 +155,18 @@ class _GuiWindow:
                 if self.cache.imgui_input.menu is not None:
                     # The menu of an immediate root is no view's popup: the surface declares it.
                     context_menu.show(self.cache, 0)
+            # The tree has run: a view that read where things are runs again if they are elsewhere now.
+            render.settle()
             self.cache.flush()
             if self.cache.graphics:
                 # Resolve ownership from this frame's actual ImGui items,
                 # after all dirty views ran, rather than from cache bounds.
                 self.cache.register_host_pointer(Melty.event_handler, imgui.get_mouse_pos())
             self.cache.present(self.cache.origin)
+            if self.cache.graphics and render.active():
+                # Over everything, from this frame's geometry: the links between what is on the surface.
+                from meltygui.view.common.links_view import overlay
+                overlay(render)
             # Settings edit their dict after the root has already drawn this frame.
             if settings_changed and not self.cache.invalidate(view):
                 surface.request_frame()

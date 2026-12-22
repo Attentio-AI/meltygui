@@ -1148,6 +1148,10 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
             marks = {'spelling': own.spelling.marks}
     scroll_y = ed.pane.scroll_offset[1] if ed.pane is not None else 0.
     ed.scroll_to = None
+    ed.size = (width, height)
+    if not single_line:
+        # Where its text is, for whoever shows the same source another way (a link: gui_render.py).
+        cache.shows(ed.source, ed.handle)
     if canvas.height is None:
         # Wrapped (`height=None`): as high as the text, up to the room there is; past that it scrolls.
         height = min(height, max(ed.rows.count, 1) * ed.lh)
@@ -1184,6 +1188,8 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
             cache.focus.take(node)
         elif command[0] == 'find':
             ed.search.step(ed, command[1])
+        elif command[0] == 'reveal':
+            ed.landing = (command[1], command[2], True)
     asked = bool(ed.asks)
     ed.asks.clear()
     # What Ctrl+B asked for, once its lookup is in: a jump, the picker, or a red flash.

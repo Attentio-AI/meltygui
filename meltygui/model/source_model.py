@@ -50,6 +50,7 @@ import weakref
 from collections import namedtuple
 from typing import TYPE_CHECKING
 
+from meltygui.core.rendering.named import same_as
 from meltygui.core.rendering.keyed import keyed_as
 
 if TYPE_CHECKING:
@@ -116,6 +117,15 @@ class _SourceMapping:
 
 
 keyed_as(_SourceMapping, keys=_SourceMapping.keys, put=_SourceMapping.__setitem__, count=len)
+
+
+def _text_of(source, key):
+    # A key of the source is a key of its tree: the same characters (model/tree_model.py, `text_of`).
+    from meltygui.model.tree_model import text_of
+    return text_of(source.tree, key)
+
+
+same_as(_SourceMapping, name=_text_of)
 
 
 class Source(_SourceMapping):

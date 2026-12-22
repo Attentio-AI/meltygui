@@ -52,8 +52,10 @@ class Host:
             with cache.capture_frame():
                 if not cache.process_host_input(resizing=resizing):
                     cache.flush()
+                cache.render.begin()
                 with cache.frame():
                     self.result = self.view(**self.arguments)
+                cache.render.settle()
                 cache.flush()
         finally:
             self.window.native.end_frame()

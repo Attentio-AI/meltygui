@@ -44,6 +44,9 @@ _LAZY_EXPORTS = {
     'inspect_layout': ('meltygui.core.styling.layout_inspector', 'inspect_layout'),
     'effect': ('meltygui.core.styling.effect', 'effect'),
     'gui_module': ('meltygui.core.rendering.gui_module', 'gui_module'),
+    # Experimental: links between what a surface shows (core/rendering/gui_render.py).
+    'link': ('meltygui.core.rendering.gui_render', 'link'),
+    'Changes': ('meltygui.model.changes_model', 'Changes'),
 }
 
 

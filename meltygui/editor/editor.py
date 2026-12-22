@@ -26,6 +26,7 @@ import re
 import sys
 import time
 
+from meltygui.core.rendering.named import Span
 from meltygui.editor import inline, marks
 from meltygui.editor.document import Document, BLOCK
 from meltygui.editor.find import Find
@@ -144,6 +145,54 @@ class Pane:
         row = self.row(line)
         return row * self.ed.lh - self.scroll[1] if row is not None else None
 
+    # --- a guide to where the text is (RetainedGui.shows) -----------------
+    def where(self, part):
+        """[(x, y, width, height)] of the characters `part` (a Span of offsets) relative to the
+        view's corner, as scrolled and folded now, in sight or not. Inside one line: its cells.
+        Over several, or hidden by a fold: the rows, as wide as the text area. An empty span at the
+        start of a line is the edge above it, of no height."""
+        ed = self.ed
+        if ed.standin or part.__class__ is not Span:
+            return ()
+        doc, rows, lh = ed.doc, ed.rows, ed.lh
+        low = min(max(part.low, 0), doc.size)
+        high = min(max(part.high, low), doc.size)
+        (first, column), (last, stop) = doc.place(low), doc.place(high)
+        across, down = self.scroll
+        top = rows.row(first) * lh - down
+        if first == last and (column or high > low) and not rows.hidden(first):
+            left = ed.x(first, column) - across
+            return ((left, top, max(ed.x(first, stop) - across - left, 0.), lh),)
+        # (A span that ends at the start of a line does not hold that line.)
+        end = rows.row(last) + 1 if stop or first == last else rows.row(last)
+        if low == high:
+            end = rows.row(first)
+        return ((ed.gutter, top, max(ed.size[0] - ed.gutter, 1.), max(end * lh - down - top, 0.)),)
+
+    def reveal(self, part):
+        """Unfold, bring into sight and flash the characters `part` (a Span of offsets): on the view's next run."""
+        self.ask('reveal', part.low, part.high)
+
+    def caret(self):
+        """The Span (a point) the caret is at while the editor has the keyboard, else None."""
+        ed = self.ed
+        return Span(ed.doc.caret, ed.doc.caret) if ed.focused and not ed.standin else None
+
+    def at(self, x, y):
+        """The Span (a point) of the character under a point of the view, or None: the gutter, the
+        space past a line's end or below the last row."""
+        ed = self.ed
+        across, down = self.scroll
+        row = int((y + down) // ed.lh) if ed.lh else -1
+        if ed.standin or x < ed.gutter or not 0 <= row < ed.rows.count:
+            return None
+        doc, line = ed.doc, ed.rows.line(row)
+        column = ed.column(line, x + across - ed.cw * .5)
+        if column > doc.end(line) - doc.start(line):
+            return None
+        offset = doc.start(line) + column
+        return Span(offset, offset)
+
 
 class Block:
     """What the session keeps of a block it has shown (`Document.blocks`):
@@ -208,6 +257,7 @@ class Editor:
         self.inside = None         # (line, column) of the widget token the caret is in
         self.selection = (0, 0)    # as last painted
         self.scroll_x = 0.
+        self.size = (0., 0.)       # the view's, as last drawn
         self.focused = False
         # Geometry in pixels, measured by the view under the code font.
         self.grid_font = None      # family, size and weight, valid across atlas rebuilds

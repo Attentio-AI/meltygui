@@ -86,6 +86,14 @@ binding each interpreter loads. Keep writable data isolated.
   matching dependencies. Prior briefs are in `melty-widget-waves`.
   Try plain list calls and item renderers before settling the list API.
   The reference controls live in [widget_designs.py](../examples/widget_designs.py).
+- **Links between views.** In `meltygui-links-output-fable` run
+  `.venv/bin/python examples/links_between_views.py`. Point at a property
+  control or at code, drag a number, close a section, scroll one diff
+  side, press a ribbon between the editors. `examples/gui_editor_tree.py`
+  gets the same links unchanged. Start with [the render as data](../meltygui/core/rendering/gui_render.py).
+  Names come from the model and from how a call spells its value. A view
+  that paints its own parts needs a two method guide. An ordinary view
+  laid over the surface takes the pointer, so the ribbons are the host's.
 - **Guidance.** Give independent authors the same everyday task.
   Preserve their first attempts without coaching. Vary one example
   between runs. Check repeated labels, reordered data, two instances,
