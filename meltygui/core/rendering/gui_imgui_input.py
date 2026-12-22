@@ -72,6 +72,7 @@ class ImGuiInput:
         self.floats = set()
         self.blur = None
         self.pointer_claims = {}
+        self.vertical_scroll = {}
         self.settle_hover = set()
         # While a layout gesture (a window move or resize drag) has the pointer: the views that were
         # under it or held it, which are not run for its moves. They run once when it has ended.
@@ -349,6 +350,12 @@ class ImGuiInput:
         self.pressed_keys = frozenset(i for i, down in enumerate(keys) if down) if any(keys) else _NO_KEYS
         modifiers = tuple(getattr(io, 'key_' + name) for name in ('ctrl', 'shift', 'alt', 'super'))
         wheel = (io.mouse_wheel, io.mouse_wheel_horizontal)
+        # A linked viewport needs the full delta even when its own content cannot move.
+        if self.vertical_scroll and wheel[0] and not any(buttons):
+            take = self.vertical_scroll.get(self.owner(self.hit(position), WHEEL))
+            if take is not None:
+                take(-wheel[0] * 40.)
+                wheel = (0., wheel[1])
         scrolled = any(wheel) and not any(buttons) and self.cache.scroll_at(position, (-wheel[1]*40., -wheel[0]*40.))
         if scrolled:
             wheel = (0., 0.)
@@ -488,6 +495,7 @@ class ImGuiInput:
         self.settle_hover.discard(node)
         self.right_active.discard(node)
         self.pointer_claims.pop(node, None)
+        self.vertical_scroll.pop(node, None)
         for name in ('hover', 'capture', 'focus', 'mouse_owner', 'blur', 'grab', 'over'):
             if getattr(self, name) == node:
                 setattr(self, name, None)
