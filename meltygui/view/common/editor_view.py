@@ -1297,7 +1297,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         if scroll_x != ed.scroll_x:
             ed.scroll_x = scroll_x
             ed.touch()
-    target = float(int(min(max(target, 0.), reach)))
+    target = float(min(max(target, 0.), reach))
     pinned = {}
     if ed.pane is None:
         if ed.scroll_to is not None or target != scroll_y:
