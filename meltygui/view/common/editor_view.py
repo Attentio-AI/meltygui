@@ -1306,6 +1306,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         ed.pane.scroll_offset = (0., target)
     scroll_y = target
     ed.window(scroll_y, view)
+    cache.editors[node] = ed
     # The pointer is the editor's over its rows; the empty space below the last one is the window's (a left drag moves it).
     below = min(ed.rows.count * ed.lh - scroll_y, height)
     if single_line:
