@@ -1346,6 +1346,9 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         ed.rest()
     if ed.standin:
         return False, input_value
+    if isinstance(source, Source):
+        from meltygui.editor.locations import Text
+        cache.locations.views[node] = Text(ed)
     if ed.tick != ed.kept:
         # What is shown changed: keep the viewport snapshot for the next session's first frame.
         ed.kept = ed.tick

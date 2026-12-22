@@ -188,6 +188,8 @@ class RetainedGui:
         self._scroll_tile_revision = 0
         self._eviction_inputs = None
         self.invocations = {}
+        from meltygui.core.rendering.locations import Locations
+        self.locations = Locations()
         # Node to its identity binding, so retirement can drop the memoized call.
         self.declarations = {}
         # Per-definition [runtime, renderer] pairs, emptied by close().
@@ -619,6 +621,7 @@ class RetainedGui:
             kind = type(outcome)
             if kind is tuple:
                 return outcome
+            parts = key.parts if key.__class__ is KeyPath else None
             if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
@@ -867,6 +870,8 @@ class RetainedGui:
                 # A path-like object's text can change while its identity stays the same.
                 graph.associate(node, _alias(input_value))
             if previous is None or new_input or old_args is not arguments:
+                if previous is None or new_input:
+                    self.locations.bind(self, node, parent, parts, input_value, input_value is ABSENT or type(input_value) in _SCALARS)
                 invocations[node] = input_value, arguments
                 if previous is not None and self.caller_keys[node] != caller_keys:
                     self.executor.set_caller_keys(node, caller_keys)
@@ -1383,6 +1388,7 @@ class RetainedGui:
             self.geometry.retire(node)
             self._last_pointer = None
             self.records.pop(node, None)
+            self.locations.retire(node)
             binding = self.declarations.pop(node, None)
             if binding is not None:
                 # A retired view no longer pins its last caller arguments.
@@ -1612,6 +1618,7 @@ class RetainedGui:
             self._stack(dl, origin, windows)
         else:
             self._layers(dl, origin, windows)
+        self.locations.present(self, dl, origin, windows)
         again = self.executor.end_frame()
         if again or self.doubled:
             self._doubles(dl, origin, again)

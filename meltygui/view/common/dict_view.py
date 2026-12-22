@@ -312,6 +312,50 @@ def box(draw_list, left, top, right, bottom):
     draw_list.add_rect(left, top, right, bottom, EDGE)
 
 
+class Table:
+    """Map paths outside the virtual window to an edge or the nearest closed row."""
+
+    def __init__(self, value, tree, line):
+        from meltygui.core.rendering.locations import address
+        self.root, self.prefix = address(value)
+        self.tree, self.line = tree, line
+
+    def row(self, path, open_parents=False):
+        node, base = self.tree.rows.top, 0
+        if path[:len(self.prefix)] != self.prefix:
+            return
+        for depth, key in enumerate(path[len(self.prefix):], len(self.prefix) + 1):
+            # Live keys and ranges have an index. Don't scan a giant plain dict.
+            if type(node.keys) is list and len(node.keys) > 2048:
+                return
+            try:
+                index = node.keys.index(key)
+            except (ValueError, AttributeError):
+                return
+            previous = bisect_right(node.order, index - 1) - 1
+            if previous >= 0:
+                i = node.order[previous]
+                base += node.starts[previous] - i + node.open[i].rows
+            row = base + index
+            if depth == len(path):
+                return row, path
+            if index not in node.open:
+                if not open_parents or self.tree.rows.flip(row) is None:
+                    return row, path[:depth]
+                self.tree.flipped = sorted(self.tree.rows.flipped, key=repr)
+            node, base = node.open[index], row + 1
+
+    def reveal(self, cache, node, path):
+        found = self.row(path, True)
+        if found:
+            height = cache.graph.rect(node)[3]
+            state = cache.states[node]
+            y = found[0] * self.line
+            if not 0 <= y - state.scroll_offset[1] <= height - self.line:
+                state.scroll_offset = (0., max(0., y - height * .4))
+            cache.wake(node)
+
+
 @is_default_for(Keyed)
 @gui(scroll=True)
 def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=True, width=0.0, height=0.0,
@@ -334,6 +378,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     wide = max(width - split - BAR - PAD, 1.)
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
     line = _pitch(rows.top.deepest)
+    cache.locations.views[cache.current] = Table(input_value, tree, line)
     tall = line - 2. * GAP
     arrow = ARROW * line / ROW
     changed = False
@@ -364,7 +409,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             size = imgui.core._box_text(label, node.depth + 2)
             text_y = (line - size.y) * .5
             wide_key = min(arrow + size.x + PAD, max(split - PAD - x, 1.))
-            flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=line)
+            flipped, _ = branch(index in node.open, key=KeyPath(name, node.path + (key,)), left=x, top=row * line, width=wide_key, height=line)
             if flipped:
                 # A flip moves only the rows below this one: they are read again, and this same
                 # run declares them where they are now.
