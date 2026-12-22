@@ -44,6 +44,11 @@ _LAZY_EXPORTS = {
     'inspect_layout': ('meltygui.core.styling.layout_inspector', 'inspect_layout'),
     'effect': ('meltygui.core.styling.effect', 'effect'),
     'gui_module': ('meltygui.core.rendering.gui_module', 'gui_module'),
+    # Experiment: what a view's drawing shows, for another view to ask about (gui_parts.py).
+    'part': ('meltygui.core.rendering.gui_parts', 'part'),
+    'where': ('meltygui.core.rendering.gui_parts', 'where'),
+    'pointed': ('meltygui.core.rendering.gui_parts', 'pointed'),
+    'shown': ('meltygui.core.rendering.gui_parts', 'shown'),
 }
 
 

@@ -40,6 +40,7 @@ from meltygui.editor.suggest import ROWS
 from meltygui.editor.editor import Editor, FLASH
 from meltygui.editor.rows import Numbers
 from meltygui.editor.inline import inline, for_token, for_value
+from meltygui.core.rendering.gui_parts import ARMED, part
 from meltygui.editor.syntax import shift
 from meltygui.core.runtime.toggles import Tint, Toggles
 from meltygui.model.editor_model import Analysis
@@ -390,8 +391,12 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
     row.dl, row.ed, row.look, row.lh, row.cw, row.left, row.width, row.gutter = dl, ed, look, lh, cw, left, width, gutter
     sites, row.values, row.spots = [], [], []
     wide = 0
+    told, source = ARMED[0], ed.named
     for at, line in enumerate(lines):
         y = at * lh
+        if told:
+            # Line `line` of what the caller passed is drawn here: another view asks for it as (source, line) (gui_parts.py).
+            part((source, line), gutter, y, width - gutter, lh)
         local = line - first
         text = texts[local]
         start = starts[local]
@@ -488,6 +493,10 @@ def block(input_value, at=0, stamp=0, first=0, width=0., height=0., widgets=True
             imgui.pop_font()
     changed = False
     cw, lh = ed.cw, ed.lh
+    if ARMED[0]:
+        # A literal with an inline widget (a number, a boolean, a colour) is drawn here: (source, line, column).
+        for row, line, column, x, text, entry in sites:
+            part((ed.named, line, column), x, row * lh, len(text) * cw, lh)
     if widgets:
         for row, line, column, x, text, entry in sites:
             # Where the widget sits: its own cells before or after the token, or the token's.
@@ -1107,6 +1116,8 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         if any(source is earlier for earlier in state.editor.echoes):
             source = state.editor.gave
     ed = session(state, source, language if not single_line else None, fold_defaults, wake, path, cache.waker(node))
+    # What its lines are known by to a view that asks where one is drawn: the value the caller passed (gui_parts.py).
+    ed.named = input_value
     # A command asked in a frame (`state.pane` from a view's body, such as an `on_open` that jumps the editor on another
     # file) runs this view in the next: it may have run in this one, and the keyboard it takes would run the view that
     # had it again (the double render mark).

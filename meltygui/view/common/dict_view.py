@@ -52,6 +52,7 @@ from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
+from meltygui.core.rendering.gui_parts import ARMED, part
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
 GAP = 2.                         # space above and below a row's value
@@ -359,6 +360,9 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         inner = keyed(value.__class__) if view is draw_collection else None
         label, name = str(key)[:LABEL], named(node.name, key)
         y, x = row * line - top, PAD + node.depth * INDENT
+        if ARMED[0]:
+            # The item under these keys is drawn in this row: what another view asks for as (collection, *keys) (gui_parts.py).
+            part((input_value, *node.path, key), 0., y, width, line)
         if inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
             size = imgui.core._box_text(label, node.depth + 2)

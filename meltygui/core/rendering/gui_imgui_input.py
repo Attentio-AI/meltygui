@@ -337,6 +337,10 @@ class ImGuiInput:
                     return node
         x, y = position[0] - cache.origin[0], position[1] - cache.origin[1]
         _, hits = cache.graph.hits(x, y)
+        through = cache.through
+        if through:
+            # A view declared `through=True` is drawn over others and takes nothing from them: the first under it.
+            return next((node for node, _, _ in hits if node not in through), None)
         return hits[0][0] if hits else None
 
     def process(self, io, resizing=False):
@@ -355,6 +359,9 @@ class ImGuiInput:
         old = self.sample
         self.sample = (position, buttons, keys, modifiers, wheel)
         self.text, self.characters = tuple(self.characters), []
+        parts = self.cache.parts
+        if parts is not None and parts.pointers and (old is None or old[:2] != self.sample[:2]):
+            parts.point(position, any(buttons))     # views asked what the pointer is over (gui_parts.py)
         if old != self.sample or self.text or any(buttons) or self.pressed_keys:
             self.cache.calibration.input()
         inputs, focus = self.cache.inputs, self.cache.focus

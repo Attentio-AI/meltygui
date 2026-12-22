@@ -194,6 +194,9 @@ class RetainedGui:
         self.shared_natives = []
         self.regions = {}
         self.staged_regions = {}
+        # What views said they draw and who asked where (gui_parts.py). None until a view calls
+        # `part`, `where` or `pointed`: an app without them pays the tests of this field below.
+        self.parts = None
         # Node to what `send` and the hit regions left for its next run: its `view_events`.
         self.events = {}
         # Node to its Event (core/input/event.py): the views whose body takes `event`, made as each
@@ -204,6 +207,8 @@ class RetainedGui:
         self.fresh = set()
         # Views declared with `cursor=`: node to the pointer shape over it.
         self.cursors = {}
+        # Views declared `through=True`: the pointer goes through them to what they are drawn over (`ImGuiInput.hit`).
+        self.through = set()
         # Views a worker thread asked to run again (`wake`), drained by flush().
         self.woken = deque()
         # Views that asked, while running, to run on the next frame (`wake_next`); process_host_input hands them to `woken`.
@@ -479,7 +484,7 @@ class RetainedGui:
 
     def gui(self, func=None, *, left=None, top=None, width=FILL, height=FILL, min_height=0, max_height=8192,
             inject=None, events=(), state_id=None, no_save=(), scroll=False, listen=None,
-            cursor=None, **decoration):
+            cursor=None, through=False, **decoration):
         _check_position_arguments(decoration, no_save)
         if listen is not None and tuple(listen):
             raise TypeError(f'@gui(listen={listen!r}): events are no longer listed. Give the view an `event` parameter '
@@ -489,7 +494,7 @@ class RetainedGui:
             return lambda fn: self.gui(fn, left=left, top=top, width=width, height=height, min_height=min_height,
                                        max_height=max_height, inject=inject, events=events,
                                        state_id=state_id, no_save=no_save, scroll=scroll,
-                                       listen=listen, cursor=cursor, **decoration)
+                                       listen=listen, cursor=cursor, through=through, **decoration)
         decorated_left, decorated_top = left, top
         parameters = inspect.signature(func).parameters
         names, first = positional(func)
@@ -882,6 +887,7 @@ class RetainedGui:
                     # A style swapped the function (drawn). Keep the identity and forget the old capture.
                     self.inputs.pop(node, None)
                     self.cursors.pop(node, None)
+                    self.through.discard(node)
                     if node in self.captures:
                         self.executor.forget_capture(node)
                         self.captures.pop(node).close()
@@ -895,6 +901,8 @@ class RetainedGui:
                     self.inputs[node] = QUIET
                 if cursor is not None:
                     self.cursors[node] = cursor
+                if through:
+                    self.through.add(node)
                 self.associate(func, node)
                 self.associate(me[0], node)
 
@@ -1091,6 +1099,8 @@ class RetainedGui:
             self.regions[node] = staged
         else:
             self.regions.pop(node, None)
+        if self.parts is not None:
+            self.parts.commit(node)
 
     def _layout_end(self, node, resized, old_width, old_height, width, height):
         geometry = self.geometry
@@ -1129,6 +1139,8 @@ class RetainedGui:
         self.geometry.abort(node)
         self.graph.abort(node)
         self.staged_regions.pop(node, None)
+        if self.parts is not None:
+            self.parts.abort(node)
         self.events.setdefault(node, {}).update(events)
 
     def _release_references(self, capture, start):
@@ -1335,6 +1347,10 @@ class RetainedGui:
         if self.drain is not None:
             self.drain()
         self.levels.refresh()
+        parts = self.parts
+        if parts is not None and (parts.asked or parts.pointers):
+            # Views asked where values are drawn: the ones with another answer by now run (gui_parts.py).
+            parts.check()
         # Under a host with a tree and an input pass, a wake for a view that already ran in this frame (a
         # worker's answer that landed after) is served in the next (`wake_next`): no body runs twice in a frame.
         ran, since = (self.executor.ran_since, self.since) if self.hosted and self.paced else (None, 0)
@@ -1363,7 +1379,12 @@ class RetainedGui:
         for _ in range(limit):
             dirty = [node for node in self.graph.dirty_nodes() if node not in self.geometry.frozen]
             if not dirty:
-                break
+                # What this flush ran or laid out can have moved a part: the readers it leaves with another
+                # answer run in it too (one that already ran in this frame runs in the next: gui_parts.py, `wake`).
+                parts = self.parts
+                if parts is None or not (parts.asked or parts.pointers) or not parts.check():
+                    break
+                continue
             for node in dirty:
                 if self.graph.dirty(node):
                     self._execute(node, independent=True)
@@ -1398,6 +1419,9 @@ class RetainedGui:
             self.fresh.discard(node)
             self.root_ids.discard(node)
             self.levels.retire(node)
+            self.through.discard(node)
+            if self.parts is not None:
+                self.parts.retire(node)
 
     def region(self, key, rect):
         """Retain a local hit region; input is injected as view_events on wake."""
