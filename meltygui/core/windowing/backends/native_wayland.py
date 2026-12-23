@@ -668,6 +668,7 @@ class Backend:
         if window is not None:
             shown = (high << 32 | low) + nanoseconds * 1e-9
             window.latency_ms = (shown - sampled) * 1000.
+            window.emit('presentation', sampled, shown)
             window.refresh = refresh * 1e-9
             before, window.shown = window.shown, shown
             period = self.period(window)

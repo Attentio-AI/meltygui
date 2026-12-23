@@ -1226,8 +1226,8 @@ class Toggles:
     # flipping it back shows the history. The GPU readout is unaffected.
     # also live.
     developer_mode = False
-    # imgui's frame rate and the render-thread frame time, in a fixed-width
-    # pill in the titlebar strip of every OS window, parents and children
+    # Measured fps, potential from render time, frame time and available
+    # presentation latency in the title bar of every OS window, parents and children
     # alike. Painted by the root loop (Surface.frame -> gui_titlebar.paint_fps),
     # outside every view. Read live; MELTY_SHOW_FPS=0 turns it off for one
     # app launch.
