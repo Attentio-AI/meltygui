@@ -133,6 +133,11 @@ class _Slot:
 
 @dataclass
 class Layout:
+    """Unpack, iterate, index or slice the panes of one columns() or rows() call.
+
+    Enter a pane in the scope that declared it. Its context yields the
+    available (width, height) after padding. Slices return tuples of panes.
+    """
     manager: object
     owner: int
     identity: tuple
@@ -150,6 +155,7 @@ class Layout:
     _remember: tuple | None = None
     _parent: tuple | None = None
     _cursor: object = None
+    _header = False     # the fixed row above a tile, without a draggable divider
 
     def __len__(self):
         return len(self.keys)
@@ -168,6 +174,7 @@ class Layout:
 
     @property
     def wraps(self):
+        """Whether the owning view wraps its width and height, in that order."""
         return self.manager.wraps(self.owner)
 
     def move(self, divider, delta):
@@ -180,13 +187,15 @@ class Layout:
         return self.manager.drag(self, divider, delta, token=self.manager.sequence)
 
     def finish(self):
+        """End a custom divider gesture after the last move."""
         self.manager.end_gesture()
 
     def sizes(self):
-        """The cells' extents along the layout's axis, edge to edge. Asking is subscribing: a
-        drag of the dividers runs only the views it resizes, and the owner of a layout that asked
-        runs once when the drag ends, if it left the cells at other sizes. For an owner that
-        keeps them: `draw_tiles` writes them into its tree."""
+        """Return current widths or heights including padding.
+
+        Reading subscribes the owner to a redraw on release if the sizes
+        changed. Automatic persistence works without reading the sizes.
+        """
         self.kept = True
         return self._sizes()
 
@@ -227,6 +236,7 @@ class GuiGeometry:
         self.changes = [0]
         self.layouts = _Tracked(self.changes)
         self.owner_layouts = {}
+        self.tiles = {}         # tile layout owner -> its corners and active drag
         self.frames = _Tracked(self.changes)
         self.bindings = _Tracked(self.changes)
         self.staged = {}
@@ -760,9 +770,8 @@ class GuiGeometry:
           right edge of a view at left=100, width=400 moves the window's left edge.
         - wrap (None): a span that cannot change either, as small as the view's rows and columns
           can be made. It is found as they are declared (`wrap`).
-        docs/WINDOW_COLLISION_COLUMNS.md, "Views placed in a window". Call it from the view's
-        body before it declares rows or columns. A view in a layout cell is constrained by the
-        cell already; an edge outside the window is left free."""
+        Rows and columns call this automatically. A parent cell already constrains its
+        children. See "Views placed in a window" in docs/WINDOW_COLLISION_COLUMNS.md."""
         graph=self.cache.graph
         if node in self.bindings or graph.is_portal(node):return
         window=self.holder(node)
@@ -817,6 +826,9 @@ class GuiGeometry:
         cells=self.gap(node,axis)
         graph.replace_cells(serial,cells)
         least=graph.span(near,far) or 0.
+        if node in self.tiles:
+            # A single row has no column constraint, and a single column has no row constraint.
+            least = max(least, self.tiles[node].minimum[axis])
         graph.solve(far,graph.position(near)+least,[near])
         graph.replace_cells(serial,cells+[(near,far,least,least)])
         self.snug.add((node,axis))
@@ -986,6 +998,8 @@ class GuiGeometry:
                 rect=(x-ox+sx-cx,y-oy+sy-cy,max(1.,w),h)
                 clip=(x-ox,y-oy,x-ox+w,y-oy+h)
                 placed[node]=(key,rect,clip)
+            if self.tiles and layout.owner in self.tiles:
+                self.tiles[layout.owner].place(layout, index, clip)
             freeze=(self.gesture and cache.invocations[node][1].get('freeze_resize',False)
                     and (node in self.frozen or not cache.graph.dirty(node))
                     and not cache.graph.pending(node) and node not in cache.events
@@ -1032,6 +1046,7 @@ class GuiGeometry:
         for node,_,_ in hits:
             for key in reversed(sorted(self.owner_layouts.get(node,()),key=lambda k:self.layouts[k].serial)):
                 layout=self.layouts[key]
+                if layout._header:continue
                 dx,dy=self.projection_delta(node)
                 rx,ry,w,h=self.layout_rect(layout)
                 if rx+dx<=x<rx+dx+w and ry+dy<=y<ry+dy+h:layouts.append(layout)
@@ -1052,6 +1067,9 @@ class GuiGeometry:
             pointer=tuple(drag_position)
         if self.gesture and self.gesture['versions']!=tuple(g.stats()[2] for g in self.axes):
             self.end_gesture()
+        if pressed and self.tiles and self.cache.imgui_input.corner is not None:
+            self.claim = (True, False)
+            return True
         portal,layouts=self.hit(*point)
         if not self.gesture and (pressed or right_pressed):
             for window in self.windows:self.sync_projection(window)
@@ -1172,8 +1190,7 @@ class GuiGeometry:
             self.native.release()
 
     def settle(self):
-        """Run, once, the owner of each layout that asked for its `sizes` and whose cells the
-        ending drag left at other sizes. No other owner runs for a drag."""
+        """Save changed sizes on release and wake owners that read them."""
         gesture=self.gesture
         if not gesture or 'base' not in gesture:return
         graph=self.cache.graph
@@ -1214,6 +1231,7 @@ class GuiGeometry:
             try:
                 for key in keys:
                     layout=self.layouts[key]
+                    if layout._header:continue
                     rx,ry,w,h=self.layout_rect(layout)
                     rx+=shift[0]+dx;ry+=shift[1]+dy
                     left,top,right,bottom=(math.floor(v+.5) for v in (rx,ry,rx+w,ry+h))
@@ -1221,6 +1239,10 @@ class GuiGeometry:
                         at=math.floor(self.axes[layout.axis].position(edge)+shift[layout.axis]+(dx,dy)[layout.axis]+.5)
                         if layout.axis==0:draw_list.add_rect_filled(at-1,top,at+1,bottom,0xFF777777)
                         else:draw_list.add_rect_filled(left,at-1,right,at+1,0xFF777777)
+                tiles = self.tiles.get(node)
+                if tiles is not None:
+                    x, y = self.position(node)
+                    tiles.paint(draw_list, x+shift[0], y+shift[1])
             finally:draw_list.pop_clip_rect()
 
     def remove_layout(self, identity):
@@ -1248,6 +1270,7 @@ class GuiGeometry:
         if self.gesture:self.end_gesture()
 
     def retire(self,node):
+        self.tiles.pop(node, None)
         self.frozen.discard(node)
         self.release(node)
         self.loose.discard(node)
@@ -1327,7 +1350,12 @@ def _panes(axis, keys, specs, key, sizes, mins, maxes, fixed, padding):
 
 
 def columns(keys, *specs, key=None, sizes=None, mins=None, maxes=None, fixed=None, padding=4.):
-    """columns(2) gives equal columns. columns(220, ...) starts the first at 220 px."""
+    """Unpack or iterate over side-by-side panes. Enter each with `with`.
+
+    columns(2) starts equal, columns(1, 2) uses proportional widths and
+    columns(220, ...) gives the first column 220 px and the second the rest.
+    Dragged widths persist unless the caller provides sizes= with a count or keys.
+    """
     return _panes(0, keys, specs, key, sizes, mins, maxes, fixed, padding)
 
 
@@ -1341,5 +1369,10 @@ def anchor():
 
 
 def rows(keys, *specs, key=None, sizes=None, mins=None, maxes=None, fixed=None, padding=4.):
-    """rows(2) gives equal rows. rows(..., 120) starts the second at 120 px."""
+    """Unpack or iterate over stacked panes. Enter each with `with`.
+
+    rows(2) starts equal, rows(1, 2) uses proportional heights and
+    rows(..., 120) gives the last row 120 px and the first the rest.
+    Dragged heights persist unless the caller provides sizes= with a count or keys.
+    """
     return _panes(1, keys, specs, key, sizes, mins, maxes, fixed, padding)

@@ -145,45 +145,47 @@ def test_mend_replaces_an_id_that_is_no_int_and_keeps_the_others():
     assert ids(root)[0] == 7 and sorted([root['id'], *ids(root)[1:]]) == [8, 9, 10]
 
 
-class Stub:
-    """Stands in for imgui and the draw list under `pane`'s body."""
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: self
 
 
-@pytest.mark.parametrize('views', [draw_big_scene, (draw_big_scene,), [draw_big_scene]])
-def test_one_view_bare_or_in_a_sequence_shows_in_every_tile_without_a_dropdown(monkeypatch, views):
+@pytest.mark.parametrize('wrap', [lambda view: view, lambda view: (view,), lambda view: [view]])
+def test_one_view_bare_or_in_a_sequence_shows_in_every_tile_without_a_dropdown(stage, wrap):
+    from meltygui import gui
+    frame, tree, cache, _ = stage
+    shown = []
+
+    @gui(listen=())
+    def view(input_value: dict, height=0.):
+        shown.append((input_value['id'], height))
+
+    tree['cells'] = [{'id': 1}, {'id': 2, 'view': 'renamed'}, {'id': 3, 'view': 'blank'}]
+    frame(views=wrap(view))
+    assert shown == [(1, 596.), (2, 596.), (3, 596.)]
+    assert len(cache.records) == 4
+
+
+def test_several_views_keep_the_dropdown(stage, monkeypatch):
+    from meltygui import gui
+    frame, tree, cache, _ = stage
     shown, picked = [], []
-    monkeypatch.setattr(tiles_view, 'imgui', Stub())
-    monkeypatch.setattr(tiles_view, 'grip', lambda **kwargs: None)
-    monkeypatch.setattr(tiles_view, 'draw_dropdown', lambda *args, **kwargs: picked.append(args) or (False, args[0]))
-    view = lambda tile, **kwargs: shown.append((tile['id'], kwargs['top'])) or (False, tile)
-    view.__name__ = 'draw_big_scene'
-    if callable(views):
-        views = view
-    else:
-        views = type(views)([view])
-    for tile in ({'id': 1}, {'id': 2, 'view': 'renamed'}, {'id': 3, 'view': 'blank'}):
-        tiles_view.pane.__wrapped__(tile, views=views, hand={}, width=200.0, height=100.0)
-    assert shown == [(1, 0.0), (2, 0.0), (3, 0.0)] and not picked
 
+    @gui(listen=())
+    def one(input_value: dict):
+        shown.append('one')
 
-def test_several_views_keep_the_dropdown(monkeypatch):
-    shown, picked = [], []
-    monkeypatch.setattr(tiles_view, 'imgui', Stub())
-    monkeypatch.setattr(tiles_view, 'grip', lambda **kwargs: None)
-    monkeypatch.setattr(tiles_view, 'draw_dropdown', lambda *args, **kwargs: picked.append(kwargs['choices']) or (False, args[0]))
-    one = lambda tile, **kwargs: shown.append(('one', kwargs['top'])) or (False, tile)
-    two = lambda tile, **kwargs: shown.append(('two', kwargs['top'])) or (False, tile)
-    one.__name__, two.__name__ = 'draw_one', 'draw_two'
+    @gui(listen=())
+    def two(input_value: dict, height=0.):
+        shown.append(('two', height))
+
     views = (one, two)
-    tiles_view.pane.__wrapped__({'id': 1, 'view': 'draw_two'}, views=views, hand={}, width=200.0, height=100.0)
-    assert shown == [('two', tiles_view.HEAD)] and picked == [views]
+    monkeypatch.setattr(tiles_view, 'draw_dropdown', lambda value, **kw: picked.append(kw['choices']) or (False, value))
+    tree['cells'] = [{'id': 1, 'view': 'two'}]
+    frame(views=views)
+    assert shown == [('two', 596. - tiles_view.HEAD)] and picked == [views]
 
 
-def test_a_divider_released_while_the_pointer_moves_runs_each_tile_once_at_its_new_size(monkeypatch):
-    """The release sample also moves the divider: the tile under the pointer runs once, after that
-    last move, not for the release at its old size and again for the new one."""
+@pytest.fixture
+def stage(monkeypatch):
+    """Drive the host with pointer samples in the 800 by 600 surface."""
     from types import SimpleNamespace
     import meltygui_imgui
     from meltygui.core.rendering.gui_prototype import gui, _window
@@ -198,10 +200,9 @@ def test_a_divider_released_while_the_pointer_moves_runs_each_tile_once_at_its_n
                        ('is_mouse_released', lambda b: mouse['was'][b] and not mouse['down'][b]),
                        ('is_mouse_double_clicked', lambda b: False)):
         monkeypatch.setattr(meltygui_imgui, name, read)
-    monkeypatch.setattr(tiles_view, 'imgui', Stub())
     runs = []
 
-    @gui
+    @gui(listen=())
     def scene(input_value: dict, width=0.0):
         runs.append((input_value['id'], width))
         return False, input_value
@@ -210,25 +211,162 @@ def test_a_divider_released_while_the_pointer_moves_runs_each_tile_once_at_its_n
     token = _window.set(host)
     tree = {'cells': [{}, {}]}
 
-    def frame(x, down):
-        mouse.update(was=mouse['down'], down=(down, False, False), pos=(x, 300.0))
+    def frame(x=400., down=False, y=300., views=scene):
+        mouse.update(was=mouse['down'], down=(down, False, False), pos=(x, y))
         runs.clear()
         host.cache.process_host_input(drag_position=mouse['pos'])     # _GuiWindow.draw
         host.cache.flush()
         with host.cache.frame():
-            tiles_view.draw_tiles(tree, views=scene, width=800.0, height=600.0)
+            tiles_view.draw_tiles(tree, views=views, width=800.0, height=600.0)
         host.cache.flush()
         return host.cache.executor.end_frame()
 
     try:
-        frame(400.0, False)
-        frame(400.0, True)                                          # the press on the divider between the two
-        assert host.cache.geometry.gesture is not None
-        for x in (410.0, 420.0):
-            assert frame(x, True) is None
-        assert frame(430.0, False) is None                          # released 10 px further on
-        assert tree['sizes'] == [430.0, 370.0]
-        assert sorted(width for _, width in runs) == [366.0, 426.0]  # each once, at its new size
+        yield frame, tree, host.cache, runs
     finally:
         _window.reset(token)
         host.close()
+
+
+def test_a_divider_released_while_the_pointer_moves_runs_each_tile_once_at_its_new_size(stage):
+    """The release sample also moves the divider. Run the tile once at its new size."""
+    frame, tree, cache, runs = stage
+    frame()
+    frame(400.0, True)
+    assert cache.geometry.gesture is not None
+    for x in (410.0, 420.0):
+        assert frame(x, True) is None
+    assert frame(430.0, False) is None
+    assert tree['sizes'] == [430.0, 370.0]
+    assert sorted(width for _, width in runs) == [366.0, 426.0]
+
+
+def test_three_tiles_are_direct_children_and_resize_only_two_views(stage):
+    frame, tree, cache, runs = stage
+    tree['cells'].append({})
+    tree['sizes'] = [250., 250., 300.]
+    frame()
+    frame(250., True)
+    before = cache.executor.runs
+    assert frame(280., True) is None
+    assert sorted(width for _, width in runs) == [216., 276.]
+    assert cache.executor.runs - before == 2
+    assert len(cache.records) == 4
+    frame(280.)
+    frame()
+    before = cache.executor.runs
+    frame()
+    assert cache.executor.runs == before
+
+
+@pytest.mark.parametrize('x, y, dx, dy', [(8., 8., 110., 0.), (392., 8., -95., 0.), (392., 592., 0., -130.)])
+def test_corner_drag_splits_and_follows_across_a_new_layout(stage, x, y, dx, dy):
+    frame, tree, cache, runs = stage
+    frame()
+    frame(x, True, y)
+    frame(x + dx, True, y + dy)
+    frame(x + dx, True, y + dy)
+    assert cache.geometry.gesture is None
+    frame(x + 2 * dx, True, y + 2 * dy)
+    frame(x + 2 * dx, False, y + 2 * dy)
+    frame()
+    if dy:
+        assert tree['cells'][0]['sizes'] == [332., 268.]
+    else:
+        assert tree['sizes'] == ([228., 172., 400.] if dx > 0 else [202., 198., 400.])
+
+
+def test_corner_joins_across_a_resized_edge_and_leaves_content_clickable(stage):
+    from meltygui import gui
+    frame, tree, cache, runs = stage
+    clicks = []
+
+    @gui
+    def content(input_value: dict, event=None):
+        if event.left_mouse_down():
+            clicks.append(input_value['id'])
+
+    frame(views=content)
+    first = tree['cells'][0]
+    frame(400., True, views=content)
+    frame(480., False, views=content)
+    frame(472., True, 8., content)
+    frame(515., True, 8., content)
+    frame(515., False, 8., content)
+    frame(views=content)
+    assert tree['cells'] == [first]
+    assert not clicks
+    frame(475., True, 8., content)
+    frame(475., False, 8., content)
+    assert clicks == [first['id']]
+
+
+def test_header_keeps_the_corner_and_the_original_content_identity(stage, monkeypatch):
+    from meltygui import gui
+    frame, tree, cache, _ = stage
+    seen = {}
+
+    @gui(listen=())
+    def sky(input_value: dict, draw_state=None):
+        seen[input_value['id']] = draw_state.unique
+
+    monkeypatch.setattr(tiles_view, 'draw_dropdown', lambda value, **kw: (False, value))
+    frame(views=sky)
+    (root,) = cache.root_ids
+    ids = cache.identities
+    ids.enter(cache.uniques[root])
+    key = tree['cells'][0]['id']
+    ids.enter(ids.resolve(ids.renderer('meltygui.view.common.tiles_view:pane'), key=key, keyed=True))
+    expected = ids.resolve(ids.renderer(f'{sky.__module__}:{sky.__qualname__}'), name='tile')
+    ids.leave(False)
+    ids.leave(False)
+    assert seen[key] == expected
+
+    views = (sky, blank)
+    frame(views=views)
+    frame(8., True, 8., views)
+    frame(140., True, 8., views)
+    frame(140., True, 8., views)
+    frame(160., False, 8., views)
+    frame(views=views)
+    assert tree['sizes'] == [160., 240., 400.]
+    assert seen[key] == expected
+    assert len(set(seen.values())) == 3
+
+
+def test_corner_above_pass_through_content_and_hover_runs_no_view(stage):
+    from meltygui import gui
+    frame, tree, cache, _ = stage
+
+    @gui(through=True, listen=())
+    def backdrop(input_value: dict):
+        pass
+
+    frame(views=backdrop)
+    frame(views=backdrop)
+    before = cache.executor.runs
+    frame(8., False, 8., backdrop)
+    assert cache.imgui_input.left
+    frame(9., False, 9., backdrop)
+    frame(9., False, 590., backdrop)
+    assert not cache.imgui_input.left
+    assert cache.executor.runs == before
+
+
+@pytest.mark.parametrize('axis, expected', [('x', (180., 40.)), ('y', (60., 120.))])
+def test_wrapped_tiles_leave_room_for_corners_on_both_axes(stage, axis, expected):
+    from meltygui import gui
+    _, tree, cache, _ = stage
+    tree.update(axis=axis, cells=[{}, {}, {}])
+
+    @gui(listen=())
+    def owner():
+        tiles_view.draw_tiles(tree, views=(), width=None, height=None)
+
+    with cache.frame():
+        owner(width=640., height=480.)
+    cache.flush()
+    hand, = cache.geometry.tiles.values()
+    assert cache.geometry.frame_rect(hand.owner)[2:] == expected
+    assert hand.hit(8., 8.)
+    assert hand.hit(expected[0] - 8., expected[1] - 8.)

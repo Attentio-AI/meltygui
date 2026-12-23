@@ -7,12 +7,15 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
-- **2026-12-22** — Keep row and column sizing consistent with view sizing.
-  This supersedes the experimental `pane(...)` sizing helper. Keep ordinary
-  view widths and heights on the views themselves. Adopt the Combined
-  layout calls without that helper. Unpack or iterate over columns and
-  rows, give starting sizes as numbers and use `...` for the remaining
-  space. Let the layout remember dragged sizes unless the caller supplies them.
+- **2026-12-22** — Draw tile content directly in its layout cell and keep
+  split and join gestures on the corners. This supersedes the separate
+  retained pane and three grip views per tile. A divider drag should run
+  only the views whose size changes.
+- **2026-12-22** — Unpack or iterate over [columns and rows](GUI_VIEW_GUIDE.md#columns-and-rows).
+  Use numbers for starting sizes and `...` to share remaining space.
+  Remember dragged sizes unless the caller supplies them. Keep ordinary
+  view widths and heights on the views themselves. This supersedes the
+  separate sizing helper from the layout experiments.
 
 - **2026-12-17** — When an exact edit is out of reach, let the person
   [steer the compromise](DESIGN.md#let-the-person-steer-the-compromise)

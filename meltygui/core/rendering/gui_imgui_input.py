@@ -82,6 +82,7 @@ class ImGuiInput:
         # pointer since a press (`grab`) and the one it hovers (`over`).
         self.keys = []
         self.grab = self.over = None
+        self.corner = None     # a tile corner under the pointer or held through a drag
         # A view that asked about the left button is under the pointer or holds it: left drags are that view's, not a window move.
         self.left = False
         self.shape = None          # the declared pointer shape under the pointer, as of the last press while a button is held
@@ -213,7 +214,7 @@ class ImGuiInput:
         moved = old is None or old[0] != position
         if pressed or scrolled or any(wheel):
             target = self.hit(position)
-            if pressed and self.grab is None:
+            if pressed and self.grab is None and self.corner is None:
                 self.grab = self.taker(target, position, pressed[0])
                 if (self.grab is not None and pressed[0] == 1 and context_menu.MENUS
                         and context_menu.nearer(cache, target, self.grab)):
@@ -326,7 +327,38 @@ class ImGuiInput:
                     event.typed += ''.join(map(chr, self.text))
                 self.wake(keyboard)
 
+    def _corner(self, position, buttons, old):
+        """Route the corner above the cell's contents, in the same portal as the hit."""
+        cache = self.cache
+        geometry = cache.geometry
+        hand, self.corner = self.corner, None
+        if hand is not None:
+            if 'tile' in hand and geometry.tiles.get(hand.owner) is hand:
+                if hand.sample(*self.local(hand.owner, position), buttons[0]):
+                    cache.invalidate_id(hand.owner)
+                if buttons[0]:
+                    self.corner = hand
+                    return
+            hand.hot = None
+        if geometry.gesture or any(buttons[1:]) or (buttons[0] and old and old[1][0]):
+            return
+        node = self.hit(position)
+        while node:
+            hand = geometry.tiles.get(node)
+            if hand is not None:
+                x, y = self.local(node, position)
+                if hand.hit(x, y):
+                    self.corner = hand
+                    if buttons[0]:
+                        hand.sample(x, y, True)
+                    return
+            if cache.graph.is_portal(node):
+                break
+            node = cache.graph.parent(node)
+
     def hit(self, position):
+        if self.corner is not None and position == self.sample[0]:
+            return self.corner.owner
         cache = self.cache
         if self.floats:
             # Over a window ImGui owns that a view began (a combo's list, a popup), the pointer is
@@ -370,6 +402,8 @@ class ImGuiInput:
             self.cache.calibration.input()
         inputs, focus = self.cache.inputs, self.cache.focus
         pressed = any(down and (old is None or not old[1][i]) for i, down in enumerate(buttons))
+        if self.cache.geometry.tiles or self.corner is not None:
+            self._corner(position, buttons, old)
         if focus.stack or focus.shut:
             # Open popups: a press outside one closes it, Escape the innermost (core/input/focus.py).
             if pressed:
@@ -402,7 +436,11 @@ class ImGuiInput:
         else:
             self.left = self.taker(self.hover, position, 0) is not None
         cursors = self.cache.cursors
-        if cursors:
+        if self.corner is not None:
+            from meltygui.core.input import mouse_cursor
+            self.left = True
+            mouse_cursor.request(mouse_cursor.RESIZE_ALL)
+        elif cursors:
             # The declared pointer shape: the innermost around the hovered view, held from a press to the release.
             if pressed or not any(buttons):
                 node, parent = self.hover, self.cache.graph.parent
@@ -495,6 +533,8 @@ class ImGuiInput:
             self.active.discard(node)
 
     def retire(self, node):
+        if self.corner is not None and self.corner.owner == node:
+            self.corner = None
         self.active.discard(node)
         self.settle_hover.discard(node)
         self.right_active.discard(node)

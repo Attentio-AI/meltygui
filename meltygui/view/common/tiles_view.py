@@ -39,18 +39,12 @@ Gestures, from the grips in three corners of a tile (the bottom left stays free)
 
 - `draw_tiles`: one columns / rows layout per split, so dividers collide like any others. A
   divider drag runs the resized tiles only; `draw_tiles` runs once when it ends, for the sizes.
-- `pane`, `grip`: a tile with its head and corners.
-- `chosen`, `title`: which view a tile shows, and what the dropdown calls it.
-- `Hand`: the corner drag in progress. The dragged grip is the only view that runs for a sample:
-  `track` moves a split's divider (`follow`) or aims a join (`aim`) from the layout itself, and
-  wakes `draw_tiles` only for what needs the tree (`steer`: the cut `begin`, the join `merge`, the
-  preview, the release). `split`, `join`, `tidy`: plain edits of the tree.
+- The layout paints the corners alongside the dividers. Each tile view binds to its cell
+  directly. With several choices the dropdown gets a fixed row of its own.
+- `Hand` takes a press in a corner and follows the divider without running the tree.
+  `steer` handles the cut, join and release. `split`, `join`, `tidy` are plain tree edits.
 """
-import meltygui_imgui as imgui
-
 from meltygui import columns, gui, rows
-from meltygui.core.input import mouse_cursor
-from meltygui.core.rendering.gui_readers import Readers
 from meltygui.view.common.choice_view import draw_dropdown
 from meltygui.view.common.value_view import row
 
@@ -200,18 +194,70 @@ def tidy(node):
 
 # --- the gesture ----------------------------------------------------------------
 class Hand(dict):
-    """The corner drag in progress, shared by `draw_tiles` and the grips of every tile. The grip
-    that is dragged writes its samples here and does what a sample alone can do (`track`); it
-    wakes `draw_tiles`, the reader, only when the tree or the join preview has to change.
+    """One corner gesture for the tree. Read the live cells so a divider can move without
+    running this view. Keep the tile id through a cut, even when its layout changes."""
 
-    The press `sx`, `sy`, the pointer `x`, `y` and the tile's corner `ox`, `oy` are in the window's
-    coordinates (the tile moves under a drag). `mode` is 'split' or 'join' once `begin` decided;
-    `layout` and `cell` are then the layout the gesture works in and the cell of the tile the drag
-    began in, `leaves` the tile id of each of that layout's cells (None for a split)."""
+    minimum = MINS
+    hot = None
+    owner = None
 
-    def __init__(self):
-        super().__init__()
-        self.readers = Readers()
+    def place(self, layout, index, clip):
+        """Use the same owner-relative edges that place the content. Include its optional bar."""
+        if layout._header:
+            if index == 0:
+                return
+            layout, index = layout._parent
+            left, top, right, bottom = clip
+            clip = left, top - HEAD, right, bottom
+        self.cells[layout.keys[index]] = clip
+
+    def hit(self, x, y):
+        for tile, (left, top, right, bottom) in self.cells.items():
+            if left <= x < right and top <= y < bottom:
+                west, east = x < left + GRIP, x >= right - GRIP
+                north = y < top + GRIP
+                if (north and (west or east)) or (east and y >= bottom - GRIP):
+                    self.hot = tile, west, north
+                    return True
+                break
+        return False
+
+    def sample(self, x, y, down):
+        """Return true when the tree itself needs to run."""
+        if 'tile' not in self:
+            if down:
+                tile, west, north = self.hot
+                self.update(tile=tile, on_left=west, on_top=north, sx=x, sy=y, x=x, y=y)
+            return False
+        if self['tile'] not in self.cells:
+            self.clear()
+            return False
+        wake = False
+        if (x, y) != (self['x'], self['y']):
+            ox, oy, _, _ = self.cells[self['tile']]
+            self.update(x=x, y=y, ox=ox, oy=oy)
+            wake = track(self)
+        if not down:
+            self['released'] = True
+            return True
+        return wake
+
+    def paint(self, draw_list, dx, dy):
+        gone = self.get('gone')
+        for tile, (left, top, right, bottom) in self.cells.items():
+            x, y = left + dx, top + dy
+            right, bottom = right + dx, bottom + dy
+            for _, west, north in CORNERS:
+                a = x + INSET if west else right - INSET
+                b = y + INSET if north else bottom - INSET
+                colour = HOT if self.hot == (tile, west, north) else IDLE
+                draw_list.add_triangle_filled(a, b, a + (MARK if west else -MARK), b,
+                                              a, b + (MARK if north else -MARK), colour)
+            if tile == gone:
+                draw_list.add_rect_filled(x, y, right, bottom, GOING)
+                draw_list.push_clip_rect(x, y, right, bottom, True)
+                draw_list.add_text(x + 8., y + 28., TEXT, NOTE)
+                draw_list.pop_clip_rect()
 
 
 def local(hand):
@@ -314,9 +360,8 @@ def aim(hand, axis, sizes, across):
 
 
 def track(hand):
-    """What the dragged grip does with a new sample: a split's divider follows the pointer, a join
-    aims. Returns whether `draw_tiles` has to run: the drag went far enough to be decided, the
-    tile a join would remove is another one, or the button was released."""
+    """Wake the tree once the gesture is decided and on release. Moving a divider and
+    changing the join preview only need the layout."""
     if hand.get('released', False):
         return True
     mode = hand.get('mode')
@@ -325,9 +370,8 @@ def track(hand):
         return False
     if mode == 'join':
         layout = hand['layout']
-        shown = hand['gone']
         aim(hand, layout.axis, layout.sizes(), layout.across)
-        return hand['gone'] != shown
+        return False
     travel = max(abs(hand['x'] - hand['sx']), abs(hand['y'] - hand['sy']))
     return travel >= REACH
 
@@ -355,7 +399,6 @@ def steer(tree, hand, layouts, cache):
     parent, index = found
     mode = hand.get('mode')
     released = hand.get('released', False)
-    shown = hand.get('gone')
     edited = False
     if mode == 'split':
         hand['layout'] = layouts.get(hand['holder'])    # the grip moves its divider from now on
@@ -368,8 +411,8 @@ def steer(tree, hand, layouts, cache):
         if mode == 'split' and hand.get('layout') is not None:
             hand['layout'].finish()
         hand.clear()
-    if edited or hand.get('gone') != shown:
-        cache.wake_next(cache.current)              # the next frame draws the new tree or preview
+    if edited:
+        cache.wake_next(cache.current)              # the next frame draws the new tree
     return edited
 
 
@@ -393,83 +436,42 @@ def chosen(tile, views):
     return views[0]
 
 
-@gui(cursor=mouse_cursor.RESIZE_ALL, width=GRIP, height=GRIP)
-def grip(tile=0, on_left=True, on_top=True, hand=None, left=0.0, top=0.0, width=0.0, height=0.0, event=None, cache=None):
-    """One corner of a tile. Writes its drag into `hand`, moves the gesture on (`track`) and wakes
-    `draw_tiles` when that asks for it. It has no value of its own and returns nothing: an edit
-    reported by one grip would run every other grip, which all share the hand."""
-    pressed = event.left_mouse_down()
-    dragged = event.left_mouse_drag()
-    released = event.left_mouse_up() and hand.get('tile') == tile
-    hot = event.is_hovered() or event.is_left_mouse_held()
-    if pressed or dragged:
-        corner = cache.position(cache.current)
-        x = corner[0] + event.x
-        y = corner[1] + event.y
-        if pressed or hand.get('tile') != tile:             # a drag begins
-            hand.clear()
-            hand.update(tile=tile, on_left=on_left, on_top=on_top, sx=x, sy=y)
-        hand.update(x=x, y=y, ox=corner[0] - left, oy=corner[1] - top)
-    if released:
-        hand['released'] = True
-    if (dragged or released) and hand.get('tile') == tile and track(hand):
-        hand.readers.wake()
-    x = width - INSET
-    across = -MARK
-    if on_left:
-        x = INSET
-        across = MARK
-    y = height - INSET
-    down = -MARK
-    if on_top:
-        y = INSET
-        down = MARK
-    colour = IDLE
-    if hot:
-        colour = HOT
-    imgui.get_window_draw_list().add_triangle_filled(x, y, x + across, y, x, y + down, colour)
+@gui(listen=(), tint=BAR)
+def _header(input_value, views=(), width=0., height=0.):
+    room = width - 2.0 * (GRIP + GAP)
+    return draw_dropdown(input_value, name='view', choices=views, label=title, left=GRIP + GAP,
+                         top=max((height - row(1)) * .5, 0.), width=min(PICK, room))
 
 
-@gui(listen=())
-def pane(input_value: dict, views=(blank,), hand=None, going=False, width=0.0, height=0.0):
-    """A tile: the dropdown that picks its view when there are several, that view under it, a grip
-    in three corners, and the join preview over them. A new size is not a change of the tile's
-    dict: `draw_tiles` owns the layout, runs when a divider moves and writes the sizes itself.
-    Reporting one would run every view of this dict, `draw_tiles` and its caller a second time."""
-    if callable(views):                             # one view given bare: built here, so the cache never compares it
-        views = (views,)
-    view = chosen(input_value, views)
-    head = 0.0
-    picked = False
-    if len(views) > 1:
-        head = HEAD
-        imgui.get_window_draw_list().add_rect_filled(0.0, 0.0, width, head, BAR)
-        room = width - 2.0 * (GRIP + GAP)           # between the grips of the two top corners
-        picked, view = draw_dropdown(view, name='view', choices=views, label=title, left=GRIP + GAP,
-                                     top=max((head - row(1)) * 0.5, 0.0), width=min(PICK, room))
-    if picked:
-        input_value['view'] = view.__name__
-    changed, _ = view(input_value, name='tile', left=0.0, top=head, width=width, height=height - head)
-    if picked:
-        changed = True
-    for name, on_left, on_top in CORNERS:
-        left = width - GRIP
-        if on_left:
-            left = 0.0
-        top = height - GRIP
-        if on_top:
-            top = 0.0
-        grip(name=name, tile=input_value['id'], on_left=on_left, on_top=on_top, hand=hand, left=left, top=top)
-    if going:
-        draw_list = imgui.get_window_draw_list()
-        draw_list.add_rect_filled(0.0, 0.0, width, height, GOING)
-        draw_list.push_clip_rect(0.0, 0.0, width, height, True)
-        draw_list.add_text(8.0, 28.0, TEXT, NOTE)
-        draw_list.pop_clip_rect()
-    return changed, input_value
+def pane(tile, views, slot):
+    """Keep the old pane's identity for saved state, without a retained parent or capture."""
+    ids = slot.layout.manager.cache.identities
+    ids.enter(ids.resolve(ids.renderer(f'{__name__}:pane'), key=tile['id'], keyed=True))
+    success = False
+    try:
+        view = chosen(tile, views)
+        picked = False
+        if len(views) > 1:
+            with slot:
+                pair = rows(2, key=('header', tile['id']), sizes=(HEAD, None), fixed=(HEAD, None),
+                            mins=(HEAD, MINS[1] - HEAD), padding=GAP)
+                pair._header = True
+                with pair[0]:
+                    picked, view = _header(view, views=views)
+                    if picked:
+                        tile['view'] = view.__name__
+                with pair[1]:
+                    changed, _ = view(tile, name='tile')
+        else:
+            with slot:
+                changed, _ = view(tile, name='tile')
+        success = True
+        return picked or changed
+    finally:
+        ids.leave(success)
 
 
-def place(node, views, hand, layouts):
+def place(node, views, layouts):
     """Declare the layout of one split and the tiles in it. Fills `layouts` (split id: layout)
     and writes the split's `sizes` back.
     Returns whether the tree changed: a tile's view edited its dict, or the sizes are new.
@@ -486,12 +488,11 @@ def place(node, views, hand, layouts):
     layouts[node['id']] = layout
     changed = False
     for cell, slot in zip(cells, layout):
-        with slot:
-            if 'cells' in cell:
-                edited = place(cell, views, hand, layouts)
-            else:
-                edited, _ = pane(cell, key=cell['id'], views=views, hand=hand, going=hand.get('gone') == cell['id'])
-            changed |= edited
+        if 'cells' in cell:
+            with slot:
+                changed |= place(cell, views, layouts)
+        else:
+            changed |= pane(cell, views, slot)
     measured = layout.sizes()
     if measured != node.get('sizes'):
         node['sizes'] = measured
@@ -505,13 +506,20 @@ def draw_tiles(input_value: dict, views=(blank,), hand=None, draw_state=None, ca
     given the tile's dict: keep them in a module constant, or pass one view bare. Returns (True, tree) when a tile was
     split or joined, another view was picked, a tile's view changed its dict, the sizes of a
     split are new, or `mend` completed the tree."""
-    if hand is None:                # the corner drag in progress, shared with every grip
+    if hand is None:
         hand = Hand()
         draw_state.hand = hand
-    hand.readers.note()             # a grip wakes this view when the gesture needs the tree
+    if callable(views):
+        views = (views,)
+    elif not views:
+        views = (blank,)
+    # The layout commit places every leaf of this tree, including cached ones.
+    hand.cells = {}
+    hand.owner = cache.current
+    cache.geometry.tiles[cache.current] = hand
     layouts = {}
     changed = mend(input_value)
-    if place(input_value, views, hand, layouts):
+    if place(input_value, views, layouts):
         changed = True
     if hand.get('tile') is not None and steer(input_value, hand, layouts, cache):
         changed = True
