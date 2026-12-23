@@ -76,8 +76,10 @@ injects state and events and owns shared runtime coordination. Follow
   both shares of a sibling gap. Follow shared edges to the native window.
   Contact alone connects nothing. Editing constraints needs separate intent.
   Check [current behavior](docs/GUI_STYLING.md) before relying on a goal.
-- Preserve [where Lukas wants edits to persist](docs/APPS.md#where-state-lives).
-  His choice of class decorator is intentional, including leaving it off.
+- Lukas deliberately uses or omits `@save` to specify
+  [where each feature's data should persist](docs/APPS.md#where-state-lives).
+  Preserve that choice when regrouping fields. It takes precedence over
+  the general default to persist state.
   No decorator keeps edits in RAM for this run. `@save` keeps them on this
   computer. `@save(to_code=True)` changes the defining Python file, even in
   site-packages. That change travels with the code to all installations.
