@@ -2112,6 +2112,43 @@ def raster(cache, node):
     return pixels(cache, node, width, height)
 
 
+@pytest.mark.parametrize("axis", ["columns", "rows"])
+def test_pane_margin_keeps_the_same_origin_on_resize_and_replay(axis, monkeypatch):
+    from editor_host import Host
+    from meltygui import columns, gui, rows
+    from meltygui.core.runtime.toggles import Toggles
+    monkeypatch.setattr(Toggles.Rust, "auto_cache", False)
+    # The first style block can open after the parent has begun drawing.
+    monkeypatch.setattr(relative_style, 'SEEN', [False])
+    split = columns if axis == "columns" else rows
+    nodes = {}
+
+    @gui(scroll=True, tint=(1., 1., 1.))
+    def panel(cache=None):
+        nodes["panel"] = cache.current
+
+    @gui
+    def root(cache=None):
+        nodes["root"] = cache.current
+        with split(2) as (first, second):
+            with first, style(margin=10):
+                panel(height=None)
+
+    host = Host(root, width=400, height=200, left=0, top=0)
+    try:
+        initial = raster(host.cache, nodes["root"])
+        # Changing just the second pane replays the first. Resizing across both redraws it.
+        for width, height in ((404, 204), (408, 204), (408, 208), (400, 200)):
+            host.frame(width=width, height=height, resizing=True)
+            image = raster(host.cache, nodes["root"])
+            y, x = numpy.where(image[:, :, 0] > .9)
+            assert (x.min(), y.min()) == (4, 4)
+            assert host.cache.graph.rect(nodes["panel"])[:2] == (4, 4)
+        numpy.testing.assert_array_equal(image, initial)
+    finally:
+        host.close()
+
+
 def test_margin_child_window_mouse_matches_the_drawn_task_row(rules, typeface):
     """Entry Points paints its task cards in a separate ImGui child draw list."""
     from meltygui import gui, imgui

@@ -984,7 +984,15 @@ def block(context, entered, other, opens):
         recheck(entered, styles, node)
     if scope is not None:
         scope.block(context, entered, other, opens)
-    elif opens:
+        return
+    # The first style can open before the parent has a style recorder. Its plain
+    # capture already supports item margins, which its children need on this frame.
+    capture = styles.owner.captures.get(node)
+    if capture is not None and entered is not None and entered.margin is not None:
+        imgui = styles.owner.imgui
+        capture.margins(boxed(context.spaces, NO_TRAIL, halves(imgui), imgui.forget_style)
+                        if context.spaces else None)
+    if opens:
         # Its capture was made before the process had a style: it gets one that takes a style, a frame on.
         styles.late.add(node)
         if styles.owner.request_frame:
@@ -1740,6 +1748,10 @@ class Styles:
         context = NOW[0]
         ran = running()
         if ran is None or ran[0] is not self:
+            return
+        # A pane places its direct children at the cell bounds. Only descendants use the cursor.
+        scope = self.owner.geometry.cell_scope
+        if scope is not None and scope[0].owner == ran[2]:
             return
         imgui = self.owner.imgui
         around = ran[1].trail if ran[1] is not None else NO_TRAIL
