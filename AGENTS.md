@@ -48,6 +48,12 @@ extreme edits reversible. At a limit, offer a useful approximation and
 [let the person steer what gives way](docs/DESIGN.md#let-the-person-steer-the-compromise)
 while they can see the result.
 
+**If the framework worked exactly as intended, would I still write this
+code?** Write apps and examples against MeltyGUI’s intended behavior.
+A workaround can teach the next caller that a temporary bug is part of
+the API. When the implementation falls short, keep the intended call
+clear and report the gap. Fix it in the framework when it’s in scope.
+A minor bug can wait without changing how people write the app.
 Apply [locality](docs/APPS.md#designing-a-feature) to app, view and
 model work. Start in one file in the app. Share when a second caller
 needs it. Models expose Python values. Plain views render them. Melty
