@@ -241,8 +241,15 @@ class _Fps:
     def rate(self, frame_ms):
         io = imgui.get_io()
         dt = io.delta_time
-        # Ignore the synthetic first interval and gaps with over 50 ms outside rendering.
-        if frame_ms > 0 and 0 < dt <= frame_ms / 1000 + .050:
+        # Short input pauses can span several refreshes. Count late callbacks and
+        # slow renders, but skip intervals spent ready and waiting for more input.
+        window = Melty.glfw_window
+        period = getattr(window, 'refresh', 0.)
+        wait = dt - frame_ms / 1000
+        idle = wait > .050
+        if period and getattr(window, 'frame_at', 0.) and dt > 1.5 * period:
+            idle = idle or (wait > period and Melty._frame_draw_start - window.frame_at > .5 * period)
+        if frame_ms > 0 and dt > 0 and not idle:
             self.intervals.append(dt)
             self.consecutive += 1
         else:

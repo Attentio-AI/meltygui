@@ -301,7 +301,15 @@ def test_fps_readout_ignores_input_wait_but_counts_slow_renders(bar, monkeypatch
     assert rate(1 / 120) == '120 fps'
     assert rate(5.) == '120 fps'
     assert rate(1 / 120) == '120 fps'
-    assert rate(.083333, 82.) == '30 fps'
+    window = SimpleNamespace(refresh=1 / 120, frame_at=10.)
+    monkeypatch.setattr(Melty, 'glfw_window', window)
+    for gap in (2, 3, 5, 2, 4):
+        monkeypatch.setattr(Melty, '_frame_draw_start', 10. + (gap - 1) / 120)
+        assert rate(gap / 120) == '120 fps'
+    # A late frame callback means the window was still busy.
+    window.frame_at = Melty._frame_draw_start - .001
+    assert rate(2 / 120) == '90 fps'
+    assert rate(.083333, 82.) == '34 fps'
     overlay.assert_not_called()
     pill = bar.list.add_rect_filled.call_args_list[-1].args
     assert pill[2] <= BUTTONS[0][2][0]            # ends before the right group

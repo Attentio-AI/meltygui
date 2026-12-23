@@ -151,9 +151,9 @@ contains open questions. A promising prototype alone does not settle them.
   window's latest presentation missed its target refresh. This replaces
   the fixed text color for that reading on a pacing miss.
 - **2026-12-22** — Desktop title bars show ImGui's average frame rate as
-  `fps`, excluding idle gaps while waiting for input. Keep the render-time
-  estimate as `potential`. This supersedes using the last render time or
-  a single frame interval for `fps`.
+  `fps`, excluding idle gaps while waiting for input. On Wayland, use the
+  frame callback to recognize short pauses between movements. This replaces
+  relying on a 50 ms cutoff alone. Keep the render-time estimate as `potential`.
 - **2026-12-19** — Show Hyprland's change counts and relaunch action in
   custom desktop title bars. Use the session service for updates. Other
   desktops incur no change monitoring or extra frame requests.
