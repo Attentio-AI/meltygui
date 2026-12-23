@@ -7,6 +7,10 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
+- **2026-12-22** — Keep row and column sizing consistent with view sizing.
+  This supersedes the experimental `pane(...)` sizing helper. Keep ordinary
+  view widths and heights on the views themselves.
+
 - **2026-12-17** — When an exact edit is out of reach, let the person
   [steer the compromise](DESIGN.md#let-the-person-steer-the-compromise)
   and reverse it during the same gesture. The spacing slider illustrates
