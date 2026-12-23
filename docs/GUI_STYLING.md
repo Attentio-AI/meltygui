@@ -79,6 +79,7 @@ gives 0.35. Returning a constant discards that relationship.
 | Property | Meaning in this engine |
 | --- | --- |
 | `background` | Adjust opaque fills. A grey or RGB offset preserves alpha. Rules use extended Rec. 2020 channels with an sRGB transfer curve. Keep the [HDR range](HDR_PORTABILITY.md). |
+| `font_color` | Pin text to a signed offset from its styled background. A number offsets RGB equally. A tuple supplies individual channels. |
 | `radius` | One adjustment or a tuple of four corners clockwise from top left |
 | `outline` | Width of an existing rectangular outline. `lambda: 0` hides it. |
 | `margin` | Uniform adjustment or a tuple of left, top, right and bottom |
@@ -97,6 +98,31 @@ Overlay. Both adjustments start at zero. **brightness** is in stops
 from neutral gray at the same luminance (−1 is grayscale, +1 doubles it).
 The adjustments preserve alpha and the original background swatch.
 Offset adjusts each fill once. Relative builds on its adjusted parent.
+
+### Font color
+
+```python
+style(font_color=(0.5, 0.5, 0.5))                # 0.5 above each background
+style(font_color=-0.4)                           # 0.4 below it
+style(font_color=lambda: (0.9, 0.7, 0.2))        # one color everywhere
+style(font_color=lambda parent, delta: parent + delta * 0.8)
+```
+
+Here `parent` is the resolved opaque fill or tint under the text. If its
+gray changes from 0.2 to 0.7, a +0.5 offset moves the text from 0.7 to
+1.2. It uses the same extended Rec. 2020 channels as `background`.
+A gray or RGB offset preserves text opacity. A fourth component offsets
+opacity. Rules can return RGBA. `delta` is the incoming text color minus
+its background. A rule can transform that difference or return `None`
+to keep it. Lists step with nested fills.
+
+Without an override, text keeps its original difference from the fill.
+The fill is measured before effects such as glass. The optional dynamic
+contrast adjustment still runs at display time.
+
+In Style Studio, open **text** on Base or Overlay. Editing **font_color**
+switches **Inherit** to **Offset**. Choose **Flat** for a fixed color.
+**Inherit** removes the override and keeps the swatch for later.
 
 ## Levels and margins
 

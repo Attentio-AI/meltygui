@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 
 from style_controls import (
+    ColorMode,  # noqa: F401 - used by saved text colors
     Corners,
     Effects,
     Fill,

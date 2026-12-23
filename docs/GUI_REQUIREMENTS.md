@@ -146,6 +146,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Color and styling
 
+- **2026-12-22** — `font_color` measures an offset from the resolved
+  opaque background under the text. A scalar or RGB tuple pins that
+  difference, even on nested fills. A callable receives the background
+  as `parent` and the incoming text difference as `delta`. This supersedes
+  always preserving the written difference for explicitly styled text.
+  Omitted font colors continue to inherit the previous result.
+
 - **2026-12-01 to 2026-12-15** — Default to [HDR and Rec. 2020](HDR_PORTABILITY.md).
   Keep float tuples and the full signed range. Preserve values above white
   through editing and saving.

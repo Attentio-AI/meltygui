@@ -100,6 +100,7 @@ def properties(knobs):
     props = dict(  # noqa: C408
         background=fill.adjust(background, rules.level),
         font_size=size,
+        font_color=text.ink(),
         font=text.font or None,
         weight=text.weight,
         level=rules.level,

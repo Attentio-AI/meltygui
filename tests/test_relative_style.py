@@ -532,6 +532,130 @@ def test_signed_style_font_stops_over_an_offset_and_explicit_answers(rules, type
     assert seen[-3:] == [24, 15, 22]
 
 
+def test_font_color_follows_the_fill_across_scopes_and_cached_redraws(rules):
+    import ctypes
+
+    from editor_host import Host
+
+    from meltygui import gui, imgui
+
+    class Look:
+        font_color = (.5, .5, .5)
+
+    runs, seen = [], {}
+
+    def label(key, x, y):
+        draw = imgui.get_window_draw_list()
+        draw.add_text(x, y, (.4, .4, .4), 'A')
+        address = draw.vtx_buffer_data + (draw.vtx_buffer_size - 1) * imgui.VERTEX_SIZE
+        seen[key] = ctypes.c_uint32.from_address(address + imgui.VERTEX_BUFFER_COL_OFFSET).value & 255
+
+    @gui(width=50, height=30)
+    def caption(cache=None):
+        runs.append(cache.current)
+        label('child', 4, 4)
+
+    @gui(width=200, height=140)
+    def card():
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(0, 0, 200, 140, (.1, .1, .1))
+        label('outer', 8, 8)
+        draw.add_rect_filled(10, 40, 190, 120, (.2, .2, .2))
+        with style(font_color=lambda parent, delta: parent + delta * .5):
+            label('half', 14, 44)
+        caption(left=20, top=80)
+        label('after', 130, 44)
+
+    def app():
+        with style(Look), style(background=.1):
+            card()
+
+    host = Host(app)
+    executor = host.cache.executor
+
+    def frame():
+        host.frame()
+        assert not executor.end_frame()
+
+    try:
+        assert not executor.end_frame()
+        frame()
+        assert seen == pytest.approx({'outer': 179, 'half': 140, 'child': 204, 'after': 204}, abs=1)
+        host.cache.graph.invalidate_node(runs[-1])
+        seen.clear()
+        frame()
+        assert seen == pytest.approx({'child': 204}, abs=1)
+        before = executor.runs
+        frame()
+        assert executor.runs == before
+        Look.font_color = [.1, .3]
+        frame()
+        assert seen == pytest.approx({'outer': 77, 'half': 115, 'child': 153, 'after': 153}, abs=1)
+        Look.font_color = None
+        frame()
+        assert seen == pytest.approx({'outer': 128, 'half': 102, 'child': 128, 'after': 128}, abs=1)
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('child', [False, True])
+def test_font_color_block_sees_an_earlier_fill(rules, child):
+    from editor_host import Host
+
+    from meltygui import gui, imgui
+    seen = []
+
+    def record(parent):
+        seen.append(parent[0])
+        return parent + .5
+
+    @style(font_color=record)
+    @gui(width=80, height=30)
+    def caption():
+        imgui.text('child')
+
+    @gui(width=120, height=60)
+    def card():
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(0, 0, 120, 60, (.35, .35, .35))
+        if child:
+            caption(left=10, top=10)
+        else:
+            with style(font_color=record):
+                draw.add_text(10, 10, (.5, .5, .5), 'test')
+
+    host = Host(card)
+    try:
+        for _ in range(3):
+            host.frame()
+        assert seen and seen[-1] == pytest.approx(.35, abs=.005)
+    finally:
+        host.close()
+
+
+def test_font_color_in_immediate_text_and_nested_fills(rules):
+    from editor_host import Host
+
+    from meltygui import imgui
+    seen = []
+
+    def record(parent):
+        seen.append(parent[0])
+        return parent + .25
+
+    def app():
+        with style(background=.1, font_color=record):
+            draw = imgui.get_window_draw_list()
+            draw.add_rect_filled(0, 0, 240, 240, (.2, .2, .2))
+            draw.add_text(8, 8, (.5, .5, .5), 'test')
+
+    host = Host(app)
+    try:
+        assert seen and all(abs(value - .3) < .005 for value in seen)
+    finally:
+        host.close()
+
+
 def test_grey_background_offsets_rgb_and_preserves_alpha(rules):
     black = [(0.0, 0.0, 0.0)]
     for grey in (0, 0.5, 1, 1.25):

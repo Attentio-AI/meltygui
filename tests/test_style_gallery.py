@@ -75,6 +75,46 @@ for name in PRESETS:
 """)
 
 
+def test_font_color_upgrades_saved_layers_and_resets(tmp_path):
+    studio(tmp_path, """
+from style_studio import Desk, Studio, LAB, editable, scene, PRESETS, defaults
+LAB.mkdir(parents=True)
+saved = editable(scene)
+saved.text = saved.text.replace("        font_color=text.ink(),\\n", "") + "\\n# local edit\\n"
+presets = editable(defaults)
+presets.text = presets.text.replace("    ColorMode,  # noqa: F401 - used by saved text colors\\n", "")
+s = Studio()
+from style_controls import ColorMode
+from unittest.mock import patch
+assert not s.problem, s.problem
+assert saved.text.endswith("# local edit\\n")
+# The editor can request a fresh reading before the first control edit.
+s.presets.file.ask(now=True)
+s.presets.file.land()
+with patch("meltygui.model.source_file_model.framing", return_value=True):
+    s.controls["Base"].text.color_mode = ColorMode.Flat
+    s.update()
+    assert not s.problem, s.problem
+    assert s.look.text.color_mode is ColorMode.Flat
+s.reset()
+for name in PRESETS:
+    Desk.preset = name
+    s.select()
+    base, overlay = s.controls["Base"], s.controls["Overlay"]
+    assert base.text.ink() is None and overlay.text.ink() is None
+    base.text.font_color = (-.2, .4, 1.25)
+    overlay.text.color_mode = ColorMode.Flat
+    s.update()
+    assert base.text.color_mode is ColorMode.Offset
+    s.apply()
+    assert s.look.text.ink() == (-.2, .4, 1.25)
+    assert s.look.overlay.text.ink()() == (.5, .5, .5)
+    assert scene.properties(s.look)["font_color"] == (-.2, .4, 1.25)
+    s.reset()
+    assert s.look.text.ink() is None and s.look.overlay.text.ink() is None
+""")
+
+
 def test_overlay_gloss_keeps_base_glass(tmp_path):
     studio(tmp_path, """
 from meltygui import imgui

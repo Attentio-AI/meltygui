@@ -168,6 +168,8 @@ def upgrade(presets, scenes, library):
         text = text.replace("\n    effects = Effects(", "\n    glass = Lens()\n    effects = Effects(")
         added = "".join(f"    {name}: style({name}),\n" for name in MATERIALS)
         text = text.replace("styles = {\n", extra + "styles = {\n" + added, 1)
+    if "    ColorMode," not in text:
+        text = text.replace("from style_controls import (", "from style_controls import (\n    ColorMode,", 1)
     if "preset.overlay.style()" in text:
         text = text.replace("preset.overlay.style()", "preset.overlay.style(preset)")
     if text != presets.text:
@@ -197,6 +199,8 @@ def upgrade(presets, scenes, library):
     # Earlier editable scenes supplied the fill directly.
     text = text.replace("        background=background,\n        font_size=size,",
                         "        background=fill.adjust(background, rules.level),\n        font_size=size,", 1)
+    if "font_color=" not in text:
+        text = text.replace("        font_size=size,", "        font_size=size,\n        font_color=text.ink(),", 1)
     if text != scenes.text:
         scenes.text = text
 
@@ -234,6 +238,8 @@ class Studio:
             Desk.layer, Desk.applied = "Base", bool(Desk.stack) and not Desk.bypass
             Desk.view = "Gallery" if Desk.gallery_view == "Sample" else Desk.gallery_view
         self.select()
+        # Start tracking preset fields before the editor requests its first reading.
+        self.scope.lines()
 
     def select(self):
         self.look = getattr(self.module, Desk.preset)
@@ -255,6 +261,10 @@ class Studio:
 
     def update(self):
         try:
+            for key, saved in (("Base", self.look), ("Overlay", self.look.overlay)):
+                text = self.controls[key].text
+                if text.color_mode is style_controls.ColorMode.Inherit and text.font_color != saved.text.font_color:
+                    text.color_mode = style_controls.ColorMode.Offset
             self.change()
             self.problem = ""
         except (KeyError, TypeError, ValueError) as error:

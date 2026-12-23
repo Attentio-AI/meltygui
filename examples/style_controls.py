@@ -10,6 +10,7 @@ from meltygui.core.styling.relative_style import colours
 from meltygui.hdr_color import linear_to_srgb, srgb_to_linear
 
 Mode = Enum("Mode", "Offset Relative Flat")
+ColorMode = Enum("ColorMode", "Inherit Offset Flat")
 Scope = Enum("Scope", "All Fields Numbers Collections Buttons")
 
 
@@ -19,6 +20,16 @@ class Text:
     weight: int = 0
     font: str = "Inter"
     mode: Mode = Mode.Offset
+    color_mode: ColorMode = ColorMode.Inherit
+    font_color: tuple = (.5, .5, .5)
+
+    def ink(self):
+        if self.color_mode is ColorMode.Inherit:
+            return None
+        if self.color_mode is ColorMode.Flat:
+            color = self.font_color
+            return lambda: color
+        return self.font_color
 
 
 @dataclass
@@ -175,6 +186,6 @@ class Look:
     def prepare(cls):
         # A scoped rule can remove a property from the whole view.
         props = scene.properties(cls)
-        for key in ("font_size", "weight", "font", "background", "radius", "outline",
+        for key in ("font_size", "weight", "font", "font_color", "background", "radius", "outline",
                     "margin", "level", "hierarchy", "effect", "inside"):
             setattr(cls, key, props.get(key))
