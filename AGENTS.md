@@ -109,6 +109,8 @@ Fix framework gaps at their source. Keep speculative work in experimental worktr
 ## Verify and report
 
 The global new-feature rules apply.
+For small, low-risk changes, follow the global default to skip verification, including running the UI.
+This applies throughout the project, even when another change in the same request needs testing.
 
 - Publish `draw_<thing>` views from `meltygui/view/common/<thing>_view.py`.
   Run `.venv/bin/python stubs.py` after public changes. Show the call and
