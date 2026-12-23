@@ -43,9 +43,9 @@ class Dusk:
     background = (0.12, 0.04, 0.18)
 
 
-@save
 class Camera:
-    settings = {"Exposure": 0.5, "Aperture": 2.8}
+    exposure = 0.5
+    aperture = 2.8
 
 
 @os_window
@@ -54,13 +54,14 @@ def inspector():
     with controls:
         draw_any(Dusk)
     with preview, style(Dusk):
-        draw_any(Camera.settings, expand=1)
+        draw_any(Camera)
 ```
 
 Drag the margin. The camera controls move and the inspector stays put.
-Look at the literal in `Dusk` after the drag. Now add `font_size = 2`
-to the class and run the example again. How many calls did you change?
-`draw_any` edits the class's source and `style` reads the same live class.
+Adjust the exposure, then close the app and run it again. The margin
+persists because `@save(to_code=True)` wrote the new literal into `Dusk`.
+The camera starts at 0.5 again. Both calls edit live attributes in exactly
+the same way.
 
 **Try the next call from memory.** If you know
 `changed, enabled = draw_bool(enabled)`, can you write the equivalent for a

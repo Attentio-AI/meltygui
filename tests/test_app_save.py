@@ -805,35 +805,6 @@ def test_source_tree_of_a_private_copy_does_not_change_the_class(tmp_path, monke
         copy.close()
 
 
-def test_source_for_is_the_one_source_of_the_live_to_code_class(tmp_path, monkeypatch):
-    from meltygui.model.source_file_model import flush
-
-    mod, path = module(tmp_path, monkeypatch)
-    look = mod.Look
-    source = app_save.source_for(look)
-    assert source is app_save.source_for(look) and source.key_path == ('Look',)
-    source['Editor']['tab'] = 8
-    assert mod.Look is look and look.Editor.tab == 8
-    flush()
-    assert 'tab = 8' in path.read_text(encoding='utf-8')
-    other = type('Look', (), {'__module__': look.__module__})
-    assert app_save.source_for(other) is None
-    assert app_save.source_for(look) is source
-
-
-def test_source_for_leaves_every_other_value_and_its_file_alone(tmp_path, monkeypatch):
-    from meltygui.model import source_file_model
-
-    class Plain:
-        size = 1
-
-    with meltygui.embedded_imports():
-        embedded, path = module(tmp_path, monkeypatch, name='embedded_look')
-    for value in (None, 3, Plain, tiles(tmp_path / 'Tiles.pkl'), embedded.Look):
-        assert app_save.source_for(value) is None
-    assert os.path.realpath(path) not in source_file_model.FILES
-
-
 def test_a_default_a_hotswap_brought_in_is_the_new_start(tmp_path, monkeypatch, capsys):
     found, path = module(tmp_path, monkeypatch)
     Look = found.Look

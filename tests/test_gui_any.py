@@ -4,6 +4,7 @@ import dataclasses
 import enum
 import random
 import types
+from typing import ClassVar
 
 import pytest
 
@@ -107,6 +108,37 @@ def test_a_class_goes_to_the_class_view_until_an_app_registers_its_own(registry)
     assert default_for(Plain()) is value_view.draw_value
     mine = is_default_for(type)(view('mine'))
     assert default_for(Plain) is mine and default_for(enum.Enum) is mine
+
+
+def test_a_class_is_read_and_written_by_its_own_fields():
+    class Look:
+        radius = 6
+        sizes: ClassVar[dict] = {'gap': 2}
+        kind = int                      # a class from elsewhere is no field
+        _hidden = 1
+
+        class Glass:
+            blur = 3
+
+        def area(self):
+            return self.radius
+
+        @property
+        def wide(self):
+            return True
+
+    Look.me = Look.Glass.above = Look   # (nor is the class itself: nothing to follow in a circle)
+    sizes = Look.sizes
+    rows = Rows(Look, 2, ())
+    shown = rows.window(0, 9)
+    assert [(node.depth, node.keys[index]) for _, node, index in shown] == \
+        [(0, 'radius'), (0, 'sizes'), (1, 'gap'), (0, 'Glass'), (1, 'blur')]
+    for (_, node, index), value in zip(shown, (9, None, 4, None, 5)):
+        if value is not None:
+            node.put(node.keys[index], value)
+    assert (Look.radius, Look.sizes, Look.Glass.blur) == (9, {'gap': 4}, 5) and Look.sizes is sizes
+    # A class whose attributes cannot be set has no fields: a C type, an Enum, and what is no class.
+    assert [class_view.fields(value) for value in (int, enum.Enum, None, 3)] == [None] * 4
 
 
 def naive(value, depth, path, rows, expand, flipped):

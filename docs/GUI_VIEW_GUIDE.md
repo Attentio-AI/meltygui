@@ -217,12 +217,11 @@ a value must leave its identity alone.
 
 ## State
 
-**Shared values.** `@save` keeps a class's attributes beside the module
-in `ClassName.pkl`. Use the class directly. For a tunable constant use
-`@save(to_code=True)`. Inspect the class directly with `draw_any(Dusk)`.
-Edits update the live class and its defining Python file. Apply the
-[same preset](DESIGN.md#start-with-the-interfaces) to the preview with
-`with style(Dusk):`. See [write timing](NATIVE_EDITOR.md#what-gets-written).
+**Shared values.** `draw_any(Dusk)` edits the class in memory. Apply the
+[same preset](DESIGN.md#start-with-the-interfaces) with `with style(Dusk):`.
+Leave the class undecorated for session-only values. Use `@save` to keep
+its attributes in `Dusk.pkl` or `@save(to_code=True)` to write changed
+literals into its Python file at [checkpoint or exit](NATIVE_EDITOR.md#what-gets-written).
 
 **Local state.** Declare a typed parameter after the input. Let `@gui`
 construct it. Pass changing inputs to methods on the same object.

@@ -1,8 +1,8 @@
 # Relative styles
 
 Apply a look around a call. Keep its controls outside the scope so you
-can always edit the result. Dragging a field in this example edits the
-corresponding literal in `Dusk` in the Python file.
+can always edit the result. Dragging a field updates `Dusk` immediately.
+Its `@save(to_code=True)` decorator writes the literal at checkpoint or exit.
 
 ```python
 from meltygui import columns, os_window, save, style

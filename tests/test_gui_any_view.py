@@ -297,46 +297,111 @@ class Presets:
 '''
 
 
-def test_a_to_code_class_is_edited_as_its_code(show, tmp_path, monkeypatch):
+def imported(tmp_path, monkeypatch, text, name):
+    """`text` as a module of its own in tmp_path, with no class kept by `@save` before it."""
     import importlib.util
     import sys
 
     from meltygui.core.runtime import app_save
-    from meltygui.model.source_file_model import flush
 
     monkeypatch.setattr(app_save, '_kept', {})
-    path = tmp_path / 'class_presets.py'
-    path.write_text(PRESETS)
-    spec = importlib.util.spec_from_file_location('class_presets', path)
+    path = tmp_path / f'{name}.py'
+    path.write_text(text)
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, 'class_presets', module)
+    monkeypatch.setitem(sys.modules, name, module)
     spec.loader.exec_module(module)
-    Presets = module.Presets
+    return module, path
+
+
+@pytest.mark.parametrize('decorator', ['', '@save\n', '@save(to_code=True)\n'])
+def test_a_class_is_edited_on_the_class_itself(show, tmp_path, monkeypatch, decorator):
+    from meltygui.core.runtime import app_save
+    from meltygui.model import source_file_model
+
+    text = PRESETS.replace('@save(to_code=True)\n', decorator) + '\n\nclass Other:\n    on = True\n'
+    module, path = imported(tmp_path, monkeypatch, text, 'class_presets')
+    Presets, Other = module.Presets, module.Other
     assert gui_any.default_for(Presets) is class_view.draw_class
-    assert app_save.source_for(Presets)['on'] is True
     host = show(Presets, width=400., height=260., expand=2)     # rows: on, Glass, frost
     changed, value = host.frame(field(0), True)
     assert changed and value is Presets
     host.frame(field(0), False)
     host.click(*field(2))
     assert (Presets.on, Presets.Glass.frost) == (False, False)
-    assert host.result[1] is Presets
     host.frame(editable=False)
     host.click(*field(2))
     assert Presets.Glass.frost is False
-    flush()
+    host.frame(input_value=Other, editable=True)                # another class: its rows
+    host.click(*field(0))
+    assert Other.on is False and host.result[1] is Other
+    # The view wrote the class and nothing else: no `Source` of the file was opened, and the code
+    # is `@save(to_code=True)`'s to write, at exit or a checkpoint.
+    assert path.read_text() == text and str(path.resolve()) not in source_file_model.FILES
+    assert app_save.write() is True
     saved = path.read_text()
-    assert 'on = False' in saved and 'frost = False' in saved
+    if 'to_code' in decorator:
+        assert 'on = False' in saved and 'frost = False' in saved
+    else:
+        assert saved == text
 
 
-def test_a_class_that_is_not_kept_in_code_is_read_only(show):
-    class Plain:
+def test_class_edits_go_straight_to_the_named_field(show):
+    writes = []
+
+    class Track(type):
+        def __setattr__(cls, key, value):
+            writes.append((key, value))
+            super().__setattr__(key, value)
+
+    class Options(metaclass=Track):
+        debug = False
+        visible = True
+
+    host = show(Options, width=400., height=160.)
+    host.click(*field(1))
+    assert writes == [('visible', False)] and Options.visible is False
+
+
+def test_class_rows_follow_an_external_edit_without_rescanning(show, monkeypatch):
+    class Settings:
+        on = False
+
+    scans = []
+
+    class Namespace(dict):
+        def items(self):
+            scans.append(None)
+            return super().items()
+
+    def namespace(cls):
+        return Namespace(vars(cls)) if cls is Settings else vars(cls)
+
+    monkeypatch.setattr(class_view, 'vars', namespace, raising=False)
+    host = show(Settings, width=400., height=160.)
+    host.frame()
+    Settings.on = True
+    host.cache.invalidate(Settings)
+    host.frame()
+    node = next(n for n, record in host.cache.records.items() if record[2].__name__ == 'draw_bool')
+    assert host.cache.invocations[node][0] is True
+    host.click(*field(0))
+    assert Settings.on is False and len(scans) == 1
+
+
+def test_class_in_a_collection_expands_as_a_branch(show):
+    class Options:
         on = True
 
-    host = show(Plain)
+    host = collection(show, {'options': Options}, expand=2)
+    host.click(*field(1))
+    assert Options.on is False and host.tree.rows.count == 2
+
+
+def test_a_class_that_cannot_be_written_is_read_only(show):
+    host = show(int)
     host.click(12, 10)
-    assert Plain.on is True
-    assert not host.result[0] and host.result[1] is Plain
+    assert not host.result[0] and host.result[1] is int
 
 
 def typing(host):

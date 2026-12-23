@@ -40,9 +40,6 @@ Writing to code goes through the Rust `Source` (model/source_model.py): `source.
 class and the assignment, and an assignment to it splices the new literal over the old one
 (tree_model.py, native/source/src/tree.rs). Nothing in Python looks for the place.
 
-`draw_any(Look)` draws and edits a to_code class as that code (view/common/class_view.py):
-`source_for` is the one `Source` of the class, made when a view first asks for it.
-
 The layout of a field is kept: only the smallest places that changed are written (`places`), a
 number in a dict, an argument of a constructor, a list whose items changed. New code gets the
 default layout of `wrap` (tree_model.py; its levers: `WIDTH`, `TAB`): a list or dict written
@@ -370,7 +367,7 @@ def _tree_edit(file, keys, name, text):
 class Coded:
     """A class kept in its own source: its file, and the literal each field had when the file
     last agreed with it (at launch, and after every write)."""
-    __slots__ = ('cls', 'fields', 'held', 'path', 'realpath', 'source')
+    __slots__ = ('cls', 'fields', 'held', 'path', 'realpath')
 
     def __init__(self, cls):
         self.cls = cls
@@ -380,7 +377,6 @@ class Coded:
             raise TypeError(f'@save(to_code=True) needs a class at the top of a file: {cls.__qualname__}')
         self.realpath = os.path.realpath(self.path)
         self.held = {label: spelled(getattr(owner, name)) for owner, name, label in self.fields}
-        self.source = None
 
     def again(self, cls):
         """The class body ran again from the file as it is now: its defaults are what the file holds."""
@@ -480,19 +476,6 @@ class Coded:
             return notes
         finally:
             source.close()
-
-
-def source_for(cls):
-    """Share a lazy Source only for the exact class registered by @save(to_code=True)."""
-    if not isinstance(cls, type):
-        return None
-    kept = _kept.get(f'{cls.__module__}.{cls.__qualname__}')
-    if not isinstance(kept, Coded) or kept.cls is not cls:
-        return None
-    if kept.source is None:
-        from meltygui.model.source_model import Source
-        kept.source = Source(cls)
-    return kept.source
 
 
 def read(found):

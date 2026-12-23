@@ -11,8 +11,8 @@
 and returns its `(changed, value)`. A value that is read by keys (a dict, a
 list, a dataclass: core/rendering/keyed.py) goes to `draw_collection`
 (view/common/dict_view.py), which draws every item of it the same way. A
-class goes to `draw_class` (view/common/class_view.py), which edits a
-`@save(to_code=True)` class as its code.
+class goes to `draw_class` (view/common/class_view.py), which edits its
+fields on the class itself.
 
 What `@is_default_for` takes, and which registration wins (`default_for`,
 most specific first):

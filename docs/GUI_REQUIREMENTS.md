@@ -124,11 +124,12 @@ contains open questions. A promising prototype alone does not settle them.
   I/O and the tree. Use `draw_editor(source)` and `draw_any(source)`.
   Direct indexing and held branches must update cached readers. This
   supersedes requiring `source.tree`. The tree is still available.
-- **2026-12-23** — Pass a class decorated with `@save(to_code=True)`
-  directly to `draw_any`. Its save record creates one `Source` on first
-  use and shares it across views. Edits return the original class.
-  This supersedes the 17 December requirement to construct a `Source`
-  in the caller. Explicit `Source` inputs still work.
+- **2026-12-23** — `draw_any(StylePresets)` edits live class attributes
+  with or without a decorator. The edited row supplies the attribute
+  name. Return the original class. Only `@save` determines persistence.
+  This supersedes the earlier 23 December automatic `Source` lookup
+  and the 17 December requirement to construct a `Source` for class
+  editing. Pass a `Source` explicitly to edit Python expressions.
 - **2026-12-17** — For a preset inspector make one saved source class
   per look. Create `Source(Dusk)` once for `draw_any`. Apply `style(Dusk)`
   around the preview. Adding a field should supply its own editor.
