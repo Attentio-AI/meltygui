@@ -747,6 +747,11 @@ class Context:
                       for name in FILLS)
         self.ink = fills[3]
         self.fills = fills[:3] if any(fills) else None
+        if self.ink and fills[0] and any(one.font_color is not None and one.background is None for one in layers):
+            # Keep a place in the fill's trail for a text rule between background changes.
+            tones = tuple((one.id, entry(one.background) if one.background is not None else (0.,) * 4)
+                          for one in layers if one.background is not None or one.font_color is not None)
+            self.fills = tones, fills[1], fills[2]
         self.spaces = tuple((one.id, one.margin) for one in layers if one.margin is not None)
         self.lettered = any(one.lettered for one in layers)
         # Sizes and weights as the binding folds them per font (relative_style.h: FontRun::fold).

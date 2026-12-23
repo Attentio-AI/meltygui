@@ -151,10 +151,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 - **2026-12-22** — `font_color` measures an offset from the resolved
   opaque background under the text. A scalar or RGB tuple pins that
-  difference, even on nested fills. A callable receives the background
-  as `parent` and the incoming text difference as `delta`. This supersedes
-  always preserving the written difference for explicitly styled text.
-  Omitted font colors continue to inherit the previous result.
+  difference, even on nested fills. This supersedes always preserving
+  the written difference for explicitly styled text.
+- **2026-12-22** — Resolve text color in the same order as background
+  color. Measure `delta` before the layer changes either color. Use that
+  layer’s new background as `parent`. Omitting `font_color` and returning
+  `parent + delta` both preserve the incoming difference. This supersedes
+  using the final background for every text rule.
 
 - **2026-12-01 to 2026-12-15** — Default to [HDR and Rec. 2020](HDR_PORTABILITY.md).
   Keep float tuples and the full signed range. Preserve values above white

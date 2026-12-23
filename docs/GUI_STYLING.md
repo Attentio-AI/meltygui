@@ -108,17 +108,21 @@ style(font_color=lambda: (0.9, 0.7, 0.2))        # one color everywhere
 style(font_color=lambda parent, delta: parent + delta * 0.8)
 ```
 
-Here `parent` is the resolved opaque fill or tint under the text. If its
-gray changes from 0.2 to 0.7, a +0.5 offset moves the text from 0.7 to
-1.2. It uses the same extended Rec. 2020 channels as `background`.
-A gray or RGB offset preserves text opacity. A fourth component offsets
-opacity. Rules can return RGBA. `delta` is the incoming text color minus
-its background. A rule can transform that difference or return `None`
-to keep it. Lists step with nested fills.
+Each layer measures `delta` between the text and its opaque fill or tint
+as they enter that layer. It resolves the background, then passes that
+result as `parent` to the text rule. For example, take a button with text
+at 0.6 on a background of 0.2. If a hover layer raises the background to
+0.6, `parent + delta` gives 0.6 + 0.4 = 1.0. Removing the hover layer
+restores the original pair.
 
-Without an override, text keeps its original difference from the fill.
-The fill is measured before effects such as glass. The optional dynamic
-contrast adjustment still runs at display time.
+Omitting `font_color` or returning `None` keeps the incoming difference.
+A constant rule sets the text color at its own layer. Later layers can
+still move it with the fill. Lists step with nested fills.
+
+Colors use the same extended Rec. 2020 channels as `background`. A gray
+or RGB offset preserves text opacity. A fourth component offsets opacity.
+Rules can return RGBA. The fill is measured before effects such as glass.
+The optional dynamic contrast adjustment still runs at display time.
 
 In Style Studio, open **text** on Base or Overlay. Editing **font_color**
 switches **Inherit** to **Offset**. Choose **Flat** for a fixed color.

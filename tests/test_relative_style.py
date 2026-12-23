@@ -532,6 +532,41 @@ def test_signed_style_font_stops_over_an_offset_and_explicit_answers(rules, type
     assert seen[-3:] == [24, 15, 22]
 
 
+@pytest.mark.parametrize('immediate', [True, False])
+def test_font_color_only_layers_use_the_background_at_their_position(rules, immediate):
+    from editor_host import Host
+
+    from meltygui import gui, imgui
+
+    values = []
+
+    def report(parent, delta):
+        values.append((parent[0], delta[0]))
+        return parent + delta
+
+    lift = style(background=.2)
+    base = style(background=lambda: .2)
+    ink = style(font_color=lambda: .6)
+    check = style(font_color=report)
+
+    def draw():
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(0, 0, 160, 60, (.1, .1, .1))
+        draw.add_text(8, 8, (.3, .3, .3), 'Save')
+
+    paint = draw if immediate else gui(width=160, height=60)(draw)
+
+    def app():
+        with base, ink, lift, check:
+            paint()
+
+    host = Host(app)
+    try:
+        assert values[-1] == pytest.approx((.4, .4))
+    finally:
+        host.close()
+
+
 def test_font_color_follows_the_fill_across_scopes_and_cached_redraws(rules):
     import ctypes
 
