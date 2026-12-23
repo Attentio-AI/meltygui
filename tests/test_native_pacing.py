@@ -132,6 +132,15 @@ def paced():
     return backend, window, present, run, burst, at
 
 
+def test_latest_presentation_marks_only_a_pacing_miss():
+    _, window, present, *_ = paced()
+    for recovery in ({}, dict(judged=False), dict(gap=2), dict(late=4)):
+        present(late=1)
+        assert window.presentation_missed
+        present(**recovery)
+        assert not window.presentation_missed
+
+
 def test_misses_lift_the_guard_and_the_lift_is_gone_half_a_second_later():
     backend, window, present, run, burst, at = paced()
     GUARD, MISS = native_wayland.GUARD, native_wayland.MISS

@@ -671,10 +671,12 @@ class Backend:
             window.refresh = refresh * 1e-9
             before, window.shown = window.shown, shown
             period = self.period(window)
-            if aim is not None and ADAPT and aim - before < 1.5 * period:
-                # Handed over in time for `aim`, the refresh after the frame before it, and on
-                # screen a refresh or two later: a miss. (Later still: the compositor paused.)
-                self.tune(period, shown, .5 * period < shown - aim < 2.5 * period)
+            # A frame handed over in time for the next refresh landed one or two refreshes late.
+            # Longer gaps are compositor pauses.
+            judged = aim is not None and aim - before < 1.5 * period
+            window.presentation_missed = judged and .5 * period < shown - aim < 2.5 * period
+            if judged and ADAPT:
+                self.tune(period, shown, window.presentation_missed)
 
     def discarded(self, proxy):
         self.feedbacks.pop(proxy, None)

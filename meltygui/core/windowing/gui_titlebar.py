@@ -299,7 +299,10 @@ def paint_fps(bar, draw_list, right, counter, compact=False):
         if bar.buttons and pill[0] < bar.band[0]:
             return
         color = (*titlebar.FPS_TEXT_COLOR, 1.0)
-        text = lambda right, label: draw_list.add_text(right - imgui.calc_text_size(label).x, y, color, label)
+
+        def text(right, label, ink=color):
+            draw_list.add_text(right - imgui.calc_text_size(label).x, y, ink, label)
+
         draw_list.add_rect_filled(*pill, titlebar.FPS_PILL_COLOR, rounding=Melty.px(ROUNDING))
         value = f'{min(rate, 9999.0):.0f}' if rate > 0 else '—'
         text(fps_right, value + (' FPS' if compact else ' fps'))
@@ -308,8 +311,9 @@ def paint_fps(bar, draw_list, right, counter, compact=False):
         if ms_right is not None:
             text(ms_right, f'{min(counter.frame_ms, 999.9):.1f} ms')
         if latency is not None:
-            text(pill[2] - Melty.px(titlebar.FPS_PAD_X),
-                 'Present — ms' if latency < 0 else f'Present {min(latency, 999.9):.1f} ms')
+            missed = getattr(Melty.glfw_window, 'presentation_missed', False)
+            label = 'Present — ms' if latency < 0 else f'Present {min(latency, 999.9):.1f} ms'
+            text(pill[2] - Melty.px(titlebar.FPS_PAD_X), label, (1., .24, .22, 1.) if missed else color)
     finally:
         if font is not None:
             imgui.pop_font()

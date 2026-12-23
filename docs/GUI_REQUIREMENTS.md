@@ -143,6 +143,9 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-09-18** — Follow the [tensor contract](TENSOR_RENDERING_REQUIREMENTS.md).
   Keep both renderers viable. Raymarch on the tensor's GPU. Transport
   only the resulting image. An unsupported path reports a local failure.
+- **2026-12-22** — Color the title bar's `Present` reading red when the
+  window's latest presentation missed its target refresh. This replaces
+  the fixed text color for that reading on a pacing miss.
 - **2026-12-22** — Desktop title bars show ImGui's average frame rate as
   `fps`, excluding idle gaps while waiting for input. Keep the render-time
   estimate as `potential`. This supersedes using the last render time or

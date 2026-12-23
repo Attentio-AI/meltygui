@@ -92,7 +92,10 @@ def test_presentation_latency_stays_inside_fps_pill_with_stable_fields(monkeypat
     bar, counter = gui_titlebar.Bar(), SimpleNamespace(fps=118.0, frame_ms=12.0)
     geometry = []
     fps_positions = []
-    for latency in (-1, 8.1, 999.9):
+    window = SimpleNamespace()
+    monkeypatch.setattr(Melty, 'glfw_window', window)
+    for latency, missed in ((-1, False), (8.1, True), (8.1, False), (999.9, False)):
+        window.presentation_missed = missed
         overlay = Mock()
         monkeypatch.setattr(gui_titlebar.window_api, 'presentation_latency_ms', lambda: latency)
         gui_titlebar.paint_fps(bar, overlay, width, counter)
@@ -100,6 +103,14 @@ def test_presentation_latency_stays_inside_fps_pill_with_stable_fields(monkeypat
         assert 0 <= left < right <= width
         geometry.append((left, top, right, bottom))
         fps_positions.append(overlay.add_text.call_args_list[0].args[:2])
-        assert any(call.args[-1].startswith('Present ') for call in overlay.add_text.call_args_list)
+        *fields, present = overlay.add_text.call_args_list
+        assert present.args[-1].startswith('Present ')
+        normal = (*titlebar.FPS_TEXT_COLOR, 1.)
+        assert all(field.args[2] == normal for field in fields)
+        ink = present.args[2]
+        if missed:
+            assert ink[0] > 3 * max(ink[1:3])
+        else:
+            assert ink == normal
     assert len(set(geometry)) == 1
     assert len(set(fps_positions)) == 1
