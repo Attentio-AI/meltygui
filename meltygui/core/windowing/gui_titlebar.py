@@ -239,40 +239,52 @@ def fps_places(right, latency, compact):
     width = lambda text: imgui.calc_text_size(text).x
     pad, bar_height = Melty.px(titlebar.FPS_PAD_X), Melty.px(titlebar._BTN_H)
     present = '  Present 000.0 ms' if latency else ''
-    template = titlebar.FPS_LABEL_TEMPLATE
-    compact = compact or (latency and width(template + present) + 2 * pad + Melty.px(titlebar.FPS_GAP) > right)
-    if compact:
-        template = '0000 FPS'
-    line = imgui.calc_text_size(template + present).y
-    height = min(bar_height, line + Melty.px(6.0))
     x1 = right - Melty.px(titlebar.FPS_GAP)
-    x0 = x1 - width(template + present) - 2 * pad
+    room = x1 - 2 * pad
+    rate, ms = titlebar.FPS_LABEL_TEMPLATE.split('  ')
+    if compact:
+        rate = '0000 FPS'
+    timing = '' if compact else '  ' + ms
+    if width(rate + timing + present) > room:
+        timing = ''
+    potential = '  0000 potential'
+    if compact or width(rate + potential + timing + present) > room:
+        potential = ''
+    size = imgui.calc_text_size(rate + potential + timing + present)
+    height = min(bar_height, size.y + Melty.px(6.0))
+    x0 = x1 - size.x - 2 * pad
     y0 = (bar_height - height) * 0.5
-    fps_right = x0 + pad + width(template.split('  ')[0])
-    return (x0, y0, x1, y0 + height), y0 + (height - line) * 0.5, fps_right, fps_right + width('  000.0 ms'), compact
+    fps_right = x0 + pad + width(rate)
+    potential_right = fps_right + width(potential) if potential else None
+    ms_right = (potential_right or fps_right) + width(timing) if timing else None
+    return (x0, y0, x1, y0 + height), (bar_height - size.y) * 0.5, fps_right, potential_right, ms_right
 
 
 def paint_fps(bar, draw_list, right, counter, compact=False):
-    """Toggles.show_fps: the render rate and the last frame's time, before the right buttons."""
+    """Desktop fps uses ImGui's frame interval. The render-time estimate is potential."""
     from meltygui.core.styling.fonts import Font
     font = Melty.font_mgr.get(Font.JETBRAINS_MONO_14) if Melty.font_mgr else None
     if font is not None:
         imgui.push_font(font)
     try:
         latency = window_api.presentation_latency_ms()
-        key = (right, imgui.get_font_size(), latency is not None, compact)
+        key = (right, imgui.get_font_size(), Melty.ui_scale, latency is not None, compact)
         if key != bar.fps_key:
             bar.fps_key, bar.fps = key, fps_places(right, latency is not None, compact)
-        pill, y, fps_right, ms_right, compact = bar.fps
+        pill, y, fps_right, potential_right, ms_right = bar.fps
         if bar.buttons and pill[0] < bar.band[0]:
             return
         color = (*titlebar.FPS_TEXT_COLOR, 1.0)
         text = lambda right, label: draw_list.add_text(right - imgui.calc_text_size(label).x, y, color, label)
         draw_list.add_rect_filled(*pill, titlebar.FPS_PILL_COLOR, rounding=Melty.px(ROUNDING))
-        # Compact, a rate of 0 is no completed render to measure yet.
-        text(fps_right, f'{min(counter.fps, 9999.0):.0f} fps' if not compact else
-             f'{min(counter.fps, 9999.0):.0f} FPS' if counter.fps > 0 else '— FPS')
-        if not compact:
+        if compact:
+            text(fps_right, f'{min(counter.fps, 9999.0):.0f} FPS' if counter.fps > 0 else '— FPS')
+        else:
+            dt = imgui.get_io().delta_time
+            text(fps_right, f'{min(1 / dt, 9999.0):.0f} fps' if dt > 0 else '— fps')
+        if potential_right is not None:
+            text(potential_right, f'{min(counter.fps, 9999.0):.0f} potential')
+        if ms_right is not None:
             text(ms_right, f'{min(counter.frame_ms, 999.9):.1f} ms')
         if latency is not None:
             text(pill[2] - Melty.px(titlebar.FPS_PAD_X),

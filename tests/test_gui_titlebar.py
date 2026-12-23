@@ -20,7 +20,7 @@ class Pointer:
         self.size, self.at, self.clicked, self.released = size, (-1., -1.), False, False
 
     def get_io(self):
-        return SimpleNamespace(display_size=SimpleNamespace(x=self.size[0], y=self.size[1]),
+        return SimpleNamespace(delta_time=1 / 144, display_size=SimpleNamespace(x=self.size[0], y=self.size[1]),
                                mouse_pos=SimpleNamespace(x=self.at[0], y=self.at[1]))
 
     def is_mouse_clicked(self, button):
@@ -291,6 +291,6 @@ def test_fps_readout_shares_the_bars_draw_list(bar, monkeypatch):
     gui_titlebar.draw(bar.surface, bar.list, SimpleNamespace(frame_ms=4.2, fps=120.))
     overlay.assert_not_called()
     texts = [call.args[3] for call in bar.list.add_text.call_args_list]
-    assert '120 fps' in texts and '4.2 ms' in texts
+    assert texts[-3:] == ['144 fps', '120 potential', '4.2 ms']
     pill = bar.list.add_rect_filled.call_args_list[-1].args
     assert pill[2] <= BUTTONS[0][2][0]            # ends before the right group
