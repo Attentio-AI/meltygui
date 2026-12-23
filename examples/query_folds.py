@@ -34,6 +34,19 @@ def radii(q):
     return norm(q, axis=-1, keepdims=True)
 
 
+def initial_queries(x, pair, fixed=False):
+    """Flatten extreme scores, or start near the observed query for the fixed control."""
+    if fixed:
+        near = pair.copy()
+        near[1] = pair[0] + .15 * (pair[1] - pair[0])
+        near[1] *= norm(pair[0]) / norm(near[1])
+        return near
+
+    centered = x - x.mean(0)
+    start = solve(np.eye(x.shape[1]) + centered.T @ centered, pair.T).T
+    return start * (radii(pair) / radii(start))
+
+
 def search(x, v, start, method, fixed=False):
     """Minimum-norm damped Newton updates, tangent to two fixed-radius spheres."""
     q = start.copy()
@@ -215,12 +228,8 @@ def traces(rows, path):
         separated = abs(a - b).sum(1) / 2 >= MIN_TV
         gaps.extend(norm((a - b)[separated] @ v, axis=1))
 
-        # All searches use only the last position. Flatten extreme initial
-        # logits with a ridge solve, then restore each observed query norm.
         pair = q[:, -1]
-        centered = x - x.mean(0)
-        start = solve(np.eye(d) + centered.T @ centered, pair.T).T
-        start *= radii(pair) / radii(start)
+        start = initial_queries(x, pair)
         repeated = len(np.unique(v, axis=0)) < n
         group = "repeat V" if repeated else "distinct V"
         label = f"{prompts[i]} L{layers[j]} KV{heads[j]}"
@@ -228,9 +237,7 @@ def traces(rows, path):
                 label=label, folds=not repeated)
 
         # What if one endpoint must be exactly the first realized query?
-        near = pair.copy()
-        near[1] = pair[0] + .15 * (pair[1] - pair[0])
-        near[1] *= norm(pair[0]) / norm(near[1])
+        near = initial_queries(x, pair, fixed=True)
         compare(rows, "fixed " + group, x, v, pair, near, ("mass",),
                 fixed=True, label=label, folds=not repeated)
 

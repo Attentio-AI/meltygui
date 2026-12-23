@@ -54,6 +54,7 @@ the property pane and choose an **ACCENT** brighter than white.
 | Diagnose a bug | [Code and test map](docs/repo-map.md) and [input replay](docs/INPUT_RECORDING.md) |
 | Change the framework | [Contributing](CONTRIBUTING.md), [runtime](docs/GUI_PROTOTYPE.md) and [development](docs/DEVELOPMENT.md) |
 | Explore an open question | [Experiments](docs/EXPERIMENT_IDEAS.md) |
+| Compare two queries with different attention and nearly equal outputs | [Mapping query space](docs/QUERY_SPACE.md) |
 | Prepare a distribution | [Support wheels](docs/SUPPORT_WHEELS.md) and [publishing](docs/PUBLISHING.md) |
 
 ## License
