@@ -9,6 +9,18 @@ fn visible(c:Clip)->bool {c.2>c.0 && c.3>c.1}
 
 impl Packet {
     pub(super) fn empty()->Self {Self {vertices:vec![],indices:vec![],commands:vec![],spans:vec![],looks:vec![]}}
+    // Write whole ImDrawVert records so LLVM can add x and y together, leaving UV and color intact.
+    fn append_vertices(&mut self, vertices: &[u8], origin: (f32, f32)) {
+        self.vertices.reserve(vertices.len());
+        self.vertices.extend(vertices.chunks_exact(20).flat_map(|bytes| {
+            let mut v: [u8; 20] = bytes.try_into().unwrap();
+            let x = f32::from_ne_bytes(v[..4].try_into().unwrap()) + origin.0;
+            let y = f32::from_ne_bytes(v[4..8].try_into().unwrap()) + origin.1;
+            v[..4].copy_from_slice(&x.to_ne_bytes());
+            v[4..8].copy_from_slice(&y.to_ne_bytes());
+            v
+        }));
+    }
     // `packed`: the colour is written in Melty's vertex packing (hdr_color.py,
     // SDR form: sRGB bytes, 7-bit alpha under the SDR bit) for the decoding shader.
     fn quad(&mut self,texture:u32,origin:(f32,f32),size:(f32,f32),clip:Clip,color:(f32,f32,f32,f32),packed:bool) {
@@ -57,13 +69,7 @@ impl TextureCache {
                 if first<0 {continue;}
                 let Some(vertices)=packet.vertices.get(first as usize*20..(last as usize+1)*20) else {continue;};
                 let (vertex_base,index_base)=((output.vertices.len()/20) as i32,output.indices.len()/4);
-                for vertex in vertices.chunks_exact(20) {
-                    let x=f32::from_ne_bytes(vertex[0..4].try_into().unwrap())+origin.0;
-                    let y=f32::from_ne_bytes(vertex[4..8].try_into().unwrap())+origin.1;
-                    output.vertices.extend_from_slice(&x.to_ne_bytes());
-                    output.vertices.extend_from_slice(&y.to_ne_bytes());
-                    output.vertices.extend_from_slice(&vertex[8..20]);
-                }
+                output.append_vertices(vertices, origin);
                 for index in indices.chunks_exact(4) {
                     output.indices.extend_from_slice(&((named(index)-first) as u32).to_ne_bytes());
                 }
@@ -129,13 +135,7 @@ impl TextureCache {
         for packet in self.packets.get(&id).ok_or_else(||PyRuntimeError::new_err("missing command packet"))? {
             let vertex_base=(output.vertices.len()/20) as i32;
             let index_base=output.indices.len()/4;
-            for vertex in packet.vertices.chunks_exact(20) {
-                let x=f32::from_ne_bytes(vertex[0..4].try_into().unwrap())+origin.0;
-                let y=f32::from_ne_bytes(vertex[4..8].try_into().unwrap())+origin.1;
-                output.vertices.extend_from_slice(&x.to_ne_bytes());
-                output.vertices.extend_from_slice(&y.to_ne_bytes());
-                output.vertices.extend_from_slice(&vertex[8..20]);
-            }
+            output.append_vertices(&packet.vertices, origin);
             output.indices.extend_from_slice(&packet.indices);
             let view=clip;
             for (texture,count,local_clip,offset,base) in &packet.commands {

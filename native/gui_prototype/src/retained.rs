@@ -29,6 +29,8 @@ struct Node {
     parent: u64,
     children: Vec<u64>,
     declared: Option<Vec<u64>>,
+    // Only a match in the parent's current list counts, even after an aborted draw.
+    declared_at: usize,
     // The call owns supplied arguments. Its state only borrows them.
     inputs: Rc<Inputs>,
     caller_input: Py<PyAny>,
@@ -392,10 +394,12 @@ impl RetainedGraph {
     ) -> PyResult<u64> {
         self.sync(py);
         let supplied_state=state.is_some();
-        let in_scroll=scrollable || self.nodes.get(&parent).is_some_and(|n|n.in_scroll);
-        if parent != 0 && !self.nodes.contains_key(&parent) {
-            return Err(PyRuntimeError::new_err("missing owner"));
-        }
+        let in_scroll = if parent == 0 {
+            scrollable
+        } else {
+            let owner = self.nodes.get(&parent).ok_or_else(|| PyRuntimeError::new_err("missing owner"))?;
+            owner.in_scroll || scrollable
+        };
         let identity = (parent, renderer, key).into_pyobject(py)?.into_any();
         let id = if let Some(id) = self.identities.bind(py).get_item(&identity)? {
             id.extract()?
@@ -426,6 +430,7 @@ impl RetainedGraph {
                     parent,
                     children: vec![],
                     declared: None,
+                    declared_at: 0,
                     inputs: Rc::new(Inputs {
                         value: RefCell::new(input.clone_ref(py)),
                         kwargs: RefCell::new(kwargs.clone_ref(py)),
@@ -453,22 +458,26 @@ impl RetainedGraph {
             );
             id
         };
+        let mut declared_at = 0;
         if parent != 0 {
+            let previous = self.nodes[&id].declared_at;
             let owner = self.nodes.get_mut(&parent).unwrap();
             let children = owner
                 .declared
                 .as_mut()
                 .ok_or_else(|| PyRuntimeError::new_err("declare outside owner execution"))?;
-            if children.contains(&id) {
+            if children.get(previous) == Some(&id) {
                 return Err(PyRuntimeError::new_err(
                     "duplicate @gui key in one owner execution",
                 ));
             }
+            declared_at = children.len();
             children.push(id);
         }
         // Argument change detection is supplied by the bridge: identity/scalar checks,
         // never content hashing or inspection of arbitrary mutable Python objects.
         let node = self.nodes.get_mut(&id).unwrap();
+        node.declared_at = declared_at;
         if node.portal != portal || node.scrollable != scrollable || node.auto_height != (rect.3<0.) {
             self.visibility_revision += 1;
             node.dirty = true;self.dirty_set.insert(id);if !in_scroll {self.unclipped_dirty.insert(id);}
