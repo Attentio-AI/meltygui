@@ -6,7 +6,7 @@
 Each tile shows one of `views`, picked from the dropdown in its head, and keeps the pick in its
 dict as the view's name. With one view there is no head; with none the tiles are blank.
 
-Place and size it like any view, with no cell around it (`anchor`). Its `left` / `top` hold.
+Place and size it like any view, with no cell around it. Its `left` / `top` hold.
 - No size, or one that ends on the window's edge: it fills. A divider pushed against that edge
   resizes the window, and the window resized takes the tiles along.
 - A number: it holds. A divider pushed past a tile's minimum moves the whole view, and with it
@@ -48,9 +48,8 @@ Gestures, from the grips in three corners of a tile (the bottom left stays free)
 """
 import meltygui_imgui as imgui
 
+from meltygui import columns, gui, rows
 from meltygui.core.input import mouse_cursor
-from meltygui.core.rendering.gui_layout_prototype import anchor, columns, rows
-from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.gui_readers import Readers
 from meltygui.view.common.choice_view import draw_dropdown
 from meltygui.view.common.value_view import row
@@ -73,7 +72,6 @@ TEXT = (1.0, 1.0, 1.0)
 NOTE = 'Release to join'
 CORNERS = (('nw', True, True), ('ne', False, True), ('se', False, False))   # name, on the left, on the top
 AXES = {'x': 0, 'y': 1}
-TOKEN = 7000                                # the first name a split's divider drags have for the solver
 
 
 # --- the tree: plain edits ----------------------------------------------------
@@ -221,12 +219,6 @@ def local(hand):
     return hand['x'] - hand['ox'] + GAP, hand['y'] - hand['oy'] + GAP
 
 
-def cross(layout):
-    """The extent of a layout's cells across its axis."""
-    position = layout.manager.axes[1 - layout.axis].position
-    return position(layout.cross[1]) - position(layout.cross[0])
-
-
 def under(hand, axis, sizes, across):
     """Index of the cell the pointer is over, among cells `sizes` long on `axis` and `across` wide:
     the cell the drag began in, a neighbouring tile across the whole shared edge, or None."""
@@ -260,7 +252,7 @@ def begin(tree, parent, index, hand, layouts):
         axis = 0
     layout = layouts[parent['id']]
     sizes = layout.sizes()
-    across = cross(layout)
+    across = layout.across
     before = (hand['on_left'], hand['on_top'])[axis]
     inward = (travel[axis] > 0.0) == before
     if not inward:
@@ -276,7 +268,7 @@ def begin(tree, parent, index, hand, layouts):
     low = MINS[axis]
     high = span - MINS[axis]
     if high < low:
-        if not layout.manager.wraps(layout.owner)[axis]:
+        if not layout.wraps[axis]:
             return False                            # no room for two
         high = low                                  # a view that wraps grows by the new tile
     along = local(hand)[axis]
@@ -305,8 +297,7 @@ def follow(hand):
         return                                      # the pointer has not reached the divider yet
     hand['lag'] = 0.0
     if ahead != 0.0:
-        hand['token'] = hand.get('token', TOKEN) + 1    # a drag of its own: `ahead` is from where the divider is now
-        layout.manager.drag(layout, hand['edge'], ahead, token=hand['token'])
+        layout.move(hand['edge'], ahead)
 
 
 def aim(hand, axis, sizes, across):
@@ -335,7 +326,7 @@ def track(hand):
     if mode == 'join':
         layout = hand['layout']
         shown = hand['gone']
-        aim(hand, layout.axis, layout.sizes(), cross(layout))
+        aim(hand, layout.axis, layout.sizes(), layout.across)
         return hand['gone'] != shown
     travel = max(abs(hand['x'] - hand['sx']), abs(hand['y'] - hand['sy']))
     return travel >= REACH
@@ -375,7 +366,7 @@ def steer(tree, hand, layouts, cache):
         edited = begin(tree, parent, index, hand, layouts)
     if released:
         if mode == 'split' and hand.get('layout') is not None:
-            hand['layout'].manager.end_gesture()
+            hand['layout'].finish()
         hand.clear()
     if edited or hand.get('gone') != shown:
         cache.wake_next(cache.current)              # the next frame draws the new tree or preview
@@ -489,22 +480,19 @@ def place(node, views, hand, layouts):
     sizes = node.get('sizes')
     if not isinstance(sizes, (list, tuple)) or len(sizes) != len(cells):
         sizes = None                                # equal shares
-    make = rows
-    if axis == 0:
-        make = columns
-    keys = tuple(cell['id'] for cell in cells)
+    make = (columns, rows)[axis]
+    keys = [cell['id'] for cell in cells]
+    layout = make(keys, key=node['id'], sizes=sizes, mins=MINS[axis], padding=GAP)
+    layouts[node['id']] = layout
     changed = False
-    with make(keys, key=node['id'], sizes=sizes, mins=MINS[axis], padding=GAP) as layout:
-        layouts[node['id']] = layout
-        for cell in cells:
-            with layout.cell(cell['id']):
-                if 'cells' in cell:
-                    edited = place(cell, views, hand, layouts)
-                else:
-                    edited, _ = pane(cell, key=cell['id'], views=views, hand=hand, going=hand.get('gone') == cell['id'])
-                if edited:
-                    changed = True
-        measured = layout.sizes()
+    for cell, slot in zip(cells, layout):
+        with slot:
+            if 'cells' in cell:
+                edited = place(cell, views, hand, layouts)
+            else:
+                edited, _ = pane(cell, key=cell['id'], views=views, hand=hand, going=hand.get('gone') == cell['id'])
+            changed |= edited
+    measured = layout.sizes()
     if measured != node.get('sizes'):
         node['sizes'] = measured
         changed = True
@@ -521,7 +509,6 @@ def draw_tiles(input_value: dict, views=(blank,), hand=None, draw_state=None, ca
         hand = Hand()
         draw_state.hand = hand
     hand.readers.note()             # a grip wakes this view when the gesture needs the tree
-    anchor()
     layouts = {}
     changed = mend(input_value)
     if place(input_value, views, hand, layouts):

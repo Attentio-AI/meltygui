@@ -9,7 +9,10 @@ contains open questions. A promising prototype alone does not settle them.
 
 - **2026-12-22** — Keep row and column sizing consistent with view sizing.
   This supersedes the experimental `pane(...)` sizing helper. Keep ordinary
-  view widths and heights on the views themselves.
+  view widths and heights on the views themselves. Adopt the Combined
+  layout calls without that helper. Unpack or iterate over columns and
+  rows, give starting sizes as numbers and use `...` for the remaining
+  space. Let the layout remember dragged sizes unless the caller supplies them.
 
 - **2026-12-17** — When an exact edit is out of reach, let the person
   [steer the compromise](DESIGN.md#let-the-person-steer-the-compromise)

@@ -8,7 +8,6 @@ implementation editor in any pane. Source edits go straight to that checkout.
 from copy import deepcopy
 
 from meltygui import FILL, Source, gui, imgui, os_window, rows, save, style
-from meltygui.core.rendering.gui_layout_prototype import anchor
 from meltygui.rust import (
     draw_any,
     draw_bool,
@@ -218,11 +217,10 @@ def invoke(lab, slot, cache, **placement):
 def stage(input_value: dict):
     lab = input_value
     if lab['context'] == 'Pair':
-        anchor()
-        with rows(('A', 'B'), padding=8) as split:
-            for slot in ('A', 'B'):
-                with split.cell(slot):
-                    specimen(lab, key=slot, slot=slot)
+        slots = ('A', 'B')
+        for slot, area in zip(slots, rows(slots, padding=8)):
+            with area:
+                specimen(lab, key=slot, slot=slot)
     else:
         specimen(lab, name='single')
 

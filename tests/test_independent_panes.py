@@ -1,0 +1,340 @@
+"""Public rows and columns in independently captured views."""
+from types import SimpleNamespace
+
+import pytest
+
+from meltygui import columns, rows
+from meltygui.core.rendering.gui_prototype import _window
+from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+from test_gui_collision_layout import attach_native
+
+
+@pytest.fixture
+def cache():
+    cache = RetainedGui(graphics=False)
+    token = _window.set(SimpleNamespace(cache=cache))
+    try:
+        yield cache
+    finally:
+        _window.reset(token)
+        cache.close()
+
+
+@pytest.mark.parametrize('make', [columns, rows])
+@pytest.mark.parametrize('specs, expected', [
+    ((220, ...), [220, 580]),
+    ((..., 124), [676, 124]),
+    ((166, ..., 148), [166, 486, 148]),
+    ((5,), [160] * 5),
+    (((10, 20),), [400, 400]),
+])
+def test_counts_keys_and_initial_spans(cache, make, specs, expected):
+    @cache.gui(width=800, height=800)
+    def root():
+        with make(*specs, padding=0) as group:
+            assert group.sizes() == expected
+            for i, slot in enumerate(group):
+                with slot as (w, h):
+                    assert (w if make is columns else h) == expected[i]
+
+    root()
+
+
+@pytest.mark.parametrize('make', [columns, rows])
+def test_mixed_spans_and_constraints(cache, make):
+    @cache.gui(width=800, height=800)
+    def root():
+        with pytest.raises(TypeError):
+            make('108 <= 172', ...)
+        with pytest.raises(TypeError):
+            make('=48')
+        group = make(172, ..., 92, 100, mins=(108, 60, 92, 60), fixed=(None, None, 92, None))
+        assert group.sizes() == [172, 436, 92, 100]
+        group.move(1, -90)
+        group.finish()
+        assert group.sizes() == [108, 500, 92, 100]
+
+    root()
+
+
+def test_nested_pair_pushes_the_native_edge_and_reverses(cache):
+    drawn = []
+    layouts = []
+
+    @cache.gui()
+    def pair(input_value):
+        drawn.append(cache.current)
+        with columns(2, padding=0) as panes:
+            layouts.append(panes)
+        return False, input_value
+
+    @cache.gui(width=800, height=400)
+    def root(input_value):
+        pair(None, width=1e8, height=1e8)
+        return False, input_value
+
+    root(None)
+    native = attach_native(cache, 800, 400)
+    cache.flush()
+    geometry = cache.geometry
+    geometry.pointer((400, 100), down=True, pressed=True)
+    for x, width, up in [(740, 800, False), (838, 898, False), (720, 800, False), (720, 800, True)]:
+        geometry.pointer((x, 100), down=not up, released=up)
+        cache.flush()
+        assert native.last[0] == (100, 100 + width)
+        assert layouts[-1].sizes() == [x, width - x]
+        assert geometry.frame_rect(drawn[-1])[2] == width
+    runs = len(drawn)
+    cache.flush()
+    assert len(drawn) == runs
+
+
+def test_out_of_order_incomplete_wrap_and_expired_handle(cache):
+    held = []
+    drawn = []
+
+    @cache.gui()
+    def split(input_value):
+        left, right = columns(2, padding=0)
+        held.append(left)
+        with right as size:
+            drawn.append(size)
+        return False, input_value
+
+    @cache.gui(width=600, height=300)
+    def root(input_value):
+        split(None, width=None, height=1e8)
+        return False, input_value
+
+    root(None)
+    cache.flush()
+    assert drawn[-1] == (60, 300)
+    assert cache.geometry.cell_scope is None
+    with pytest.raises(RuntimeError, match="owner"):
+        with held[0]:
+            pass
+
+
+def test_reversed_and_nested(cache):
+    drawn = []
+
+    @cache.gui(width=600, height=300)
+    def root(input_value):
+        panes = columns(2, padding=0)
+        with panes[-1]:
+            with rows(2, padding=0) as parts:
+                for part in reversed(parts):
+                    with part as size:
+                        drawn.append(size)
+        with panes[0] as size:
+            drawn.append(size)
+        return False, input_value
+
+    root(None)
+    assert drawn == [(300, 150), (300, 150), (300, 300)]
+
+
+def test_reuse_a_pane_and_reject_escaped_nested_group(cache):
+    drawn = []
+
+    @cache.gui(width=800, height=400)
+    def root():
+        left, right = columns(2, padding=0)
+        with right:
+            nested = rows(2)
+        with pytest.raises(RuntimeError, match="scope"):
+            with nested[0]:
+                pass
+        with left as size:
+            drawn.append(size)
+        with left as size:
+            drawn.append(size)
+
+    root()
+    assert drawn == [(400, 400), (400, 400)]
+
+
+def test_persistence_does_not_subscribe_the_owner(cache):
+    calls = []
+    layouts = []
+    visible = True
+
+    @cache.gui(width=800, height=400)
+    def root():
+        calls.append(cache.current)
+        if visible:
+            layouts.append(columns(2))
+
+    root()
+    geometry = cache.geometry
+    geometry.pointer((400, 100), down=True, pressed=True)
+    geometry.pointer((530, 100), down=True)
+    geometry.pointer((530, 100), released=True)
+    cache.flush()
+    root()
+    assert len(calls) == 1
+    state = cache.graph.state(calls[0])
+    assert state.save_state()[0]['meltygui.dividers'][(0, 'columns')] == ((0, 1), [530, 270])
+    visible = False
+    cache.invalidate_id(calls[0])
+    root()
+    assert not geometry.layouts
+    visible = True
+    cache.invalidate_id(calls[0])
+    root()
+    assert layouts[-1].sizes() == [530, 270]
+
+
+def test_hidden_tab_divider_survives_session_pruning():
+    from meltygui import gui
+    from meltygui.core.rendering.gui_window_prototype import _GuiWindow
+    from meltygui.core.runtime.app_session import AppSession
+    from test_gui_persistence import restore
+
+    widths = []
+    runs = []
+
+    @gui
+    def nested():
+        runs.append('nested')
+        left, right = columns(220, ..., mins=(100, 160), maxes=(380, None), padding=8)
+        with left as size:
+            widths.append(size[0])
+        with right:
+            rows(2, fixed=(54, None), mins=(54, 90), padding=8)
+
+    @gui
+    def pair():
+        with columns(2, padding=0)[0] as size:
+            assert size[0] == 400
+
+    @gui
+    def root(input_value: str):
+        runs.append('root')
+        (nested if input_value == 'Nested' else pair)()
+
+    def run(session, first):
+        host = _GuiWindow(graphics=False, state_registry=session.draw_state_registry)
+        token = _window.set(host)
+
+        def tick(tab):
+            with host.cache.frame():
+                root(tab, width=800, height=400)
+            host.cache.flush()
+
+        try:
+            if first:
+                tick('Nested')
+                assert widths == [204]
+                geometry = host.cache.geometry
+                for x, move in ((220, dict(down=True, pressed=True)), (310, dict(down=True)),
+                                (310, dict(released=True))):
+                    geometry.pointer((x, 100), **move)
+                    tick('Nested')
+                assert runs == ['root', 'nested']
+            tick('Pair')
+            if not first:
+                tick('Nested')
+            host.cache.prepare_save()
+        finally:
+            _window.reset(token)
+            host.close()
+
+    session = AppSession()
+    run(session, True)
+    run(restore(session), False)
+    assert widths == [204, 294]
+
+
+def test_two_axis_wrap_shrinks_again_when_nested_rows_disappear(cache):
+    layouts = []
+    count = 3
+
+    @cache.gui(width=None, height=None)
+    def nested():
+        layouts.append(cache.current)
+        left, right = columns(2, padding=0)
+        with right:
+            rows(count, padding=0)
+        with left:
+            rows(2, padding=0)
+
+    @cache.gui(width=800, height=400)
+    def root():
+        nested()
+
+    root()
+    cache.flush()
+    assert cache.geometry.frame_rect(layouts[-1])[2:] == (120, 120)
+    count = 1
+    cache.invalidate_id(layouts[-1])
+    root()
+    cache.flush()
+    assert cache.geometry.frame_rect(layouts[-1])[2:] == (120, 80)
+
+
+def test_last_layout_retired_releases_automatic_attachment(cache):
+    owners = []
+    show = True
+
+    @cache.gui()
+    def panel():
+        owners.append(cache.current)
+        if show:
+            columns(2)
+
+    @cache.gui(width=800, height=400)
+    def root():
+        panel(width=1e8, height=1e8)
+
+    root()
+    show = False
+    cache.invalidate_id(owners[0])
+    root()
+    cache.flush()
+    assert owners[0] not in cache.geometry.anchored
+
+
+def test_wrapped_empty_and_raw_panes_measure_once_in_any_order(monkeypatch):
+    from test_retained_gui_gpu import pixels
+    from meltygui.core.runtime.toggles import Toggles
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
+    from conftest import _ensure_gl_context
+    from meltygui import imgui
+
+    _ensure_gl_context()
+    cache = RetainedGui()
+    token = _window.set(SimpleNamespace(cache=cache))
+    owners = []
+
+    @cache.gui(width=None, height=None)
+    def panel():
+        owners.append(cache.current)
+        left, right = columns(2, padding=0)
+        with right:
+            top, bottom = rows(2, padding=0)
+            with bottom:
+                imgui.text('B')
+        with left:
+            imgui.text('L')
+
+    @cache.gui(width=800, height=400)
+    def root():
+        panel()
+
+    try:
+        root()
+        cache.flush()
+        w, h = cache.graph.rect(owners[-1])[2:]
+        rgba = pixels(cache.gpu.texture(owners[-1]), int(w), int(h))
+        assert rgba[:, :60, 3].any()
+        assert rgba[:, 60:, 3].any()
+        assert cache.graph.rect(owners[-1])[2:] == (120, 80)
+        assert cache.geometry.frame_rect(owners[-1])[2:] == (120, 80)
+        n = len(owners)
+        root()
+        cache.flush()
+        assert len(owners) == n
+    finally:
+        _window.reset(token)
+        cache.close()

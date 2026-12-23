@@ -27,13 +27,12 @@ source = meltygui.Source("gain = 0.5\nvisible = True\n", "settings.py")
 
 
 @meltygui.os_window
-def settings(split: list):
-    with meltygui.columns(("code", "values"), sizes=split or None) as panes:
-        with panes.cell("code"):
-            draw_editor(source)
-        with panes.cell("values"):
-            draw_any(source)
-        split[:] = panes.sizes()
+def settings():
+    code, values = meltygui.columns(2)
+    with code:
+        draw_editor(source)
+    with values:
+        draw_any(source)
 ```
 
 For a file-backed example, run `.venv/bin/python examples/gui_editor_tree.py`.

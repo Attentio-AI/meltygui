@@ -124,47 +124,49 @@ There, a nested dictionary opens a submenu.
 
 ## Columns and rows
 
-Use `columns` for side-by-side panes and `rows` for stacked panes.
-Give each cell a stable key. Declare nested layouts directly in the
-parent cell so dividers share real edges. The [README](../README.md#try-it)
-has a complete split editor. Here `toolbar`, `left_pane` and `right_pane` are
-views supplied by the app.
+Use `columns` for side-by-side panes and `rows` for stacked panes. Unpack
+the result and draw in each pane where you need it. Here the sidebar
+starts at 240 px and the log at 120 px. Each `...` takes a share of the
+remaining space when the layout opens. Both dividers are draggable.
 
 ```python
-from meltygui import columns, os_window, rows
+from meltygui import columns, rows
 
-
-@os_window
-def workspace(split: list):
-    with rows(("tools", "body"), fixed=(44, None), padding=0) as frame:
-        with frame.cell("tools"):
-            toolbar()
-        with frame.cell("body"):
-            with columns(("left", "right"), sizes=split or None, padding=8) as panes:
-                with panes.cell("left"):
-                    left_pane()
-                with panes.cell("right"):
-                    right_pane()
-                split[:] = panes.sizes()
+sidebar, main = columns(240, ..., mins=(100, 180))
+with sidebar:
+    draw_catalog()
+with main:
+    canvas, log = rows(..., 120)
+    with canvas:
+        draw_map()
+    with log:
+        draw_log()
 ```
 
-In a layout's `fixed=(44, None)` the second cell shares the remaining
-space. On a view, `height=None` wraps. `mins=` includes cell padding.
-`sizes=` seeds the layout. Reading `panes.sizes()` subscribes the owner to
-a change at the end of a drag. Keep the result for reopening.
+A single integer counts equal panes. You can also pass a sequence of
+stable keys. Give repeated views their own keys.
 
-A separately placed owner behind a scroller or wrapper can lose its
-connection to the outer bounds. Import `anchor` from
-`meltygui.core.rendering.gui_layout_prototype` and call `anchor()` in that
-owner before declaring the layout. Keep the outer layout flush with
-`padding=0` and put spacing inside. This works around a case where an
-8 px outer inset left the divider stuck on reversal.
-[Push past a minimum and reverse](WINDOW_COLLISION_COLUMNS.md#sticky-reversal)
-in one drag. Watch both the divider and the window edges before release.
+```python
+for i, column in enumerate(columns(5)):
+    with column:
+        draw_plot(series[i], key=i)
+```
 
-`draw_tiles` anchors itself. Pass a dictionary, even `{}`, and a stable
-tuple of tile views. The view supplies missing IDs and each tile picks
-its content. See [the tile example](../examples/rust_tiles_gui.py).
+Nest layouts directly in a pane to share its edges. The layout connects
+to the containing window automatically. Use `mins=`, `maxes=` and
+`fixed=` for limits including padding. For example,
+`rows(2, fixed=(52, None))` holds the first row at 52 px.
+
+Dragged sizes persist automatically. To manage them yourself, supply
+`sizes=` with a count or keys and read `layout.sizes()` to receive the
+final sizes on release. Keyed `with layout.cell(key):` calls still work.
+See the [split editor](../README.md#try-it) or run
+[`examples/constraint_lab.py`](../examples/constraint_lab.py) to compare
+each layout with its Python.
+
+For interactive splits and joins, pass `draw_tiles` a dictionary, even
+`{}`, and a stable tuple of tile views. The view supplies missing IDs
+and each tile picks its content.
 
 ## Identity
 

@@ -4,9 +4,10 @@ The bridge declares relationships and translates their solved bounds into view
 allocations. Cached owners keep declarations; only successful executions retire
 missing layouts. A cell can contain ordinary ImGui or a cached @gui child.
 """
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 import math
+
+from meltygui.core.rendering.gui_size import UNBOUNDED
 
 
 # Lever: a view whose far edge is within this of its window's far edge fills the window (`anchor`).
@@ -67,6 +68,69 @@ class _Tracked(dict):
         return super().popitem()
 
 
+@dataclass(slots=True)
+class _Slot:
+    """A reusable drawing scope for this execution of the owner."""
+    layout: object
+    index: int
+    declaration: set
+    cursor: object = None
+    vertices: int = 0
+    binds: int = 0
+
+    def __enter__(self):
+        layout = self.layout
+        manager = layout.manager
+        cache = manager.cache
+        if (not cache.stack or cache.current != layout.owner or self.declaration is None
+                or manager.staged.get(layout.owner) is not self.declaration
+                or layout._parent is not manager.cell_scope or layout.identity not in self.declaration
+                or manager.layouts.get(layout.identity) is not layout):
+            raise RuntimeError('draw a pane in the owner and scope that declared it')
+        x, y, w, h = manager.cell_rect(layout, self.index)
+        if cache.graphics:
+            import meltygui_imgui as imgui
+            self.cursor = imgui.get_cursor_screen_pos()
+            ox, oy = manager.position(layout.owner)
+            imgui.set_cursor_screen_pos((x-ox, y-oy))
+            dl = imgui.get_window_draw_list()
+            right, bottom = x-ox+w, y-oy+h
+            # Nested splits can still grow the owner's wrapping span. Leave
+            # clipping at that outer edge to its final capture.
+            if layout.owner in manager.anchored:
+                cross = 1 - layout.axis
+                if layout.wraps[cross] and layout.cross == manager.frames[layout.owner][1][cross]:
+                    if cross:
+                        bottom = UNBOUNDED
+                    else:
+                        right = UNBOUNDED
+            dl.push_clip_rect(x-ox, y-oy, right, bottom, True)
+            self.vertices = dl.vtx_buffer_size
+            self.binds = manager.binds
+        manager.cell_scope = (layout, self.index)
+        return w, h
+
+    def __exit__(self, exc_type, exc, tb):
+        layout = self.layout
+        manager = layout.manager
+        manager.cell_scope = layout._parent
+        if manager.cache.graphics:
+            import meltygui_imgui as imgui
+            dl = imgui.get_window_draw_list()
+            dl.pop_clip_rect()
+            if layout._cursor == self.cursor and layout.owner in manager.anchored and any(layout.wraps):
+                # Restoring the post-item cursor directly would measure the
+                # trailing ImGui spacing as part of a wrapping owner.
+                layout._reserve()
+            else:
+                imgui.set_cursor_screen_pos(self.cursor)
+            # Child images use four vertices each, nested layouts included.
+            # Other geometry must be recaptured on reflow.
+            if dl.vtx_buffer_size - self.vertices > 4 * (manager.binds - self.binds):
+                layout.raw = True
+                manager.changes[0] += 1
+
+
 @dataclass
 class Layout:
     manager: object
@@ -83,6 +147,40 @@ class Layout:
     raw: bool = False
     kept: bool = False
     children: dict = field(default_factory=dict)
+    _remember: tuple | None = None
+    _parent: tuple | None = None
+    _cursor: object = None
+
+    def __len__(self):
+        return len(self.keys)
+
+    def __getitem__(self, index):
+        indices = range(len(self))[index]
+        if isinstance(indices, range):
+            return tuple(self[i] for i in indices)
+        return _Slot(self, indices, self.manager.staged.get(self.owner))
+
+    @property
+    def across(self):
+        """Full span perpendicular to the dividers' motion."""
+        position = self.manager.axes[1 - self.axis].position
+        return position(self.cross[1]) - position(self.cross[0])
+
+    @property
+    def wraps(self):
+        return self.manager.wraps(self.owner)
+
+    def move(self, divider, delta):
+        """Move divider 1..n-1 relative to its current position."""
+        if not 0 < divider < len(self):
+            raise IndexError(divider)
+        if self.manager.layouts.get(self.identity) is not self:
+            raise RuntimeError('divider has retired')
+        self.manager.sequence += 1
+        return self.manager.drag(self, divider, delta, token=self.manager.sequence)
+
+    def finish(self):
+        self.manager.end_gesture()
 
     def sizes(self):
         """The cells' extents along the layout's axis, edge to edge. Asking is subscribing: a
@@ -90,53 +188,33 @@ class Layout:
         runs once when the drag ends, if it left the cells at other sizes. For an owner that
         keeps them: `draw_tiles` writes them into its tree."""
         self.kept = True
+        return self._sizes()
+
+    def _sizes(self):
         position = self.manager.axes[self.axis].position
         return [position(b)-position(a) for a,b in zip(self.edges,self.edges[1:])]
 
-    @contextmanager
     def cell(self, key):
         if key not in self.keys:
             raise KeyError(key)
-        index = self.keys.index(key)
-        manager, cache = self.manager, self.manager.cache
-        previous = manager.cell_scope
-        manager.cell_scope = (self, index)
-        count = manager.binds
-        before = 0
-        if cache.graphics:
-            import meltygui_imgui as imgui
-            rect = manager.cell_rect(self, index)
-            ox, oy = manager.position(self.owner)
-            x, y, w, h = rect
-            imgui.set_cursor_screen_pos((x-ox, y-oy))
-            dl = imgui.get_window_draw_list()
-            dl.push_clip_rect(x-ox, y-oy, x-ox+w, y-oy+h, True)
-            before = dl.vtx_buffer_size
-        try:
-            yield manager.cell_rect(self, index)[2:]
-        finally:
-            if cache.graphics:
-                dl.pop_clip_rect()
-                # Cached child images contribute four vertices each, those of a layout
-                # nested in this cell included: `apply` moves them. Other geometry
-                # belongs to Python and must be recaptured on reflow.
-                if dl.vtx_buffer_size-before > 4*(manager.binds-count):
-                    self.raw = True
-                    manager.changes[0] += 1
-            manager.cell_scope = previous
+        return self[self.keys.index(key)]
 
     def __enter__(self):
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        if exc_type is None:
-            self.manager.wrap(self)     # before the size below is drawn: it is what a wrapping owner measures
-        if self.manager.cache.graphics and exc_type is None:
+        if exc_type is None and self._cursor is None:
+            self._reserve()
+
+    def _reserve(self):
+        self.manager.wrap(self)
+        if self.manager.cache.graphics:
             import meltygui_imgui as imgui
             x, y, w, h = self.manager.layout_rect(self)
             ox, oy = self.manager.position(self.owner)
             imgui.set_cursor_screen_pos((x-ox, y-oy))
             imgui.dummy(w, h)
+            self._cursor = imgui.get_cursor_screen_pos()
 
 
 class GuiGeometry:
@@ -439,6 +517,9 @@ class GuiGeometry:
                 for child,(layout,index) in tuple(self.bindings.items()):
                     if layout.owner==node and child not in layout.children:
                         self.bindings.pop(child)
+            elif node in self.anchored:
+                self.release(node)
+                self.drop_frame(node)
         if self.windows:
             graph = self.cache.graph
             for window in sorted((w for w in self.windows if graph.contains(w)),key=self.depth):
@@ -561,6 +642,8 @@ class GuiGeometry:
             self.snug.discard((self._frame_owner(owner), axis))     # a wrapping view is measured again
         layout.cross, layout.padding = cross, float(padding)
         layout.minima, layout.maxima, layout.raw, layout.kept = minima, maxima, False, False
+        layout._parent = self.cell_scope
+        layout._cursor = None
         layout.children.clear()
         self.changes[0] += 1
         # Normalize initial dividers with BOTH frame edges held. The requested
@@ -716,11 +799,9 @@ class GuiGeometry:
         return True
 
     def wrap(self, layout):
-        """A layout of a wrapping view was declared: make the view as small as its cells allow
-        (`shrink`). Called as the layout closes, so that the size it draws, which is the size
-        the view is measured at, is that one. A layout in a cell waits for the outermost."""
+        """Reserve the compressed span before drawing. A nested split can revise it."""
         node=layout.owner
-        if node not in self.anchored or self.cell_scope is not None:return
+        if node not in self.anchored:return
         for axis,wrapping in enumerate(self.wraps(node)):
             if wrapping:self.shrink(node,axis)
 
@@ -1098,12 +1179,16 @@ class GuiGeometry:
         graph=self.cache.graph
         owners=set()
         for layout in self.layouts.values():
-            if not layout.kept or layout.owner in owners or not graph.contains(layout.owner):continue
+            if not (layout.kept or layout._remember is not None) or not graph.contains(layout.owner):continue
             was=gesture['base'][layout.axis]
             now=self.axes[layout.axis].position
             for a,b in zip(layout.edges,layout.edges[1:]):
                 if a not in was or b not in was or was[b]-was[a]!=now(b)-now(a):
-                    owners.add(layout.owner)
+                    if layout.kept:
+                        owners.add(layout.owner)
+                    if layout._remember is not None:
+                        saved, key = layout._remember
+                        saved[key] = (layout.keys, layout._sizes())
                     break
         for owner in owners:
             graph.invalidate_node(owner)
@@ -1186,17 +1271,68 @@ class GuiGeometry:
                 graph.remove(frame[0])
 
 
-def columns(keys, *, key='columns', sizes=None, mins=None, maxes=None, fixed=None, padding=4.):
+def _panes(axis, keys, specs, key, sizes, mins, maxes, fixed, padding):
     from meltygui.core.rendering.gui_prototype import _window
-    window=_window.get()
-    if window is None:raise RuntimeError('columns require a @gui window')
-    return window.cache.geometry.declare(keys,axis=0,key=key,sizes=sizes,mins=mins,maxes=maxes,fixed=fixed,padding=padding)
+    window = _window.get()
+    if window is None:
+        raise RuntimeError('columns and rows require a @gui window')
+    manager = window.cache.geometry
+    cache = manager.cache
+    if not cache.stack:
+        raise RuntimeError('rows/columns require a cached @gui owner')
+    owner = cache.current
+    remember = sizes is None
+    if specs or keys is ... or isinstance(keys, (float, str)):
+        if sizes is not None:
+            raise TypeError('give starting sizes positionally or with sizes=')
+        spans = (keys, *specs)
+        if any(v is not ... and (isinstance(v, bool) or not isinstance(v, (int, float))) for v in spans):
+            raise TypeError('use a number or ... for each span')
+        sizes = tuple(None if v is ... else v for v in spans)
+        keys = len(spans)
+    keys = tuple(range(keys)) if isinstance(keys, int) else tuple(keys)
+    scope = manager.cell_scope
+    if scope is None or scope[0].owner != owner:
+        manager.anchor(owner)
+    elif key is None:
+        parent, index = scope
+        key = (parent.identity[1:], parent.keys[index])
+    if key is None:
+        key = ('columns', 'rows')[axis]
+    storage = None
+    if remember:
+        # Hidden tabs are pruned at save time. Keep their divider positions
+        # on the window, keyed by the declaring view's persistent identity.
+        window = owner if owner in manager.windows else manager.holder(owner)
+        state = cache.graph.state(window)
+        saved = state.get('meltygui.dividers')
+        if saved is None:
+            saved = {}
+            state.configure({'meltygui.dividers': saved}, {}, {})
+        slot = (axis, key) if window == owner else (cache.uniques[owner], axis, key)
+        storage = saved, slot
+        entry = saved.get(slot)
+        if entry is None and window != owner:
+            previous = cache.graph.state(owner).get('meltygui.dividers')
+            if previous and (axis, key) in previous:
+                entry = saved[slot] = previous[axis, key]
+        if entry and entry[0] == keys:
+            sizes = entry[1]
+    layout = manager.declare(keys, axis=axis, key=key, sizes=sizes, mins=mins,
+                             maxes=maxes, fixed=fixed, padding=padding)
+    layout._remember = storage
+    # Reserve even empty panes now. Drawing each one restores the caller's cursor.
+    layout._reserve()
+    return layout
+
+
+def columns(keys, *specs, key=None, sizes=None, mins=None, maxes=None, fixed=None, padding=4.):
+    """columns(2) gives equal columns. columns(220, ...) starts the first at 220 px."""
+    return _panes(0, keys, specs, key, sizes, mins, maxes, fixed, padding)
 
 
 def anchor():
-    """Tie the running view's edges to its window's, at the gaps they have (`GuiGeometry.anchor`):
-    what a view with rows or columns that is in no cell calls before them, so that a divider
-    pushed against its edge pushes the window's and no caller has to wrap it in a cell."""
+    """Tie a view to its window explicitly. Rows and columns already do this."""
     from meltygui.core.rendering.gui_prototype import _window
     window=_window.get()
     if window is None:raise RuntimeError('anchor requires a @gui window')
@@ -1204,8 +1340,6 @@ def anchor():
     cache.geometry.anchor(cache.current)
 
 
-def rows(keys, *, key='rows', sizes=None, mins=None, maxes=None, fixed=None, padding=4.):
-    from meltygui.core.rendering.gui_prototype import _window
-    window=_window.get()
-    if window is None:raise RuntimeError('rows require a @gui window')
-    return window.cache.geometry.declare(keys,axis=1,key=key,sizes=sizes,mins=mins,maxes=maxes,fixed=fixed,padding=padding)
+def rows(keys, *specs, key=None, sizes=None, mins=None, maxes=None, fixed=None, padding=4.):
+    """rows(2) gives equal rows. rows(..., 120) starts the second at 120 px."""
+    return _panes(1, keys, specs, key, sizes, mins, maxes, fixed, padding)

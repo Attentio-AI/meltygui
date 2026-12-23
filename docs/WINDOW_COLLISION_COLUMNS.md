@@ -63,8 +63,8 @@ disappear. Skipping a cached body alone does not retire the layout.
   and treats that as fixed. Recalculate from the constraints on a split,
   join or change of minimum. The other axis has its own rule.
 - **Connections.** A retained root fills its surface. Direct cell children
-  inherit bounds. A separate owner can need `anchor()`. A wrapper or
-  inset can change today's connection. An immediate root
+  inherit bounds. Rows and columns automatically anchor a separately
+  placed owner to its containing window. An immediate root
   (`@os_window(use_cache=False)`) currently ties a top-level layout only
   on axes it fills from near to far. Elsewhere its divider can stop early.
 
