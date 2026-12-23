@@ -92,12 +92,11 @@ and outline widths reach zero, alpha is bounded to 0–1, and font lookup
 uses 4–96 points and weights 100–900. The nearest available face may
 serve several weights.
 
-In [Style Studio](../examples/style_studio.py), open **fill** on Base or
-Overlay. Both adjustments start at zero. **brightness** is in stops
-(+1 doubles the light, −1 halves it). **saturation** scales the distance
+In [Style Studio](../examples/style_studio.py), expand **Studio** or
+**Dusk**, then **background**. The `tone` rule takes brightness in stops
+(+1 doubles the light, −1 halves it). Saturation scales the distance
 from neutral gray at the same luminance (−1 is grayscale, +1 doubles it).
-The adjustments preserve alpha and the original background swatch.
-Offset adjusts each fill once. Relative builds on its adjusted parent.
+Both preserve alpha and the original background swatch.
 
 ### Font color
 
@@ -124,9 +123,8 @@ or RGB offset preserves text opacity. A fourth component offsets opacity.
 Rules can return RGBA. The fill is measured before effects such as glass.
 The optional dynamic contrast adjustment still runs at display time.
 
-In Style Studio, open **text** on Base or Overlay. Editing **font_color**
-switches **Inherit** to **Offset**. Choose **Flat** for a fixed color.
-**Inherit** removes the override and keeps the swatch for later.
+In Style Studio, open **Dusk** and edit **font_color**. Remove the
+assignment in Python to inherit the previous rule.
 
 ## Levels and margins
 
@@ -189,20 +187,11 @@ ImGui function cannot.
 
 ## Effects
 
-In [Style Studio](../examples/style_studio.py), choose Glass, Frost,
-Prism, Blur or Shadow from the same preset tabs as Dusk and Layered.
-Open **glass** on Base or Overlay to switch it on and tune the lens.
-**effects** holds shadow, backdrop blur, gloss and rim. Shadow blur
-softens the shadow alone. A zero reach fits the shadow automatically.
-
-**Gallery** is a preview alongside Cards, Form, Tree and Entry Points.
-Its swatches edit the selected layer. Drag the sample over the pattern,
-try **Solo** or reorder the effects with **First** and **Last**.
-Shadow always draws underneath. **Bypass** shows the unstyled view.
-
-Parameter edits update the preset in `.essential/style-studio/style_presets.py`.
-Use **Shaders** to edit Studio’s copy of the GLSL in `effects.py`, then
-press **Run edits**. The values in each preset override shader defaults.
+[Style Studio](../examples/style_studio.py) keeps its presets and preview
+in one file. Choose a sample and look using the two tab strips in the
+right column. Shift-click another look to layer it. Expand **Glass**
+and **effect** on the left and drag **blur**. The inspector writes the
+new value directly into `StylePresets.Glass` in `examples/style_studio.py`.
 
 Use a [built-in effect](../meltygui/effects.py) as it is or call it with
 keyword overrides. This draws a glass panel with a shadow over earlier content.

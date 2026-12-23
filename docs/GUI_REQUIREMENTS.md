@@ -207,12 +207,8 @@ contains open questions. A promising prototype alone does not settle them.
   caching, `behind` samples the retained app in stacking order, including
   content outside the floating window. Separate desktop windows remain
   independent.
-- **2026-12-20** — Style Studio includes a [gallery](GUI_STYLING.md#effects)
-  for exploring the common effects. The existing preset editor remains available.
-- **2026-12-20** — Unify glass and the other effects with the regular
-  Base and Overlay controls. Glass looks are ordinary presets. This
-  supersedes the separate Gallery editor. Gallery previews and edits the
-  selected layer, with the same bypass, reset and source as other views.
-- **2026-12-20** — Give Style Studio’s background fill relative brightness
-  and saturation controls on both Base and Overlay. Keep existing preset
-  colors unchanged until adjusted.
+- **2026-12-23** — Keep Style Studio in one file with a module-level
+  `@os_window`. The left column only inspects `Source(StylePresets)`.
+  Keep the look and sample tabs in the preview column. Omit code tabs and
+  Gallery. This supersedes the 20 December Studio layout, layer controls
+  and Gallery decisions.
