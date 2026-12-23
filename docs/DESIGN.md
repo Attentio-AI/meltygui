@@ -30,7 +30,9 @@ that file. Git already keeps its history. Better undo and comparison
 tools can grow out of using the inspector. The app can edit the source
 directly today.
 
-For example, tune the spacing of the camera controls while you use them.
+Tune a camera tool as you use it. You want everyone to get the new
+spacing, this computer to remember the viewfinder zoom, and the next
+session to start with a fresh exposure.
 
 ```python
 from meltygui import columns, os_window, save, style
@@ -43,6 +45,11 @@ class Dusk:
     background = (0.12, 0.04, 0.18)
 
 
+@save
+class Viewfinder:
+    zoom = 1.0
+
+
 class Camera:
     exposure = 0.5
     aperture = 2.8
@@ -50,18 +57,25 @@ class Camera:
 
 @os_window
 def inspector():
-    controls, preview = columns(2)
+    controls, finder, camera = columns(3, mins=290)
     with controls:
         draw_any(Dusk)
-    with preview, style(Dusk):
+    with finder, style(Dusk):
+        draw_any(Viewfinder)
+    with camera, style(Dusk):
         draw_any(Camera)
 ```
 
-Drag the margin. The camera controls move and the inspector stays put.
-Adjust the exposure, then close the app and run it again. The margin
-persists because `@save(to_code=True)` wrote the new literal into `Dusk`.
-The camera starts at 0.5 again. Both calls edit live attributes in exactly
-the same way.
+Set margin to 6, zoom to 2 and exposure to 0.8. Close the app and
+run it again. Each `draw_any` edits a live class. The decorator tells
+you [where the edit persists](APPS.md#where-state-lives).
+
+- **All installations** get the new margin because `@save(to_code=True)`
+  writes `margin = 6` into the Python file. The edit travels with the code.
+- **This computer** remembers zoom 2 because `@save` writes `Viewfinder.pkl`
+  beside the script.
+- **This run** keeps exposure 0.8 in RAM. With no decorator, `Camera`
+  starts at 0.5 again on the next launch.
 
 **Try the next call from memory.** If you know
 `changed, enabled = draw_bool(enabled)`, can you write the equivalent for a

@@ -76,12 +76,16 @@ injects state and events and owns shared runtime coordination. Follow
   both shares of a sibling gap. Follow shared edges to the native window.
   Contact alone connects nothing. Editing constraints needs separate intent.
   Check [current behavior](docs/GUI_STYLING.md) before relying on a goal.
-- Use `@save` classes for shared app data and `@save(to_code=True)` for
-  tunable source literals. This intentionally edits the defining file,
-  including site-packages. Preserve this contract. Use `Source` for all
-  code rendering, editing and file I/O. Leave out draft copies, manual
-  saving and prompts. For each preset, create `dusk = Source(Dusk)` once,
-  inspect with `draw_any(dusk)` and wrap the preview in `with style(Dusk):`.
+- Preserve [where Lukas wants edits to persist](docs/APPS.md#where-state-lives).
+  His choice of class decorator is intentional, including leaving it off.
+  No decorator keeps edits in RAM for this run. `@save` keeps them on this
+  computer. `@save(to_code=True)` changes the defining Python file, even in
+  site-packages. That change travels with the code to all installations.
+  Use `draw_any(Dusk)` to edit the live class in all three cases and
+  `with style(Dusk):` to preview it. Use `draw_any(f)` to inspect the
+  running function's parameters and locals. Pass `Source` explicitly to
+  edit Python code. Use it for all code rendering, editing and file I/O.
+  Leave out draft copies, manual saving and prompts.
 - A typed `input_value` comes first. Return accurate `(changed, value)`.
   Edit mutable values in place and preserve specialized types. Declare
   typed view state after the input and let `@gui` construct it. Keep

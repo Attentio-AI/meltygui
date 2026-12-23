@@ -117,6 +117,12 @@ contains open questions. A promising prototype alone does not settle them.
   view and an explicit `cache.invalidate(obj)` reach the same consumers.
   Replacing or dropping an argument ends that dependency unless the
   view still receives the object elsewhere.
+- **2026-12-23** — Preserve the author's [choice of persistence](APPS.md#where-state-lives)
+  for class fields. No decorator means this run in RAM. `@save` means
+  this computer. `@save(to_code=True)` means all installations because
+  the edit changes the code. Use `draw_any(Dusk)` for the live class
+  in all three cases. This clarifies the 9 December decision and supersedes the
+  17 December recommendation to save every preset in source.
 - **2026-12-09** — An app's state is a class with no instance. `@save`
   keeps values between runs. `@save(to_code=True)` makes the defining
   source the store for tunable constants, including in installed packages.
@@ -124,6 +130,11 @@ contains open questions. A promising prototype alone does not settle them.
   I/O and the tree. Use `draw_editor(source)` and `draw_any(source)`.
   Direct indexing and held branches must update cached readers. This
   supersedes requiring `source.tree`. The tree is still available.
+- **2026-12-23** — `draw_any(f)` shows a Python function as `parameters`
+  and `locals`, like `Source(f)`. A static method in a class opens the
+  same way. Edits change the running function in memory and leave its
+  Python file alone. This extends live class editing to static methods.
+  Use `draw_function(f)` explicitly for the button that calls it.
 - **2026-12-23** — `draw_any(StylePresets)` edits live class attributes
   with or without a decorator. The edited row supplies the attribute
   name. Return the original class. Only `@save` determines persistence.

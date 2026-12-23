@@ -37,10 +37,20 @@ view displays the interval without changing how the app edits a number.
 
 ## Where state lives
 
-| Value | Owner |
+The decorator on `Song` tells you where a tempo edit should persist.
+All three versions work with the same `tempo(Song.bpm)` call. Preserve
+the author's choice when adding another view, including no decorator.
+
+| Where the edit belongs | What to put above `class Song` | After changing 120 to 90 |
+| --- | --- | --- |
+| This run, in RAM | No decorator | The next run starts at 120. |
+| This computer | `@save` | `Song.pkl` restores 90 on this computer. |
+| All installations | `@save(to_code=True)` | The Python default becomes 90. That change travels with the code. |
+
+Try [all three in one inspector](DESIGN.md#start-with-the-interfaces).
+
+| Other state | Owner |
 | --- | --- |
-| Tempo shared across views and restarts | A class decorated with `@save` |
-| A tunable default in a Python file | A class decorated with `@save(to_code=True)` |
 | One view's selection, search or scroll | Its [injected state](GUI_VIEW_GUIDE.md#state) |
 | A document open in several editors | One [Source](NATIVE_EDITOR.md) |
 | A window's optional cog menu | The dictionary passed to `@os_window(settings=...)` |
