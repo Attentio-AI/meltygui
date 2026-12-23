@@ -68,13 +68,13 @@ FINISH = True
 # shows a whole period late: a stutter). The refreshes are the times the compositor reports frames
 # presented at (`presented`), not when its frame callbacks arrive: those shift with its own load.
 # The guard is a base plus a lift (`Backend.tune`, levers below). `GUARD` is where the base starts
-# and what it returns to (at most half a period); base and lift together never exceed `LONG` (a
+# and what it returns to (at most 54% of a period, 4.5 ms at 120 Hz). Base and lift stay within `LONG` (a
 # share of the period: 5.5 ms at 120 Hz. Longer bought nothing when measured, 0.4 % misses at 6 ms
 # against 0.9 % at 5.5, and from about 6 ms on frames start aiming at every second refresh). Measured 2026-11-12 on a Hyprland desktop shown through a 120 Hz panel
 # with tools/pace_calibrate.py (small window): 4 ms before missed none of 480 frames, 3.5 ms 0.2 %
 # (the compositor's own), 3 ms 1.1 %, 2.5 ms 2.8 %. A 2130x1763 window there needs about 4.5 ms.
 # `ADAPT` False keeps the guard at `GUARD` (the calibration tool steps it by hand).
-GUARD = 0.0035
+GUARD = 0.0045
 LONG = 0.66
 ADAPT = True
 # Frames whose drawing time is remembered, for how many seconds, and which of them (sorted, as a
@@ -101,7 +101,7 @@ COST = 0.9
 # base: lower `REST` / `REST_MAX` (each return that fails costs `MISSES` late frames).
 # A new refresh rate starts over; misses in the first `CALM` seconds after that (a window
 # opening) do not count.
-MISSES = 3
+MISSES = 2
 RECENT = 0.5
 MISS = 0.0005
 FADE = 0.5
@@ -589,15 +589,15 @@ class Backend:
                 cost = sum(self.cost(window, now) for window in live)
                 guard = self.tune(period, now) if ADAPT else GUARD
                 shown = max(window.shown for window in live)
-                # The first refresh the frame can make, counted on from the last one a frame
-                # was on screen at: drawn in `cost` and handed over `guard` before it. That
-                # may be the one after next (guard and cost together longer than a period, or
-                # a compositor that asks for a frame only as it draws for the next refresh):
-                # the frame then starts before the refresh in between, and still one frame
-                # goes out per refresh as long as drawing one takes less than a period.
-                # A frame slower than that starts at once, as without a late start.
                 if cost < period:
-                    aim = shown + math.ceil((now + guard + cost - shown) / period) * period
+                    # Target the next free refresh. A frame callback can precede the flip of
+                    # the previous buffer. Only that pending flip reserves a refresh.
+                    ticks = math.floor((now - shown) / period) + 1
+                    if ticks == 1 and any(w in live and w.shown == shown for w, _, _ in self.feedbacks.values()):
+                        ticks = 2
+                    aim = shown + ticks * period
+                    # If the ideal start is already past, take input now instead of rolling
+                    # the deadline forward another full period.
                     start = aim - guard - cost
                     self.late, self.aim, self.due = True, aim, aim - guard
                     while True:
@@ -617,7 +617,7 @@ class Backend:
         """The guard for `period` (base plus what is left of the lift), moved when due (levers and
         the rule: top of this file). `missed` is how a frame handed over in time did when it was
         presented; None only reads the guard and eases the base when due."""
-        floor, longest = min(GUARD, period / 2), period * LONG
+        floor, longest = min(GUARD, period * .54), period * LONG
         if abs(period - self.paced) > .05 * period:
             self.base, self.paced, self.deaf = floor, period, now + CALM
             self.lift, self.hit, self.since, self.missed = 0., 0., 0., []

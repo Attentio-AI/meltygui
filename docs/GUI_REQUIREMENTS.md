@@ -143,6 +143,10 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-09-18** — Follow the [tensor contract](TENSOR_RENDERING_REQUIREMENTS.md).
   Keep both renderers viable. Raymarch on the tensor's GPU. Transport
   only the resulting image. An unsupported path reports a local failure.
+- **2026-12-22** — On native Wayland, allow 4.5 ms for the compositor at
+  120 Hz and increase that margin after two recent misses. Draw immediately
+  when the next free refresh is tight. This supersedes the 3.5 ms margin,
+  three-miss threshold and deferring a tight frame by another refresh.
 - **2026-12-22** — Color the title bar's `Present` reading red when the
   window's latest presentation missed its target refresh. This replaces
   the fixed text color for that reading on a pacing miss.

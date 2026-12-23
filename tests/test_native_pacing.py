@@ -61,14 +61,21 @@ def test_starting_late_hands_the_frame_over_just_before_the_next_refresh(monkeyp
     backend.outputs[5] = SimpleNamespace(refresh=100000)
     window.outputs.add(5)
     costs = lambda *seconds: [(clock(backend), cost) for cost in seconds]
-    window.costs = costs(*[.002] * 8)
-    window.shown = clock(backend)            # a frame was on screen just now: refreshes follow every 10 ms
     waits = []
-    backend.wait_events_timeout = lambda timeout: (waits.append(timeout), time.sleep(timeout))
+    now = [100.]
+    monkeypatch.setattr(time, 'clock_gettime', lambda _: now[0])
+    window.shown = now[0]
+    window.costs = costs(*[.002] * 8)
+
+    def wait(timeout):
+        waits.append(timeout)
+        now[0] += timeout
+
+    backend.wait_events_timeout = wait
     backend.pace()
     # Until the next refresh, less the guard and the drawing time.
     assert backend.late and abs(backend.aim - (window.shown + .010)) < 1e-6
-    assert abs(sum(waits) - (.010 - native_wayland.GUARD - .002)) < .002
+    assert abs(sum(waits) - (.010 - native_wayland.GUARD - .002)) < 1e-9
     # Not wanted (nothing asks for a frame): no late start.
     window.shown = clock(backend)
     backend.pace(lambda: False)
@@ -77,31 +84,56 @@ def test_starting_late_hands_the_frame_over_just_before_the_next_refresh(monkeyp
     window.shown = clock(backend) - 1.
     backend.pace()
     assert not backend.late
-    # Guard and drawing together longer than a period: the refresh after next, started before the next.
+    # A tight budget uses the remaining time now instead of skipping a refresh.
     window.costs = costs(*[.008] * 8)
     window.shown = clock(backend)
     waits.clear()
     backend.pace()
-    assert backend.late and abs(backend.aim - (window.shown + .020)) < 1e-6
-    assert abs(sum(waits) - (.020 - native_wayland.GUARD - .008)) < .002
+    assert not waits and backend.sampled == window.shown
+    assert abs(backend.aim - (window.shown + .010)) < 1e-6
     # Slower to draw than a period: drawn at once, as without a late start.
     window.costs = costs(*[.011] * 8)
     window.shown = clock(backend)
     backend.pace()
     assert not backend.late and backend.aim is None
-    # Asked for a frame just before a refresh (the compositor draws for it now): the one after it.
+    # A late wake also starts immediately.
     window.costs = costs(*[.002] * 8)
     window.shown = clock(backend) - .008
     waits.clear()
     backend.pace()
-    assert backend.late and abs(backend.aim - (window.shown + .020)) < 1e-6
-    assert abs(sum(waits) - (.012 - native_wayland.GUARD - .002)) < .002
+    assert not waits and backend.sampled == now[0]
+    # If the compositor already took a buffer for that refresh, target the next free one.
+    backend.feedbacks[1] = window, now[0] - .004, None
+    backend.pace()
+    assert abs(sum(waits) - (.012 - native_wayland.GUARD - .002)) < 1e-9
+    backend.feedbacks.clear()
     # One slow frame among many is left to the guard.
     window.costs = costs(*[.002] * 23 + [.006])
     window.shown = clock(backend)
     waits.clear()
     backend.pace()
-    assert abs(sum(waits) - (.010 - native_wayland.GUARD - .002)) < .002
+    assert abs(sum(waits) - (.010 - native_wayland.GUARD - .002)) < 1e-9
+
+
+def test_120hz_margin_reacts_to_two_misses_and_still_allows_a_lift():
+    backend, _ = backend_with_window()
+    period = 1 / 120
+    assert abs(backend.tune(period, 10.) - .0045) < 1e-9
+    assert abs(backend.tune(period, 12., True) - .0045) < 1e-9
+    assert abs(backend.tune(period, 12.1, True) - .005) < 1e-9
+
+
+def test_tight_120hz_callback_does_not_cost_an_extra_refresh(monkeypatch):
+    backend, window = backend_with_window()
+    window.refresh = 1 / 120
+    window.shown = 100.
+    now = window.shown + window.refresh - .0012
+    window.costs = [(now, .0052)]
+    backend.feedbacks[1] = window, now - .006, None
+    monkeypatch.setattr(time, 'clock_gettime', lambda _: now)
+    backend.wait_events_timeout = lambda timeout: (_ for _ in ()).throw(AssertionError('waited'))
+    backend.pace()
+    assert backend.sampled == now
 
 
 def paced():
@@ -187,8 +219,8 @@ def test_the_base_learns_from_misses_that_keep_coming_and_eases_back_to_where_it
     assert learned - 8 * STEP < backend.base < learned - STEP
     run(120)                                # nothing misses: to the start, and no further
     assert backend.base == GUARD and backend.guard == GUARD
-    # Another refresh rate starts over, at most half a period.
-    assert backend.tune(.004, at[0]) == .002
+    # Another refresh rate starts over, with room for a temporary lift.
+    assert 0 < backend.tune(.004, at[0]) < .004 * native_wayland.LONG
 
 
 def test_easing_that_misses_goes_back_and_rests_longer_the_next_time():
