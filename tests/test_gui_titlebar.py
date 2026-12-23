@@ -283,22 +283,60 @@ def test_os_frame_leaves_only_what_the_app_adds(bar, monkeypatch):
     bar.resize.assert_not_called()
 
 
-@pytest.mark.parametrize('interval, frame_ms, rate', [
-    (1 / 144, 4.0, '250 fps'),
-    (5., 4.0, '250 fps'),
-    (5., 40.0, '25 fps'),
-    (5., 0., '— fps'),
-])
-def test_fps_readout_uses_render_time_and_ignores_input_wait(bar, monkeypatch, interval, frame_ms, rate):
+def test_fps_readout_ignores_input_wait_but_counts_slow_renders(bar, monkeypatch):
     monkeypatch.setattr(Toggles, 'show_fps', True)
     monkeypatch.setattr(gui_titlebar.window_api, 'presentation_latency_ms', lambda: None)
     overlay = Mock()
     monkeypatch.setattr(Melty, 'overlay_top_channel', overlay)
     monkeypatch.setattr(Melty, 'font_mgr', None)
-    bar.pointer.delta_time = interval
-    gui_titlebar.draw(bar.surface, bar.list, SimpleNamespace(frame_ms=frame_ms, fps=120.))
+
+    def rate(interval, frame_ms=2.5):
+        bar.pointer.delta_time = interval
+        gui_titlebar.draw(bar.surface, bar.list, SimpleNamespace(frame_ms=frame_ms, fps=400.))
+        texts = [call.args[3] for call in bar.list.add_text.call_args_list]
+        assert texts[-2:] == ['400 potential', f'{frame_ms:.1f} ms']
+        return texts[-3]
+
+    assert rate(1 / 60, 0.) == '— fps'
+    assert rate(1 / 120) == '120 fps'
+    assert rate(5.) == '120 fps'
+    assert rate(1 / 120) == '120 fps'
+    assert rate(.083333, 82.) == '30 fps'
     overlay.assert_not_called()
-    texts = [call.args[3] for call in bar.list.add_text.call_args_list]
-    assert texts[-3:] == [rate, '120 potential', f'{frame_ms:.1f} ms']
     pill = bar.list.add_rect_filled.call_args_list[-1].args
     assert pill[2] <= BUTTONS[0][2][0]            # ends before the right group
+
+
+def test_fps_uses_imgui_average_and_recovers_while_idle_gap_is_still_in_it(monkeypatch):
+    from meltygui import imgui
+
+    monkeypatch.setattr(gui_titlebar.window_api, 'presentation_latency_ms', lambda: None)
+    monkeypatch.setattr(Melty, 'font_mgr', None)
+    bar, counter = gui_titlebar.Bar(), SimpleNamespace(fps=400., frame_ms=2.5)
+    io = imgui.get_io()
+    previous = io.delta_time
+    draw = Mock()
+
+    def frame(interval):
+        io.delta_time = interval
+        imgui.new_frame()
+        draw.reset_mock()
+        gui_titlebar.paint_fps(bar, draw, 520, counter)
+        imgui.end_frame()
+        return draw.add_text.call_args_list[0].args[-1]
+
+    try:
+        for _ in range(120):
+            label = frame(1 / 120)
+        assert label == f'{io.framerate:.0f} fps' == '120 fps'
+        assert frame(5.) == '120 fps'
+        assert io.framerate < 30
+        assert frame(1 / 120) == '120 fps'
+        for _ in range(60):
+            label = frame(1 / 60)
+        assert label == '80 fps'
+        for _ in range(60):
+            label = frame(1 / 60)
+        assert label == f'{io.framerate:.0f} fps' == '60 fps'
+    finally:
+        io.delta_time = previous

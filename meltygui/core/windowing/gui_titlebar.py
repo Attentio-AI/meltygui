@@ -12,6 +12,7 @@ right drag is consumed at the frame's start by `titlebar.poll_os_window_drag`.
 Levers: sizes and places are `titlebar._button_layout`'s, the colours are the constants below,
 the fps pill is `titlebar.FPS_*`.
 """
+from collections import deque
 import colorsys
 import sys
 
@@ -56,7 +57,7 @@ class Bar:
         self.band = (0., 0.)    # x range between the two button groups: the drag strip
         self.art = {}           # icon path: (its texture, the texture's id in this window)
         self.fps_key = None
-        self.fps = None         # the readout's places (`fps_places`)
+        self.fps = None         # this window's readout, created when first shown
 
 
 def hit(buttons, x, y):
@@ -232,6 +233,26 @@ def paint(bar, draw_list, buttons, over):
             draw_list.add_image(bar.art[icon][1], (x, y), (x + w, y + h), col=(1, 1, 1, 0.4 if look == 'faded' else 1))
 
 
+class _Fps:
+    def __init__(self):
+        self.intervals = deque(maxlen=120)  # ImGui's FramerateSecPerFrame
+        self.consecutive = 0
+
+    def rate(self, frame_ms):
+        io = imgui.get_io()
+        dt = io.delta_time
+        # Ignore the synthetic first interval and gaps with over 50 ms outside rendering.
+        if frame_ms > 0 and 0 < dt <= frame_ms / 1000 + .050:
+            self.intervals.append(dt)
+            self.consecutive += 1
+        else:
+            self.consecutive = 0
+        if self.consecutive >= self.intervals.maxlen:
+            return io.framerate
+        # During warmup or while ImGui still includes a pause, average only active frames.
+        return len(self.intervals) / sum(self.intervals) if self.intervals else 0.
+
+
 def fps_places(right, latency, compact):
     """Where the readout's pill and its right aligned fields sit, ending FPS_GAP before `right`.
     The pill is as wide as the widest label, so nothing moves as digits change; a window too
@@ -261,7 +282,7 @@ def fps_places(right, latency, compact):
 
 
 def paint_fps(bar, draw_list, right, counter, compact=False):
-    """Desktop fps uses the last completed render. Potential averages recent renders."""
+    """Show ImGui's active frame rate beside the render-time estimate."""
     from meltygui.core.styling.fonts import Font
     font = Melty.font_mgr.get(Font.JETBRAINS_MONO_14) if Melty.font_mgr else None
     if font is not None:
@@ -269,19 +290,19 @@ def paint_fps(bar, draw_list, right, counter, compact=False):
     try:
         latency = window_api.presentation_latency_ms()
         key = (right, imgui.get_font_size(), Melty.ui_scale, latency is not None, compact)
+        if not isinstance(bar.fps, _Fps):
+            bar.fps, bar.fps_key = _Fps(), None
         if key != bar.fps_key:
-            bar.fps_key, bar.fps = key, fps_places(right, latency is not None, compact)
-        pill, y, fps_right, potential_right, ms_right = bar.fps
+            bar.fps_key, bar.fps.places = key, fps_places(right, latency is not None, compact)
+        pill, y, fps_right, potential_right, ms_right = bar.fps.places
+        rate = counter.fps if compact else bar.fps.rate(counter.frame_ms)
         if bar.buttons and pill[0] < bar.band[0]:
             return
         color = (*titlebar.FPS_TEXT_COLOR, 1.0)
         text = lambda right, label: draw_list.add_text(right - imgui.calc_text_size(label).x, y, color, label)
         draw_list.add_rect_filled(*pill, titlebar.FPS_PILL_COLOR, rounding=Melty.px(ROUNDING))
-        if compact:
-            text(fps_right, f'{min(counter.fps, 9999.0):.0f} FPS' if counter.fps > 0 else '— FPS')
-        else:
-            ms = counter.frame_ms
-            text(fps_right, f'{min(1000 / ms, 9999.0):.0f} fps' if ms > 0 else '— fps')
+        value = f'{min(rate, 9999.0):.0f}' if rate > 0 else '—'
+        text(fps_right, value + (' FPS' if compact else ' fps'))
         if potential_right is not None:
             text(potential_right, f'{min(counter.fps, 9999.0):.0f} potential')
         if ms_right is not None:
@@ -304,6 +325,8 @@ def draw(surface, draw_list, fps_counter=None, fps_only=False):
     custom = titlebar.sync_decoration(window)
     cog = not custom and titlebar.settings_available()
     counter = fps_counter if Toggles.show_fps else None
+    if counter is None and isinstance(bar.fps, _Fps):
+        bar.fps.consecutive = 0
     if not custom:
         bar.moving = False
         if sys.platform == 'darwin':
