@@ -59,7 +59,7 @@ struct Node {
     aliases: Vec<(String, Option<Py<PyAny>>)>,
 }
 
-fn scalar(value: &Bound<'_, PyAny>) -> bool {
+pub(crate) fn scalar(value: &Bound<'_, PyAny>) -> bool {
     value.is_exact_instance_of::<PyInt>() || value.is_exact_instance_of::<PyBool>()
         || value.is_exact_instance_of::<PyFloat>() || value.is_exact_instance_of::<PyString>()
 }
@@ -174,6 +174,19 @@ impl RetainedGraph {
     /// Whether `id` is a live child of `parent` with nothing to execute or return.
     pub(crate) fn clean_child(&self, id: u64, parent: u64) -> bool {
         self.nodes.get(&id).is_some_and(|node| node.parent == parent && !node.dirty && !node.pending && !node.portal)
+    }
+    // Match _alias in retained_gui_prototype.py. Equal short strings keep their path alias.
+    // Only the primary input can contribute an object alias for an exact scalar.
+    pub(crate) fn replace_scalar_alias(&mut self, id: u64, previous: &Py<PyAny>, input: &Bound<'_, PyAny>) {
+        let object = |value: &Py<PyAny>| format!("object:{}", value.as_ptr() as usize);
+        let old = object(previous);
+        let aliases = &mut self.nodes.get_mut(&id).unwrap().aliases;
+        let Some(at) = aliases.iter().position(|(key, _)| *key == old) else { return };
+        if aliases[at].1.is_none() {
+            aliases.swap_remove(at);
+            unlink(&mut self.aliases, id, &old);
+        }
+        self.associate(id, object(input.as_unbound()), None);
     }
     /// An outset pulls a child into its neighbours without shrinking its texture.
     /// Keep the state and saved positions as declared, so it applies only once.

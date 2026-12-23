@@ -351,6 +351,11 @@ impl Executor {
     pub(crate) fn attached(&self, node: u64) -> bool {
         self.records.contains_key(&node)
     }
+    pub(crate) fn update_invocation(&self, py: Python<'_>, node: u64, input: &Bound<'_, PyAny>,
+                                    arguments: &Py<PyDict>) -> PyResult<()> {
+        let shared = self.shared.as_ref().ok_or_else(|| PyRuntimeError::new_err("retained runtime is closed"))?;
+        shared.owner.bind(py).getattr(intern!(py, "invocations"))?.set_item(node, (input, arguments))
+    }
     /// Whether the view has a committed capture.
     pub(crate) fn captured(&self, node: u64) -> bool {
         self.records.get(&node).is_some_and(|record| record.captured)

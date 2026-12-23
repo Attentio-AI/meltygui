@@ -9,7 +9,7 @@
 use crate::executor::Executor;
 use crate::hash::Map as HashMap;
 use crate::identity::Identities;
-use crate::retained::RetainedGraph;
+use crate::retained::{scalar, RetainedGraph};
 use crate::texture::TextureCache;
 use crate::NativeState;
 use pyo3::class::gc::{PyTraverseError, PyVisit};
@@ -51,6 +51,7 @@ fn compare(previous: &Bound<'_, PyDict>, current: &Bound<'_, PyDict>, exempt: &[
 struct Slot {
     // The caller's keyword arguments and position-default generation.
     kwargs: Py<PyDict>,
+    path_arguments: bool,
     generation: u64,
     // Layout cursor coordinates the resolution depended on; None: explicit axis.
     flow: (Option<f64>, Option<f64>),
@@ -145,9 +146,13 @@ impl Declarations {
                                                   resolved.get_item(3)?.extract()?, resolved.get_item(4)?.extract()?);
         let auto_height = resolved.get_item(5)?.is_truthy()?;
         state.borrow_mut(py).remember_geometry();
+        // When the primary input changes, the bridge also refreshes path-like arguments
+        // whose text may have changed in place. Exact strings are immutable.
+        let path_arguments = kwargs.bind(py).iter().any(|(_, v)| !scalar(&v) &&
+            (v.is_instance_of::<PyString>() || v.get_type().is_subclass(self.path.bind(py)).unwrap_or(true)));
         // Replace in two steps: dropping the old slot can run Python destructors.
         let previous = self.slots.insert(handle, Slot {
-            kwargs, generation, flow: (flow_x, flow_y), automatic_width, automatic_height,
+            kwargs, path_arguments, generation, flow: (flow_x, flow_y), automatic_width, automatic_height,
             arguments, position: (x, y), rect: (x, y, w, if auto_height { -1. } else { h }),
             scrollable: resolved.get_item(6)?.is_truthy()?, extras: resolved.get_item(7)?.is_truthy()?,
             resolved: resolved.unbind(), state, node: 0, input: None,
@@ -243,11 +248,12 @@ impl Declarations {
                     }
                 }
             }
-            // The bridge is not needed when the same input declares the same
-            // child again and nothing else is in play: no layout cell bindings,
-            // no path-like input to resolve again, and a texture cache to
-            // place images from.
-            let same_input = slot.input.as_ref().is_some_and(|previous| previous.as_ptr() == input.as_ptr());
+            let identical = slot.input.as_ref().is_some_and(|old| old.as_ptr() == input.as_ptr());
+            let replacement = match &slot.input {
+                Some(old) if !identical && !slot.path_arguments && scalar(&input)
+                    && input.get_type().is(&old.bind(py).get_type()) && input.eq(old.bind(py))? => Some(old),
+                _ => None,
+            };
             let mut nodes = graph.borrow_mut(py);
             let known = nodes.known_child(slot.node, parent);
             // `bindings` holds the views bound to a layout cell: only such a view needs the
@@ -256,8 +262,9 @@ impl Declarations {
                 Some(bindings) => bindings.is_empty() || !bindings.contains(slot.node)?,
                 None => true,
             };
-            let direct = parent != 0 && unbound && free && same_input && known
-                && !input.is_instance_of::<PyString>() && !input.is_instance(this.path.bind(py))?
+            let direct = parent != 0 && unbound && free && known
+                && (replacement.is_some() || identical && (input.is_exact_instance_of::<PyString>()
+                    || (!input.is_instance_of::<PyString>() && !input.is_instance(this.path.bind(py))?)))
                 && (this.api.is_none() || this.gpu.is_some())
                 && this.executor.as_ref().is_some_and(|executor| executor.borrow(py).attached(slot.node));
             // A clean child needs no visibility test; a dirty one is culled by it.
@@ -266,14 +273,16 @@ impl Declarations {
                 input.clone().unbind(), slot.arguments.clone_ref(py), slot.rect, false,
                 Some(slot.state.clone_ref(py)), slot.scrollable, !clean)?;
             if clean && flags & 3 != 0 && flags & 4 != 0 && nodes.is_visible(py, node) { flags |= 8; }
+            let dirty = flags & 2 != 0;
+            let finish = direct && node == slot.node && flags & 1 == 0 && (!dirty || thawed);
+            if let Some(previous) = replacement.filter(|_| finish) {
+                this.executor.as_ref().unwrap().borrow(py).update_invocation(py, node, &input, &slot.arguments)?;
+                nodes.replace_scalar_alias(node, previous, &input);
+            }
             drop(nodes);
-            let previous_node = std::mem::replace(&mut slot.node, node);
+            slot.node = node;
             // An input offered during delivery has not been accepted by the graph.
             let previous_input = if flags & 1 != 0 { slot.input.take() } else { slot.input.replace(input.unbind()) };
-            // Finish here: an unchanged child, or a dirty one this table can
-            // hand straight to the executor (no pending edit, no frozen views).
-            let dirty = flags & 2 != 0;
-            let finish = direct && node == previous_node && flags & 1 == 0 && (!dirty || thawed);
             if !finish {
                 let resolved = slot.resolved.bind(py).clone().into_any();
                 drop(guard);

@@ -292,6 +292,76 @@ def test_unchanged_children_finish_without_their_bodies_when_the_parent_re_execu
         cache.close()
 
 
+@pytest.mark.parametrize('make, shared_alias', [
+    (lambda: int('1234567'), False),
+    (lambda: float('2.5'), False),
+    (lambda: ''.join(('a', ' path')), True),
+    (lambda: ''.join(('x' * 4096, 'y')), False),
+], ids=['int', 'float', 'path', 'long text'])
+def test_equal_scalar_child_keeps_the_latest_invocation_in_rust(monkeypatch, make, shared_alias):
+    from meltygui.core.rendering import retained_gui_prototype as retained
+
+    cache = RetainedGui(graphics=False)
+    data, calls = [], []
+    first, second = make(), make()
+    assert first == second and first is not second
+
+    @cache.gui(width=40, height=10)
+    def child(input_value, data=None):
+        calls.append(cache.current)
+        return False, input_value
+
+    @cache.gui(width=100, height=30)
+    def parent():
+        child(value, data=data)
+
+    try:
+        value = first
+        parent()
+        cache.invalidate(parent)
+        cache.flush()
+        node, = calls
+        monkeypatch.setattr(retained, '_references', lambda *_: pytest.fail('rebuilt equal scalar in Python'))
+        value = second
+        cache.invalidate(parent)
+        cache.flush()
+        assert calls == [node]
+        assert cache.invocations[node][0] is second
+        assert cache.invalidate(second) == cache.invalidate(data) == 1
+        assert cache.invalidate(first) == int(shared_alias)
+    finally:
+        cache.close()
+
+
+def test_new_scalar_still_refreshes_a_path_argument():
+    class PathLabel(str):
+        def __str__(self):
+            return self.text
+
+    cache = RetainedGui(graphics=False)
+    label = PathLabel('label')
+    label.text = 'first'
+
+    @cache.gui(width=40, height=10)
+    def child(input_value, source=None):
+        return False, input_value
+
+    @cache.gui(width=100, height=30)
+    def parent():
+        child(int('1000'), source=label)
+
+    try:
+        parent()
+        for text in ('first', 'second'):
+            label.text = text
+            cache.invalidate(parent)
+            cache.flush()
+        assert cache.invalidate('second') == 1
+        assert cache.invalidate('first') == 0
+    finally:
+        cache.close()
+
+
 def test_child_edit_still_reaches_the_parent_after_unchanged_declarations():
     cache = RetainedGui(graphics=False)
     seen = []
