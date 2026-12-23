@@ -345,89 +345,94 @@ if __name__ == "__main__":
     studio = Studio()
 
     @os_window(name="Style Studio", app_id="relative-style-studio", width=1580, height=950)
-    def style_studio(split: list, editor: EditorState, revision: int, cache=None, draw_state=None):
-        sizes = split or (544, 410, None)
-        with columns(("Python", "Controls", "Preview"), sizes=sizes, mins=(375, 365, 325), padding=6) as panes:
-            with panes.cell("Controls"), rows(("Presets", "Layer", "Fields"), fixed=(76, 40, None),
-                                              key="controls", padding=0) as controls:
-                with controls.cell("Presets"):
-                    selected, Desk.preset = presets(Desk.preset)
-                    if selected:
-                        Desk.layer, Desk.applied = "Base", True
-                        studio.select()
-                with controls.cell("Layer"):
-                    adjusted, Desk.layer = toolbar(Desk.layer, Desk.applied)
-                with controls.cell("Fields"):
-                    layer = studio.controls[Desk.layer]
-                    edited, _ = draw_any(layer, expand=2, key=(Desk.preset, Desk.layer))
-            with panes.cell("Preview"), rows(("Tabs", "View"), fixed=(40, None), key="preview", padding=0) as views:
-                with views.cell("Tabs"):
-                    switched, Desk.view = draw_tabs(Desk.view, options=TABS, height=32, name="views")
-                with views.cell("View"):
-                    if selected or adjusted or edited or switched:
-                        revision += 1
-                        draw_state.revision = revision
-                    hit = False
-                    if edited:
-                        studio.update()
-                    if Desk.view == "Gallery":
-                        with rows(("Effects", "Sample"), fixed=(172, None), key="gallery", padding=0) as samples:
-                            with samples.cell("Effects"):
-                                hit, choice = gallery.samples(Desk.effect, layer=layer, revision=revision,
-                                                              key=(Desk.preset, Desk.layer))
-                                if hit:
-                                    Desk.effect = choice
-                                    Desk.applied = True
-                                    studio.update()
-                                    cache.invalidate(layer)
-                                    revision += 1
-                                    draw_state.revision = revision
-                            with samples.cell("Sample"):
-                                preview(revision)
-                    else:
+    def style_studio(editor: EditorState, revision: int, cache=None, draw_state=None):
+        # Use widths saved by earlier versions as starting sizes.
+        widths = draw_state.get("split") or (544, 410, ...)
+        code, controls, canvas = columns(*widths, mins=(375, 365, 325), padding=6)
+
+        with controls:
+            choices, actions, fields = rows(3, fixed=(76, 40, None), padding=0)
+            with choices:
+                selected, Desk.preset = presets(Desk.preset)
+                if selected:
+                    Desk.layer, Desk.applied = "Base", True
+                    studio.select()
+            with actions:
+                adjusted, Desk.layer = toolbar(Desk.layer, Desk.applied)
+            with fields:
+                layer = studio.controls[Desk.layer]
+                edited, _ = draw_any(layer, expand=2, key=(Desk.preset, Desk.layer))
+
+        with canvas:
+            tabs, view = rows(2, fixed=(40, None), padding=0)
+            with tabs:
+                switched, Desk.view = draw_tabs(Desk.view, options=TABS, height=32, name="views")
+            with view:
+                if selected or adjusted or edited or switched:
+                    revision += 1
+                    draw_state.revision = revision
+                hit = False
+                if edited:
+                    studio.update()
+                if Desk.view == "Gallery":
+                    effects_row, sample = rows(2, fixed=(172, None), padding=0)
+                    with effects_row:
+                        hit, choice = gallery.samples(Desk.effect, layer=layer, revision=revision,
+                                                      key=(Desk.preset, Desk.layer))
+                        if hit:
+                            Desk.effect = choice
+                            Desk.applied = True
+                            studio.update()
+                            cache.invalidate(layer)
+                            revision += 1
+                            draw_state.revision = revision
+                    with sample:
                         preview(revision)
-            with panes.cell("Python"), rows(("Location", "Editor"), fixed=(40, None), key="code", padding=0) as code:
-                with code.cell("Location"), columns(("Jump", "Run"), fixed=(None, 94),
-                                                   key="navigation", padding=0) as bar:
-                    with bar.cell("Jump"):
-                        action, Desk.section = draw_tabs(Desk.section, options=SECTIONS, name="source", height=32)
-                    with bar.cell("Run"), style(background=(0.04, 0.22, 0.21)):
-                        apply = draw_button("Run edits", height=32)[0]
-                with code.cell("Editor"):
-                    preset = Desk.section == "Style"
-                    in_gallery = Desk.section == "View" and Desk.view == "Gallery"
-                    document = studio.presets if preset else studio.scenes
-                    start = editor.pane is None and not editor.view_rows
-                    shaders = Desk.section == "Shaders"
-                    if shaders:
-                        document = studio.shaders
-                    elif in_gallery:
-                        document = studio.samples
-                    typing, _ = draw_editor(document, state=editor, widgets=False,
-                                            key=document.path)
-                    if typing:
+                else:
+                    preview(revision)
+
+        with code:
+            location, source = rows(2, fixed=(40, None), padding=0)
+            with location:
+                jump, run_edits = columns(2, fixed=(None, 94), padding=0)
+                with jump:
+                    action, Desk.section = draw_tabs(Desk.section, options=SECTIONS, name="source", height=32)
+                with run_edits, style(background=(0.04, 0.22, 0.21)):
+                    apply = draw_button("Run edits", height=32)[0]
+            with source:
+                preset = Desk.section == "Style"
+                in_gallery = Desk.section == "View" and Desk.view == "Gallery"
+                document = studio.presets if preset else studio.scenes
+                start = editor.pane is None and not editor.view_rows
+                shaders = Desk.section == "Shaders"
+                if shaders:
+                    document = studio.shaders
+                elif in_gallery:
+                    document = studio.samples
+                typing, _ = draw_editor(document, state=editor, widgets=False,
+                                        key=document.path)
+                if typing:
+                    studio.problem = ""
+                if apply:
+                    try:
+                        studio.apply()
                         studio.problem = ""
-                    if apply:
-                        try:
-                            studio.apply()
-                            studio.problem = ""
-                            draw_state.revision = revision + 1
-                            cache.wake_next(cache.current)
-                        except Exception as error:  # noqa: BLE001 - leave invalid Python editable
-                            studio.problem = str(error)
-                    elif editor.pane and (start or action or (selected and preset) or (shaders and hit)
-                                          or (switched and Desk.section == "View")):
-                        if shaders:
-                            span = getattr(document.tree.get(Desk.effect), "span", None)
-                            if span:
-                                editor.pane.jump(span[0] + 1, flash=False)
-                        elif preset:
-                            span = studio.scope.lines()
-                            if span:
-                                editor.pane.jump((span[0] + span[1]) // 2, flash=False)
-                        else:
-                            target = VIEWS.get(Desk.view) if Desk.section == "View" else scene.effects
-                            editor.pane.jump(inspect.unwrap(target or gallery.sample).__code__.co_firstlineno)
-                    if studio.problem:
-                        show_error(studio.problem, cache, "source")
-            split[:] = panes.sizes()
+                        draw_state.revision = revision + 1
+                        cache.wake_next(cache.current)
+                    except Exception as error:  # noqa: BLE001 - leave invalid Python editable
+                        studio.problem = str(error)
+                elif editor.pane and (start or action or (selected and preset) or (shaders and hit)
+                                      or (switched and Desk.section == "View")):
+                    if shaders:
+                        span = getattr(document.tree.get(Desk.effect), "span", None)
+                        if span:
+                            editor.pane.jump(span[0] + 1, flash=False)
+                    elif preset:
+                        span = studio.scope.lines()
+                        if span:
+                            editor.pane.jump((span[0] + span[1]) // 2, flash=False)
+                    else:
+                        target = VIEWS.get(Desk.view) if Desk.section == "View" else scene.effects
+                        editor.pane.jump(inspect.unwrap(target or gallery.sample).__code__.co_firstlineno)
+                if studio.problem:
+                    show_error(studio.problem, cache, "source")

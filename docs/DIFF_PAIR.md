@@ -47,11 +47,17 @@ coordinates it already computed in a typed `points: dict` with
 `no_save=('points',)`. The overlay joins them by sample ID.
 
 ```python
-# In each layout cell
-_, _, a = draw_cloud(before, return_extras=True)
-_, _, b = draw_cloud(after, return_extras=True)
-# After both calls
-draw_motion(a, b, left=0, top=0)
+from meltygui import columns, gui
+
+
+@gui
+def draw_pair(before: dict, after: dict):
+    left, right = columns(("before", "after"), padding=0)
+    with left:
+        _, _, a = draw_cloud(before, return_extras=True)
+    with right:
+        _, _, b = draw_cloud(after, return_extras=True)
+    draw_motion(a, b, left=0., top=0.)
 ```
 
 In a retained @gui body, `cache.watch(a)` returns that exact call's

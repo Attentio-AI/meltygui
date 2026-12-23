@@ -34,7 +34,9 @@ view. A passed value wins while present. Omitted values can live in the
 view. Persistent geometry and selection can outlive a capture. Retire
 drawing resources when the owner disappears. A hidden tab or branch
 keeps its state for the session. A save keeps only the views declared
-when it is written.
+when it is written. The containing window stores [divider positions](GUI_VIEW_GUIDE.md#divider-positions)
+by view and layout identity, so a hidden tab can recover its splits after
+a restart.
 
 Use `initial=` once on floating windows. A live argument overrides saved
 geometry. Returning to ordinary flow must clear the floating placement.

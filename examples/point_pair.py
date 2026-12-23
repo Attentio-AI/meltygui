@@ -60,11 +60,11 @@ def draw_motion(before, after, cache=None):
 
 @gui
 def draw_pair(before: dict, after: dict):
-    with columns(('before', 'after'), padding=0) as panes:
-        with panes.cell('before'):
-            _, _, a = draw_cloud(before, return_extras=True)
-        with panes.cell('after'):
-            _, _, b = draw_cloud(after, return_extras=True)
+    left, right = columns(("before", "after"), padding=0)
+    with left:
+        _, _, a = draw_cloud(before, return_extras=True)
+    with right:
+        _, _, b = draw_cloud(after, return_extras=True)
     draw_motion(a, b, left=0., top=0.)
 
 

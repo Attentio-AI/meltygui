@@ -21,10 +21,11 @@ source = Source(scratch)
 
 
 @os_window(name="Source and its tree", app_id="meltygui-gui-editor-tree", width=1360, height=840)
-def app(split: list):
-    with columns(("code", "properties"), sizes=split or (790, None)) as panes:
-        with panes.cell("code"):
-            draw_editor(source)
-        with panes.cell("properties"):
-            draw_any(source)
-        split[:] = panes.sizes()
+def app(draw_state=None):
+    # Use widths saved by earlier versions as starting sizes.
+    widths = draw_state.get("split") or (790, ...)
+    code, properties = columns(*widths)
+    with code:
+        draw_editor(source)
+    with properties:
+        draw_any(source)

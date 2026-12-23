@@ -124,10 +124,9 @@ There, a nested dictionary opens a submenu.
 
 ## Columns and rows
 
-Use `columns` for side-by-side panes and `rows` for stacked panes. Unpack
-the result and draw in each pane where you need it. Here the sidebar
-starts at 240 px and the log at 120 px. Each `...` takes a share of the
-remaining space when the layout opens. Both dividers are draggable.
+Use `columns` for side-by-side panes and `rows` for stacked panes.
+Unpack the layout and enter each pane with `with`. Here the sidebar
+starts at 240 px and the log at 120 px. Drag either divider to resize.
 
 ```python
 from meltygui import columns, rows
@@ -143,30 +142,70 @@ with main:
         draw_log()
 ```
 
-A single integer counts equal panes. You can also pass a sequence of
-stable keys. Give repeated views their own keys.
+Nest a layout directly in its parent pane to share edges. Melty connects
+the layout to its window automatically. Try the [split editor](../README.md#try-it)
+or run [`examples/constraint_lab.py`](../examples/constraint_lab.py) to see
+the Python beside each layout.
+
+### Starting sizes and limits
+
+| Call | Initial layout |
+| --- | --- |
+| `columns(3)` | Three equal columns |
+| `columns(1, 2)` | Two columns sharing the width in a 1 to 2 ratio |
+| `columns(166, ..., 148)` | 166 px on the left, 148 px on the right, remaining width in the middle |
+| `rows(..., 80, ...)` | An 80 px middle row with the remaining height shared equally above and below |
+| `rows(2, fixed=(52, None))` | The first row stays 52 px tall as the window resizes |
+
+A single integer counts panes. Multiple numbers alone give proportions.
+With `...`, the numbers give starting sizes in logical pixels and each
+`...` gets an equal share of the remainder. The proportions apply only
+when the layout opens. Use `fixed=` to keep a size constant.
+
+`mins=`, `maxes=` and `fixed=` accept one value for all panes or a value
+per pane. Limits include padding. The default minimum is 60 px per column
+and 40 px per row. Each pane has 4 px of padding on each side by default.
+Use `padding=0` for content flush with the edges.
+
+### Drawing in a pane
+
+Draw in any order, skip a pane or enter it again during the same view
+call. A nested pane belongs inside the parent scope that created it.
+`with canvas as (width, height):` gives the usable size after padding.
 
 ```python
-for i, column in enumerate(columns(5)):
+plots = columns(5)
+for i, column in enumerate(plots):
     with column:
         draw_plot(series[i], key=i)
 ```
 
-Nest layouts directly in a pane to share its edges. The layout connects
-to the containing window automatically. Use `mins=`, `maxes=` and
-`fixed=` for limits including padding. For example,
-`rows(2, fixed=(52, None))` holds the first row at 52 px.
+`len(plots)` counts the panes. `plots[0]` and `plots[-1]` select the first
+and last. A slice such as `plots[1:-1]` returns a tuple of the middle panes.
+Give repeated views stable [keys](#identity). To name the panes themselves,
+pass a sequence of unique keys, as in `left, right = columns(("old", "new"))`.
 
-Dragged sizes persist automatically. To manage them yourself, supply
-`sizes=` with a count or keys and read `layout.sizes()` to receive the
-final sizes on release. Keyed `with layout.cell(key):` calls still work.
-See the [split editor](../README.md#try-it) or run
-[`examples/constraint_lab.py`](../examples/constraint_lab.py) to compare
-each layout with its Python.
+### Divider positions
 
-For interactive splits and joins, pass `draw_tiles` a dictionary, even
-`{}`, and a stable tuple of tile views. The view supplies missing IDs
-and each tile picks its content.
+Melty remembers dragged sizes across restarts for the same view, layout
+and ordered pane keys. Use `key=` on the layout to distinguish separate
+splits on the same axis in one scope. To store sizes in your own model,
+pass `sizes=` with a count or keys, as in `columns(2, sizes=(240, None))`.
+This supplies the starting sizes in place of automatic persistence.
+[Tile layouts](../meltygui/view/common/tiles_view.py) keep them in the tile tree.
+
+| Layout member | Use |
+| --- | --- |
+| `layout.sizes()` | Read current widths or heights including padding. The owner runs again on release if the sizes changed. |
+| `layout.across` | Read the full height of a column layout or width of a row layout. |
+| `layout.wraps` | Read two booleans indicating whether the owning view wraps its width and height, in that order. |
+| `layout.move(1, delta)` | Move the first divider by a pixel offset from its current position, subject to limits. Dividers are numbered from 1 to `len(layout) - 1`. |
+| `layout.finish()` | End a custom divider gesture after the last move. |
+
+Built-in dividers handle dragging and release automatically. For interactive
+splits and joins, pass `draw_tiles` a dictionary, even `{}`, and a stable
+tuple of tile views. The view supplies missing IDs and each tile picks
+its content.
 
 ## Identity
 

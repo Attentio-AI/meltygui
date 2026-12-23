@@ -26,11 +26,11 @@ class Camera:
 
 @os_window
 def studio():
-    with columns(("look", "preview")) as panes:
-        with panes.cell("look"):
-            draw_any(dusk)
-        with panes.cell("preview"), style(Dusk):
-            draw_any(Camera.settings, expand=1)
+    controls, preview = columns(2)
+    with controls:
+        draw_any(dusk)
+    with preview, style(Dusk):
+        draw_any(Camera.settings, expand=1)
 ```
 
 Drag `radius` through zero, then change `font_size`. At a large offset,

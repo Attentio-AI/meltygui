@@ -44,11 +44,11 @@ class Camera:
 
 @os_window
 def inspector():
-    with columns(("Style", "Camera")) as panes:
-        with panes.cell("Style"):
-            draw_any(dusk)
-        with panes.cell("Camera"), style(Dusk):
-            draw_any(Camera.settings, expand=1)
+    controls, preview = columns(2)
+    with controls:
+        draw_any(dusk)
+    with preview, style(Dusk):
+        draw_any(Camera.settings, expand=1)
 ```
 
 Drag the margin. The camera controls move and the inspector stays put.
