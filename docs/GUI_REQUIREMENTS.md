@@ -143,9 +143,10 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-09-18** — Follow the [tensor contract](TENSOR_RENDERING_REQUIREMENTS.md).
   Keep both renderers viable. Raymarch on the tensor's GPU. Transport
   only the resulting image. An unsupported path reports a local failure.
-- **2026-12-22** — In desktop title bars, show `fps` from ImGui's frame
-  interval and label the existing render-time estimate `potential`. This
-  replaces the single estimated FPS label and leaves frame pacing alone.
+- **2026-12-22** — In desktop title bars, calculate `fps` from the last
+  completed frame's render time. Keep `potential` based on the average
+  render time over the last 60 frames. This supersedes using ImGui's
+  frame interval, which included time spent waiting for input.
 - **2026-12-19** — Show Hyprland's change counts and relaunch action in
   custom desktop title bars. Use the session service for updates. Other
   desktops incur no change monitoring or extra frame requests.

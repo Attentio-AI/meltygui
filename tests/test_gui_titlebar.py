@@ -18,9 +18,10 @@ class Pointer:
 
     def __init__(self, size=(400., 300.)):
         self.size, self.at, self.clicked, self.released = size, (-1., -1.), False, False
+        self.delta_time = 1 / 144
 
     def get_io(self):
-        return SimpleNamespace(delta_time=1 / 144, display_size=SimpleNamespace(x=self.size[0], y=self.size[1]),
+        return SimpleNamespace(delta_time=self.delta_time, display_size=SimpleNamespace(x=self.size[0], y=self.size[1]),
                                mouse_pos=SimpleNamespace(x=self.at[0], y=self.at[1]))
 
     def is_mouse_clicked(self, button):
@@ -282,15 +283,22 @@ def test_os_frame_leaves_only_what_the_app_adds(bar, monkeypatch):
     bar.resize.assert_not_called()
 
 
-def test_fps_readout_shares_the_bars_draw_list(bar, monkeypatch):
+@pytest.mark.parametrize('interval, frame_ms, rate', [
+    (1 / 144, 4.0, '250 fps'),
+    (5., 4.0, '250 fps'),
+    (5., 40.0, '25 fps'),
+    (5., 0., '— fps'),
+])
+def test_fps_readout_uses_render_time_and_ignores_input_wait(bar, monkeypatch, interval, frame_ms, rate):
     monkeypatch.setattr(Toggles, 'show_fps', True)
     monkeypatch.setattr(gui_titlebar.window_api, 'presentation_latency_ms', lambda: None)
     overlay = Mock()
     monkeypatch.setattr(Melty, 'overlay_top_channel', overlay)
     monkeypatch.setattr(Melty, 'font_mgr', None)
-    gui_titlebar.draw(bar.surface, bar.list, SimpleNamespace(frame_ms=4.2, fps=120.))
+    bar.pointer.delta_time = interval
+    gui_titlebar.draw(bar.surface, bar.list, SimpleNamespace(frame_ms=frame_ms, fps=120.))
     overlay.assert_not_called()
     texts = [call.args[3] for call in bar.list.add_text.call_args_list]
-    assert texts[-3:] == ['144 fps', '120 potential', '4.2 ms']
+    assert texts[-3:] == [rate, '120 potential', f'{frame_ms:.1f} ms']
     pill = bar.list.add_rect_filled.call_args_list[-1].args
     assert pill[2] <= BUTTONS[0][2][0]            # ends before the right group

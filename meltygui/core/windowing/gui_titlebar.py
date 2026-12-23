@@ -261,7 +261,7 @@ def fps_places(right, latency, compact):
 
 
 def paint_fps(bar, draw_list, right, counter, compact=False):
-    """Desktop fps uses ImGui's frame interval. The render-time estimate is potential."""
+    """Desktop fps uses the last completed render. Potential averages recent renders."""
     from meltygui.core.styling.fonts import Font
     font = Melty.font_mgr.get(Font.JETBRAINS_MONO_14) if Melty.font_mgr else None
     if font is not None:
@@ -280,8 +280,8 @@ def paint_fps(bar, draw_list, right, counter, compact=False):
         if compact:
             text(fps_right, f'{min(counter.fps, 9999.0):.0f} FPS' if counter.fps > 0 else '— FPS')
         else:
-            dt = imgui.get_io().delta_time
-            text(fps_right, f'{min(1 / dt, 9999.0):.0f} fps' if dt > 0 else '— fps')
+            ms = counter.frame_ms
+            text(fps_right, f'{min(1000 / ms, 9999.0):.0f} fps' if ms > 0 else '— fps')
         if potential_right is not None:
             text(potential_right, f'{min(counter.fps, 9999.0):.0f} potential')
         if ms_right is not None:
