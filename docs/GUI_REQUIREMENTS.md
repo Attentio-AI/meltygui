@@ -212,3 +212,5 @@ contains open questions. A promising prototype alone does not settle them.
   Keep the look and sample tabs in the preview column. Omit code tabs and
   Gallery. This supersedes the 20 December Studio layout, layer controls
   and Gallery decisions.
+- **2026-12-23** — Bring the patterned background back as a saved toggle
+  in Style Studio’s preview column, independent of the look and sample.

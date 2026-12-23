@@ -25,6 +25,20 @@ def tone(color, brightness, saturation):
     return background
 
 
+silk = meltygui.effect("""
+    vec2 uv = p / size;
+    float x = uv.x * 5.8;
+    float y = (uv.y - 0.52) * 4.6;
+    float d = y + 0.65 * sin(x + 0.9 * y) + 0.27 * cos(1.7 * x - y);
+    float a = 0.5 + 0.5 * cos(x - 1.2 * d);
+    vec3 ink = mix(vec3(0.018, 0.18, 0.87), vec3(1.08, 0.09, 0.21), a);
+    vec3 light = mix(vec3(0.07, 1.09, 1.0), vec3(1.23, 0.62, 0.15), a);
+    vec3 base = vec3(0.009, 0.013, 0.038);
+    base += ink * exp(-2.2 * abs(d)) + light * exp(-9.0 * abs(d - 0.18));
+    float line = abs(fract(7.0 * d) - 0.5);
+    base += (0.12 + 0.25 * ink) * (1.0 - smoothstep(0.0, 0.045, line));
+    return vec4(base, 1.0);
+""")
 gloss = meltygui.effect("""
     float t = 1.0 - p.y / max(size.y, 1.);
     return color + vec4(vec3(t*t*shine), 0.);
@@ -40,8 +54,8 @@ rim = meltygui.effect("""
 class StylePresets:
     class Ours:
         margin = 10
-        outline = -5
-        radius = 4
+        outline = -6
+        radius = 9
 
         @staticmethod
         def background(parent, delta):
@@ -58,7 +72,7 @@ class StylePresets:
         #     offset = 0.3344
         #     return parent + delta + offset
 
-        effect = meltygui.effects.glass(blur=17.8925256357442, frost=0.2105, bend=0.5922, bevel=0.93416536, zoom=1.0304, shine=0.07)
+        effect = meltygui.effects.glass(blur=19.6817781993186, frost=0.0005, bend=0.5222, bevel=0.93416536, zoom=1.0304, shine=0.07)
 
     class Frost:
         radius = 18
@@ -135,6 +149,7 @@ SAMPLES = ("Data", "Tree", "Cards", "Form", "Entry Points")
 class Studio:
     view = "Data"
     layers: ClassVar[list] = ["Glass"]
+    background = True
 
 
 @os_window(initial={"width": 800, "height": 600})
@@ -147,11 +162,21 @@ def style_studio():
 
 
 @gui
-def draw_preview():
+def draw_preview(width=0., height=0.):
     if Studio.view not in SAMPLES:
         Studio.view = "Data"
     _, Studio.view = draw_tabs(Studio.view, options=SAMPLES)
     _, Studio.layers = draw_tabs(Studio.layers, options=PRESETS, name="looks")
+    _, Studio.background = imgui.checkbox("Background", Studio.background)
+
+    if Studio.background:
+        _, top = imgui.get_cursor_screen_pos()
+        draw = imgui.get_window_draw_list()
+        with style(effect=silk):
+            draw.add_rect_filled(0, top, width, height, (1., 1., 1.))
+        for x in range(24, int(width), 52):
+            draw.add_line(x, top, x, height, (1., 1., 1., .24))
+        draw.add_rect_filled(0, top, width, height, (.04, .06, .12, .52))
 
     with ExitStack() as stack:
         for name in Studio.layers:

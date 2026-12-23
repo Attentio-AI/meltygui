@@ -189,7 +189,8 @@ ImGui function cannot.
 
 [Style Studio](../examples/style_studio.py) keeps its presets and preview
 in one file. Choose a sample and look using the two tab strips in the
-right column. Shift-click another look to layer it. Expand **Glass**
+right column. Shift-click another look to layer it. Toggle **Background**
+below the tabs to see the sample with or without the pattern. Expand **Glass**
 and **effect** on the left and drag **blur**. The inspector writes the
 new value directly into `StylePresets.Glass` in `examples/style_studio.py`.
 
