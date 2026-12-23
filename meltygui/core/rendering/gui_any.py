@@ -10,7 +10,9 @@
 `draw_any` is called like the view it picks: it takes that view's arguments
 and returns its `(changed, value)`. A value that is read by keys (a dict, a
 list, a dataclass: core/rendering/keyed.py) goes to `draw_collection`
-(view/common/dict_view.py), which draws every item of it the same way.
+(view/common/dict_view.py), which draws every item of it the same way. A
+class goes to `draw_class` (view/common/class_view.py), which edits a
+`@save(to_code=True)` class as its code.
 
 What `@is_default_for` takes, and which registration wins (`default_for`,
 most specific first):
@@ -44,7 +46,8 @@ from meltygui.core.rendering.shaped import Shaped, best_match
 # The modules of the built in views: to add one, list its module here and register its views there.
 # (They are imported at the first `draw_any`, which is what runs their `@is_default_for`.)
 BUILT_IN = ('meltygui.view.common.value_view', 'meltygui.view.common.dict_view',
-            'meltygui.view.common.color_picker_view', 'meltygui.view.common.enum_view')
+            'meltygui.view.common.color_picker_view', 'meltygui.view.common.enum_view',
+            'meltygui.view.common.class_view')
 NAMES = {}         # name -> view
 SHAPES = {}        # Shaped -> view
 TYPES = {}         # type -> view

@@ -94,7 +94,8 @@ is a snapshot. A nested mapping you keep follows its path across edits.
 ## Designing a feature
 
 Start in one file beside the code that uses it. Sketch the gesture and
-write the call first. Get the entire interaction working, then
+[write the call you want the framework to support](DESIGN.md#start-with-the-interfaces).
+Get the entire interaction working, then
 [try the next edit](DESIGN.md#try-the-next-edit).
 
 Keep each part in the smallest scope that holds all its users.

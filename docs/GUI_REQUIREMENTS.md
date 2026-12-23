@@ -7,6 +7,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
+- **2026-12-23** — [Write client code for where MeltyGUI is going](DESIGN.md#start-with-the-interfaces).
+  A source-backed control edits the author's Python file directly. Use the
+  desired call to expose gaps in the framework. App code need not supply
+  private copies, recovery or comparison tools before using it.
+  This extends the 15 December decision to start with the caller.
 - **2026-12-22** — Draw tile content directly in its layout cell and keep
   split and join gestures on the corners. This supersedes the separate
   retained pane and three grip views per tile. A divider drag should run
@@ -119,6 +124,11 @@ contains open questions. A promising prototype alone does not settle them.
   I/O and the tree. Use `draw_editor(source)` and `draw_any(source)`.
   Direct indexing and held branches must update cached readers. This
   supersedes requiring `source.tree`. The tree is still available.
+- **2026-12-23** — Pass a class decorated with `@save(to_code=True)`
+  directly to `draw_any`. Its save record creates one `Source` on first
+  use and shares it across views. Edits return the original class.
+  This supersedes the 17 December requirement to construct a `Source`
+  in the caller. Explicit `Source` inputs still work.
 - **2026-12-17** — For a preset inspector make one saved source class
   per look. Create `Source(Dusk)` once for `draw_any`. Apply `style(Dusk)`
   around the preview. Adding a field should supply its own editor.

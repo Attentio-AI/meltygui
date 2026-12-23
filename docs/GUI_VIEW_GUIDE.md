@@ -219,10 +219,10 @@ a value must leave its identity alone.
 
 **Shared values.** `@save` keeps a class's attributes beside the module
 in `ClassName.pkl`. Use the class directly. For a tunable constant use
-`@save(to_code=True)`. It writes to the defining Python file. For a
-[style preset](DESIGN.md#start-with-the-interfaces), create `dusk = Source(Dusk)`
-once, inspect it with `draw_any(dusk)` and apply `with style(Dusk):` to
-the preview. See [write timing](NATIVE_EDITOR.md#what-gets-written).
+`@save(to_code=True)`. Inspect the class directly with `draw_any(Dusk)`.
+Edits update the live class and its defining Python file. Apply the
+[same preset](DESIGN.md#start-with-the-interfaces) to the preview with
+`with style(Dusk):`. See [write timing](NATIVE_EDITOR.md#what-gets-written).
 
 **Local state.** Declare a typed parameter after the input. Let `@gui`
 construct it. Pass changing inputs to methods on the same object.

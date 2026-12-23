@@ -6,7 +6,7 @@ from editor_host import Host
 from meltygui.core.rendering import gui_any
 from meltygui.core.rendering.gui_any import draw_any, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common import dict_view
+from meltygui.view.common import class_view, dict_view
 from meltygui.view.common.dict_view import GAP, Tree
 from meltygui.view.common.value_view import LEAD
 
@@ -283,6 +283,60 @@ def test_collection_read_only(show):
 
 def test_draw_collection_is_the_view_of_a_dict():
     assert gui_any.default_for({}) is dict_view.draw_collection
+
+
+PRESETS = '''from meltygui import save
+
+
+@save(to_code=True)
+class Presets:
+    on = True
+
+    class Glass:
+        frost = True
+'''
+
+
+def test_a_to_code_class_is_edited_as_its_code(show, tmp_path, monkeypatch):
+    import importlib.util
+    import sys
+
+    from meltygui.core.runtime import app_save
+    from meltygui.model.source_file_model import flush
+
+    monkeypatch.setattr(app_save, '_kept', {})
+    path = tmp_path / 'class_presets.py'
+    path.write_text(PRESETS)
+    spec = importlib.util.spec_from_file_location('class_presets', path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, 'class_presets', module)
+    spec.loader.exec_module(module)
+    Presets = module.Presets
+    assert gui_any.default_for(Presets) is class_view.draw_class
+    assert app_save.source_for(Presets)['on'] is True
+    host = show(Presets, width=400., height=260., expand=2)     # rows: on, Glass, frost
+    changed, value = host.frame(field(0), True)
+    assert changed and value is Presets
+    host.frame(field(0), False)
+    host.click(*field(2))
+    assert (Presets.on, Presets.Glass.frost) == (False, False)
+    assert host.result[1] is Presets
+    host.frame(editable=False)
+    host.click(*field(2))
+    assert Presets.Glass.frost is False
+    flush()
+    saved = path.read_text()
+    assert 'on = False' in saved and 'frost = False' in saved
+
+
+def test_a_class_that_is_not_kept_in_code_is_read_only(show):
+    class Plain:
+        on = True
+
+    host = show(Plain)
+    host.click(12, 10)
+    assert Plain.on is True
+    assert not host.result[0] and host.result[1] is Plain
 
 
 def typing(host):

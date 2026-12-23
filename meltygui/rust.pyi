@@ -27,6 +27,11 @@ def draw_button(input_value: str = ..., *, name: str = ..., key: str | int | tup
     call imgui.same_line() between buttons."""
 
 
+def draw_class(input_value: type | None = None, expand=1, editable=True, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Edit a @save(to_code=True) class in its Python file. Other classes display read-only.
+    Return (changed, original class)."""
+
+
 def draw_collection(input_value: object = ..., tree: Tree = None, expand=1, editable=True, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """Draw and edit a dict, or any value that is read by keys (core/rendering/keyed.py). `expand` is
     how many levels are open before the user opens or closes any; `editable=False` shows the values

@@ -1,11 +1,11 @@
 # Relative styles
 
 Apply a look around a call. Keep its controls outside the scope so you
-can always edit the result. This example writes preset edits into its own
-Python file. Try it in a scratch script.
+can always edit the result. Dragging a field in this example edits the
+corresponding literal in `Dusk` in the Python file.
 
 ```python
-from meltygui import Source, columns, os_window, save, style
+from meltygui import columns, os_window, save, style
 from meltygui.rust import draw_any
 
 
@@ -14,9 +14,6 @@ class Dusk:
     radius = 3
     font_size = 2
     background = (0.04, 0.08, 0.16)
-
-
-dusk = Source(Dusk)
 
 
 @save
@@ -28,7 +25,7 @@ class Camera:
 def studio():
     controls, preview = columns(2)
     with controls:
-        draw_any(dusk)
+        draw_any(Dusk)
     with preview, style(Dusk):
         draw_any(Camera.settings, expand=1)
 ```

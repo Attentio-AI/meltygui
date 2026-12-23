@@ -24,6 +24,7 @@ CORE = {
 VIEWS = {
     'draw_bool': 'meltygui.view.common.value_view',
     'draw_button': 'meltygui.view.common.button_view',
+    'draw_class': 'meltygui.view.common.class_view',
     'draw_collection': 'meltygui.view.common.dict_view',
     'draw_color': 'meltygui.view.common.color_picker_view',
     'draw_color_picker': 'meltygui.view.common.color_picker_view',

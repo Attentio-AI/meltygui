@@ -18,13 +18,22 @@ goes for a Python interface you can type from memory.
 
 ## Start with the interfaces
 
-Sketch what the person does and write the code you wish you could call.
-For instance, you want to tune the spacing in a running inspector and see
-all its controls respond. Try this in a scratch file. Editing the
-preset writes back to that file.
+**Write MeltyGUI client code anticipating how the framework will work.
+Write it like you believe in where MeltyGUI is going.**
+
+Start with the gesture and write the Python you want to use. If that
+call falls short, it tells us what to improve in the framework.
+
+In Style Studio, the person dragging a control is the author of the
+Python file. Dragging a margin is another way of typing a number into
+that file. Git already keeps its history. Better undo and comparison
+tools can grow out of using the inspector. The app can edit the source
+directly today.
+
+For example, tune the spacing of the camera controls while you use them.
 
 ```python
-from meltygui import Source, columns, os_window, save, style
+from meltygui import columns, os_window, save, style
 from meltygui.rust import draw_any
 
 
@@ -32,9 +41,6 @@ from meltygui.rust import draw_any
 class Dusk:
     margin = 2
     background = (0.12, 0.04, 0.18)
-
-
-dusk = Source(Dusk)
 
 
 @save
@@ -46,7 +52,7 @@ class Camera:
 def inspector():
     controls, preview = columns(2)
     with controls:
-        draw_any(dusk)
+        draw_any(Dusk)
     with preview, style(Dusk):
         draw_any(Camera.settings, expand=1)
 ```

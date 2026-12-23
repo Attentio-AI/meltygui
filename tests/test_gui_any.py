@@ -1,6 +1,7 @@
 """`draw_any` routing and the row model of `draw_collection`: no window needed."""
 import collections
 import dataclasses
+import enum
 import random
 import types
 
@@ -9,7 +10,7 @@ import pytest
 from meltygui.core.rendering import gui_any, keyed
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.shaped import Shaped
-from meltygui.view.common import dict_view, value_view
+from meltygui.view.common import class_view, dict_view, value_view
 from meltygui.view.common.dict_view import Rows
 
 
@@ -95,6 +96,17 @@ def test_registration_makes_a_gui_view_and_rejects_other_keys(registry):
     assert mine.__gui__ and default_for(1j) is mine
     with pytest.raises(TypeError):
         is_default_for(3)
+
+
+def test_a_class_goes_to_the_class_view_until_an_app_registers_its_own(registry):
+    class Plain:
+        pass
+
+    for value in (Plain, int, Camera, enum.Enum):               # (an Enum class is a value of its metaclass)
+        assert default_for(value) is class_view.draw_class
+    assert default_for(Plain()) is value_view.draw_value
+    mine = is_default_for(type)(view('mine'))
+    assert default_for(Plain) is mine and default_for(enum.Enum) is mine
 
 
 def naive(value, depth, path, rows, expand, flipped):
