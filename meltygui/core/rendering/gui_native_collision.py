@@ -72,8 +72,6 @@ class NativeCollision:
                 if abs(graph.position(far)-pairs[axis][1])>1e-6:
                     self.contacts(True)
                     graph.solve(far,pairs[axis][1],[near])
-                    if mode=='walls' and abs(graph.position(far)-pairs[axis][1])>1e-6:
-                        raise ValueError('fixed native allocation cannot satisfy the retained minimum spans')
                     self.contacts(False)
                     graph.end_drag()
         for axis,graph in enumerate(geometry.axes):
@@ -81,6 +79,12 @@ class NativeCollision:
             graph.replace_cells(1,[(near,far,1.,8192.)])
         self.move_policy(bool(geometry.gesture and geometry.gesture['move']))
         for node in tuple(geometry.frames):self.connect(node)
+        if mode=='walls' and self.hosted and (changed_mode or pairs!=self.last):
+            # Resize the content from its own edge. Below its minimum the
+            # surface can keep shrinking without displacing the root.
+            for frame in self._roots():
+                for graph,(start,end),(_,limit) in zip(geometry.axes,frame,pairs):
+                    if graph.position(end)!=limit:graph.solve(end,limit,[start])
         self.last=pairs
         for axis,items in enumerate(pending):
             for index,amount in items:
@@ -108,7 +112,10 @@ class NativeCollision:
                 gap=0. if axis==0 else geometry.inset+geometry.cache.graph.rect(node)[1]
                 fills=self.hosted or (abs(graph.position(a)-graph.position(n)-gap)<FILLS
                                       and abs(graph.position(f)-graph.position(b))<FILLS)
-                graph.replace_cells(serial+2*10**9,[(n,a,gap,gap),(b,f,0.,0.)] if fills else [])
+                cells=[(n,a,gap,gap)] if fills else []
+                if fills and not (self.hosted and self.mode=='walls'):
+                    cells.append((b,f,0.,0.))
+                graph.replace_cells(serial+2*10**9,cells)
         elif info['portal']:
             outer=geometry.windows.get(node)
             if outer:
@@ -126,8 +133,17 @@ class NativeCollision:
         if not info['parent'] and not info['portal']:
             for graph in geometry.axes:graph.replace_cells(geometry.frames[node][0]+2*10**9,[])
 
+    def _roots(self):
+        geometry=self.geometry
+        for node in geometry.cache.root_ids:
+            if node in geometry.frames and not geometry.cache.graph.is_portal(node):
+                yield geometry.frames[node][1]
+
     def walls(self,axis):
-        return list(self.screen[axis] if self.mode!='walls' else self.pairs[axis])
+        if self.mode!='walls':return list(self.screen[axis])
+        held=list(self.pairs[axis])
+        if self.hosted:held.extend(frame[axis][1] for frame in self._roots())
+        return held
 
     def pointer_origin(self):
         if self.os_frame is not None:
@@ -170,6 +186,13 @@ class NativeCollision:
         unchanged=stamp==self.committed
         if not unchanged:
             pairs=tuple(tuple(g.position(e) for e in p) for g,p in zip(geometry.axes,self.pairs))
+            if self.mode=='walls' and pairs!=self.last:
+                # Both a contraction and a new layout can leave content at its
+                # minimum past the surface. Only the native edges stay put.
+                for graph,edges,solved,bounds in zip(geometry.axes,self.pairs,pairs,self.last):
+                    if solved!=bounds:graph.set_positions(dict(zip(edges,bounds)))
+                pairs=self.last
+                stamp=(geometry.changes[0],geometry.axes[0].mutations,geometry.axes[1].mutations,self.os_frame)
             geometry.offset=self.origin(tuple(p[0] for p in pairs))
         if geometry.frames:
             graph=geometry.cache.graph
@@ -180,6 +203,8 @@ class NativeCollision:
                 if unchanged and rooted.get(node)==graph.rect(node):continue
                 if node in geometry.frames and not graph.is_portal(node):
                     x,y,w,h=geometry.frame_rect(node)
+                    if self.mode=='walls' and self.hosted:
+                        w,h=min(w,self.last[0][1]-x),min(h,self.last[1][1]-y)
                     rect=(x-geometry.offset[0],y-geometry.offset[1],max(1.,w),max(1.,h))
                     graph.allocate(node,rect)
                     value,args=geometry.cache.invocations[node]

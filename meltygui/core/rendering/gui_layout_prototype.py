@@ -520,7 +520,16 @@ class GuiGeometry:
         graph = self.axes[axis]
         layout = self.layouts.get(identity)
         if layout is None or layout.keys!=keys or (layout.edges[0],layout.edges[-1])!=pair:
-            if layout is not None: self.remove_layout(identity)
+            if layout is not None:
+                self.remove_layout(identity)
+                # Refit a clipped root before seeding the replacement split
+                # from space that only the old minima required.
+                if self.native and self.native.hosted and self.native.mode=='walls':
+                    root=self._frame_owner(owner)
+                    if root in self.cache.root_ids:
+                        start,end=self.frames[root][1][axis]
+                        limit=self.native.last[axis][1]
+                        if graph.position(end)>limit:graph.solve(end,limit,[start])
             serial = self._id()
             a, b = map(graph.position,pair)
             weights = values(sizes, None)
@@ -736,6 +745,12 @@ class GuiGeometry:
         cross = self.axes[1-layout.axis]
         a,b = (along.position(e) for e in layout.edges[index:index+2])
         c,d = (cross.position(e) for e in layout.cross)
+        # A nested split can overflow the root. Sibling rows or columns
+        # spanning the surface still fill just the visible cross axis.
+        if (self.native and self.native.hosted and self.native.mode=='walls'
+                and layout.owner in self.cache.root_ids
+                and layout.cross==self.frames[layout.owner][1][1-layout.axis]):
+            d=min(d,self.native.last[1-layout.axis][1])
         x,y,w,h = (a,c,b-a,d-c) if layout.axis==0 else (c,a,d-c,b-a)
         p=layout.padding
         return x+p,y+p,max(0.,w-2*p),max(0.,h-2*p)

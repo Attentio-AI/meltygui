@@ -484,9 +484,79 @@ def test_capability_loss_cancels_gesture_and_becomes_fixed_boundary():
         g.drag(layouts['main'],1,900,token=20)
         assert g.axes[0].position(native.pairs[0][1])==400
         assert g.axes[0].position(layouts['main'].edges[1])==330
-        with pytest.raises(ValueError,match='fixed native allocation'):
-            native.observe((((0,100),(0,200)),((0,1200),(0,900)),'walls',None,((),())))
+        native.observe((((0,100),(0,200)),((0,1200),(0,900)),'walls',None,((),())))
+        assert g.axes[0].position(native.pairs[0][1])==100
+        assert layouts['main'].sizes()==[70,70]
     finally:cache.close()
+
+
+@pytest.mark.parametrize('axis',[0,1])
+@pytest.mark.parametrize('initial',[900,410])
+def test_fixed_surface_clips_nested_panes_at_their_minima(axis,initial):
+    from types import SimpleNamespace
+    from meltygui import columns, gui, rows
+    from meltygui.core.rendering.gui_prototype import _window
+    from meltygui.core.rendering.gui_window_prototype import _GuiWindow
+
+    host=_GuiWindow(graphics=False)
+    token=_window.set(host)
+    geometry=host.cache.geometry
+    split,stack=(columns,rows) if axis==0 else (rows,columns)
+    sent=[]
+    adapter=SimpleNamespace(prototype_commit=sent.append)
+    drawn=[]
+    header=[]
+
+    @gui
+    def toolbar(width,height):
+        header.append((width,height)[axis])
+
+    @gui
+    def root(input_value):
+        with stack(2,padding=0) as frame:
+            with frame.cell(0):toolbar()
+            with frame.cell(1):
+                if input_value==3:
+                    split(3,sizes=(210,None,92),mins=(120,230,92),fixed=(None,None,92))
+                else:
+                    drawn.append(split(input_value,mins=112).sizes())
+
+    def draw(span,count=3):
+        w,h=(span,320) if axis==0 else (320,span)
+        bounds=((20,20+w),(30,30+h))
+        adapter.prototype_snapshot=lambda:(bounds,((0,1200),(0,1200)),'walls',1,((),()))
+        sent.clear()
+        host.solve_native(adapter)
+        with host.cache.frame():root(count,width=w,height=h)
+        host.cache.flush()
+        native=geometry.native
+        assert native.last==bounds
+        node=next(iter(host.cache.root_ids))
+        assert geometry.frame_rect(node)[:2]==(20,30)
+        assert host.cache.graph.rect(node)==(0,0,w,h)
+        frame=next(layout for layout in geometry.layouts.values() if layout.axis!=axis)
+        assert geometry.cell_rect(frame,0)[:2]==(20,30)
+        assert header[-1]==span
+        assert all(pair==bounds for pair in sent)
+        assert tuple(map(geometry.axes[axis].position,native.pairs[axis]))==bounds[axis]
+        panes=next(layout for layout in geometry.layouts.values() if layout.axis==axis)
+        return panes.sizes()
+
+    try:
+        for span in (initial,660,410,410,900):
+            left,middle,right=draw(span)
+            assert left>=120 and middle>=230 and right==92
+            assert left+middle+right==max(span,442)
+        for count in (2,5,2):
+            sizes=draw(410,count)
+            assert sizes==[max(410/count,112)]*count
+            assert drawn[-1]==sizes
+        for span in (900,410,310,380,550,900):
+            sizes=draw(span,5)
+            assert min(sizes)>=112 and sum(sizes)==max(560,span)
+    finally:
+        _window.reset(token)
+        host.close()
 
 
 def test_replacing_outer_edges_rebuilds_borrowed_nested_layout():
