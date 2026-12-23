@@ -119,7 +119,6 @@ class Surface:
     active = None
     owner_window = None     # app.py's hidden share-group root
     owner_context = None    # the imgui context that owns the font atlas
-    _presentation_feedback = None
     app_id = 'meltygui'
     session = None            # the AppSession app.py loaded (app_session.py), if any
 
@@ -392,12 +391,6 @@ class Surface:
     def _frame(self):
         self.activate()
         frame_started = self.fps_counter.frame_started()
-        if self._presentation_feedback is None:
-            self._presentation_feedback = (glfw.is_native_window(self.window)
-                                           and self.window.backend.presentation is not None)
-            if self._presentation_feedback:
-                counter = self.fps_counter
-                glfw.set_presentation_callback(self.window, lambda _, start, shown: counter.presented(start, shown))
         if glfw.window_should_close(self.window):
             # The window's ×, the compositor's close and set_window_should_close
             # all land here; a window's on_close may decline (and hide instead).
@@ -440,8 +433,7 @@ class Surface:
                       flush=True)
             raise
         self.remember_size()
-        # Without presentation feedback the closest observable event is a completed swap.
-        self.fps_counter.frame_finished(frame_started, swapped=not self._presentation_feedback and not self.held)
+        self.fps_counter.frame_finished(frame_started)
         self.frames += 1
         if self.frames == 2 and not Melty.cache.enabled:
             Melty.cache.set_enabled(True)

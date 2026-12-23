@@ -262,7 +262,7 @@ def test_too_narrow_for_badge_or_fps_keeps_the_controls_clear(bar, monkeypatch):
     monkeypatch.setattr(Toggles, 'show_fps', True)
     monkeypatch.setattr(gui_titlebar.window_api, 'presentation_latency_ms', lambda: None)
     monkeypatch.setattr(Melty, 'font_mgr', None)
-    gui_titlebar.draw(bar.surface, bar.list, SimpleNamespace(frame_ms=4.2, fps=120., potential=407.))
+    gui_titlebar.draw(bar.surface, bar.list, SimpleNamespace(frame_ms=4.2, fps=120.))
     assert [call.args[3] for call in bar.list.add_text.call_args_list] == ['-', 'x']
 
 
@@ -288,9 +288,9 @@ def test_fps_readout_shares_the_bars_draw_list(bar, monkeypatch):
     overlay = Mock()
     monkeypatch.setattr(Melty, 'overlay_top_channel', overlay)
     monkeypatch.setattr(Melty, 'font_mgr', None)
-    gui_titlebar.draw(bar.surface, bar.list, SimpleNamespace(frame_ms=4.2, fps=120., potential=407.))
+    gui_titlebar.draw(bar.surface, bar.list, SimpleNamespace(frame_ms=4.2, fps=120.))
     overlay.assert_not_called()
     texts = [call.args[3] for call in bar.list.add_text.call_args_list]
-    assert texts[-3:] == ['120 fps', '407 potential', '4.2 ms']
+    assert '120 fps' in texts and '4.2 ms' in texts
     pill = bar.list.add_rect_filled.call_args_list[-1].args
     assert pill[2] <= BUTTONS[0][2][0]            # ends before the right group

@@ -51,30 +51,6 @@ def test_the_period_is_the_outputs_never_measured_from_the_frames():
     assert backend.period(window) == .004
 
 
-def test_presentation_fps_counts_only_distinct_displayed_frames():
-    from meltygui.core.diagnostics.fps_counter import FpsCounter
-
-    backend, window = backend_with_window()
-    counter = FpsCounter()
-    backend.set_presentation_callback(window, lambda _, start, shown: counter.presented(start, shown))
-
-    def show(second, ms):
-        backend.feedbacks[1] = window, second + ms / 1000 - .004, None
-        backend.presented(1, 0, second, ms * 1000000, 10000000, 0, 0, 0)
-
-    show(10, 0)
-    assert counter.fps == 0
-    show(10, 10)
-    show(10, 10)
-    backend.feedbacks[2] = window, 10.016, None
-    backend.discarded(2)
-    show(10, 30)
-    assert abs(counter.fps - 2 / .030) < .001
-    show(40, 0)
-    show(40, 20)
-    assert abs(counter.fps - 50) < .001
-
-
 def clock(backend):
     return time.clock_gettime(backend.clock)
 

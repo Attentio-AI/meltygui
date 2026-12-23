@@ -691,8 +691,9 @@ FPS_PILL_COLOR = (0.0, 0.0, 0.0, 0.55)
 FPS_TEXT_COLOR = (0.42, 0.46, 0.42)
 
 
-# Reserve each field's widest value so the readout stays still as digits change.
-FPS_LABEL_TEMPLATE = "0000 fps", "0000 potential", "000.0 ms", "Present 000.0 ms"
+# The widest label the readout can show: the pill is sized to it once, so
+# neither the pill nor the text moves as digits change.
+FPS_LABEL_TEMPLATE = "0000 fps  000.0 ms"
 
 
 def _close_window(window):
