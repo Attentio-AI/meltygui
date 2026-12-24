@@ -11,7 +11,7 @@ import pytest
 from meltygui.core.rendering import gui_any, keyed
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.shaped import Shaped
-from meltygui.view.common import class_view, dict_view, value_view
+from meltygui.view.common import class_view, dict_view, function_locals_view, value_view
 from meltygui.view.common.dict_view import Rows
 
 
@@ -110,6 +110,13 @@ def test_a_class_goes_to_the_class_view_until_an_app_registers_its_own(registry)
     assert default_for(Plain) is mine and default_for(enum.Enum) is mine
 
 
+def test_a_function_goes_to_its_locals_view_until_an_app_registers_its_own(registry):
+    assert default_for(view) is function_locals_view.draw_function_locals
+    assert default_for(len) is value_view.draw_value            # (no Python function: nothing to read)
+    mine = is_default_for(types.FunctionType)(view('mine'))
+    assert default_for(view) is mine
+
+
 def test_a_class_is_read_and_written_by_its_own_fields():
     class Look:
         radius = 6
@@ -132,7 +139,7 @@ def test_a_class_is_read_and_written_by_its_own_fields():
     rows = Rows(Look, 2, ())
     shown = rows.window(0, 9)
     assert [(node.depth, node.keys[index]) for _, node, index in shown] == \
-        [(0, 'radius'), (0, 'sizes'), (1, 'gap'), (0, 'Glass'), (1, 'blur')]
+        [(0, 'radius'), (0, 'sizes'), (1, 'gap'), (0, 'Glass'), (1, 'blur'), (0, 'area'), (1, 'parameters'), (1, 'locals')]
     for (_, node, index), value in zip(shown, (9, None, 4, None, 5)):
         if value is not None:
             node.put(node.keys[index], value)

@@ -47,7 +47,7 @@ from meltygui.core.rendering.shaped import Shaped, best_match
 # (They are imported at the first `draw_any`, which is what runs their `@is_default_for`.)
 BUILT_IN = ('meltygui.view.common.value_view', 'meltygui.view.common.dict_view',
             'meltygui.view.common.color_picker_view', 'meltygui.view.common.enum_view',
-            'meltygui.view.common.class_view')
+            'meltygui.view.common.class_view', 'meltygui.view.common.function_locals_view')
 NAMES = {}         # name -> view
 SHAPES = {}        # Shaped -> view
 TYPES = {}         # type -> view

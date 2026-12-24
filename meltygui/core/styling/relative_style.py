@@ -77,8 +77,8 @@ MISSING = object()
 # What tells two rules apart (`kept`) -> the one function that is asked for all that are the same.
 # It holds no rule: one goes when the last style, pushed row or view that held it does (`gone`).
 RULES = weakref.WeakValueDictionary()
-# The addresses of the rules whose end is told to the binding (`gone`).
-WATCHED = set()
+# Keep the previous key so a live function edit can retire it in constant time.
+WATCHED = {}
 # The rules that take no weak reference: held for good, so that no other rule gets their address.
 PINNED = {}
 
@@ -390,18 +390,38 @@ def kept(rule):
     if address not in WATCHED and address not in PINNED:
         try:
             weakref.finalize(rule, gone, address).atexit = False
-            WATCHED.add(address)
+            WATCHED[address] = None
         except TypeError:
             PINNED[address] = rule
     if key is not None:
         RULES[key] = rule
+        WATCHED[address] = key
     return rule
 
 
 def gone(address):
     """The rule at `address` was freed. The binding keeps answers by that address, and the next
     rule made may get it: its answers are dropped (meltygui-imgui: `forget_style`)."""
-    WATCHED.discard(address)
+    WATCHED.pop(address, None)
+    forget_answers(address)
+
+
+def rule_edited(rule):
+    """The function kept its identity. Drop the old code's cache entry and repaint its users."""
+    address = id(rule)
+    if address not in WATCHED:
+        return
+    key = WATCHED[address]
+    if key is not None:
+        RULES.pop(key, None)
+        WATCHED[address] = None
+    ANSWERS.pop(rule, None)
+    forget_answers(address)
+    for surface in tuple(SURFACES):
+        surface.turn(rule, 0)
+
+
+def forget_answers(address):
     forget = getattr(sys.modules.get('meltygui_imgui'), 'forget_style', None)
     if forget is not None:
         forget(address)

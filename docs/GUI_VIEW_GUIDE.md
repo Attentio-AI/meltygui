@@ -97,6 +97,7 @@ expressions within an app.
 | Inspect and edit code | `draw_any(source)`, `draw_editor(source)` on the same [Source](NATIVE_EDITOR.md) |
 | Compare editable revisions | [`draw_diff(before, after)`](DIFF_PAIR.md) with two Source objects |
 | Pick a color | `draw_color(rgb)` for a chip, `draw_color_picker(rgb)` for the field |
+| Inspect a Python function or a static method | `draw_any(f)` or `draw_function_locals(f)` |
 | Trigger an action | `draw_button("Run", width=None)`, `draw_function(f)` for a fast function with editable arguments |
 | Paint a background | `draw_texture("grid", scale=24.0)` before the content |
 | Apply glass, shadow or blur | Import `effects` and `style` from `meltygui`. Wrap a fill in [`with style(effect=effects.glass):`](GUI_STYLING.md#effects) |
@@ -107,6 +108,9 @@ above `@gui` to register a default. See [the dispatcher](../meltygui/core/render
 and [value views](../meltygui/view/common/value_view.py). A tuple of three
 floats can draw as a color. Keep the default [HDR picker](HDR_PORTABILITY.md).
 
+Expand a static method under `draw_any(StylePresets)` to see its
+`parameters` and `locals`. Dragging a local literal changes the running
+function for this session. Inspecting it does not call the function.
 For a fast callable, `ran, _, form = draw_function(f, return_extras=True)`
 also returns the form's state. Read `form.result` when `ran` is true.
 See [the function example](../examples/gui_function.py).

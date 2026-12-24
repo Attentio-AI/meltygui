@@ -6,7 +6,7 @@ from editor_host import Host
 from meltygui.core.rendering import gui_any
 from meltygui.core.rendering.gui_any import draw_any, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common import class_view, dict_view
+from meltygui.view.common import class_view, dict_view, function_locals_view
 from meltygui.view.common.dict_view import GAP, Tree
 from meltygui.view.common.value_view import LEAD
 
@@ -396,6 +396,56 @@ def test_class_in_a_collection_expands_as_a_branch(show):
     host = collection(show, {'options': Options}, expand=2)
     host.click(*field(1))
     assert Options.on is False and host.tree.rows.count == 2
+
+
+FUNCTIONS = '''class Presets:
+    class Glass:
+        test = 1
+
+        @staticmethod
+        def background(parent, delta):
+            lit = True
+            return parent + delta if lit else 0.0
+
+
+def scaled(value, flip=False):
+    on = True
+    return (-value if flip else value) if on else 0
+'''
+
+
+def test_a_function_is_edited_in_memory_with_the_rows_of_its_source(show, tmp_path, monkeypatch):
+    from meltygui.model.function_model import live
+
+    module, path = imported(tmp_path, monkeypatch, FUNCTIONS, 'live_functions')
+    scaled = module.scaled
+    assert gui_any.default_for(scaled) is function_locals_view.draw_function_locals
+    live(scaled)                                                # outside a frame the file is waited for
+    host = show(scaled, width=400., height=260., expand=2)      # rows: parameters, value, flip, locals, on
+    changed, value = host.frame(field(2), True)
+    assert changed and value is scaled and scaled(3) == -3
+    host.frame(field(2), False)
+    host.click(*field(4))
+    assert module.scaled is scaled and scaled(3) == 0
+    host.frame(editable=False)
+    host.click(*field(4))
+    assert scaled(3) == 0 and path.read_text() == FUNCTIONS
+
+
+def test_a_static_method_is_a_branch_of_its_class(show, tmp_path, monkeypatch):
+    from meltygui.model.function_model import live
+
+    module, path = imported(tmp_path, monkeypatch, FUNCTIONS, 'live_functions')
+    Presets, background = module.Presets, module.Presets.Glass.background
+    live(background)
+    # rows: Glass, test, background, parameters, parent, delta, locals, lit
+    host = show(Presets, width=400., height=260., expand=4)
+    assert background(1, 2) == 3
+    changed, value = host.frame(field(7), True)
+    assert changed and value is Presets
+    host.frame(field(7), False)
+    assert Presets.Glass.background is background and background(1, 2) == 0.0
+    assert path.read_text() == FUNCTIONS
 
 
 def test_a_class_that_cannot_be_written_is_read_only(show):

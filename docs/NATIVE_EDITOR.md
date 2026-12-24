@@ -72,6 +72,7 @@ the scope. `scope.file` is its full document.
 | --- | --- |
 | File-backed Source edit | A splice updates the shared text. The I/O worker writes through to the file and coalesces pending versions. |
 | Property edit through `Source(Dusk)` | The tree also updates the corresponding live class assignment and saved baseline. |
+| `draw_any(f)` on a Python function | Edits the running function in memory. Pass `Source(f)` explicitly to edit the text on disk. |
 | `draw_any(Dusk)` or direct Python assignment | Changes the [live class](DESIGN.md#start-with-the-interfaces). Undecorated classes stay in memory. |
 | `@save(to_code=True)` | Checkpoint or clean exit writes changed literals over their previous locations. A competing edit to the same default is left alone and reported. |
 | Ordinary `@save` | Class values go into a pickle beside the module, or the path supplied to `@save`. A new field keeps its default. A broken store is set aside. |

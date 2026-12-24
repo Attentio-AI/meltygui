@@ -12,7 +12,7 @@ glass = _effect("""
     vec4 bg = behind(q + n * bend * rim * rim, blur);
     float highlight = pow(abs(dot(n, vec2(0.6, 0.8))), 5.0);
     return mix(bg, color, frost) + vec4(vec3(highlight * rim * shine), 0.0);
-""", blur=8., frost=0.1, bend=16., bevel=24., zoom=1., shine=0.3)
+""", blur=8., frost=0.1, bend=3., bevel=3., zoom=1., shine=0.3)
 
 
 shadow = _effect("""

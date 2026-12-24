@@ -283,6 +283,50 @@ def test_class_style_assignment_wakes_only_its_cached_users(mode, rules, typefac
     assert len(runs) == 1 and runs[0][1] >= 8
 
 
+def test_dragging_a_static_method_local_repaints_the_cached_preview(typeface, monkeypatch):
+    from meltygui import Source, gui, imgui
+    from meltygui.core.runtime.toggles import Toggles
+    from meltygui.rust import draw_any
+
+    class Glass:
+        @staticmethod
+        def background(parent, delta):
+            offset = 0.3344
+            return parent + delta + offset
+
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
+    source = Source(Glass.background)
+    assert source['locals']['offset'] == 0.3344
+    original = Glass.background
+
+    @gui
+    def preview(cache=None):
+        RAN.append('preview')
+        NODES['preview'] = cache.current
+        with style(Glass):
+            imgui.get_window_draw_list().add_rect_filled(0, 0, 40, 40, (.2, .2, .2))
+
+    def app():
+        draw_any(Glass, expand=4, left=0, top=0, width=400, height=260)
+        preview(left=410, top=0, width=50, height=50)
+
+    host = typeface(app)
+    host.settle()
+    cache = host.cache
+    before = raster(cache, NODES['preview'])[20, 20, 0]
+    controls = [n for n, (v, _) in cache.invocations.items() if type(v) is float and v == .3344]
+    assert len(controls) == 1
+    x, y = cache.graph.convert_point((15., 10.), source=controls[0])
+    host.step(position=(x, y), down=True)
+    host.step(position=(x + 120, y), down=True)
+    host.step(position=(x + 120, y), down=False)
+    host.settle()
+    assert Glass.background is original and original(0., 0.) > .3344
+    assert source['locals']['offset'] == .3344
+    assert raster(cache, NODES['preview'])[20, 20, 0] > before
+    assert host.step() == []
+
+
 def test_class_style_unchanged_values_and_retired_block_do_not_wake(rules, typeface):
     from meltygui import gui, imgui
     from meltygui.core.windowing import glfw_utils

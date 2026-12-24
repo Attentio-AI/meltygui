@@ -243,6 +243,7 @@ dragging. A lens can only sample earlier pixels in its own pass.
 
 | What changed | When the runtime sees it |
 | --- | --- |
+| A local literal edited in a static style method | The views using that rule redraw with the updated function. |
 | A value read by an ordinary colour, margin or font rule | When the rule comes into force again, for example on a block push or view run. An unrelated global write does not schedule that run. |
 | A block's `inside` rule | An active block's table is checked as frames arrive. A changed answer schedules the owning body. A decorator's table rule is checked as its view begins. |
 | An effect parameter | The surface checks live values on frames. A changed value can replay the graphics without running the view body. A changed `reach` reruns the view to rebuild geometry. |

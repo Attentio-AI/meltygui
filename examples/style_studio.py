@@ -53,37 +53,40 @@ rim = meltygui.effect("""
 @save(to_code=True)
 class StylePresets:
     class Ours:
-        margin = 10
-        outline = -6
-        radius = 9
+        margin = 3
+        outline = 3
+        radius = 16
 
         @staticmethod
         def background(parent, delta):
-            offset = 0.1
+            offset = 0.09
             return parent + delta + offset
 
     class Plain:
         background = (0.0, 0.0, 0.0)
-        font_size = 0
+        font_size = 51
 
     class Glass:
-        # @staticmethod
-        # def background(parent, delta):
-        #     offset = 0.3344
-        #     return parent + delta + offset
+        test = 69
+        effect = meltygui.effects.glass(blur=18.0678723869745, frost=0.4105, bend=0.5222, bevel=0.93416536,
+                                        zoom=1.238674752, shine=0.13)
 
-        effect = meltygui.effects.glass(blur=19.6817781993186, frost=0.0005, bend=0.5222, bevel=0.93416536, zoom=1.0304, shine=0.07)
+        @staticmethod
+        def background(parent, delta):
+            offset = 0.01
+            return parent + delta + offset
+
 
     class Frost:
-        radius = 18
-        effect = meltygui.effects.glass(blur=14., frost=0.18, bend=8., bevel=26., zoom=1., shine=0.3)
+        radius = 28
+        effect = meltygui.effects.glass(blur=10.99364, frost=0.43, bend=8., bevel=26., zoom=1., shine=0.3)
 
     class Prism:
-        radius = 18
+        radius = 55
         effect = meltygui.effects.glass(blur=0., frost=0.09, bend=28., bevel=26., zoom=1.45, shine=0.3)
 
     class Blur:
-        effect = meltygui.effects.blur(radius=8.)
+        effect = meltygui.effects.blur(radius=10.32)
 
     class Shadow:
         effect = meltygui.effects.shadow(offset=(0., 6.), blur=12., strength=0.35, tint=(0., 0., 0.), reach=32.)
@@ -114,7 +117,7 @@ class StylePresets:
         effect = gloss(shine=0.025)
 
     class Dusk:
-        background = tone((0.216, 0.208, 0.294), brightness=0., saturation=0.)
+        background = tone((0.016, 0.008, 0.094), brightness=0., saturation=0.)
         font_color = (0.45, 0.45, 0.55)
         weight = 41
         radius = (14, 26, 17, 18)
@@ -142,8 +145,9 @@ class SampleData:
 
 STYLE_SOURCE = Source(StylePresets)
 PRESETS = tuple(name for name, value in vars(StylePresets).items() if isinstance(value, type))
-SAMPLES = ("Data", "Tree", "Cards", "Form", "Entry Points")
-
+SAMPLES = ("imgui.text", "Data", "Tree", "Cards", "Form", "Entry Points")
+entry_points_path = Path.home() / "Desktop/entry-points/main.py"
+draw_entry_points = meltygui.gui_module(entry_points_path, height=None) if entry_points_path.is_file() else None
 
 @save
 class Studio:
@@ -153,52 +157,50 @@ class Studio:
 
 
 @os_window(initial={"width": 800, "height": 600})
-def style_studio():
+def style_studio(width, height):
     with columns(2) as (style_edit, preview):
         with style_edit, style(StylePresets.Ours):
-            draw_any(STYLE_SOURCE)
+            draw_any(StylePresets)
         with preview:
+            if Studio.background:
+                _, top = imgui.get_cursor_screen_pos()
+                draw = imgui.get_window_draw_list()
+                with style(effect=silk):
+                    draw.add_rect_filled(0, top, width, height, (1., 1., 1.))
+                for x in range(24, int(width), 52):
+                    draw.add_line(x, top, x, height, (1., 1., 1., .24))
+                draw.add_rect_filled(0, top, width, height, (.04, .06, .12, .52))
+
             draw_preview()
 
 
 @gui
-def draw_preview(width=0., height=0.):
+def draw_preview():
     if Studio.view not in SAMPLES:
         Studio.view = "Data"
+
     _, Studio.view = draw_tabs(Studio.view, options=SAMPLES)
     _, Studio.layers = draw_tabs(Studio.layers, options=PRESETS, name="looks")
     _, Studio.background = imgui.checkbox("Background", Studio.background)
 
-    if Studio.background:
-        _, top = imgui.get_cursor_screen_pos()
-        draw = imgui.get_window_draw_list()
-        with style(effect=silk):
-            draw.add_rect_filled(0, top, width, height, (1., 1., 1.))
-        for x in range(24, int(width), 52):
-            draw.add_line(x, top, x, height, (1., 1., 1., .24))
-        draw.add_rect_filled(0, top, width, height, (.04, .06, .12, .52))
-
     with ExitStack() as stack:
         for name in Studio.layers:
             if name in PRESETS:
-                stack.enter_context(style(getattr(StylePresets, name)))
-        if Studio.view == "Data":
-            draw_any(SampleData.nested_data)
-        elif Studio.view == "Tree":
-            if SampleData.tree is None:
-                SampleData.tree = dependencies()
-            draw_any(SampleData.tree, expand=6, name="tree")
-        elif Studio.view == "Cards":
-            cards(SampleData.albums)
-        elif Studio.view == "Form":
-            form(SampleData.albums)
-        elif Studio.view == "Entry Points":
-            path = Path.home() / "Desktop/entry-points/main.py"
-            if path.is_file():
-                os.environ["ENTRY_POINTS_FLOAT"] = "0"
-                meltygui.gui_module(path)(name="Entry Points")
-            else:
-                imgui.text("Entry Points is unavailable on this computer.")
+                with style(getattr(StylePresets, name)):
+                    if Studio.view == "imgui.text":
+                        imgui.text("Hello, world!")
+                    if Studio.view == "Data":
+                        draw_any(SampleData.nested_data)
+                    elif Studio.view == "Tree":
+                        if SampleData.tree is None:
+                            SampleData.tree = dependencies()
+                        draw_any(SampleData.tree, expand=6, name="tree")
+                    elif Studio.view == "Cards":
+                        cards(SampleData.albums)
+                    elif Studio.view == "Form":
+                        form(SampleData.albums)
+                    elif Studio.view == "Entry Points":
+                        draw_entry_points(name="entrypoints")
 
 
 @gui(scroll=True)

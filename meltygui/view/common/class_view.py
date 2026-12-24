@@ -1,5 +1,6 @@
 """Edit the fields of a class on the class itself."""
 from enum import EnumMeta
+from types import FunctionType
 from weakref import WeakKeyDictionary
 
 from meltygui.core.rendering.gui_any import is_default_for
@@ -11,12 +12,17 @@ IMMUTABLE = 1 << 8  # Py_TPFLAGS_IMMUTABLETYPE
 SIZES = WeakKeyDictionary()
 
 
+def written(cls, name, value):
+    """Whether `value` is a class or function written in the body of `cls` under `name`."""
+    value = value.__func__ if isinstance(value, staticmethod) else value
+    return isinstance(value, (type, FunctionType)) and value.__qualname__ == f'{cls.__qualname__}.{name}'
+
+
 def names(cls):
-    """List public data and nested definitions, skipping descriptors and class aliases."""
+    """List public data and nested definitions, skipping descriptors and aliases."""
     namespace = vars(cls)
     keys = [name for name, value in namespace.items() if not name.startswith('_') and (
-        value.__qualname__ == f'{cls.__qualname__}.{name}' if isinstance(value, type)
-        else not callable(value) and not hasattr(value, '__get__'))]
+        written(cls, name, value) or not callable(value) and not hasattr(value, '__get__'))]
     SIZES[cls] = len(namespace), len(keys)
     return keys
 

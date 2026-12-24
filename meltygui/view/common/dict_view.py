@@ -53,6 +53,7 @@ from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
 from meltygui.view.common.class_view import draw_class, fields
+from meltygui.view.common.function_locals_view import coded, draw_function_locals
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
 
 GAP = 2.                         # space above and below a row's value
@@ -98,6 +99,8 @@ def branch_keys(value, view):
         return keyed(value.__class__)
     if view is draw_class:
         return fields(value)
+    if view is draw_function_locals:
+        return coded(value)
     return None
 
 
@@ -113,7 +116,7 @@ class Node:
     __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent', 'writable', 'live')
 
     def __init__(self, value, path, name, parent):
-        self.keyed = fields(value) if isinstance(value, type) else keyed(value.__class__)
+        self.keyed = fields(value) if isinstance(value, type) else coded(value) or keyed(value.__class__)
         if self.keyed is None:
             raise TypeError(f'draw_collection cannot read a {value.__class__.__name__} by keys: see keyed_as (core/rendering/keyed.py)')
         self.value, self.keys, self.open = value, self.keyed.keys(value), {}
