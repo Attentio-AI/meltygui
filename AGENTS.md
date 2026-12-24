@@ -10,6 +10,13 @@ question.**
 
 **Let me see how this tensor changes with respect to _____.**
 
+Lukas enjoys building the framework for its own sake, like hand carving a
+fine piece of furniture. He expects brisk progress and values the time it
+takes to get small details right. Make ideas quick to try and stay curious
+about where a discovery leads. Judge refinements by how they feel to use
+and how clearly the code expresses them. Don’t suggest moving on just
+because a detail has taken time. Let Lukas set the urgency.
+
 **Migration in progress.** Essential is the new desktop base. The legacy
 `draw_voxels` view has not been migrated from `@render_func` to `@gui`.
 There is no public `draw_voxels` in this checkout. `draw_editor` and
