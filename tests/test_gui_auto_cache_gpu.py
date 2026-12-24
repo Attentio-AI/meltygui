@@ -93,6 +93,37 @@ def test_reused_expensive_observation_promotes_without_body_execution(cache):
     assert not cache.gpu.is_raster(node) and cache.raster_policy.demotions==1
 
 
+def test_resized_child_draws_live_then_can_cache_again(cache):
+    from test_gui_collision_layout import scene
+
+    surface, _, calls, ids, _, _ = scene(graphics=True)
+    try:
+        node, root = ids['a'], ids['root']
+        surface.calibration.observe('replay', 1200, 1000, 2_000_000, view=node)
+
+        def reuse():
+            for _ in range(12):
+                surface.graph.request_composition(root)
+                surface.flush()
+
+        reuse()
+        assert surface.gpu.is_raster(node)
+        texture = surface.gpu.texture(node)
+        geometry = surface.geometry
+        geometry.pointer((200, 100), pressed=True, down=True)
+        geometry.pointer((250, 100), down=True)
+        surface.flush()
+        assert calls['a'] == 2 and surface.graph.rect(node)[2] == 240
+        reuse()
+        assert not surface.gpu.is_raster(node) and surface.gpu.is_raster(root)
+        geometry.pointer((250, 100), released=True)
+        reuse()
+        assert surface.gpu.is_raster(node) and surface.gpu.texture(node) == texture
+        assert calls['a'] == 2
+    finally:
+        surface.close()
+
+
 def test_one_draw_heavy_fill_is_measured_on_its_first_shared_replay(cache):
     from test_gui_calibration_gpu import collect
     ids={}

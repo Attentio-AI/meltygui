@@ -995,6 +995,18 @@ class RetainedGui:
         return event
 
     def _layout_begin(self, node):
+        gesture = self.geometry.gesture
+        if gesture and not gesture.get('move') and self._auto_cache and self.gpu:
+            # Replay changing inline views into their parent. Reallocating a
+            # raster for each new size costs more than the replay it replaces.
+            if 'redrawn' not in gesture:
+                gesture['redrawn'] = set()
+            gesture['redrawn'].add(node)
+            if self.gpu.is_raster(node) and self.graph.parent(node) and not self.graph.is_portal(node):
+                self.gpu.raster(node, False)
+                self.raster_policy.applied(node, False)
+                self.graph.request_composition(node)
+                self._track_capture(node)
         return self.geometry.begin(node)
 
     def _ensure_gpu(self):
@@ -1159,9 +1171,18 @@ class RetainedGui:
                 graph.request_composition(node)
                 self._track_capture(node)
         choose, costs, observed = self.raster_policy.choose, self.costs, self.calibration.views
+        gesture = self.geometry.gesture
+        redrawn = ()
+        if gesture and not gesture.get('move'):
+            # A host can flush several times. Changing representation after
+            # the first replay can force a second pass over the same frame.
+            if self._frame_started is not None and gesture.get('raster_frame') == self._frame_started:
+                return
+            gesture['raster_frame'] = self._frame_started
+            redrawn = gesture.get('redrawn', ())
         for observation in gpu.take_workloads(64):
             node = observation[0]
-            if node not in backgrounds:
+            if node in redrawn or node not in backgrounds:
                 continue
             # Only inline views participate in automatic raster selection.
             context = graph.raster_context(gpu, node)

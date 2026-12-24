@@ -684,7 +684,7 @@ def boxed(spaces, trail, spacing, forget):
 def told(trail, placed=0):
     """What the binding is told of a margin: its change from the written one, or None for no change.
     `placed` marks the sides already spent by Styles.lead at the call, x=1 and y=2."""
-    change = trail.styled - trail.written
+    change = trail.styled if trail.written is NO_SIDES else trail.styled - trail.written
     if placed:
         change = (0.0 if placed & 1 else change[0], 0.0 if placed & 2 else change[1], *change[2:])
     return tuple(change) if any(abs(side) > 1e-6 for side in change) else None
@@ -751,7 +751,7 @@ class Context:
     and font_color as ((layer id, entry), ...) each, or None), `spaces` the same for margins, `lettered` and
     `hierarchy`. `steps` remembers what each kind of call runs under."""
     __slots__ = ('layers', 'table', 'start', 'stamp', 'kids', 'steps', 'fills', 'ink', 'spaces', 'lettered', 'hierarchy',
-                 'effect', 'parent', 'fonts', '__weakref__')
+                 'effect', 'parent', 'fonts', 'letters', 'fixed_margin', 'fixed_items', '__weakref__')
 
     def __init__(self, layers, table, start=None, effect=None, parent=None):
         self.layers, self.table, self.start, self.effect = layers, table, start, effect
@@ -773,6 +773,13 @@ class Context:
                           for one in layers if one.background is not None or one.font_color is not None)
             self.fills = tones, fills[1], fills[2]
         self.spaces = tuple((one.id, one.margin) for one in layers if one.margin is not None)
+        # Numeric margins add the same offset to every item. Rules and stops
+        # still need the parent and the current spacing when the view runs.
+        self.fixed_margin = self.fixed_items = None
+        if self.spaces and not asks(self.spaces):
+            self.fixed_margin = fold(self.spaces, NO_TRAIL, NO_SIDES, space)
+            self.fixed_items = told(self.fixed_margin)
+        self.letters = {}
         self.lettered = any(one.lettered for one in layers)
         # Sizes and weights as the binding folds them per font (relative_style.h: FontRun::fold).
         self.fonts = tuple(tuple((one.id, getattr(one, name)) for one in layers if getattr(one, name) is not None)
@@ -1308,12 +1315,19 @@ def watch(cls):
 
 # --- Fonts -------------------------------------------------------------------------------------------
 
-def letters(layers, start):
+def letters(context, start):
     """What the binding is told of the fonts of a view or block beside the layers of sizes and
     weights (`Context.fonts`, which it folds per font): family, level rule, place and the font
     properties given here. The layers from `start` on come into force here. A rule or
     stops stay in force further in, so the nearest one before `start` is told too. `place`:
     where the layers here put their own text on the stops."""
+    # A style context is immutable. Resolve the family name against the live
+    # atlas on every call, since a previously missing font may now be ready.
+    cached = context.letters.get(start)
+    if cached is not None:
+        face, level, at, last = cached
+        return found(face), level, at, last
+    layers = context.layers
     here, before = layers[start:], layers[:start]
     face = next((one.font for one in reversed(here) if one.font is not None), None)
     if face is None:
@@ -1324,7 +1338,9 @@ def letters(layers, start):
     at = place(last['font_size'], last['weight'], last['font'], last['level'])
     if level is None:
         level = next((one.level for one in reversed(before) if callable(one.level)), None)
-    return found(face), level if callable(level) else None, at, last
+    level = level if callable(level) else None
+    context.letters[start] = face, level, at, last
+    return found(face), level, at, last
 
 
 def loose(context, opens, start=-1):
@@ -1339,7 +1355,7 @@ def loose(context, opens, start=-1):
     if not opens:
         binding.close_style_font()
         return
-    face, level, at, given = letters(context.layers, start)
+    face, level, at, given = letters(context, start)
     baked(binding)
     layers = context.fonts
     if context.ink:
@@ -1454,11 +1470,15 @@ def recorder(base):
             margin = items = None
             if spaces:
                 around = above.trail if above is not None else NO_TRAIL
-                asked = asks(spaces)
-                self.trail = fold(spaces, around, styles.gaps.get(node, NO_SIDES) if asked else NO_SIDES, space)
-                self.spacing = halves(owner.imgui) if asked else NO_SIDES
-                margin = told(self.trail, styles.led.get(node, 0))
-                items = self.inner(spaces)
+                if context.fixed_margin is not None:
+                    self.trail = context.fixed_margin if around is NO_TRAIL else fold(spaces, around, NO_SIDES, space)
+                    self.spacing = NO_SIDES
+                else:
+                    self.trail = fold(spaces, around, styles.gaps.get(node, NO_SIDES), space)
+                    self.spacing = halves(owner.imgui)
+                led = styles.led.get(node, 0)
+                items = self.inner(context)
+                margin = items if context.fixed_margin is not None and not led else told(self.trail, led)
             elif self.trail is not NO_TRAIL:
                 self.trail = NO_TRAIL
             if margin != self.edged or (margin is not None and self.scrolling != owner.graph.is_scrollable(node)):
@@ -1471,7 +1491,7 @@ def recorder(base):
                 if above is not None:
                     self.surround(above)
             if lettered or self.fonted:
-                face, level, at, _ = letters(context.layers, start)
+                face, level, at, _ = letters(context, start)
                 if lettered:
                     baked(owner.imgui)
                 # Sizes and weights are the context's layers, folded per font in the binding.
@@ -1500,14 +1520,14 @@ def recorder(base):
             if context.hierarchy:
                 owner.imgui.core._show_hierarchy(self, True)
 
-        def inner(self, spaces):
+        def inner(self, context):
             """What the binding is told for the margin of what the body lays out: the change of
             its items, which every box in it shares while the layers only add; else the rule
             that folds each box by its depth (`boxed`), made anew for the run so that a rule
             which reads a live value answers with it."""
-            if not asks(spaces):
-                return told(fold(spaces, self.trail, self.spacing, space))
-            return boxed(spaces, self.trail, self.spacing, self.styles().owner.imgui.forget_style)
+            if context.fixed_margin is not None:
+                return context.fixed_items
+            return boxed(context.spaces, self.trail, self.spacing, self.styles().owner.imgui.forget_style)
 
         def block(self, context, entered, other, opens):
             """A block opens or closes in the body that is running: the binding is told what
@@ -1531,9 +1551,9 @@ def recorder(base):
                     self.layers(*fills, running=True, font_color=context.ink)
             if entered.margin is not None:
                 spaces = context.spaces
-                if asks(spaces):
+                if spaces and context.fixed_margin is None:
                     self.spacing = halves(owner.imgui)
-                items = self.inner(spaces) if spaces else None
+                items = self.inner(context) if spaces else None
                 if items != self.items:
                     self.margins(items)
                     self.items = items
@@ -1541,14 +1561,14 @@ def recorder(base):
                 owner.imgui.core._show_hierarchy(self, bool(context.hierarchy))
             if entered.lettered:
                 if opens:
-                    face, level, at, _ = letters(context.layers, len(context.layers) - 1)
+                    face, level, at, _ = letters(context, len(context.layers) - 1)
                     baked(owner.imgui)
                     self.fonts(None, None, True, face, level, context.fonts)
                     self.font_open(entered.font_size is not None, entered.weight is not None, entered.font is not None,
                                    at is None and entered.level is not None, at)
                 else:
                     self.font_close()
-                    face, level, _, _ = letters(context.layers, len(context.layers))
+                    face, level, _, _ = letters(context, len(context.layers))
                     on = context.lettered
                     self.fonts(None, None, on, face, level, context.fonts if on else None)
             # (Last: an effect that fails as it opens leaves a block that closes as any other.)
@@ -1775,9 +1795,11 @@ class Styles:
             return
         imgui = self.owner.imgui
         around = ran[1].trail if ran[1] is not None else NO_TRAIL
-        own = halves(imgui) if asks(context.spaces) else NO_SIDES
-        change = fold(context.spaces, around, own, space)
-        change = change.styled - change.written
+        if context.fixed_margin is not None:
+            change = context.fixed_margin.styled
+        else:
+            trail = fold(context.spaces, around, halves(imgui), space)
+            change = trail.styled - trail.written
         across = change[0] if axes & 1 else 0.0
         down = change[1] if axes & 2 else 0.0
         if across or down:
@@ -1808,7 +1830,7 @@ class Styles:
             if scope is not None and scope.__class__ is not self.kind:
                 self.retake(node)
             again = True
-        if context.spaces and asks(context.spaces):
+        if context.spaces and context.fixed_margin is None:
             gap = halves(owner.imgui)
             if self.gaps.get(node) != gap:
                 self.gaps[node] = gap

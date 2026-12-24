@@ -143,10 +143,11 @@ class Program:
     app, or None}, filled as instances import; seconds: how long its last load took (None:
     never loaded), which decides where the next one runs (INLINE).
     """
-    __slots__ = ('code', 'parameters', 'first', 'blocks', 'probes', 'beside', 'seconds')
+    __slots__ = ('code', 'parameters', 'names', 'first', 'blocks', 'probes', 'beside', 'seconds')
 
     def __init__(self, code, parameters, blocks, probes=False):
         self.code, self.parameters, self.blocks, self.probes = code, tuple(parameters), blocks, probes
+        self.names = frozenset(parameters)
         self.first, self.beside, self.seconds = (parameters[0] if parameters else None), {}, None
 
 
@@ -892,16 +893,10 @@ class Imgui(Shared):
         return self._real.begin_tooltip()
 
     def begin_child(self, *args, **kwargs):
-        # Workaround: the capture resets a child window's draw list without its base clip rect and
-        # font texture (meltygui-imgui retained_capture.h, detach_child), so a view that runs twice
-        # in one frame asserts in end_child. Remove these pushes once the binding restores them.
-        imgui = self._real
-        visible = imgui.begin_child(*args, **kwargs)
+        # Retained capture resets detached children before a repeat run. ImGui
+        # supplies the clip and font texture on each fresh BeginChild.
+        visible = self._real.begin_child(*args, **kwargs)
         self._app.children += 1
-        draw = imgui.get_window_draw_list()
-        (x, y), (width, height) = imgui.get_window_position(), imgui.get_window_size()
-        draw.push_clip_rect(x, y, x + width, y + height, True)
-        draw.push_texture_id(imgui.get_io().fonts.texture_id)
         return visible
 
     def end_child(self):
@@ -950,11 +945,14 @@ class Imgui(Shared):
             own['_frame'], own['_opened'], own['_corner'] = frame, [], real.get_window_position()
         opened, begun, back, fitted = own['_opened'], own['_begun'], own['_back'], own.setdefault('_fitted', {})
         x, y, pivot_x, pivot_y = own.pop('_place', None) or (0.0, 0.0, 0.0, 0.0)
-        room = self._app.extent()
         # No size set, or a width of 0: the rest of the view from its corner. A height of 0: as tall as
         # what was in it in its last frame (`end`), and nothing of it in its first.
-        width, height = own.pop('_size', None) or (0.0, room[1] - y)
-        width, fits = max(width or room[0] - x, 1.0), not height
+        size = own.pop('_size', None)
+        if size is None:
+            wide, tall = self._app.extent()
+            size = wide - x, tall - y
+        width, height = size
+        width, fits = max(width or self._app.extent()[0] - x, 1.0), not height
         if fits:
             height = fitted.get(label, 1.0)
             flags |= real.WINDOW_NO_SCROLLBAR | real.WINDOW_NO_SCROLL_WITH_MOUSE
@@ -1663,9 +1661,15 @@ def gui_module(path, *, background=True, live=None, **decoration):
             namespace = app.namespace
         if app.ready:
             # **values also carries the view's own named values (VIEW_VALUES), which are not parameters.
-            for name in app.parameters:
-                if name in values:
-                    namespace[name] = values[name]
+            if len(app.parameters) <= len(values):
+                for name in app.parameters:
+                    if name in values:
+                        namespace[name] = values[name]
+            else:
+                names = app.program.names
+                for name, value in values.items():
+                    if name in names:
+                        namespace[name] = value
             first = app.first
             if input_value is not None and first is not None:
                 namespace[first] = input_value

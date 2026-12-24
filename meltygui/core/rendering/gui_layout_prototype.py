@@ -840,8 +840,8 @@ class GuiGeometry:
     def cell_rect(self, layout, index):
         along = self.axes[layout.axis]
         cross = self.axes[1-layout.axis]
-        a,b = (along.position(e) for e in layout.edges[index:index+2])
-        c,d = (cross.position(e) for e in layout.cross)
+        a,b = along.position(layout.edges[index]), along.position(layout.edges[index+1])
+        c,d = cross.position(layout.cross[0]), cross.position(layout.cross[1])
         # A nested split can overflow the root. Sibling rows or columns
         # spanning the surface still fill just the visible cross axis.
         if (self.native and self.native.hosted and self.native.mode=='walls'
@@ -996,9 +996,9 @@ class GuiGeometry:
             else:
                 self.shifted(layout.owner, seen)    # remembers what this cell is placed with
                 x,y,w,h=self.cell_rect(layout,index)
-                dx,dy=self.projection_delta(layout.owner)
-                x,y=x+dx,y+dy
-                ox,oy=self.position(layout.owner)
+                # Place in the solved frame. The live origin cancels out of the
+                # projection delta, and shifted already read the solved origin.
+                (ox,oy),_ = self.placed_owners[layout.owner]
                 rect=(x-ox+sx-cx,y-oy+sy-cy,max(1.,w),h)
                 clip=(x-ox,y-oy,x-ox+w,y-oy+h)
                 placed[node]=(key,rect,clip)
@@ -1074,7 +1074,8 @@ class GuiGeometry:
         if pressed and self.tiles and self.cache.imgui_input.corner is not None:
             self.claim = (True, False)
             return True
-        portal,layouts=self.hit(*point)
+        # A held gesture keeps its original targets even when it crosses another divider.
+        portal,layouts=(None, ()) if self.gesture else self.hit(*point)
         if not self.gesture and (pressed or right_pressed):
             for window in self.windows:self.sync_projection(window)
             for layout in layouts:self.sync_projection(layout.owner)
@@ -1225,9 +1226,8 @@ class GuiGeometry:
                 shift[axis]+=math.floor(at+.5)-at
         if not self.layouts:return
         for node in self.cache.graph.visible_nodes():
-            if self.portal(node)!=portal:continue
-            keys=self.owner_layouts.get(node,())
-            if not keys:continue
+            keys=self.owner_layouts.get(node)
+            if not keys or self.portal(node)!=portal:continue
             clip=self.cache.graph.clip_rect(node)
             if clip[2]<=clip[0] or clip[3]<=clip[1]:continue
             dx,dy=self.projection_delta(node)

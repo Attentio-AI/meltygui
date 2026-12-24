@@ -566,6 +566,32 @@ while True:
         del sys.modules['gui_module_popup_sink']
 
 
+def test_hosted_child_can_draw_again_in_the_same_frame(cache, tmp_path):
+    path = tmp_path / 'repeat.py'
+    path.write_text('''
+import glfw, imgui
+widths = []
+while True:
+    glfw.wait_events()
+    imgui.new_frame()
+    imgui.begin("main", False, imgui.WINDOW_NO_DECORATION)
+    imgui.begin_child("rows", 0, 0)
+    widths.append(imgui.get_window_width())
+    imgui.text("row")
+    imgui.end_child()
+    imgui.end()
+''')
+    func, options = gui_module(path, background=False).__gui_definition__
+    hosted = cache.gui(func, **{k: v for k, v in options.items() if k not in ('use_cache', 'live')})
+    with cache.capture_frame():
+        hosted(name='app', width=120, height=100)
+        hosted(name='app', width=200, height=100)
+    app = next(iter(cache.bindings.values())).state.app
+    assert app.error is None
+    small, large = app.namespace['widths']
+    assert large - small == 80
+
+
 @pytest.mark.parametrize('height', [200, None])
 def test_a_hosted_apps_window_is_a_region_where_and_as_large_as_it_asked(cache, tmp_path, height):
     """`imgui.begin` is a region of the view at the place and size the app set for it, not the view's
