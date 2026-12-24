@@ -54,7 +54,7 @@ class Native:
         self.keepalive = []
         directory = Path(__file__).with_name('protocols')
         nodes = [node for filename in ('xdg-shell.xml', 'xdg-decoration-unstable-v1.xml', 'presentation-time.xml',
-                                       'linux-dmabuf-v1.xml')
+                                       'linux-dmabuf-v1.xml', 'viewporter.xml')
                  for node in ET.parse(directory / filename).getroot().findall('interface')]
         for node in nodes:
             self.interfaces[node.get('name')] = Interface()

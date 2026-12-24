@@ -17,7 +17,8 @@ so for "srgb" and "pq" the encode is where HDR is quantized, and PQ ends at
 10,000 nits. "linear" does not go through that window: the scene is copied
 into a half-float dmabuf the compositor is handed as it is (`_float_target`,
 native_wayland `float_buffer`), so nothing is quantized or clamped here.
-Levers: `CHAIN`, `SPARE`.
+The attachments can be larger than the window (`_capacity`). The final pass
+reads only the visible pixels. On Wayland a viewport crops a padded dmabuf.
 
 Module-level GL state survives hotswap (`globals().get`), like titlebar.py.
 """
@@ -104,6 +105,9 @@ def _float_target(width: int, height: int):
     window = backend.get_current_context()
     if window is None or not getattr(window, "surface", None):
         return None
+    # Without a crop the whole wl_buffer determines the surface size.
+    if window.viewport:
+        width, height = _STATE["size"]
     if _STATE.get("chain_size") != (width, height):
         _float_drop()
         _STATE["chain_size"] = (width, height)
@@ -146,8 +150,18 @@ def _release():
     _STATE.update(fbo=0, tex=None, rbo=None, size=(0, 0))
 
 
+def _capacity(pixels, held):
+    """Grow in blocks. Keep a little extra on reversal, release large surpluses."""
+    if 0 <= held - pixels <= min(384, pixels):
+        return held
+    step = 64 if pixels <= 512 else 256
+    return (pixels + step - 1) // step * step
+
+
 def _ensure(width: int, height: int) -> None:
-    width, height = max(1, int(width)), max(1, int(height))
+    wide, tall = _STATE["size"]
+    width = _capacity(max(1, int(width)), wide)
+    height = _capacity(max(1, int(height)), tall)
     if _STATE["fbo"] and _STATE["size"] == (width, height):
         return
     _release()
@@ -180,25 +194,27 @@ def _ensure(width: int, height: int) -> None:
 
 
 def begin(width: int, height: int) -> int:
-    """Frame start (LSDStudio.render, before the clear): size the scene to
-    the REAL framebuffer and bind it. Returns the framebuffer bound."""
+    """Bind the scene with a viewport the size of the actual framebuffer."""
     if not is_gl_thread():
         return 0
     _ensure(width, height)
     _STATE["active"] = True
     gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, int(_STATE["fbo"]))
+    gl.glViewport(0, 0, width, height)
     return int(_STATE["fbo"])
 
 
 _PRESENT_FRAG = """
 #version 330 core
 uniform sampler2D scene;
-in vec2 uv;
+uniform int scene_height;
 out vec4 FragColor;
 """ + GLSL_ENCODE + """
 void main() {
     // A dmabuf's first row is the top one, a GL texture's the bottom one: the float copy is flipped.
-    vec4 c = texture(scene, pq_output == 2 ? vec2(uv.x, 1.0 - uv.y) : uv);
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    if (pq_output == 2) pixel.y = scene_height - 1 - pixel.y;
+    vec4 c = texelFetch(scene, pixel, 0);
     // The scene is premultiplied in LINEAR light; the swapchain is
     // premultiplied in ENCODED (electrical) values — what Wayland assumes
     // without a wp_color_representation alpha mode, so the compositor
@@ -274,7 +290,7 @@ def present(width: int, height: int) -> bool:
     gl.glColorMask(gl.GL_TRUE, gl.GL_TRUE, gl.GL_TRUE, gl.GL_TRUE)
     if floating:
         backend, window, link = floating
-        _present_pass(_STATE["gl"], scene=_STATE["tex"], pq_output=2, reference_nits=1.0)
+        _present_pass(_STATE["gl"], scene=_STATE["tex"], scene_height=int(height), pq_output=2, reference_nits=1.0)
         gl.glBindVertexArray(0)
         gl.glBindFramebuffer(gl.GL_FRAMEBUFFER, 0)
         backend.float_commit(window, link["record"])
@@ -286,7 +302,7 @@ def present(width: int, height: int) -> bool:
     # (wayland_color.desired_reference - the compositor's preferred
     # description, else Toggles.HDR.pq_reference_nits).
     reference = wayland_color.reference_nits() or wayland_color.desired_reference()
-    _present_pass(_STATE["gl"], scene=_STATE["tex"], pq_output=1 if pq else 0,
+    _present_pass(_STATE["gl"], scene=_STATE["tex"], scene_height=int(height), pq_output=1 if pq else 0,
                   reference_nits=float(reference))
     gl.glBindVertexArray(0)
     return True

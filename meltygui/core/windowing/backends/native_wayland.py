@@ -121,6 +121,8 @@ WAIT = 0.05
 class NativeWindow:
     native_wayland = True
     cursor_motion_generation = 0
+    viewport = None
+    viewport_size = None
     resize_sample = None    # input sample that changed the buffer size during a right drag
 
     def __init__(self, backend, width, height, title, hints):
@@ -161,6 +163,9 @@ class NativeWindow:
 
 
 class Backend:
+    viewporter = None
+    _float_table = None
+
     def __init__(self):
         self.native = None
         self.decoration_manager = None
@@ -238,6 +243,8 @@ class Backend:
         self.frame_table = native.shared([([U], self.frame_done)], self.fail)
         self.feedback_table = native.shared([([P], lambda proxy, output: None), ([U] * 7, self.presented),
                                              ([], self.discarded)], self.fail)
+        if 'wp_viewporter' in self.globals:
+            self.viewporter = self.bind('wp_viewporter')
         if 'wp_presentation' in self.globals:
             self.presentation = self.bind('wp_presentation')
             self.listen(self.presentation, [([U], self.clock_id)])
@@ -371,6 +378,10 @@ class Backend:
                     self.check(native.dispatch(self.display))
                 window.float = self.float_ready() and 'wp_color_manager_v1' in self.globals and wants_float()
                 if window.float:
+                    if self.viewporter:
+                        window.viewport = native.request(self.viewporter, 1, P(), P(window.surface), interface='wp_viewport')
+                        if window.scale != 1:
+                            native.request(window.surface, 8, I(1))
                     # Its frames are buffers of its own (float_buffer): the context only needs a surface.
                     attributes = (I * 5)(0x3057, 1, 0x3056, 1, 0x3038)
                     window.egl_surface = self.egl.eglCreatePbufferSurface(self.egl_display, self.config, attributes)
@@ -428,7 +439,9 @@ class Backend:
         scale = max((self.outputs[o].scale for o in window.outputs if o in self.outputs), default=1)
         if scale != window.scale:
             window.scale = scale
-            self.native.request(window.surface, 8, I(scale))
+            # A cropped float buffer gets its scale from the viewport destination.
+            if not window.viewport:
+                self.native.request(window.surface, 8, I(scale))
             if window.egl_window:
                 self.egl_window_resize(window.egl_window, *self.get_framebuffer_size(window), 0, 0)
             if window.egl_window or window.float:
@@ -449,6 +462,10 @@ class Backend:
             return
         window.float = False
         window.float_pending = None
+        if window.viewport:
+            self.native.request(window.viewport, 0, destroy=True)
+            window.viewport = window.viewport_size = None
+            self.native.request(window.surface, 8, I(window.scale))
         pbuffer = window.egl_surface
         self.egl_window_for(window)
         self.egl_check(window.egl_surface, 'create EGL surface')
@@ -492,15 +509,31 @@ class Backend:
         record = SimpleNamespace(proxy=proxy, image=image, busy=False, dead=False)
         self.float_buffers[proxy] = record
 
-        def released():
-            record.busy = False
-            if record.dead:
-                self.float_free(record)
-        self.listen(proxy, [([], released)])
+        # Replacing a buffer must not leave its callback alive until disconnect.
+        if self._float_table is None:
+            self._float_table = native.shared([([], self._float_released)], self.fail)
+        if native.listen(proxy, self._float_table, None) != 0:
+            self.float_free(record)
+            return None
         return record
+
+    def _float_released(self, proxy):
+        record = self.float_buffers[proxy]
+        record.busy = False
+        if record.dead:
+            self.float_free(record)
 
     def float_commit(self, window, record):
         """The frame drawn into `record` is the one `swap_buffers` hands over."""
+        if window.viewport:
+            size = window.width, window.height, window.scale
+            if size != window.viewport_size:
+                # Source in 24.8 fixed-point buffer pixels, destination in surface units.
+                # The crop and the new buffer take effect together at wl_surface.commit.
+                width, height = self.get_framebuffer_size(window)
+                self.native.request(window.viewport, 1, I(0), I(0), I(width << 8), I(height << 8))
+                self.native.request(window.viewport, 2, I(window.width), I(window.height))
+                window.viewport_size = size
         window.float_pending = record
 
     def float_free(self, record):
@@ -738,7 +771,7 @@ class Backend:
                 del proxies[proxy]
                 self.native.destroy(proxy)
         window.frame_due = None
-        for proxy in (window.decoration, window.toplevel, window.xdg_surface, window.surface):
+        for proxy in (window.viewport, window.decoration, window.toplevel, window.xdg_surface, window.surface):
             if proxy:
                 self.native.request(proxy, 0, destroy=True)
         self.by_surface.pop(window.surface, None)
