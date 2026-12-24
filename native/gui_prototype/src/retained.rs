@@ -49,8 +49,6 @@ struct Node {
     // would otherwise feed changed spans back into shared layout edges.
     auto_height: bool,
     rendered_size: (f64,f64),
-    // None is a hard boundary. A styled view also encloses its raw pushes.
-    clip_content: Option<Rect>,
     depth: usize,
     scrollable: bool,
     in_scroll: bool,
@@ -190,47 +188,6 @@ impl RetainedGraph {
         }
         self.associate(id, object(input.as_unbound()), None);
     }
-    pub(crate) fn clip_content(&mut self, id: u64, bounds: Option<Rect>) {
-        let n = self.nodes.get_mut(&id).unwrap();
-        n.clip_content = if n.parent == 0 || n.portal || n.scrollable { None } else { bounds };
-    }
-
-    fn edges(&self, id: u64, width: f64, height: f64) -> Rect {
-        self.geometry.overflow.get(&id).copied().unwrap_or((0., 0., width, height))
-    }
-
-    // Composition runs children first, even for a child redrawn on its own.
-    // Rebuild from the requested size each time so removing a child shrinks the clip.
-    fn contain(&mut self, py: Python<'_>, id: u64, gpu: &mut crate::texture::TextureCache) {
-        let n = &self.nodes[&id];
-        let mut replay = false;
-        let mut overflow = None;
-        if let Some(raw) = n.clip_content {
-            let (_, _, width, height) = self.geometry.rect(py, id);
-            let mut l = raw.0.min(0.);
-            let mut t = raw.1.min(0.);
-            let mut r = raw.2.max(width);
-            let mut b = raw.3.max(height);
-            for &child in &n.children {
-                if self.nodes[&child].portal { continue; }
-                let (x,y,w,h) = self.drawn(py,id,child,(0.,0.));
-                let off = self.geometry.offset(py,child);
-                let (x,y) = (x+off.0,y+off.1);
-                let bounds = self.edges(child, w, h);
-                replay |= self.geometry.overflow.contains_key(&child);
-                if bounds.2 <= bounds.0 || bounds.3 <= bounds.1 {continue;}
-                l = l.min(x + bounds.0);
-                t = t.min(y + bounds.1);
-                r = r.max(x + bounds.2);
-                b = b.max(y + bounds.3);
-            }
-            if l < 0. || t < 0. || r > width || b > height { overflow = Some((l,t,r,b)); }
-        } else if !self.geometry.overflow.is_empty() {
-            replay = n.children.iter().any(|child| self.geometry.overflow.contains_key(child));
-        }
-        if self.geometry.set_overflow(py, id, overflow) { self.visibility_revision += 1; }
-        gpu.clip_bounds(id, overflow, replay);
-    }
     /// An outset pulls a child into its neighbours without shrinking its texture.
     /// Keep the state and saved positions as declared, so it applies only once.
     pub(crate) fn outset(&mut self, py: Python<'_>, id: u64, sides: Option<Rect>) {
@@ -318,7 +275,7 @@ impl RetainedGraph {
             if n.portal || n.parent==0 {return true;}
             let parent=n.parent;
             let sight=self.sight(py,parent);
-            if !intersects(self.geometry.visible_box(py,current),sight) {return false;}
+            if !intersects(self.geometry.rect(py,current),sight) {return false;}
             current=parent;
         }
     }
@@ -333,8 +290,7 @@ impl RetainedGraph {
     fn sight(&self, py: Python<'_>, id: u64) -> Rect {
         let view = self.geometry.rect(py, id);
         let scroll = self.geometry.scroll(py, id);
-        let (l,t,r,b) = self.edges(id,view.2,view.3);
-        let area = (scroll.0 + l, scroll.1 + t, r-l, b-t);
+        let area = (scroll.0, scroll.1, view.2, view.3);
         self.cascades.get(&id).map_or(area, |c| c.candidates(area))
     }
 
@@ -350,7 +306,7 @@ impl RetainedGraph {
     fn placement(&mut self, py: Python<'_>, mut id: u64) -> ((f64, f64), Rect) {
         let r = self.geometry.rect(py, id);
         let mut origin = (0., 0.);
-        let mut clip = self.edges(id, r.2, r.3);
+        let mut clip = (0., 0., r.2, r.3);
         while let Some(n) = self.nodes.get(&id) {
             if n.portal || n.parent == 0 { break; }
             let parent = n.parent;
@@ -359,10 +315,8 @@ impl RetainedGraph {
             let (x, y) = (x + offset.0, y + offset.1);
             let p = self.geometry.rect(py, parent);
             origin = (origin.0 + x, origin.1 + y);
-            let outer = self.edges(parent, p.2, p.3);
-            let own = self.edges(id, w, h);
-            clip = ((clip.0 + x).max(outer.0), (clip.1 + y).max(outer.1),
-                    (clip.2.min(own.2) + x).min(outer.2), (clip.3.min(own.3) + y).min(outer.3));
+            clip = ((clip.0 + x).max(0.), (clip.1 + y).max(0.),
+                    (clip.2.min(w) + x).min(p.2), (clip.3.min(h) + y).min(p.3));
             id = parent;
         }
         let (x, y) = self.geometry.origin(py, id);
@@ -375,8 +329,7 @@ impl RetainedGraph {
                   out: &mut Vec<(u64, f64, f64)>) {
         let r = self.geometry.rect(py, id);
         let point = (x - origin.0, y - origin.1);
-        let bounds = self.edges(id, r.2, r.3);
-        if point.0 < bounds.0 || point.1 < bounds.1 || point.0 >= bounds.2 || point.1 >= bounds.3 { return; }
+        if point.0 < 0. || point.1 < 0. || point.0 >= r.2 || point.1 >= r.3 { return; }
         let scroll = self.geometry.scroll(py, id);
         let area = (point.0 + scroll.0, point.1 + scroll.1, NOISE, NOISE);
         let area = self.cascades.get(&id).map_or(area, |c| c.candidates(area));
@@ -385,9 +338,7 @@ impl RetainedGraph {
             let (left, top, w, h) = self.drawn(py, id, child, scroll);
             let offset = self.geometry.offset(py, child);
             let (left, top) = (left + offset.0, top + offset.1);
-            let bounds = self.edges(child, w, h);
-            if point.0 >= left + bounds.0 && point.0 < left + bounds.2 &&
-                point.1 >= top + bounds.1 && point.1 < top + bounds.3 {
+            if point.0 >= left && point.0 < left + w && point.1 >= top && point.1 < top + h {
                 self.hit_branch(py, child, x, y, (origin.0 + left, origin.1 + top), out);
             }
         }
@@ -509,7 +460,6 @@ impl RetainedGraph {
                     portal,
                     auto_height: rect.3<0.,
                     rendered_size: (rect.2,rect.3.max(0.)),
-                    clip_content: None,
                     depth: self.depth(parent)+1,
                     scrollable,
                     in_scroll,
@@ -685,9 +635,6 @@ impl RetainedGraph {
         let mut cache = gpu.borrow_mut();
         for node in &nodes {
             let placements = self.take_placements(py, *node);
-            if self.nodes[node].clip_content.is_some() || !self.geometry.overflow.is_empty() || cache.has_overflow() {
-                self.contain(py, *node, &mut cache);
-            }
             if self.nodes[node].scrollable {
                 let children = self.visible_children(py, *node);
                 touched.extend(children.iter().map(|child| child.0));
@@ -1158,7 +1105,7 @@ impl RetainedGraph {
     }
     fn clip_rect(&mut self,py:Python<'_>,id:u64)->Rect {
         self.sync(py);
-        if !self.cascades.is_empty() || !self.geometry.overflow.is_empty() { return self.placement(py, id).1; }
+        if !self.cascades.is_empty() { return self.placement(py, id).1; }
         let p=self.geometry.origin(py,id);let r=self.geometry.rect(py,id);
         let mut clip=(p.0,p.1,p.0+r.2,p.1+r.3);let mut current=id;
         while let Some(n)=self.nodes.get(&current) {

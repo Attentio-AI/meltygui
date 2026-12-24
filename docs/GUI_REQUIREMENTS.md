@@ -216,20 +216,6 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Color and styling
 
-- **2026-12-24** — Measure right and bottom from the clip’s newly
-  resolved left and top. Their incoming deltas are width and height.
-  Keep the requested layout stable and expand each styled parent’s
-  visible clip to contain its children, working from the leaves up.
-  A scroll viewport or window still limits visibility. This supersedes
-  measuring all four sides inward and cropping children to the parent’s
-  requested bounds. Keep Stack’s hierarchy and independent siblings.
-- **2026-12-24** — Adopt Stack for [relative clip styles](GUI_STYLING.md#clip).
-  Every retained view, pane and explicit clip push takes a level, even
-  when its edges coincide with its parent. Use the enclosing clip as
-  the reference. Overlap, midpoint crossings and paint order leave that
-  relationship unchanged. This supersedes the experimental spatial
-  inference for `clip`. Existing `margin` rules keep their own hierarchy.
-
 - **2026-12-24** — Inherit effects through nested views like other style
   properties. An inner effect replaces the inherited one. `effect=[]`
   clears it for that scope. This supersedes limiting effects to the

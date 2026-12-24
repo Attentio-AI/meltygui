@@ -110,7 +110,6 @@ gives 0.35. Returning a constant discards that relationship.
 | `radius` | One adjustment or a tuple of four corners clockwise from top left |
 | `outline` | Width of an existing rectangular outline. `lambda: 0` hides it. |
 | `margin` | Uniform adjustment or a tuple of left, top, right and bottom |
-| `clip` | Change each clip’s left, top, width and height |
 | `font_size`, `weight` | Signed offsets. `font_size=2` adds 2 points and `font_size=lambda: 18` sets 18. |
 | `font` | A family name such as `"JetBrains Mono"`, or a list of families |
 | `level` | Offset or transform the position on the stops, e.g. `lambda parent: parent + 0.5` |
@@ -153,63 +152,6 @@ The optional dynamic contrast adjustment still runs at display time.
 
 In Style Studio, open **Dusk** and edit **font_color**. Remove the
 assignment in Python to inherit the previous rule.
-
-## Clip
-
-Use `clip` to adjust a view, pane or explicit clip and carry its contents
-and pointer targets together. Try [Clip Stack](../examples/clip_stack.py).
-Choose **Raw**, then **Stops**. Drag a highlighted number to edit that
-level throughout the view. Hold **Original** to compare. In **Clamp**,
-drag the handle across any edge. Cyan shows the requested layout.
-Orange shows the containing clip when a child extends beyond it.
-
-```python
-with style(clip=(90, 49, 30, 1)):
-    draw_panel()
-
-with style(clip=[(20, 0, 0, 0), 0]):
-    draw_tiles(tree, views=views)
-```
-
-The tuple adds to left, top, width and height. The first rule moves a
-200 by 120 px panel 90 px right and 49 px down, giving it 230 by 121 px.
-The second rule moves only the outer clip. A number applies to all four
-components. Lists advance by clip level and repeat their last stop.
-
-For a callable, the left and top references are the enclosing clip’s
-resolved left and top. The right and bottom references are this clip’s
-new left and top. Each layer’s `delta` carries the incoming local x, y,
-width and height. A rule returns edge positions. Melty may evaluate the
-rule twice to resolve the new corner before the far edges. Keep the
-rule free of side effects. On a wrapped axis the content sets the size.
-
-`lambda parent, delta: parent + delta * 0.5` halves both the local
-offsets and the size. To halve only the size, multiply by
-`(1, 1, 0.5, 0.5)` instead. To reproduce the old four inward offsets
-`(l, t, r, b)`, use `(l, t, -l-r, -t-b)` on a sized clip.
-
-| Rule | Three nested left edges originally at 10, 20 and 30 px |
-| --- | --- |
-| `3` or `[3]` | 13, 26, 39 |
-| `[3, 0]` | 13, 23, 33 |
-| `lambda parent: parent + 3` | 3, 6, 9 |
-| `lambda: 3` | 3, 3, 3 |
-
-Each retained view, layout pane and explicit ImGui or draw-list clip
-push counts, including a wrapper with identical bounds. A pane and the
-view in it take two levels. An ordinary item inside a clip moves with
-it. The crop used to display the retained image adds no extra level.
-A view draws at its resolved size. An explicit clip moves the drawing
-inside it and can still crop loose text or shapes.
-
-After placement, a styled parent expands just far enough in each
-direction to contain its child clips. The expansion affects visibility
-and input. A filling child continues to measure against the requested
-layout. Removing the child releases the extra room. A scrolling
-viewport, window or enclosing unstyled surface still crops overflow.
-Panes start from the solved divider positions. Styles can move or
-overlap their contents without changing the declared split. Siblings
-stay independent even when they overlap or cross a midpoint.
 
 ## Levels and margins
 

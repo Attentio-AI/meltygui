@@ -119,18 +119,11 @@ impl TextureCache {
     fn expand(&self,id:u64,origin:(f32,f32),clip:Clip,around:Clip,background:bool,output:&mut Packet)->PyResult<()> {
         let target=self.targets.get(&id).ok_or_else(||PyRuntimeError::new_err("missing retained reference"))?;
         let size=(target.w as f32,target.h as f32);
-        // A cached texture covers the layout only. Replay overflowing children
-        // into the nearest containing pass without stretching the texture.
-        let overflow = self.overflow.get(&id);
-        let clip = if let Some(bounds) = overflow {
-            intersect(around, shifted(*bounds, origin))
-        } else {
-            intersect(clip,(origin.0,origin.1,origin.0+size.0,origin.1+size.1))
-        };
+        let clip=intersect(clip,(origin.0,origin.1,origin.0+size.0,origin.1+size.1));
         if !visible(clip) {return Ok(());}
         let start=output.commands.len();
         if background {
-            if target.fbo!=0 && overflow.is_none() {
+            if target.fbo!=0 {
                 self.reach(id,origin,size,around,output);
                 output.quad(target.tex,origin,size,clip,(1.,1.,1.,1.),self.packed);
                 output.spans.push((id,start,output.commands.len()));
@@ -159,16 +152,15 @@ impl TextureCache {
                     continue;
                 }
                 let clip=intersect(clip,shifted(*local_clip,origin));
-                if *count==0 {continue;}
+                if !visible(clip) || *count==0 {continue;}
                 if let Some(child)=self.references.get(texture) {
-                    if !visible(clip) && !self.overflow.contains_key(child) {continue;}
                     if *count!=6 {return Err(PyRuntimeError::new_err("retained child requires one framework image quad"));}
                     let index=u32::from_ne_bytes(packet.indices[offset*4..offset*4+4].try_into().unwrap()) as usize+*base as usize;
                     let vertex=packet.vertices.get(index*20..index*20+20).ok_or_else(||PyRuntimeError::new_err("invalid retained child vertex"))?;
                     let position=(f32::from_ne_bytes(vertex[0..4].try_into().unwrap())+origin.0,
                                   f32::from_ne_bytes(vertex[4..8].try_into().unwrap())+origin.1);
                     self.expand(*child,position,clip,view,true,output)?;
-                } else if visible(clip) {
+                } else {
                     output.commands.push((*texture,*count,clip,index_base+offset,vertex_base+base));
                 }
             }

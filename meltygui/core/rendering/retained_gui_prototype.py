@@ -138,7 +138,7 @@ class _Binding:
     """One view identity: the definition's shared native engine, this
     identity's handle and state. The native declaration table remembers the
     identity's last resolved call under the same handle."""
-    __slots__ = ('native', 'renderer', 'call', 'func', 'state', 'unique', 'handle', 'fills')
+    __slots__ = ('native', 'renderer', 'call', 'func', 'state', 'unique', 'handle')
 
     def __init__(self, native, renderer, func, state, unique, handle):
         self.native, self.renderer, self.func = native, renderer, func
@@ -630,14 +630,12 @@ class RetainedGui:
             identities, declared = self.identities, self.declared
             geometry, graph = self.geometry, self.graph
             kind = type(outcome)
-            clips = now[0].clips
-            cell_extra = coordinates = None
             if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
                 key = kwargs['key'] = str(key)
-            if kind is list and len(outcome) == 2 and (clips or _fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
+            if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
                 outcome, kind = outcome[0], int
             portal = popup = False
@@ -717,7 +715,6 @@ class RetainedGui:
                 extras = kwargs.pop('return_extras', False)
                 w, h = kwargs.pop('width', width), kwargs.pop('height', height)
                 asked = w, h
-                binding.fills = _fills(w), _fills(h)
                 minimum = kwargs.pop('min_height', min_height)
                 maximum = kwargs.pop('max_height', max_height)
                 if (not math.isfinite(minimum) or not math.isfinite(maximum)
@@ -738,7 +735,7 @@ class RetainedGui:
                     # The host's cursor is in surface coordinates, a root level view's in the root's space.
                     x, y = x - self.origin[0], y - self.origin[1]
                 if allocation is not None:
-                    ax, ay, w, h, cell_extra, coordinates = allocation
+                    ax, ay, w, h = allocation
                     px, py = self._position(parent)
                     x, y = ax-px, ay-py
                 automatic_width = automatic_height = None
@@ -805,20 +802,6 @@ class RetainedGui:
                 x, y, w, h = _settle(func, state, caller, initial,
                                      float(x) if left is None else left, float(y) if top is None else top,
                                      w, h, minimum, maximum, 28. if portal and not popup else 0.)
-                if clips and parent and not portal and allocation is None:
-                    from meltygui.core.styling import clip_stack
-                    rect = x, y, w, h
-                    placed, coordinates = clip_stack.place(
-                        self, parent, clips, rect, (wrap_width is not None, auto_height))
-                    if placed != rect:
-                        x, y, w, h = placed
-                        h = min(maximum, max(minimum, h))
-                        values = dict(left=x, top=y, width=w, height=h)
-                        state.configure(values, values, {})
-                        if wrap_width is not None:
-                            wrap_width = max(MIN_WIDTH, wrap_width + rect[0] - x)
-                        if auto_height:
-                            wrap_height = max(0., wrap_height + rect[1] - y)
                 arguments = {**layout, **kwargs, 'width': w, 'height': None if auto_height else h,
                              'min_height': minimum, 'max_height': maximum}
                 if wrap_width is not None:
@@ -860,17 +843,7 @@ class RetainedGui:
                                       (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
-                if clips or node in geometry.styled_fills:
-                    geometry.styled_fills[node] = binding.fills
             pending, dirty = flags & 1, flags & 2
-            if kind is not list:
-                if coordinates is not None:
-                    if levels.coordinates.get(node) != coordinates:
-                        levels.coordinates[node] = coordinates
-                        if not dirty:
-                            dirty = self._schedule(node)
-                elif levels.coordinates:
-                    levels.coordinates.pop(node, None)
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
                     and levels.call(node, around) and self._schedule(node)):
                 dirty = True
@@ -947,7 +920,7 @@ class RetainedGui:
                 self.focus.push(identity_handle, node, parent)
             visible = flags & 8
             if portal or geometry.cell_scope is not None or geometry.bindings or node in geometry.windows:
-                geometry.bind(node, parent, portal=portal, extra=cell_extra)
+                geometry.bind(node, parent, portal=portal)
                 # Rebinding a layout cell can invalidate this view.
                 dirty = graph.dirty(node)
                 if flags & 4:
@@ -1539,9 +1512,17 @@ class RetainedGui:
         return x,y-self.title_height(node),w,h
 
     def _inside_clip(self, node, x, y):
-        """Input and replay share the same clamped bounds."""
-        left, top, right, bottom = self.graph.clip_rect(node)
-        return left <= x < right and top <= y < bottom
+        """Inline descendants respect cached ancestor boundaries; portals escape."""
+        while node:
+            info = self.graph.info(node)
+            px, py = self._position(node)
+            _, _, w, h = info['rect']
+            if not (px <= x < px + w and py <= y < py + h):
+                return False
+            if info['portal']:
+                break
+            node = info['parent']
+        return True
 
     def pointer(self, position, *, pressed=False, down=False, released=False):
         """Host calls this outside cached bodies. Movement only reexecutes a
@@ -1754,7 +1735,7 @@ class RetainedGui:
     def _draw_image(self,dl,node,x,y,w,h):
         texture,tw,th=self.gpu.image(node)
         left,top,right,bottom=(math.floor(v+.5) for v in (x,y,x+w,y+h))
-        dl._push_image_clip(left,top,right,bottom)
+        dl.push_clip_rect(left,top,right,bottom,True)
         try:
             dl.add_image(texture,(left,top),(left+tw,top+th),(0,1),(1,0))
         finally:

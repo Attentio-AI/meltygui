@@ -101,8 +101,6 @@ struct Entry {
 pub struct Geometry {
     entries: HashMap<u64, Entry>,
     pub outsets: HashMap<u64, Rect>,
-    // Local left, top, right, bottom. Only clips wider than layout have an entry.
-    pub overflow: HashMap<u64, Rect>,
     pub changes: Changes,
     roots: HashSet<u64>,
     origins: HashMap<u64, (u64, (f64, f64))>,
@@ -194,28 +192,11 @@ impl Geometry {
             .and_then(Value::point)
             .unwrap_or((0., 0.))
     }
-    pub fn visible_box(&self, py: Python<'_>, id: u64) -> Rect {
-        let rect = self.rect(py, id);
-        match self.overflow.get(&id) {
-            Some(&(l,t,r,b)) => (rect.0+l, rect.1+t, r-l, b-t),
-            None => rect,
-        }
-    }
-    pub fn set_overflow(&mut self, py: Python<'_>, id: u64, bounds: Option<Rect>) -> bool {
-        if self.overflow.get(&id).copied() == bounds { return false; }
-        if let Some(rect) = bounds { self.overflow.insert(id, rect); }
-        else { self.overflow.remove(&id); }
-        let rect = self.visible_box(py, id);
-        let parent = self.entries[&id].parent;
-        if let Some(p) = self.entries.get_mut(&parent) { p.index.insert(id, rect); }
-        true
-    }
     fn reindex(&mut self, py: Python<'_>, id: u64) {
         let rect = self.rect(py, id);
-        let area = if self.overflow.is_empty() { rect } else { self.visible_box(py, id) };
         let parent = self.entries[&id].parent;
         if let Some(p) = self.entries.get_mut(&parent) {
-            p.index.insert(id, area);
+            p.index.insert(id, rect);
             p.extent.0 = p.extent.0.max(rect.0 + rect.2);
             p.extent.1 = p.extent.1.max(rect.1 + rect.3);
         }
@@ -248,7 +229,6 @@ impl Geometry {
         }
         self.roots.remove(&id);
         self.outsets.remove(&id);
-        self.overflow.remove(&id);
         self.origins.remove(&id);
         self.changes.borrow_mut().remove(&id);
     }
@@ -282,7 +262,7 @@ impl Geometry {
         self.candidates += ids.len() as u64;
         let mut ids: Vec<_> = ids
             .into_iter()
-            .filter(|c| intersects(self.visible_box(py, *c), viewport))
+            .filter(|c| intersects(self.rect(py, *c), viewport))
             .collect();
         ids.sort_unstable_by_key(|child| self.entries[child].order);
         ids
