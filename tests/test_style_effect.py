@@ -470,30 +470,46 @@ def test_an_effect_in_a_block_takes_the_place_of_the_one_around_it(stage):
 
 
 @pytest.mark.parametrize('given', ['above', 'around'])
-def test_an_effect_above_a_view_or_around_its_call_is_for_its_ground_and_its_fills(stage, given):
-    """The view's tint is a level like the fill it paints. The fill the caller paints beside it
-    and the view it calls are as written."""
+def test_effect_reaches_view_tint_fill_and_child(stage, given):
     image = stage.show(nest(stage, MID, **{given: RED}))
-    close(image[GROUND], (1.0, 0.0, 0.0))
-    close(image[FILL], (1.0, 0.0, 0.0))
-    close(image[DOT], light(0.2))
+    for at in (GROUND, FILL, DOT):
+        close(image[at], (1.0, 0.0, 0.0))
     close(image[OWN], light(0.2))
 
 
-@pytest.mark.parametrize('path, red', [('chip', FILL), ('dot in chip', DOT)])
-def test_a_row_gives_an_effect_to_the_view_it_names_and_to_no_other(stage, path, red):
-    """A row is a style around the call it names: its effect is for that view, not for the fill
-    the body with the table paints, the view around the one it names or the view that one calls."""
+@pytest.mark.parametrize('path', ['chip', 'dot in chip'])
+def test_effect_selector_styles_the_matched_subtree(stage, path):
     image = stage.show(nest(stage, table=lambda chip, dot: {(chip if path == 'chip' else (chip, dot)): style(effect=RED)}))
-    for at in (OWN, FILL, DOT):
-        close(image[at], (1.0, 0.0, 0.0) if at == red else light(0.2))
+    close(image[OWN], light(0.2))
+    close(image[FILL], (1.0, 0.0, 0.0) if path == 'chip' else light(0.2))
+    close(image[DOT], (1.0, 0.0, 0.0))
 
 
-def test_an_effect_is_for_the_levels_of_what_it_is_given_to_and_is_not_handed_on(stage):
-    """In a block: the fills the body paints there, and the view called there as under a `@style`
-    of its own, which is its fills. Not the view that one calls: an effect is not handed on, as
-    a `base` is not. A thin fill and a see-through one are marks, drawn as written, and
-    `effect=[]` is none from there in."""
+@pytest.mark.parametrize('shared', [True, False])
+def test_effect_override_clears_and_restores_cached_descendants(stage, shared):
+    override = [None]
+    dot = stage.view('dot', lambda dl: dl.add_rect_filled(1, 1, 9, 9, GREY), 10, 10)
+    chip = stage.view('chip', lambda dl: dot(left=0, top=0), 10, 10)
+
+    def paint(dl):
+        with style(effect=RED, inside={(chip, dot): style(radius=1)}):
+            with under(override[0]):
+                chip(left=10, top=10)
+            dl.add_rect_filled(40, 10, 50, 20, GREY)
+
+    image = stage.show(paint)
+    close(image[15, 15], (1., 0., 0.))
+    for override[0], expected in ((GREEN, (0., 1., 0.)), ([], light(0.2)), (None, (1., 0., 0.))):
+        image = stage.again()
+        close(image[15, 15], expected)
+        close(image[15, 45], (1., 0., 0.))
+    stage.cache.invalidate_id(stage.nodes['dot'])
+    assert stage.frame() == ['dot']
+    close(stage.image()[15, 15], (1., 0., 0.))
+    assert stage.frame() == [] and stage.asked == 0
+
+
+def test_inherited_effect_skips_marks_and_stops_at_an_empty_list(stage):
     dot = stage.view('dot', lambda draw_list: draw_list.add_rect_filled(1, 1, 9, 9, GREY), 10, 10)
 
     def chipped(draw_list):
@@ -514,12 +530,12 @@ def test_an_effect_is_for_the_levels_of_what_it_is_given_to_and_is_not_handed_on
     close(image[50, 15], (1.0, 1.0, 1.0))               # the thin fill on it
     close(image[22, 34], (1.0, 0.5, 0.5), atol=0.03)    # half white over the red
     close(image[20, 64], (1.0, 0.0, 0.0))               # the fill of the view called in the block
-    close(image[20, 75], light(0.2))                    # the fill of the view that one calls: as written
+    close(image[20, 75], (1.0, 0.0, 0.0))               # the grandchild inherits the effect
     close(image[55, 85], light(0.2))                    # under no effect
 
 
 def test_object_in_a_table_gives_an_effect_to_everything_inside(stage):
-    """What `effect=` alone does not: the row for `object` names every view under the style."""
+    """The row for `object` selects each view, including the nested one."""
     dot = stage.view('dot', lambda draw_list: draw_list.add_rect_filled(1, 1, 9, 9, GREY), 10, 10)
 
     def chipped(draw_list):

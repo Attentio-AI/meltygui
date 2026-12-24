@@ -754,7 +754,8 @@ class Context:
                  'effect', 'parent', 'fonts', 'letters', 'fixed_margin', 'fixed_items', '__weakref__')
 
     def __init__(self, layers, table, start=None, effect=None, parent=None):
-        self.layers, self.table, self.start, self.effect = layers, table, start, effect
+        self.layers, self.table, self.start = layers, table, start
+        self.effect = effect if effect is not None and effect.parts else None
         # A context keeps the one it was made from, and is kept by none: while a view holds one, the
         # contexts on the way to it are the same objects in every frame.
         self.parent = parent
@@ -797,19 +798,16 @@ class Context:
         key = (entered, table, call)
         made = self.kids.get(key)
         if made is None:
-            # An effect is local: for the fills of the block that gives it and the views called there.
-            if entered is None:
-                made = Context(self.layers, table, parent=self)
-            else:
-                made = Context(self.layers + (entered,), table, len(self.layers) if call else None,
-                               self.effect if entered.effect is None else entered.effect, self)
+            layers = self.layers if entered is None else self.layers + (entered,)
+            start = len(self.layers) if call and entered is not None else None
+            effect = self.effect if entered is None or entered.effect is None else entered.effect
+            made = Context(layers, table, start, effect, self)
             self.kids[key] = made
         return made
 
     def body(self):
-        """The context a view's body runs under: this one, with nothing coming into force at a call
-        and no effect (the view took it for its own fills: its views take none from it)."""
-        return self if self.start is None and self.effect is None else self.enter(None, self.table)
+        """Pass the resolved style to descendants without reapplying call-specific rules."""
+        return self if self.start is None else self.enter(None, self.table)
 
     def step(self, function, thing, name, value, swaps=True):
         """What a call of `function` for a thing (the type of its value, its name) runs under here:
@@ -1405,7 +1403,6 @@ def recorder(base):
         scrolling = False
         flowing = False     # the graph was told its drawing moved what it laid out
         seated = False      # its parent has seated it (Styles.seat)
-        look = None         # its effects (effect.py: Look): of its own style, or of the block it is called in
         told_own = None     # those as the binding was last told them for its runs (`relook`)
         looking = None      # the look of the levels drawn now, in the run that is drawing
         looks_run = None    # the looks told in its last run, each as it was told: what moves with no body run
@@ -1436,13 +1433,9 @@ def recorder(base):
             own = DECORATED.get(self.name)
             self.before = NOW[0]
             RUNNING.append((styles, self))
-            look = called.effect
             if own is not None:
-                given = own.layer()
-                # (Its effect is for its own ground and fills: the views its body calls take none from it.)
-                context = context.enter(given).body()
-                look = look if given.effect is None else given.effect
-            self.look = look = look if look is not None and look.parts else None
+                context = context.enter(own.layer())
+            look = context.effect
             self.context, self.opened = context, []
             switch(context)
             for one in context.layers[start:]:
@@ -1576,11 +1569,8 @@ def recorder(base):
                     on = context.lettered
                     self.fonts(None, None, on, face, level, context.fonts if on else None)
             # (Last: an effect that fails as it opens leaves a block that closes as any other.)
-            if entered.effect is not None:
-                look = context.effect if opens or context is not self.context else self.look
-                look = look if look is not None and look.parts else None
-                if look is not self.looking:
-                    self.styles().tell_look(self, look)
+            if entered.effect is not None and context.effect is not self.looking:
+                self.styles().tell_look(self, context.effect)
 
         def finish(self):
             if self.running:
@@ -1657,7 +1647,7 @@ class Styles:
     def tell_look(self, scope, look):
         """The effects of the levels the running view draws from here on are `look` (None: none):
         those of a block that opened or closed in its body."""
-        if look is scope.look:
+        if look is scope.context.effect:
             scope.looks(own=True)
         elif look is None:
             scope.looks(None)

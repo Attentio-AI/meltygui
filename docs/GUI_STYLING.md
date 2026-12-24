@@ -47,9 +47,8 @@ The preview and the preset are independent. Add `outline = 1.0` to
 
 A decorated view's style takes effect inside its caller's style.
 For instance, a local `radius=lambda: 4` sets the radius to 4 inside
-`style(radius=10)`. Put `@style` above `@gui`. Each ordinary property
-continues down the hierarchy until changed. Effects have
-[local scope](#effects).
+`style(radius=10)`. Put `@style` above `@gui`. Each property, including
+[effects](#effects), continues down the hierarchy until changed.
 
 `style(Dusk)` reads supported class fields using Python attribute lookup.
 A subclass can replace selected fields while keeping the rest live.
@@ -247,9 +246,10 @@ over the other, or move the pointer around the [HDR loupe](../examples/glass_lou
 With automatic caching off, each view sees only its own earlier pixels.
 An `os_window=True` surface cannot sample the desktop or other native windows.
 
-Effects apply to opaque rectangular fills and view tints in the block
-and directly called views. Match descendants explicitly. `effect=[]`
-clears effects. Interior stages in a list run in order. An effect declared
+Effects apply to opaque rectangular fills and view tints throughout the
+styled subtree. A nested style can replace the inherited effect or clear
+it with `effect=[]`. Leaving that scope restores the outer effect.
+Interior stages in a list run in order. An effect declared
 with `reach=` draws underneath. A view's own clip still matters.
 
 ### Custom effects

@@ -200,6 +200,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Color and styling
 
+- **2026-12-24** — Inherit effects through nested views like other style
+  properties. An inner effect replaces the inherited one. `effect=[]`
+  clears it for that scope. This supersedes limiting effects to the
+  block and its directly called views.
+
 - **2026-12-24** — Open the [MeltyGUI color picker](HDR_PORTABILITY.md#picker)
   from inline tuple and hex swatches in the code editor. Round picked
   tuple channels to at most three decimal places, about 10 bits from
