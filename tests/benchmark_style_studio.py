@@ -7,14 +7,14 @@ inspector. Each move gets a frame. CPU stops at submission, finished includes
 the wait for OpenGL. Neither includes a buffer swap or display pacing.
 """
 import argparse
-from contextlib import closing, contextmanager, ExitStack
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
-from statistics import median
 import sys
+from contextlib import ExitStack, closing, contextmanager
+from pathlib import Path
+from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 from types import SimpleNamespace
@@ -70,15 +70,17 @@ def egl_surface(size, device):
 @contextmanager
 def graphics(size, device):
     import meltygui_imgui as imgui
+    from meltygui_imgui.integrations.opengl import ProgrammablePipelineRenderer
     from OpenGL import GL
+
     from meltygui.core.melty import Melty
     from meltygui.core.styling.fonts import FontManager
     from meltygui.core.styling.style_core import ImGuiStyleManager
-    from meltygui_imgui.integrations.opengl import ProgrammablePipelineRenderer
 
     with ExitStack() as stack:
         if device is None:
             import glfw
+
             from meltygui.core.windowing.glfw_utils import apply_opengl_context_hints
             if not glfw.init():
                 raise RuntimeError('GLFW unavailable. Run on a desktop or use --egl-device.')
@@ -147,6 +149,7 @@ class Studio:
 
     def frame(self, pointer=(-100, -100), down=False):
         from OpenGL import GL
+
         from meltygui import imgui
         from meltygui.core.melty import Melty
 
@@ -170,8 +173,8 @@ class Studio:
         assert not cache.doubled, cache.doubled
         errors = cache.graph.windows()
         assert not errors, [cache.invocations[n][0] for n in errors]
-        return dict(cpu_us=(submitted - start) / 1000, finished_us=(finished - start) / 1000,
-                    runs=cache.executor.runs - before, views=len(cache.records))
+        return {'cpu_us': (submitted - start) / 1000, 'finished_us': (finished - start) / 1000,
+                'runs': cache.executor.runs - before, 'views': len(cache.records)}
 
     def settle(self):
         """Finish loading faces before timing. Reject a scene that never goes idle."""
@@ -206,11 +209,18 @@ class Studio:
         if edit:
             from meltygui.model.function_model import live
             rule = self.module.StylePresets.Glass.background
-            field, = (n for n, row in cache.records.items() if row[2].__name__ == 'draw_float'
-                      and cache.graph.parent(n) == inspector)
-            l, t, r, b = cache.graph.clip_rect(field)
-            assert r > l and b > t, 'Glass offset outside the viewport'
-            return ((l + r) / 2, (t + b) / 2), lambda: live(rule)['locals']['offset']
+
+            def offset():
+                return live(rule)['locals']['offset']
+
+            start = offset()
+            fields = [n for n, row in cache.records.items() if row[2].__name__ == 'draw_float'
+                      and cache.graph.parent(n) == inspector and cache.invocations[n][0] == start]
+            if len(fields) != 1:
+                raise RuntimeError("Could not locate Glass.background's offset in the visible inspector")
+            left, top, right, bottom = cache.graph.clip_rect(fields[0])
+            assert right > left and bottom > top, 'Glass offset outside the viewport'
+            return ((left + right) / 2, (top + bottom) / 2), offset
         layout, = (item for item in cache.geometry.layouts.values() if item.owner in cache.root_ids)
         edge = layout.edges[1]
         position = cache.geometry.axes[0].position
@@ -224,7 +234,7 @@ def measure(scene, case, steps):
     studio.Studio.view, studio.Studio.layers, studio.Studio.background = sample, [look], True
     edit = case == 'edit'
     (x, y), read = scene.prepare(edit)
-    cache = scene.cache
+    cache, app = scene.cache, None
     if sample == 'Entry Points':
         app, = (b.state.app for b in cache.bindings.values() if hasattr(b.state, 'app'))
         assert app.ready and app.namespace['st'].apps, app.error
@@ -234,48 +244,57 @@ def measure(scene, case, steps):
 
     def preview():
         width, height = scene.size
-        return GL.glReadPixels(width // 2, 0, width // 2, height, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE)
+        # Sample only the preview, even at the divider's furthest position.
+        return GL.glReadPixels(width - width // 3, 0, width // 3, height, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE)
 
-    # Give the first movement and its reversal to the cache before sampling.
+    # Check rendered output in warmup. An edit reaches the preview on the
+    # following frame, and a readback would perturb the return trip.
     start = read()
+    # The numeric control advances one notch every four pixels.
+    distance = 4 * steps if edit else min(4 * steps, scene.size[0] // 6)
     scene.frame((x, y))
     scene.frame((x, y), True)
-    distance = min(4 * steps, scene.size[0] // 6)
-    for dx in (distance, 0, 0):
-        scene.frame((x + dx, y), True)
-    assert read() == start
     initial = preview()
+    scene.frame((x + distance, y), True)
+    scene.frame((x + distance, y), True)
+    assert read() != start and preview() != initial, f'{case} preview never changed'
+    scene.frame((x, y), True)
+    scene.frame((x, y), True)
+    assert read() == start
     samples = []
+    previous = start
     for step in range(1, 2 * steps + 1):
         travel = min(step, 2 * steps - step)
         dx = round(distance * travel / steps)
-        before = app.runs if sample == 'Entry Points' else 0
+        before = app.runs if app else 0
         row = scene.frame((x + dx, y), True)
         value = read()
         if edit:
-            assert cache.geometry.gesture is None
+            assert cache.geometry.gesture is None and value != previous, (case, step, value)
+            previous = value
         else:
             assert cache.geometry.gesture and value == start + dx, (case, step, dx, value)
-        if sample == 'Entry Points':
+        if app:
             row['app_draws'] = app.runs - before
             assert row['app_draws'] == 1 and app.ready, app.error
         row.update(dx=dx, value=value)
         samples.append(row)
-        if step == steps:
-            assert value != start and preview() != initial, f'{case} preview never changed'
     release = scene.frame((x, y))
     idle = scene.settle()
-    assert read() == start and not cache.geometry.gesture, 'Drag did not reverse'
-    if sample == 'Entry Points':
+    assert samples[-1]['value'] == read() == start and not cache.geometry.gesture, 'Drag did not reverse'
+    if app:
         assert app.extent() == initial_extent
     cpu = summary([s['cpu_us'] for s in samples])
     finished = summary([s['finished_us'] for s in samples])
     del cpu['samples_us'], finished['samples_us']
-    return dict(case=case, sample=sample, look=look, interaction='offset' if edit else 'divider',
-                cpu=cpu, finished=finished, frames=len(samples), median_runs=median(s['runs'] for s in samples),
-                over_120hz_budget=sum(s['finished_us'] > 1e6 / 120 for s in samples),
-                over_80hz_budget=sum(s['finished_us'] > 1e6 / 80 for s in samples),
-                idle=idle, release=release, samples=samples)
+    return {
+        'case': case, 'sample': sample, 'look': look, 'interaction': 'offset' if edit else 'divider',
+        'cpu': cpu, 'finished': finished, 'frames': len(samples), 'median_runs': median(s['runs'] for s in samples),
+        'over_120hz_budget': sum(s['finished_us'] > 1e6 / 120 for s in samples),
+        'over_80hz_budget': sum(s['finished_us'] > 1e6 / 80 for s in samples),
+        'frames_in_70s': sum(1e6 / 80 < s['finished_us'] <= 1e6 / 70 for s in samples),
+        'idle': idle, 'release': release, 'samples': samples,
+    }
 
 
 def main():
@@ -292,6 +311,7 @@ def main():
     if args.egl_device is not None:
         os.environ['PYOPENGL_PLATFORM'] = 'egl'
     from OpenGL import GL
+
     from meltygui.core.runtime.toggles import Toggles
 
     Toggles.developer_mode = Toggles.Rust.auto_cache = True
@@ -318,9 +338,11 @@ def main():
             print(f'{case:13} CPU {row["cpu"]["median_ms"]:6.2f} ms  '
                   f'finished {row["finished"]["median_ms"]:6.2f} ms  p95 {row["finished"]["p95_ms"]:6.2f}  '
                   f'over 8.33 ms {row["over_120hz_budget"]:3}/{row["frames"]}  '
-                  f'over 12.5 ms {row["over_80hz_budget"]:3}/{row["frames"]}', flush=True)
-        report = dict(renderer=GL.glGetString(GL.GL_RENDERER).decode(), size=args.size, steps=args.steps,
-                      background=True, results=results)
+                  f'over 12.5 ms {row["over_80hz_budget"]:3}/{row["frames"]}  '
+                  f'70-79 FPS cost {row["frames_in_70s"]:3}/{row["frames"]}', flush=True)
+        report = {'renderer': GL.glGetString(GL.GL_RENDERER).decode(), 'version': GL.glGetString(GL.GL_VERSION).decode(),
+                  'backend': 'GLFW' if args.egl_device is None else 'EGL', 'size': args.size,
+                  'steps': args.steps, 'background': True, 'results': results}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + '\n')
 

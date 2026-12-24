@@ -1,4 +1,4 @@
-"""Host Entry Points' Tasks view in each tile without starting its desktop services."""
+"""Offline Entry Points Tasks views for draw_tiles and Style Studio benchmarks."""
 import os
 from contextlib import contextmanager
 from pathlib import Path

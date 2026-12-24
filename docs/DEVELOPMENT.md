@@ -212,6 +212,42 @@ returns to the starting size. Hover and scrollbar fades can change the
 pixels. Compare `app_draws` with `resized_tiles` in each sample. The console
 reports the median number of app draws per moving frame.
 
+### Style Studio
+
+The [Studio benchmark](../tests/benchmark_style_studio.py) draws both columns
+of [the example](../examples/style_studio.py) with the patterned background
+on. It uses a temporary copy of the example and its lockfile so the inspector
+can edit live Python values without touching saved presets or sessions.
+
+```sh
+.venv/bin/python tests/benchmark_style_studio.py --output /tmp/studio.json
+.venv/bin/python tests/benchmark_style_studio.py --size 800 600 --cases data cards form edit --output /tmp/compact.json
+.venv/bin/python tests/benchmark_style_studio.py --size 2560 5120 --cases tree-plain tree --output /tmp/tall.json
+```
+
+The default 807 by 1863 viewport matches a tall Studio window. The last
+command stresses a larger tree viewport. Run on a reserved desktop with
+hidden GLFW, or add `--egl-device 0` for an offscreen EGL device.
+
+The divider moves right and back in one drag, 32 steps each way by default
+(`--steps`). Compare `tree-plain` and `tree` for the same expanded dependency
+tree under Plain and Glass. The `edit` case drags the offset in the Glass
+background function's locals one notch per frame while the tree is visible.
+The runner checks the preview pixels during warmup, travel, reversal and
+return to idle. It rejects duplicate body runs.
+
+With `~/Desktop/entry-points/main.py` available, the suite also compares
+`entry-points` (Plain) and `entry-glass` (Glass). Set `--entry-points PATH`
+for a different checkout. Both use the tile benchmark's offline Tasks driver
+at full scale with 47 projects, one expanded. The guest must redraw once
+per move. Neither case starts desktop services.
+
+CPU time ends at submission. Finished time includes GPU completion.
+The console and JSON count finished frames over 8.33 ms and 12.5 ms and
+those costing the equivalent of 70 to under 80 FPS. These exclude display
+pacing and buffer swaps. Compare identical sizes and cases. The JSON keeps
+individual times, view counts, body runs and drag positions.
+
 ## Comparing relative styles
 
 Run the full suite when changing the implementation it was written for.
