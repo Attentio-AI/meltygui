@@ -62,6 +62,9 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-12-15** — Each axis wraps with `None` or fills with `1e8`.
   Place ordinary controls through their public calls. Melty owns pane
   and tile dividers. Use local coordinates for custom drawing.
+- **2026-12-24** — Keep error windows plain. Use the normal popup background,
+  text and controls. This supersedes the first inspector's colored edge,
+  header, chevron and source underline.
 - **2026-12-24** — Use the public `draw_error` by default. Applications
   can replace the contents with `meltygui.on_error(draw_custom_error)`.
   Publish `draw_frame` for reuse in custom renderers. This extends the

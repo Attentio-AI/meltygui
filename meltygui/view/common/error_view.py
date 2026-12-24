@@ -35,12 +35,9 @@ def _copy(input_value):
 
 
 @gui(height=None, cursor=mouse_cursor.HAND)
-def _summary(input_value: str, expanded=False, width=0., event=None):
+def _summary(input_value: str, width=0., event=None):
     pressed = event.left_mouse_clicked()
-    event.reach(0., 0., min(width, imgui.calc_text_size(input_value).x + 30.), 1e8)
-    icon = f'' if expanded else f''  # noqa: F541
-    imgui.text_colored(icon, 1., .55, .4)
-    imgui.same_line()
+    event.reach(0., 0., min(width, imgui.calc_text_size(input_value).x), 1e8)
     imgui.push_text_wrap_pos(width)
     try:
         imgui.text_wrapped(input_value)
@@ -74,22 +71,18 @@ def _compare(input_value: Failure, selection=()):
 
 @context_menu({'Copy traceback': _copy})
 @gui(scroll=True)
-def draw_error(input_value: Failure = None, expanded=False, draw_state=None, width=0., height=0.):
+def draw_error(input_value: Failure = None, expanded=False, draw_state=None, width=0.):
     """Inspect a Failure. Click the summary to expand and Shift-click frame tabs to compare."""
     if input_value is None:
         return
-    ink = imgui.get_window_draw_list()
-    ink.add_rect_filled(0., 0., width, height if not expanded else 34., (.15, .08, .09, 1.))
-    ink.add_rect_filled(0., 0., 3., height, (1., .38, .32, 1.))
     if not input_value.frames:
         imgui.text_wrapped(input_value.summary)
         return
-    pressed, _ = _summary(input_value.summary, expanded=expanded, left=PAD, top=PAD,
-                          width=max(1., width - 2 * PAD))
+    pressed, _ = _summary(input_value.summary, left=PAD, top=PAD, width=max(1., width - 2 * PAD))
     if pressed:
         draw_state.expanded = not expanded
     elif expanded:
-        _frames(input_value, left=6., top=imgui.get_cursor_screen_pos().y + PAD, min_height=156.)
+        _frames(input_value, left=PAD, min_height=156.)
 
 
 def _resize(cache, node, width, height):
@@ -105,7 +98,7 @@ def _resize(cache, node, width, height):
     geometry.apply()
 
 
-@gui(scroll=True, tint=(.055, .055, .065, 1.))
+@gui(scroll=True)
 def _error(input_value: str, failure: Failure = None):
     _render(failure)
 
@@ -162,7 +155,7 @@ def show_error(failure, cache, name=''):
     message = failure.summary
     wide, tall = imgui.get_io().display_size
     width = max(64., min(420., wide - 2 * PAD))
-    lines = imgui.calc_text_size(message, wrap_width=width - 2 * PAD - 24.).y
+    lines = imgui.calc_text_size(message, wrap_width=width - 2 * PAD).y
     height = max(48., min(lines + 2 * PAD, 280., tall - 2 * PAD))
     if _renderer is not None and _renderer is not draw_error:
         width, height = min(DETAIL[0], wide), min(DETAIL[1], max(1., tall - cache.origin[1]))
@@ -196,6 +189,7 @@ def show_error(failure, cache, name=''):
                 top = candidate
                 break
     _error(message, failure=failure, name=name, melty_window=True, content_offset=(0., 0.),
+           tint=tuple(imgui.get_style_color_vec_4(imgui.COLOR_POPUP_BACKGROUND)),
            initial={'left': left, 'top': top, 'width': width, 'height': height})
     if not parent and cache.frame_roots is None:
         # The host's frame failed. Present just the diagnostic without replaying the failed scene.
