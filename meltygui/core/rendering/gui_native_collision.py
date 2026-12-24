@@ -26,7 +26,6 @@ class NativeCollision:
         # False under an immediate root, whose body places the top-level views itself: one of
         # those is tied to the surface only along an axis it fills as placed.
         self.hosted=True
-        self.pressure = {}  # (root, axis) -> span offered before styling forced growth
 
     def begin(self, adapter):
         self.os_frame=adapter
@@ -41,14 +40,6 @@ class NativeCollision:
         geometry=self.geometry
         pairs,screen,mode,window_id,pending=snapshot
         changed_mode=(self.mode,self.window_id)!=(mode,window_id)
-        for key in tuple(self.pressure):
-            node, axis = key
-            before = self.last[axis]
-            span = pairs[axis][1] - pairs[axis][0]
-            if (changed_mode or pending[axis] or node not in geometry.frames
-                    or span != before[1] - before[0]
-                    or geometry.frame_rect(node)[axis+2] == self.pressure[key]):
-                del self.pressure[key]
         if changed_mode:
             self.cancel()
         self.mode,self.window_id=mode,window_id
@@ -214,12 +205,6 @@ class NativeCollision:
                     x,y,w,h=geometry.frame_rect(node)
                     if self.mode=='walls' and self.hosted:
                         w,h=min(w,self.last[0][1]-x),min(h,self.last[1][1]-y)
-                    # A style can request a new surface during the root's
-                    # execution. Let the next host frame deliver the new size.
-                    if self.pressure and not geometry.gesture:
-                        offered = graph.rect(node)
-                        if (node, 0) in self.pressure: w = offered[2]
-                        if (node, 1) in self.pressure: h = offered[3]
                     rect=(x-geometry.offset[0],y-geometry.offset[1],max(1.,w),max(1.,h))
                     graph.allocate(node,rect)
                     value,args=geometry.cache.invocations[node]

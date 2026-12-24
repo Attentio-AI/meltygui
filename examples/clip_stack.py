@@ -18,12 +18,14 @@ class Look:
 class Options:
     amount = 3
     rule = "Add"
-    scene = "Frames"
+    scene = "Clamp"
+    position = (0., 0.)
+    dividers = ()
     outlines = True
     hover = None    # index of the listed clip under the pointer
 
 
-SCENES = "Frames", "Raw", "Panes", "Scroll", "Tiles"
+SCENES = "Clamp", "Frames", "Raw", "Panes", "Scroll", "Tiles"
 RULES = "Add", "Stops", "Parent + n", "Pin", "Sides"
 SIDES = [7, -9, 52, 34]
 STOPS = [3, 0]      # one offset per level of the clip stack, the last repeats
@@ -31,7 +33,36 @@ STOPS = [3, 0]      # one offset per level of the clip stack, the last repeats
 colors = ((.08, .15, .22), (.17, .38, .46), (.36, .81, .78), (.17, .43, .52))
 bright = (.70, 1.03, .91)
 white = (.92, .96, 1.)
-WAS, NOW, PICK = (1., 1., 1., .45), (.30, .86, 1., .9), (1.1, .78, .2, 1.)
+WAS, NOW = (1., 1., 1., .45), (.30, .86, 1., .9)
+CLAMP = (1.08, .55, .26, 1.)
+
+
+class Handle:
+    presses = 0
+
+
+@gui
+def handle(input_value: tuple, state: Handle, event=None, width=0., height=0.):
+    if event.left_mouse_down():
+        state.presses += 1
+    position = input_value
+    if event.left_mouse_drag():
+        # The handle moves with the pointer. Its event stays local to its new origin.
+        position = input_value[0] + event.total_dx, input_value[1] + event.total_dy
+    draw = imgui.get_window_draw_list()
+    draw.add_rect_filled(0, 0, width, height, (.17, .51, .55), 7.)
+    draw.add_text(15, 12, white, "Drag me")
+    draw.add_text(15, 36, bright, f"Presses    {state.presses}")
+    return position != input_value, position
+
+
+@gui
+def container(input_value: tuple, width=0., height=0.):
+    draw = imgui.get_window_draw_list()
+    draw.add_rect_filled(0, 0, width, height, colors[0])
+    draw.add_text(18, 16, NOW, f"Layout    {width:g} x {height:g}")
+    x, y = input_value
+    return handle(input_value, left=width-76+x, top=height-38+y, width=152, height=68)
 
 
 @gui
@@ -96,13 +127,15 @@ def panel(input_value, width=0., height=0., event=None, draw_state=None, hits=0)
 
 
 def panes():
-    small, large = columns(2, mins=(96, 210), sizes=(96, None), padding=12)
-    with small:
+    across = columns(2, mins=(96, 210), padding=12)
+    with across[0]:
         panel(1)
-    with large:
-        for i, slot in enumerate(rows(2, mins=110, padding=12)):
+    with across[1]:
+        down = rows(2, mins=110, padding=12)
+        for i, slot in enumerate(down):
             with slot:
                 panel(i * 3, key=i)
+    return across.sizes()[0], down.sizes()[0]
 
 
 @gui(height=44)
@@ -140,15 +173,19 @@ views = inspector, code
 
 
 @gui
-def sample(input_value, enabled=True, version=None):
+def sample(input_value: tuple, scene="Clamp", enabled=True, version=None, width=0., height=0.):
     with style(Look) if enabled else nullcontext():
-        if input_value == "Frames":
+        if scene == "Clamp":
+            w, h = min(360., max(80., width-230)), min(220., max(72., height-160))
+            return container(input_value, left=(width-w)*.5, top=(height-h)*.5, width=w, height=h)
+        elif scene == "Frames":
             frame(3)
-        elif input_value == "Raw":
+        elif scene == "Raw":
             card()
-        elif input_value == "Panes":
-            panes()
-        elif input_value == "Scroll":
+        elif scene == "Panes":
+            dividers = panes()
+            return dividers != input_value, dividers
+        elif scene == "Scroll":
             scroller(24)
         else:
             draw_tiles(tiles, views=views)
@@ -176,7 +213,7 @@ def outline(draw, rect, color, thick=1.):
     draw.add_rect(left, top, right, bottom, color, 0., 0, thick)
 
 
-SIDE = 330
+SIDE = 397
 LINE = 18
 STOP = 136      # left edge of the column that edits a level's stop
 
@@ -234,12 +271,13 @@ def studio(width=0., height=0., cache=None):
     _, Options.outlines = imgui.checkbox("Outlines", Options.outlines)
     imgui.same_line()
     if imgui.button("Reset"):
+        Options.position = (0., 0.)
         Options.amount, Options.rule, SIDES[:], STOPS[:] = 3, "Add", (7, -9, 52, 34), (3, 0)
     _, Options.scene = draw_tabs(Options.scene, options=SCENES, width=SIDE)
     _, Options.rule = draw_tabs(Options.rule, options=RULES, name="rule", width=SIDE)
     imgui.push_item_width(SIDE-70)
     if Options.rule == "Sides":
-        _, SIDES[:] = imgui.slider_int4("Sides", *SIDES, -40, 80)
+        _, SIDES[:] = imgui.slider_int4("X Y W H", *SIDES, -100, 120)
     elif Options.rule == "Stops":
         imgui.text_disabled("Drag the number on a level")
     else:
@@ -249,12 +287,23 @@ def studio(width=0., height=0., cache=None):
     if value != Look.clip:
         Look.clip = value
     imgui.spacing()
+    imgui.text_colored("Requested", *NOW)
+    imgui.same_line()
+    imgui.text_colored("Clamped", *CLAMP)
+    imgui.same_line(STOP + 48)
+    imgui.text_disabled("  X   Y   W   H")
     top = float(round(imgui.get_cursor_screen_pos()[1]))
 
     # The rule's inputs are an argument, so the view resolves before the tree is read.
     version = Options.rule, Options.amount, tuple(SIDES), tuple(STOPS)
-    sample(Options.scene, enabled=not original, version=version,
-           left=SIDE+10, top=0, width=width-SIDE-10, height=height)
+    value = Options.dividers if Options.scene == "Panes" else Options.position
+    changed, value = sample(value, scene=Options.scene, enabled=not original,
+                            version=version, left=SIDE+10, top=0, width=width-SIDE-10, height=height)
+    if changed:
+        if Options.scene == "Panes":
+            Options.dividers = value
+        else:
+            Options.position = value
     clips = clip_stack.tree(cache)
 
     if clips:
@@ -264,11 +313,18 @@ def studio(width=0., height=0., cache=None):
     else:
         Options.hover = None
         imgui.text_disabled("No clip in a style scope")
-    if Options.outlines:
+    if Options.outlines and width > SIDE+10:
         draw = imgui.get_window_draw_list()
-        for clip in clips:
-            if clip.was:
-                outline(draw, clip.was, WAS)
+        draw.push_clip_rect(SIDE+10, 0, width, height, True)
+        selected = Options.hover
+        if selected is not None and selected < len(clips):
+            shown = (clips[selected],)
+        elif Options.scene in ("Tiles", "Scroll"):
+            shown = [clip for clip in clips if clip.depth == 0]
+        else:
+            shown = clips
+        for clip in shown:
             outline(draw, clip.now, NOW)
-        if Options.hover is not None and Options.hover < len(clips):
-            outline(draw, clips[Options.hover].now, PICK, 3.)
+            if clip.clamped != clip.now:
+                outline(draw, clip.clamped, CLAMP, 2.)
+        draw.pop_clip_rect()

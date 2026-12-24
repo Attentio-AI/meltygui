@@ -1539,17 +1539,9 @@ class RetainedGui:
         return x,y-self.title_height(node),w,h
 
     def _inside_clip(self, node, x, y):
-        """Inline descendants respect cached ancestor boundaries; portals escape."""
-        while node:
-            info = self.graph.info(node)
-            px, py = self._position(node)
-            _, _, w, h = info['rect']
-            if not (px <= x < px + w and py <= y < py + h):
-                return False
-            if info['portal']:
-                break
-            node = info['parent']
-        return True
+        """Input and replay share the same clamped bounds."""
+        left, top, right, bottom = self.graph.clip_rect(node)
+        return left <= x < right and top <= y < bottom
 
     def pointer(self, position, *, pressed=False, down=False, released=False):
         """Host calls this outside cached bodies. Movement only reexecutes a

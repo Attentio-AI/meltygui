@@ -43,7 +43,9 @@ def test_every_clip_is_a_level():
             host.frame(input_value=rule)
             for i, p in zip((3, 2, 1, 0), expected):
                 q = p if rule != (4, 0, 0, 0) else (0, 10, 20, 30)[3-i]
-                assert graph.clip_rect(nodes[i]) == (max(0, p), max(0, q), min(320, 320-q), min(220, 220-q)), (rule, i)
+                assert graph.origin(nodes[i]) == (p, q), (rule, i)
+                l, t, r, b = graph.clip_rect(nodes[i])
+                assert 0 <= l <= r <= 320 and 0 <= t <= b <= 220
             count = host.cache.executor.runs
             host.frame()
             assert host.cache.executor.runs == count
@@ -95,12 +97,13 @@ def test_raw_push_moves_paint_and_hits_once():
             assert fills(host.capture(), 0xff332211) == [(30+a, 40+a, 230+a, 140+a)]
             assert fills(host.capture(), 0xff5555ff) == [(60+2*a, 70+2*a, 80+2*a, 90+2*a)]
             # A view inside a raw push is one level under that push, on every side.
-            assert graph.clip_rect(nodes[-1]) == (160+2*a, 50+2*a, 230-2*a, 140-2*a)
+            assert graph.clip_rect(nodes[-1]) == (160+2*a, 50+2*a, 230+3*a, 140+3*a)
         rows = clip_stack.tree(host.cache)
         assert [(r.kind, r.depth) for r in rows] == [("raw", 0), ("raw", 1), ("view", 1)]
-        assert rows[0].was == (30, 40, 200, 100) and rows[0].now == (35, 45, 190, 90)
-        assert rows[1].now == (60, 70, 80, 20)
-        assert rows[2].now == (170, 60, 50, 70)
+        assert rows[0].was == (30, 40, 200, 100) and rows[0].now == (35, 45, 205, 105)
+        assert rows[0].clamped == (35, 45, 210, 110)
+        assert rows[1].now == (60, 70, 105, 45)
+        assert rows[2].now == (170, 60, 75, 95)
         host.click(152, 102)
         host.click(52, 62)
         assert presses == ["pad"]
@@ -132,17 +135,16 @@ def test_a_pane_and_the_view_it_holds_are_two_levels(axis):
             host.frame(input_value=m)
             host.frame()
             first, second = ((m, m) if type(m) is int else m) if m is not None else (0, 0)
-            inset = 12 + first + second
-            # A negative inner level still ends at its pane's scissor on screen: compare placements.
-            a, b = ((x, y, x+w, y+h) for x, y, w, h in (graph.rect(nodes[i]) for i in range(2)))
-            edge = (a[axis+2] + b[axis]) / 2
-            sides = a[axis], edge-a[axis+2], b[axis]-edge, far[axis]-b[axis+2]
-            # At 30 both minima no longer fit in a fixed surface: the far side gives way, and comes back below.
-            assert sides == (inset,)*4 or (m == 30 and sides[:3] == (inset,)*3), m
-            for rect in (a, b):
-                assert (rect[1-axis], far[1-axis]-rect[3-axis]) == (inset, inset), m
-            # The reservation reaches the solver: no pane is squeezed below its minimum.
-            assert min(a[axis+2]-a[axis], b[axis+2]-b[axis]) >= 80-2*12, m
+            delta = first + second
+            for i in (0, 1):
+                x, y, w, h = graph.rect(nodes[i])
+                assert (x, y)[axis] == i * far[axis] / 2 + 12 + delta
+                assert (x, y)[1-axis] == 12 + delta
+                assert (w, h)[axis] == far[axis] / 2 - 24 + delta
+                assert (w, h)[1-axis] == far[1-axis] - 24 + delta
+            # Only clipping grows. The layout's two original minima stay put.
+            layout, = host.cache.geometry.layouts.values()
+            assert layout.minima == (80, 80)
             kinds = [(r.kind, r.depth) for r in clip_stack.tree(host.cache)]
             assert kinds == ([("pane", 0), ("view", 1)] * 2 if m is not None else []), m
     finally:
@@ -201,7 +203,7 @@ def test_clip_ignores_paint_order_midpoint_and_siblings():
         for x in (107, 108, 240, 241, 107):
             for paint_first in (True, False):
                 host.frame(input_value=(x, paint_first))
-                assert host.cache.graph.clip_rect(nodes[0]) == (x+3, 43, x+129, 147)
+                assert host.cache.graph.clip_rect(nodes[0]) == (x+3, 43, x+138, 156)
     finally:
         host.close()
 
@@ -250,16 +252,18 @@ def test_class_and_decorator_layers_and_the_listed_pushes(style_rules):
     host = Scene(root, input_value="views", left=0, top=0, width=360, height=240)
     try:
         graph = host.cache.graph
-        assert graph.clip_rect(nodes[-1]) == (13, 13, 347, 227)
+        assert graph.clip_rect(nodes[-1]) == (13, 13, 356, 236)
         for value, pushes in (("raw", 1), ("views", 0), ("raw", 1), ("plain", 0)):
             host.frame(input_value=value)
             host.frame()
             rows = clip_stack.tree(host.cache)
             assert [r.kind for r in rows] == (["view"] + ["raw"] * pushes if value != "plain" else []), value
             if pushes:
-                # The second stop adds 12, then the view's own layer doubles the incoming delta:
-                # 0 on the three shared sides, 174 from the bottom.
-                assert rows[1].shift == (24, 24, 24, 198) and rows[1].now[:3] == (37, 37, 286)
+                # Width 343 and height 40 each gain 12 before doubling.
+                assert rows[1].shift == (24, 24, 367, 64)
+                assert rows[1].now == (37, 37, 710, 104)
+                assert rows[0].clamped == (13, 13, 734, 223)
+                assert graph.clip_rect(nodes[-1]) == (13, 13, 360, 236)
         Look.clip = 0
         host.frame(input_value="views")
         assert graph.clip_rect(nodes[-1]) == (10, 10, 350, 230)

@@ -9,7 +9,7 @@ from . import relative_style as rules
 
 
 ZERO = rules.NO_SIDES
-Frame = namedtuple('Frame', 'layers was via shift hold order', defaults=(None, None, ZERO, None, 0))
+Frame = namedtuple('Frame', 'layers was via shift order', defaults=(None, None, ZERO, 0))
 ROOT = Frame(())
 
 
@@ -27,53 +27,72 @@ def origin(cache, node):
             root = graph.parent(root)
     x, y = graph.origin(node, root)
     _, _, w, h = graph.rect(node)
-    _, _, width, height = graph.rect(root)
-    return Frame(((rules.Sides((x, y, width-x-w, height-y-h)), 0),))
+    return Frame(((rules.Sides((x, y, x+w, y+h)), 0),))
 
 
-def offsets(entries, frame, distances, wraps=(False, False)):
-    """Each layer inherits the last layer's displacement, in inward pixels."""
-    delta = rules.Sides(distances)
+def extents(entries, frame, rect, wraps=(False, False)):
+    """Resolve left and top first, then measure the far edges from that corner."""
     layers = []
+    delta = rules.Sides(rect)
     for i, entry in enumerate(entries):
         if i < len(frame.layers):
-            parent, depth = frame.layers[i]
+            reference, depth = frame.layers[i]
         else:
-            # The style began inside a clip that has already been placed.
-            parent, depth = frame.layers[-1][0] if frame.layers else ZERO, 0
+            reference, depth = frame.layers[-1][0] if frame.layers else ZERO, 0
+        x, y = reference[:2]
         if entry[0] == 'add':
-            delta = delta + entry[1]
+            moved = delta + entry[1]
         else:
+            # A rule may name all four sides. The second pair receives the
+            # resolved child origin, so parent + delta preserves the span.
+            parent = rules.Sides((x, y, x+delta[0], y+delta[1]))
             result = rules.space(entry, parent, delta, parent + delta, depth, kind='clip')
-            if result is not None:
-                delta = result - parent
+            moved = delta if result is None else result - parent
+            if moved[:2] != delta[:2]:
+                parent = rules.Sides((x, y, x+moved[0], y+moved[1]))
+                result = rules.space(entry, parent, delta, parent + delta, depth, kind='clip')
+                far = delta if result is None else result - parent
+                moved = rules.Sides((*moved[:2], *far[2:]))
+        l, t, w, h = moved
         if wraps[0] or wraps[1]:
-            # A wrapping span is measured by the content. Move both ends together.
-            l, t, r, b = delta
-            delta = rules.Sides((l, t, distances[2]+distances[0]-l if wraps[0] else r,
-                                  distances[3]+distances[1]-t if wraps[1] else b))
-        layers.append((parent + delta, depth + 1))
-    return tuple(layers), delta - distances
+            w, h = rect[2] if wraps[0] else w, rect[3] if wraps[1] else h
+            moved = rules.Sides((l, t, w, h))
+        layers.append((rules.Sides((x+l, y+t, x+l+w, y+t+h)), depth+1))
+        delta = moved
+    return tuple(layers), delta - rect
+
+
+def _insets(shift):
+    """Convert position and size changes to the solver's four inward distances."""
+    x, y, w, h = shift
+    return rules.Sides((x, y, -x-w, -y-h))
 
 
 class Drawing:
     """Resolve explicit pushes as they happen. The binding tracks push and pop."""
-    __slots__ = 'entries', 'frame', 'regions', 'log', 'work'
+    __slots__ = 'entries', 'frame', 'regions', 'log', 'work', 'pane'
 
-    def __init__(self, entries, frame, log, work=None):
+    def __init__(self, entries, frame, log, work=None, pane=None):
         self.entries, self.frame = entries, frame
         self.log, self.work = log, work
         self.regions = {}
+        self.pane = pane
 
     def __call__(self, index, parent, rect, outer):
+        if self.pane is not None:
+            # The pane already took its level. Only ImGui measurement needs
+            # the open-ended edge on a wrapping axis.
+            pane, self.pane = self.pane, None
+            return pane
         frame, placed, _ = self.regions.get(parent, (self.frame, outer, None))
         l, t, r, b = rect
-        distances = l-outer[0], t-outer[1], outer[2]-r, outer[3]-b
-        layers, shift = offsets(self.entries, frame, distances)
-        now = (placed[0]+distances[0]+shift[0], placed[1]+distances[1]+shift[1],
-               placed[2]-distances[2]-shift[2], placed[3]-distances[3]-shift[3])
+        local = l-outer[0], t-outer[1], r-l, b-t
+        layers, shift = extents(self.entries, frame, local)
+        x, y = placed[0]+local[0]+shift[0], placed[1]+local[1]+shift[1]
+        now = x, y, x+max(0., local[2]+shift[2]), y+max(0., local[3]+shift[3])
         self.regions[index] = Frame(layers), now, rect
-        self.log.append((index, parent, rect, now, shift, self.frame.via if self.work else None))
+        self.log.append((index, parent if parent in self.regions else -1,
+                         rect, now, shift, self.frame.via if self.work else None))
         return now
 
     def current(self, imgui):
@@ -97,35 +116,28 @@ def flow(cache, node, capture, context):
     else:
         cache.levels.drawing.pop(node, None)
         drawing = None
-    cache.imgui.core._clip_stack(capture, drawing, bool(context.hierarchy))
+    grow = node in cache.levels.coordinates and not cache.graph.is_scrollable(node)
+    cache.imgui.core._clip_stack(capture, drawing, bool(context.hierarchy), grow=grow)
 
 
 def place(cache, parent, entries, rect, wraps):
     """Only the change in local distance belongs on the child."""
-    graph = cache.graph
     x, y, w, h = rect
     drawing = cache.levels.drawing.get(parent)
     raw = drawing.current(cache.imgui) if drawing else None
     if raw:
-        index, (frame, now, (left, top, right, bottom)), order = raw
-        sides = x-left, y-top, right-x-w, bottom-y-h
+        index, (frame, _, (left, top, _, _)), order = raw
+        local = x-left, y-top, w, h
         via = 'raw', parent, index
-        # The binding translates the child image when its raw parent closes.
-        loss = right-left-now[2]+now[0], bottom-top-now[3]+now[1]
     else:
         frame = origin(cache, parent)
-        width, height = graph.constraints(parent)
-        if width < 0 or height < 0:
-            _, _, vw, vh = graph.rect(parent)
-            width, height = (vw if width < 0 else width), (vh if height < 0 else height)
-        sides = x, y, width-x-w, height-y-h
+        local = rect
         via = None
         order = len(drawing.log) if drawing else 0
-        loss = 0., 0.
-    layers, shift = offsets(entries, frame, sides, wraps)
-    l, t, r, b = shift
-    result = x+l, y+t, max(1., w-l-r-loss[0]), max(0., h-t-b-loss[1])
-    return result, Frame(layers, rect, via, shift, order=order)
+    layers, shift = extents(entries, frame, local, wraps)
+    dx, dy, dw, dh = shift
+    result = x+dx, y+dy, min(8192., max(1., w+dw)), max(0., h+dh)
+    return result, Frame(layers, rect, via, shift, order)
 
 
 def push_pane(layout, index, rect, width, height):
@@ -139,17 +151,17 @@ def push_pane(layout, index, rect, width, height):
     w, h = imgui.get_content_region_available()
     work = x, y, max(0., restore[2])+w-width, max(0., restore[3])+h-height
     inspect = bool(context.hierarchy)
-    imgui.core._clip_stack(capture, None, False, work)
+    if capture._clip_log is None:
+        capture._clip_log = []
+    frame, _ = extent_cell(layout, index)
+    drawing = Drawing(context.clips, frame, capture._clip_log, work, (x, y, x+width, y+height))
+    imgui.core._clip_stack(capture, drawing, inspect, work)
     try:
         imgui.push_clip_rect(*rect, True)
     except BaseException:
         imgui.core._clip_stack(capture, previous, inspect, restore)
         raise
-    if capture._clip_log is None:
-        capture._clip_log = []
-    drawing = Drawing(context.clips, cell(cache, layout, index), capture._clip_log, work)
     cache.levels.drawing[owner] = drawing
-    imgui.core._clip_stack(capture, drawing, inspect)
     imgui.set_cursor_screen_pos((x, y))
     return capture, previous, inspect, restore
 
@@ -165,51 +177,44 @@ def pop_pane(layout, flow):
     cache.imgui.core._clip_stack(capture, previous, inspect, restore)
 
 
-def panes(cache, owner, padding, entries):
-    scope = cache.geometry.cell_scope
-    if scope and scope[0].owner == owner:
-        parent, index = scope
-        layers, shift = offsets(entries, cell(cache, parent, index), (padding-parent.padding,)*4)
-        outer = shift + parent.outer
+def extent_cell(layout, index):
+    """Place a cell in the local space of its enclosing view or nested pane."""
+    manager = layout.manager
+    x, y, w, h = manager.cell_bounds(layout, index)
+    pad = layout.padding
+    key = 'cell', layout.identity, index
+    scope = layout._parent
+    if scope and scope[0].owner == layout.owner:
+        parent, owner_index = scope
+        parent_frame, parent_insets = extent_cell(parent, owner_index)
+        px, py, _, _ = manager.cell_bounds(parent, owner_index)
+        left, top = px + parent.padding, py + parent.padding
+        carry = parent_insets[0]-parent.padding, parent_insets[1]-parent.padding
     else:
-        layers, outer = offsets(entries, origin(cache, owner), (padding,)*4)
-        shift = outer
-    # Reserve the next level before the first pane runs, so a view can
-    # push its divider without asking an earlier sibling to run again.
-    hold = offsets(entries, Frame(layers), ZERO)[1]
-    return Frame(layers, shift=shift, hold=hold), tuple(max(-padding, v) for v in outer)
-
-
-def cell(cache, layout, index):
-    """Keep the pane's solved position for children drawing independently."""
-    frame = layout.coordinates
-    base = origin(cache, layout.owner)
-    ox, oy = cache.geometry.position(layout.owner)
-    _, _, width, height = cache.graph.rect(layout.owner)
-    x, y, w, h = cache.geometry.cell_rect(layout, index)
-    rect = x-ox, y-oy, width-(x-ox)-w, height-(y-oy)-h
-    layers = []
-    for j, (_, depth) in enumerate((frame or base).layers):
-        under = base.layers[min(j, len(base.layers)-1)][0] if base.layers else ZERO
-        layers.append((under + rect, depth))
+        parent_frame = origin(manager.cache, layout.owner)
+        left, top = manager.position(layout.owner)
+        carry = 0., 0.
+    rect = x+pad-left, y+pad-top, max(0., w-2*pad), max(0., h-2*pad)
+    layers, shift = extents(layout.clips, parent_frame, rect)
     if not layers:
-        layers.append((rules.Sides(rect), 0))
-    return Frame(tuple(layers), via=('cell', layout.identity, index))
+        layers = ((rules.Sides((x+pad, y+pad, x+w-pad, y+h-pad)), 0),)
+    total = shift + (carry[0], carry[1], 0., 0.)
+    return Frame(layers, via=key, shift=shift), _insets(total) + pad
 
 
 def inside(cache, layout, index, entries):
-    frame = cell(cache, layout, index)
-    layers, extra = offsets(entries, frame, ZERO)
-    return Frame(layers, via=frame.via, shift=extra), (extra if any(extra) else None)
+    frame, _ = extent_cell(layout, index)
+    _, _, w, h = cache.geometry.cell_rect(layout, index)
+    layers, shift = extents(entries, frame, (0., 0., w, h))
+    return Frame(layers, via=frame.via, shift=shift), (_insets(shift) if any(shift) else None)
 
 
-Clip = namedtuple('Clip', 'key parent kind name was now shift depth')
+Clip = namedtuple('Clip', 'key parent kind name was now shift depth clamped')
 
 
 def tree(cache):
     """Resolved clips in tree order: rectangles are in window
-    coordinates, `was` as written and `now` as placed. `shift` is how far
-    each side moved inward against the clip that holds it."""
+    coordinates. Keep the authored, placed and containing bounds separate."""
     levels, graph, geometry = cache.levels, cache.graph, cache.geometry
     found = {}
 
@@ -246,10 +251,10 @@ def tree(cache):
         for index in range(len(layout)):
             x, y, w, h = geometry.cell_rect(layout, index)
             x, y = x-geometry.offset[0], y-geometry.offset[1]
-            l, t, r, b = layout.outer
+            shift = extent_cell(layout, index)[0].shift
+            was = x-shift[0], y-shift[1], w-shift[2], h-shift[3]
             found['cell', layout.identity, index] = [above, 'pane', ('column', 'row')[layout.axis] + f' {index}',
-                                                      (x-l, y-t, w+l+r, h+t+b), (x, y, w, h),
-                                                      layout.coordinates.shift]
+                                                      was, (x, y, w, h), shift]
     # Parents first, each clip directly under the one that holds it.
     kids = {}
     for key, row in found.items():
@@ -269,9 +274,19 @@ def tree(cache):
         siblings.sort(key=order)
 
     def walk(key, depth):
-        rows.append(Clip(key, *found[key], depth))
+        index = len(rows)
+        rows.append(None)
+        x, y, w, h = found[key][4]
+        right, bottom = x+w, y+h
+        wall = key[0] == 'view' and graph.is_scrollable(key[1])
         for kid in kids.get(key, ()):
-            walk(kid, depth+1)
+            a, b, cw, ch = walk(kid, depth+1)
+            if not wall and cw > 0 and ch > 0:
+                x, y = min(x, a), min(y, b)
+                right, bottom = max(right, a+cw), max(bottom, b+ch)
+        bounds = x, y, right-x, bottom-y
+        rows[index] = Clip(key, *found[key], depth, bounds)
+        return bounds
 
     for key in kids.get(None, ()):
         walk(key, 0)

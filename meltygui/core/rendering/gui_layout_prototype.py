@@ -168,36 +168,17 @@ class Layout:
     _parent: tuple | None = None
     _cursor: object = None
     _header = False     # the fixed row above a tile, without a draggable divider
-    outer = (0., 0., 0., 0.)
-    coordinates = None
     clips = ()
-    local = ()         # additional space claimed inside each slot
-    _held = False      # `local` was set for the views the panes hold (clip_stack.panes)
-    requested = None
     styled = False
     _clip_bounds = False
-    _preferred = None    # divider offsets before style constraints displaced them
-
-    def _origin(self):
-        window = self.manager.portal(self.owner)
-        return self.manager.position(window)[self.axis] if window else self.manager.offset[self.axis]
-
-    def _offsets(self):
-        origin = self._origin()
-        position = self.manager.axes[self.axis].position
-        return tuple(position(e) - origin for e in self.edges[1:-1])
-
-    def _edited(self, edge):
-        if self._preferred is not None and edge in self.edges[1:-1]:
-            offsets = list(self._preferred)
-            offsets[self.edges.index(edge)-1] = self.manager.axes[self.axis].position(edge) - self._origin()
-            self._preferred = tuple(offsets)
 
     def insets(self, index, extra=None):
-        sides = self.outer
-        if extra:
-            sides = tuple(a + b for a,b in zip(sides, extra))
-        return tuple(self.padding + side for side in sides)
+        if self.styled:
+            from meltygui.core.styling.clip_stack import extent_cell
+            _, sides = extent_cell(self, index)
+        else:
+            sides = (self.padding,) * 4
+        return tuple(a+b for a,b in zip(sides, extra)) if extra else sides
 
     def __len__(self):
         return len(self.keys)
@@ -271,11 +252,6 @@ class Layout:
                 if self._cursor is None:
                     if wrap_x and self.axis == 1: w = 0.
                     if wrap_y and self.axis == 0: h = 0.
-                # EndGroup adds the capture's trailing sides to the measurement.
-                if wrap_x or wrap_y:
-                    inset = self.outer
-                    if wrap_x: w = max(0., w - max(0., inset[2]))
-                    if wrap_y: h = max(0., h - max(0., inset[3]))
             imgui.dummy(w, h)
             self._cursor = imgui.get_cursor_screen_pos()
 
@@ -583,8 +559,6 @@ class GuiGeometry:
         wraps=self.wraps(node) if node in self.anchored else (False,False)
         for axis,(graph,(near,far),size) in enumerate(zip(self.axes,self.frames[node][1],(w,h))):
             if wraps[axis]:continue                 # its cells gave it its size (`wrap`)
-            if self.native and self.native.pressure and (self._surface(node), axis) in self.native.pressure:
-                continue
             graph.solve(far,graph.position(near)+size,[near])
 
     def commit(self, node):
@@ -688,10 +662,6 @@ class GuiGeometry:
         graph = self.axes[axis]
         from meltygui.core.styling.relative_style import NOW
         clips = NOW[0].clips
-        coordinates, outer = None, (0., 0., 0., 0.)
-        if clips:
-            from meltygui.core.styling import clip_stack
-            coordinates, outer = clip_stack.panes(self.cache, owner, padding, clips)
         layout = self.layouts.get(identity)
         if layout is None or layout.keys!=keys or (layout.edges[0],layout.edges[-1])!=pair:
             if layout is not None:
@@ -706,10 +676,6 @@ class GuiGeometry:
                         if graph.position(end)>limit:graph.solve(end,limit,[start])
             serial = self._id()
             a, b = map(graph.position,pair)
-            if sizes is None:
-                # The same initial split whether its container is a pane or a filling view.
-                a += outer[axis]
-                b = max(a, b - outer[axis+2])
             weights = values(sizes, None)
             explicit = sum(v for v in weights if v is not None)
             missing = sum(v is None for v in weights)
@@ -729,64 +695,23 @@ class GuiGeometry:
             self.layouts[identity] = layout
             self.owner_layouts.setdefault(owner,set()).add(identity)
 
-        updated = layout.outer != outer or layout.padding != padding
-        # Removing the style must also unwind its viewport constraints.
-        layout._clip_bounds = bool(clips or layout.styled or layout.local)
-        if updated and layout._clip_bounds and layout._preferred is None:
-            layout._preferred = layout._offsets()
-        layout.outer, layout.padding = outer, float(padding)
+        # Solve the declared spans first. A clip's visible overflow must never
+        # become extra space demanded from its neighbours on the next frame.
+        updated = layout.clips != clips or layout.padding != padding
+        layout._clip_bounds = bool(clips or layout.styled)
+        layout.padding = float(padding)
         layout.styled = bool(clips)
-        layout.coordinates, layout.clips = coordinates, clips
+        layout.clips = clips
         if updated:
             for child, index in layout.children.items():
                 binding = self.bindings.get(child)
                 if child in self.frames and binding and binding[0] is layout and binding[1] == index:
                     self.link(child, *binding)
-        if layout.styled:
-            delta = outer[axis] + outer[axis+2]
-            minima = tuple(max(0., lo + delta) for lo in minima)
-            maxima = tuple(None if hi is None else max(0., hi + delta) for hi in maxima)
         layout.cross = cross
         layout.raw = layout.kept = False
         layout._parent = self.cell_scope
         layout._cursor = None
         layout.children.clear()
-        layout.requested = minima, maxima
-        hold = getattr(coordinates, 'hold', None)
-        if hold is not None or layout._held:
-            # The clip stack engine counts the view a pane holds as one more
-            # level. Removing the style takes back only what was added here.
-            local = (hold[axis] + hold[axis+2],) * len(keys) if hold is not None else ()
-            local = local if any(local) else ()
-            if layout.local != local:
-                layout.local, updated = local, True
-            layout._held = bool(local)
-        return self._fit_layout(layout, updated)
-
-    def _pressure(self, layout, index, extra):
-        """An inner style is first known when its pane declares content."""
-        axis = layout.axis
-        shift = extra[axis]+extra[axis+2] if extra else 0.
-        if not layout.local and not shift:
-            return
-        local = list(layout.local or (0.,) * len(layout))
-        if local[index] == shift:
-            return
-        if layout._preferred is None:
-            layout._preferred = layout._offsets()
-        local[index] = shift
-        layout.local = tuple(local) if any(local) else ()
-        layout._clip_bounds = True
-        self._fit_layout(layout, True)
-
-    def _fit_layout(self, layout, updated):
-        owner, axis = layout.owner, layout.axis
-        graph = self.axes[axis]
-        styled = layout.styled or bool(layout.local)
-        minima, maxima = layout.requested
-        if layout.local:
-            minima = tuple(max(0., lo+d) for lo, d in zip(minima, layout.local))
-            maxima = tuple(None if hi is None else max(0., hi+d) for hi, d in zip(maxima, layout.local))
         cells = [(a,b,float(lo),None if hi is None else float(hi))
                  for a,b,lo,hi in zip(layout.edges,layout.edges[1:],minima,maxima)]
         try:
@@ -809,10 +734,6 @@ class GuiGeometry:
             if root in self.cache.root_ids:
                 start, end = self.frames[root][1][axis]
                 offered = self.cache.graph.rect(root)[axis+2]
-                if self.native and self.native.hosted and self.native.mode != 'walls':
-                    if updated and styled and (graph.span(start, end) or 0.) > offered:
-                        self.native.pressure.setdefault((root, axis), offered)
-                    offered = self.native.pressure.get((root, axis), offered)
                 if graph.position(end) > graph.position(start) + offered:
                     graph.solve(end, graph.position(start) + offered, [start])
         # Normalize initial dividers with BOTH frame edges held. The requested
@@ -859,12 +780,6 @@ class GuiGeometry:
             low = graph.position(near)+(graph.span(near,edge) or 0.)
             high = graph.position(far)-(graph.span(edge,far) or 0.)
             graph.solve(edge, max(low,min(high,graph.position(edge))), [near,far])
-        if layout._preferred is not None and not self.gesture:
-            origin = layout._origin()
-            for edge, offset in zip(layout.edges[1:-1], layout._preferred):
-                graph.solve(edge, origin + offset, [near, far])
-            if layout._offsets() == layout._preferred:
-                layout._preferred = None
         return layout
 
     def holder(self, node):
@@ -1019,7 +934,7 @@ class GuiGeometry:
         graph.replace_cells(serial,cells+[(near,far,least,least)])
         self.snug.add((node,axis))
 
-    def cell_rect(self, layout, index, extra=None):
+    def cell_bounds(self, layout, index):
         along = self.axes[layout.axis]
         cross = self.axes[1-layout.axis]
         a,b = along.position(layout.edges[index]), along.position(layout.edges[index+1])
@@ -1036,7 +951,10 @@ class GuiGeometry:
             # A later perpendicular split can still change its minimum. A
             # spanning sibling uses the viewport already offered this frame.
             d = c + self.cache.graph.rect(layout.owner)[3-layout.axis]
-        x,y,w,h = (a,c,b-a,d-c) if layout.axis==0 else (c,a,d-c,b-a)
+        return (a,c,b-a,d-c) if layout.axis==0 else (c,a,d-c,b-a)
+
+    def cell_rect(self, layout, index, extra=None):
+        x, y, w, h = self.cell_bounds(layout, index)
         l,t,r,b = layout.insets(index, extra)
         return x+l,y+t,max(0.,w-l-r),max(0.,h-t-b)
 
@@ -1053,8 +971,6 @@ class GuiGeometry:
             if NOW[0].clips:
                 from meltygui.core.styling import clip_stack
                 frame, extra = clip_stack.inside(self.cache, *scope, NOW[0].clips)
-            if extra or scope[0].local:
-                self._pressure(*scope, extra)
             x, y, w, h = self.cell_rect(*scope, extra)
             return x-self.offset[0], y-self.offset[1], w, h, extra, frame
         return None
@@ -1199,7 +1115,7 @@ class GuiGeometry:
             cx,cy=graph.state(node).content_offset
             # A view that ran is placed again for its new image (`place_child`): with no edge
             # moved since, the rectangle is the one worked out last time.
-            key=(stamps[0],stamps[1],sx,sy,cx,cy,layout.serial,index,layout.outer,layout.padding,extra)
+            key=(stamps[0],stamps[1],sx,sy,cx,cy,layout.serial,index,layout.clips,layout.padding,extra)
             kept=placed.get(node)
             if kept is not None and kept[0]==key:
                 rect,clip=kept[1],kept[2]
@@ -1243,8 +1159,6 @@ class GuiGeometry:
             self.drag_parents=(key,{node:self.carry_origin(node)
                                     for node in self.windows})
         changed=graph.drag(token,layout.edges[index],displacement,self.walls(layout.axis,root))
-        if changed:
-            layout._edited(layout.edges[index])
         self.carry_windows(self.drag_parents[1])
         if changed:
             for other in self.layouts.values():
@@ -1413,10 +1327,6 @@ class GuiGeometry:
         graph=self.cache.graph
         owners=set()
         for layout in self.layouts.values():
-            if layout._preferred is not None:
-                target = gesture['targets'].get(layout.axis)
-                if target and self.axes[layout.axis].position(target[0]) != gesture['base'][layout.axis].get(target[0]):
-                    layout._edited(target[0])
             if not (layout.kept or layout._remember is not None) or not graph.contains(layout.owner):continue
             was=gesture['base'][layout.axis]
             now=self.axes[layout.axis].position

@@ -903,7 +903,8 @@ class style:
     class each time it comes into force, so an assignment shows; explicit keywords win.
     A number offsets, a rule answers from `parent` and `delta`, a list gives one stop per level.
     For `font_color` an offset is measured from the resolved background under the text.
-    For `clip` each view, pane and explicit clip takes a stop relative to its enclosing clip.
+    For `clip` each view, pane and explicit push takes a stop. Offsets change x, y, width and
+    height. The visible clip encloses its children without changing the size the body sees.
     `inside` is a table {path: style} for the calls made under it, `view` (in a row) what draws
     the thing in place of the function the code called."""
     __slots__ = ('source', 'values', 'read', 'raw', 'live', 'opened', '__weakref__')

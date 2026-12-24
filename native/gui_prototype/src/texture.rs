@@ -342,6 +342,8 @@ pub struct TextureCache {
     packets: HashMap<u64, Vec<Packet>>,
     children: HashMap<u64, Vec<(u64,f32,f32,f32,f32)>>,
     references: HashMap<u32, u64>,
+    overflow: HashMap<u64, (f32, f32, f32, f32)>,
+    expand_children: HashSet<u64>,
     backgrounds: HashMap<u64, (f32,f32,f32,f32)>,
     shared: bool,
     workloads: HashMap<u64, Workload>,
@@ -448,6 +450,19 @@ unsafe fn shader(kind: u32, src: &str) -> PyResult<u32> {
     Ok(s)
 }
 
+impl TextureCache {
+    pub(crate) fn has_overflow(&self) -> bool {
+        !self.overflow.is_empty() || !self.expand_children.is_empty()
+    }
+
+    pub(crate) fn clip_bounds(&mut self, id: u64, bounds: Option<crate::geometry::Rect>, replay: bool) {
+        if let Some((l,t,r,b)) = bounds {
+            self.overflow.insert(id, (l as f32, t as f32, r as f32, b as f32));
+        } else { self.overflow.remove(&id); }
+        if replay { self.expand_children.insert(id); }
+        else { self.expand_children.remove(&id); }
+    }
+}
 #[pymethods]
 impl TextureCache {
     #[new]
@@ -486,6 +501,8 @@ impl TextureCache {
                 packets: HashMap::default(),
                 children: HashMap::default(),
                 references: HashMap::default(),
+                overflow: HashMap::default(),
+                expand_children: HashSet::default(),
                 backgrounds: HashMap::default(),
                 shared: false,
                 workloads: HashMap::default(),
@@ -927,6 +944,8 @@ impl TextureCache {
         self.looks.remove(&id);
         self.pointers.remove(&id);
         self.packets.remove(&id);
+        self.overflow.remove(&id);
+        self.expand_children.remove(&id);
         self.children.remove(&id);
         self.backgrounds.remove(&id);
         self.workloads.remove(&id); self.policy_pending.remove(&id);
@@ -977,6 +996,8 @@ impl TextureCache {
             self.children.clear();
             self.backgrounds.clear();
             self.references.clear();
+            self.overflow.clear();
+            self.expand_children.clear();
             self.workloads.clear(); self.policy_pending.clear(); self.policy_queue.clear();
             for t in self.scratch.drain(..) {
                 t.delete();
@@ -1246,7 +1267,7 @@ impl TextureCache {
             glBindBuffer(ELEMENT, self.ebo);
             glBindSampler(0, 0);
             glEnable(0x0C11);
-            if self.shared {
+            if self.shared || self.expand_children.contains(&id) {
                 let packet = self.flatten(id, (0.,0.), (0.,0.,w as f32,h as f32), false)?;
                 for (node,_,_) in &packet.spans {
                     let entry=self.workloads.entry(*node).or_default();
