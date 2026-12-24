@@ -7,7 +7,6 @@ Cache boundaries accept a constrained width and fixed or measured height.
 """
 from contextlib import contextmanager
 from collections import deque, OrderedDict, defaultdict
-from functools import wraps
 from pathlib import Path
 from types import FunctionType
 import math
@@ -16,7 +15,7 @@ import time
 
 from meltygui.core.rendering.gui_size import FILL, FILL_FROM, UNBOUNDED, canvas as _canvas
 from meltygui.core.rendering.gui_prototype import (
-    _bind_native, _new_native, _renderer_name, _check_position_arguments, ABSENT, FILLED, VIEWS, positional, bind_positional)
+    _bind_native, _new_native, _renderer_name, _check_position_arguments, _view_call, ABSENT, FILLED, VIEWS, positional)
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
 from meltygui.core.input.event import Event, QUIET
 from meltygui.core.styling import relative_style
@@ -120,6 +119,19 @@ def _fit_size(func, width, height):
         raise ValueError(f'{func.__qualname__}: width must be finite and at most 8192, height finite '
                          f'(got width={width}, height={height})')
     return max(width, MIN_WIDTH), max(height, 0.)
+
+
+class _Call:
+    """A definition's declaration inputs in one window. The slow path resolves new calls."""
+    __slots__ = ('cache', 'renderer', 'names', 'first', 'generation', 'now', 'context_stamp', 'font_here',
+                 'resolve', 'me')
+
+    def __init__(self, cache, func, renderer, resolve, me):
+        self.cache, self.renderer, self.resolve, self.me = cache, renderer, resolve, me
+        self.names, self.first = positional(func)
+        self.generation = 0
+        self.now, self.context_stamp = relative_style.NOW, relative_style.STAMP
+        self.font_here = getattr(cache.imgui, 'style_font', None) or int
 
 
 class _Binding:
@@ -495,27 +507,25 @@ class RetainedGui:
                                        listen=listen, cursor=cursor, through=through, **decoration)
         decorated_left, decorated_top = left, top
         parameters = inspect.signature(func).parameters
-        names, first = positional(func)
+
         def position_default(name, decorated):
             parameter = parameters.get(name)
             if decorated is None and parameter is not None and parameter.default is not inspect.Parameter.empty:
                 return parameter.default
             return decorated
         left, top = position_default('left', left), position_default('top', top)
-        # Bumped when a source edit changes the position defaults, so memoized
-        # declarations resolved from the old defaults are not reused. Counted in the
-        # bits above a view call's `around` (the wrapper's `stamp`).
-        generation = [0]
+
         def refresh_positions():
-            nonlocal parameters, left, top, names, first
+            nonlocal parameters, left, top
             previous = (left, top)
             parameters = inspect.signature(func).parameters
-            names, first = positional(func)
+            call.names, call.first = positional(func)
             left = position_default('left', decorated_left)
             top = position_default('top', decorated_top)
             if previous == (left, top):
                 return
-            generation[0] = (generation[0] + (1 << 48)) & 0xFFFFFFFFFFFFFFFF
+            # The high bits of the declaration stamp track edits to position defaults.
+            call.generation = (call.generation + (1 << 48)) & 0xFFFFFFFFFFFFFFFF
             defaults = {name: value for name, value in (('left', left), ('top', top)) if value is not None}
             for node, (_, _, renderer_func) in self.records.items():
                 if renderer_func is not func:
@@ -561,67 +571,17 @@ class RetainedGui:
                     renderer = others[native] = _bind_native(native, func, inject=inject, events=events,
                                                              state_id=state_id, no_save=no_save, **decoration)
             binding.renderer, binding.call, binding.func = renderer, renderer.__gui_native__, func
-        decoration_keyed, decoration_key = 'key' in decoration, decoration.get('key')
-        decoration_name = decoration.get('name')
+
         # Data defaults live on the renderer. Merging them into the call would hide an omitted argument.
         layout = {k: v for k, v in decoration.items() if k in FILLED or k == 'freeze_resize'}
         # The views whose body pushes a style (`with style(...)`): the views they call are told it below.
         levels = self.levels
-        # The binding's number for the font in force where a view is called (0 with a binding that has none).
-        font_here = getattr(self.imgui, 'style_font', None) or int
-        context_stamp, root_context, now = relative_style.STAMP, relative_style.ROOT, relative_style.NOW
+        root_context, now = relative_style.ROOT, relative_style.NOW
 
-        @wraps(func)
-        def wrapper(input_value=ABSENT, /, *more, **kwargs):
-            if more:
-                bind_positional(func, names, first, more, kwargs)
-            elif input_value is ABSENT and first in kwargs:
-                # The view's value passed by name: the same value, tracked the same way.
-                input_value = kwargs.pop(first)
-            stack = self.stack
-            if self.closed:
-                raise RuntimeError('retained runtime is closed')
-            if graphics and not stack:
-                if not imgui.is_frame_active():
-                    with self.capture_frame():
-                        return me[0](input_value, **kwargs)
-            identities = self.identities
-            # An executing owner already has an active identity scope.
-            if not stack and self.frame_roots is None and not identities.active:
-                identities.begin_frame()
-            if 'key' in kwargs:
-                keyed, key = True, kwargs['key']
-            else:
-                keyed, key = decoration_keyed, decoration_key
-            parent = stack[-1] if stack else 0
+        def resolve(input_value, kwargs, key, parent, around, stamp, outcome):
+            identities, declared = self.identities, self.declared
             geometry, graph = self.geometry, self.graph
-            if now[0].spaces:
-                # Under a margin the view is placed by its leading sides, before its place is read (relative_style.py: `Styles.lead`).
-                levels.lead(kwargs)
-            # The font in force at this call, and the epoch of what runs every view, are part of
-            # what was remembered for it: under another one nothing remembered applies, and the
-            # view runs again (below).
-            around = self.atlas + font_here()
-            # The style context in force is one more thing a call is remembered under (relative_style.py: `STAMP`).
-            stamp = (around + generation[0]) ^ context_stamp[0]
-            # One native crossing resolves the identity and, for a call whose
-            # keyword arguments, flow position and state geometry match the
-            # remembered resolution, declares the view again. A child under an
-            # executing parent is finished there, executed first when dirty
-            # (a tuple).
-            declared = self.declared
-            # A layout cell concerns the views its owner declares in it, and a binding the view
-            # that is bound: every other declaration may finish natively.
-            scope = geometry.cell_scope
-            outcome = declared.declare(parent, renderer_id, keyed, key, kwargs.get('name', decoration_name),
-                                       stamp,
-                                       scope is None or scope[0].owner != parent,
-                                       True,       # unbound: no host places the view itself
-                                       not geometry.frozen, self.auto_layout, input_value, kwargs,
-                                       geometry.bindings)
             kind = type(outcome)
-            if kind is tuple:
-                return outcome
             if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
@@ -690,7 +650,7 @@ class RetainedGui:
                 state = binding.state
                 if 'window_pos' in kwargs or ('initial' in kwargs and 'window_pos' in (kwargs['initial'] or {})):
                     raise TypeError('@gui uses relative left and top, not window_pos')
-                raw = kwargs.copy()
+                raw, kwargs = kwargs, kwargs.copy()
                 kwargs.pop('key', None)
                 portal = kwargs.pop('melty_window', False) or popup
                 if popup and identity_handle not in self.focus.open:
@@ -956,7 +916,8 @@ class RetainedGui:
                 return changed, value, self.states[node]
             return changed, value
 
-        wrapper.__gui__ = True
+        call = _Call(self, func, renderer_id, resolve, me)
+        wrapper = _view_call(func, decoration, call)
         me.append(wrapper)
         VIEWS.add(wrapper)
         return wrapper

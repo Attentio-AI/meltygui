@@ -217,29 +217,76 @@ def gui(func=None, *, glfw_window=False, **decoration):
     return wrapper
 
 
-def _view_call(func, decoration):
-    """Route a view to its host. Only original views enter VIEWS for style selection."""
+def _view_call(func, decoration, local=None):
+    """One entry for a public view and for a view bound directly to a retained cache."""
+    decoration_keyed, decoration_key = 'key' in decoration, decoration.get('key')
+    decoration_name = decoration.get('name')
+
     @wraps(func)
     def wrapper(input_value=ABSENT, /, *more, **kwargs):
-        window = _window.get()
-        if window is None:
-            raise RuntimeError('@gui must be called inside @os_window (or a @glfw_window hosted @gui root)')
+        call = local
         try:
-            if kwargs.pop('os_window', False):
-                if more or input_value is ABSENT:
-                    names, first = positional(func)
-                    if more:
-                        bind_positional(func, names, first, more, kwargs)
-                    elif first in kwargs:
-                        input_value = kwargs.pop(first)
-                return window.child(wrapper, input_value, kwargs)
-            bound = window.bindings.get(wrapper)
-            if bound is None:
-                return window.call(wrapper, input_value, kwargs, more)
+            if call is None:
+                window = _window.get()
+                if window is None:
+                    raise RuntimeError('@gui must be called inside @os_window (or a @glfw_window hosted @gui root)')
+                if kwargs.pop('os_window', False):
+                    if more or input_value is ABSENT:
+                        names, first = positional(func)
+                        if more:
+                            bind_positional(func, names, first, more, kwargs)
+                        elif first in kwargs:
+                            input_value = kwargs.pop(first)
+                    return window.child(view, input_value, kwargs)
+                bound = window.bindings.get(view)
+                if bound is None:
+                    return window.call(view, input_value, kwargs, more)
+                # Use this window's retained declaration directly, keeping the caller's keyword dict.
+                call = getattr(bound, '__gui_call__', None)
+                if call is None:
+                    # Match the original function, even when the renderer runs an after hook
+                    # or a constructor prompt. The binding handles a new signature or extra values.
+                    code = getattr(bound, '__gui_code__', None)
+                    if not more and code is not None and code[0] is func.__code__:
+                        return bound.__gui_native__(input_value, **kwargs)
+                    return bound(input_value, *more, **kwargs)
+
+            cache = call.cache
+            if cache.closed:
+                raise RuntimeError('retained runtime is closed')
+            value = input_value
             if more:
-                return bound(input_value, *more, **kwargs)
-            return bound(input_value, **kwargs)
+                bind_positional(func, call.names, call.first, more, kwargs)
+            elif value is ABSENT and call.first in kwargs:
+                value = kwargs.pop(call.first)
+            stack = cache.stack
+            if not stack:
+                if cache.graphics and not cache.imgui.is_frame_active():
+                    with cache.capture_frame():
+                        return call.me[0](value, **kwargs)
+                if cache.frame_roots is None and not cache.identities.active:
+                    cache.identities.begin_frame()
+            parent = stack[-1] if stack else 0
+            if 'key' in kwargs:
+                keyed, key = True, kwargs['key']
+            else:
+                keyed, key = decoration_keyed, decoration_key
+            if call.now[0].spaces:
+                cache.levels.lead(kwargs)
+            # A changed font, style context or position default invalidates the remembered call.
+            around = cache.atlas + call.font_here()
+            stamp = (around + call.generation) ^ call.context_stamp[0]
+            geometry = cache.geometry
+            scope = geometry.cell_scope
+            outcome = cache.declared.declare(parent, call.renderer, keyed, key, kwargs.get('name', decoration_name),
+                                             stamp, scope is None or scope[0].owner != parent, True,
+                                             not geometry.frozen, cache.auto_layout, value, kwargs, geometry.bindings)
+            if type(outcome) is tuple:
+                return outcome
+            return call.resolve(value, kwargs, key, parent, around, stamp, outcome)
         except Exception as error:
+            if local is not None or window is None:
+                raise
             # A bad declaration can fail before the child has a capture of its own.
             from meltygui.core.rendering.gui_window_prototype import _render_error
             if not _render_error(func, error):
@@ -248,7 +295,11 @@ def _view_call(func, decoration):
             return (*result, None) if kwargs.get('return_extras') else result
 
     wrapper.__gui__ = True
-    wrapper.__gui_definition__ = (func, decoration)
+    if local is None:
+        view = wrapper
+        wrapper.__gui_definition__ = (func, decoration)
+    else:
+        wrapper.__gui_call__ = local
     return wrapper
 
 
@@ -334,25 +385,27 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
                         list(no_save) + list(events))
 
     renderer = compile_plan()
-    code = func.__code__
+    code = [func.__code__]
     names, first = positional(func)
 
     def refresh():
         """Recompile the parameter plan after the function's code was replaced."""
-        nonlocal code, names, first
-        if func.__code__ is not code:
+        nonlocal names, first
+        if func.__code__ is not code[0]:
             renderer.reconfigure(compile_plan())
-            code = func.__code__
+            code[0] = func.__code__
             names, first = positional(func)
 
     @wraps(func)
     def wrapper(input_value=ABSENT, /, *more, **kwargs):
-        if func.__code__ is not code:
+        if func.__code__ is not code[0]:
             refresh()
         if more:
             bind_positional(func, names, first, more, kwargs)
         return renderer(input_value, **kwargs)
 
+    wrapper.__gui_call__ = None
+    wrapper.__gui_code__ = code
     wrapper.__gui_native__ = renderer
     # Retained captures call the native renderer directly and refresh through this.
     wrapper.__gui_refresh__ = refresh
