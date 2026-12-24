@@ -18,19 +18,26 @@ def written(cls, name, value):
     return isinstance(value, (type, FunctionType)) and value.__qualname__ == f'{cls.__qualname__}.{name}'
 
 
+def _sizes(cls):
+    if cls.__base__ is object:
+        return len(vars(cls))
+    return tuple(len(vars(base)) for base in cls.__mro__[:-1])
+
+
 def names(cls):
-    """List public data and nested definitions, skipping descriptors and aliases."""
-    namespace = vars(cls)
-    keys = [name for name, value in namespace.items() if not name.startswith('_') and (
-        written(cls, name, value) or not callable(value) and not hasattr(value, '__get__'))]
-    SIZES[cls] = len(namespace), len(keys)
+    """Keep each field in its original position, with the nearest definition winning."""
+    definitions = {name: (base, value) for base in reversed(cls.__mro__[:-1])
+                   for name, value in vars(base).items() if not name.startswith('_')}
+    keys = [name for name, (base, value) in definitions.items() if
+            written(base, name, value) or not callable(value) and not hasattr(value, '__get__')]
+    SIZES[cls] = _sizes(cls), len(keys)
     return keys
 
 
 def count(cls):
-    # Replacing a field leaves the namespace size alone, including during a drag.
-    size, visible = SIZES.get(cls, (-1, 0))
-    return visible if len(vars(cls)) == size else len(names(cls))
+    # Replacing a field leaves the namespace sizes alone, including during a drag.
+    sizes, visible = SIZES.get(cls, (None, 0))
+    return visible if _sizes(cls) == sizes else len(names(cls))
 
 
 FIELDS = Keyed(names, getattr, setattr, count)

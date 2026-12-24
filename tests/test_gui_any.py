@@ -148,6 +148,64 @@ def test_a_class_is_read_and_written_by_its_own_fields():
     assert [class_view.fields(value) for value in (int, enum.Enum, None, 3)] == [None] * 4
 
 
+def test_class_fields_follow_python_lookup_and_keep_their_positions():
+    class Base:
+        weight = 41
+        radius = 4
+        hidden = 1
+        _private = True
+
+        @staticmethod
+        def background(parent):
+            return parent
+
+    class Left(Base):
+        radius = 22
+
+    class Right(Base):
+        radius = 12
+        margin = 2
+
+    class Prism(Left, Right):
+        hidden = property(lambda self: 3)
+        alias = Base
+        outline = 1
+
+    rows = Rows(Prism, 1, ())
+    assert rows.top.keys == ['weight', 'radius', 'background', 'margin', 'outline']
+    assert rows.top.item('radius') == 22
+    assert rows.top.item('background') is Base.background
+    assert class_view.count(Prism) == 5
+    Base.level = 3
+    rows.top = rows.check(rows.top)
+    assert rows.top.keys == ['weight', 'radius', 'background', 'level', 'margin', 'outline']
+    del Left.radius
+    assert rows.top.item('radius') == 12
+    del Base.level
+    assert class_view.count(Prism) == 5
+
+
+def test_inherited_container_edits_stay_on_the_subclass():
+    class Base:
+        settings = {'sizes': [1, 2], 'flags': [False]}
+
+    class Look(Base):
+        pass
+
+    rows = Rows(Look, 3, ())
+    assert 'settings' not in vars(Look)
+    assert rows.count == 6
+    settings = rows.top.open[0]
+    settings.open[0].put(0, 7)
+    own = Look.settings
+    assert own['flags'] is Base.settings['flags']
+    # Reopening an unedited branch must still detach it on the first edit.
+    rows = Rows(Look, 3, ())
+    rows.top.open[0].open[1].put(0, True)
+    assert Look.settings is own and own == {'sizes': [7, 2], 'flags': [True]}
+    assert Base.settings == {'sizes': [1, 2], 'flags': [False]}
+
+
 def naive(value, depth, path, rows, expand, flipped):
     for key, item in value.items():
         rows.append((depth, key))

@@ -142,6 +142,10 @@ contains open questions. A promising prototype alone does not settle them.
   same way. Edits change the running function in memory and leave its
   Python file alone. This extends live class editing to static methods.
   Use `draw_function(f)` explicitly for the button that calls it.
+- **2026-12-24** — Include inherited fields when inspecting a class with
+  `draw_any`, including classes nested in a collection. Show each field
+  once using Python's lookup order. This supersedes listing only the
+  class's own fields in the 23 December inspector.
 - **2026-12-23** — `draw_any(StylePresets)` edits live class attributes
   with or without a decorator. The edited row supplies the attribute
   name. Return the original class. Only `@save` determines persistence.

@@ -346,6 +346,38 @@ def test_a_class_is_edited_on_the_class_itself(show, tmp_path, monkeypatch, deco
         assert saved == text
 
 
+@pytest.mark.parametrize('nested', [False, True])
+def test_inherited_fields_are_edited_on_the_class_being_drawn(show, nested):
+    class Base:
+        enabled = True
+        radius = 5
+        font_size = [0, -1]
+
+    class Prism(Base):
+        radius = 55
+
+    class Other(Base):
+        pass
+
+    at = int(nested)
+    host = show({'look': Prism} if nested else Prism, width=400., height=240., expand=2 + at)
+    assert 'enabled' not in vars(Prism) and Prism.font_size is Base.font_size
+    host.click(*field(at))
+    assert not Prism.enabled and Base.enabled and Other.enabled
+    x, y = field(at + 1)
+    drag(host, x, x + 20, y)
+    assert Prism.radius == 60 and Base.radius == 5
+    x, y = field(at + 3)
+    drag(host, x, x + 20, y)
+    assert Prism.font_size == [5, -1] and Base.font_size == Other.font_size == [0, -1]
+    del Prism.enabled, Prism.font_size
+    host.cache.invalidate(value(host))
+    host.frame(editable=False)
+    host.click(*field(at))
+    assert Prism.enabled and 'enabled' not in vars(Prism)
+    assert Prism.font_size is Base.font_size
+
+
 def test_class_edits_go_straight_to_the_named_field(show):
     writes = []
 

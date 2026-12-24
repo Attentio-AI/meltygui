@@ -113,7 +113,8 @@ class Node:
     and the rows it shows (`rows`, its own row excluded). `order` and `starts` are the open entries
     and the row each one stands at, for `entry`. `path` is its keys from the top, `name` the same as
     the prefix of its rows' view identities. `keyed` is how the dict is read and written."""
-    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth', 'deepest', 'parent', 'writable', 'live')
+    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth',
+                 'deepest', 'parent', 'inherited', 'writable', 'live')
 
     def __init__(self, value, path, name, parent):
         self.keyed = fields(value) if isinstance(value, type) else coded(value) or keyed(value.__class__)
@@ -122,13 +123,33 @@ class Node:
         self.value, self.keys, self.open = value, self.keyed.keys(value), {}
         self.live = (self.keys,) if isinstance(self.keys, LiveKeys) else ()
         self.path, self.name, self.depth = path, name, len(path)
-        self.parent = parent if type(value) is tuple else None
+        self.inherited = None
+        if parent is not None and type(value) in (dict, list, tuple):
+            self.inherited = parent._base_item(path[-1])
+        self.parent = parent if type(value) is tuple or self.inherited is not None else None
         self.writable = (parent is None or parent.writable) if type(value) is tuple else self.keyed.put is not None
+
+    def _base_item(self, key):
+        """The same path in the base class, even under a partially edited override."""
+        if isinstance(self.value, type):
+            return next((vars(base)[key] for base in self.value.__mro__[1:] if key in vars(base)), None)
+        if type(self.inherited) is type(self.value):
+            try:
+                return self.inherited[key]
+            except LookupError:
+                pass
+        return None
 
     def put(self, key, value):
         node = self
-        while type(node.value) is tuple:
-            value = node.value = node.value[:key] + (value,) + node.value[key + 1:]
+        # Copy only shared containers on the edited path up to the class.
+        while type(node.value) is tuple or node.value is node.inherited:
+            if type(node.value) is tuple:
+                value = node.value = node.value[:key] + (value,) + node.value[key + 1:]
+            else:
+                node.value = node.value.copy()
+                node.value[key] = value
+                value = node.value
             if node.parent is None:
                 return
             key, node = node.path[-1], node.parent

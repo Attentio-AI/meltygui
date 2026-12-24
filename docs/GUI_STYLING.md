@@ -73,9 +73,12 @@ written radius. Use `radius = lambda: 55` for a fixed radius.
 An explicit keyword such as `style(Prism, radius=0)` wins over both
 classes. Delete `Prism.radius` to follow `Dusk.radius` again.
 
-`draw_any(Prism)` shows the data fields declared on Prism itself.
-Edit inherited fields on `Dusk`. Callable effects like `effects.glass`
-apply in the preview even though the class inspector skips them.
+`draw_any(Prism)` shows inherited fields alongside Prism's own fields.
+Editing an inherited value there creates an override on Prism. Edit
+`Dusk` to change the value for every preset that still inherits it.
+To keep an override with `@save`, declare the field in the subclass body.
+Callable effects like `effects.glass` apply in the preview even though
+the class inspector skips them.
 
 Editing a class's list of stops in place takes effect on the next frame.
 From outside the UI, reassign the list to [wake an idle window](#when-a-live-edit-appears)
