@@ -252,6 +252,7 @@ class RetainedGui:
         self.melty = False
         self.auto_layout = False
         self.reporting = False  # An error in the diagnostic itself must not open another window.
+        self.error_pins = {}
         self.request_frame = None
         # Node to when (time.monotonic) its view last ran more than once in a frame: `_doubles` marks it.
         self.doubled = {}
@@ -448,6 +449,9 @@ class RetainedGui:
         styled = (context is not relative_style.ROOT or bool(relative_style.STYLES)) and self.levels.enter(context)
         try:
             yield self
+            if self.error_pins:
+                from meltygui.view.common.frame_view import pins
+                pins(self)
         except BaseException:
             for node in self.frame_roots - previous:
                 self.graph.retire(node)
@@ -1506,6 +1510,10 @@ class RetainedGui:
         portal_hit, hits = self.graph.hits(x, y)
         if pressed and portal_hit is not None:
             self.graph.raise_window(portal_hit)
+            # This press may already have opened a popup during the input pass.
+            for popup in self.focus.stack:
+                if self.focus.inside(popup.parent, portal_hit):
+                    self.graph.raise_window(popup.node)
         for node, px, py in hits:
             for key, (rx, ry, rw, rh) in self.regions.get(node, []):
                 if px + rx <= x < px + rx + rw and py + ry <= y < py + ry + rh:
@@ -1705,6 +1713,9 @@ class RetainedGui:
     def close(self):
         if not self.closed:
             self._windows.pop(self, None)
+            for pin in self.error_pins.values():
+                pin.close()
+            self.error_pins.clear()
             self.prepare_save()
             self.graph.clear()
             self._retire()

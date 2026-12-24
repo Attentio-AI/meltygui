@@ -98,6 +98,7 @@ expressions within an app.
 | Compare editable revisions | [`draw_diff(before, after)`](DIFF_PAIR.md) with two Source objects |
 | Pick a color | `draw_color(rgb)` for a chip, `draw_color_picker(rgb)` for the field |
 | Inspect a Python function or a static method | `draw_any(f)` or `draw_function_locals(f)` |
+| Inspect a caught error or one traceback frame | `draw_error(failure)`, `draw_frame(failure.frames[-1])` |
 | Trigger an action | `draw_button("Run", width=None)`, `draw_function(f)` for a fast function with editable arguments |
 | Paint a background | `draw_texture("grid", scale=24.0)` before the content |
 | Apply glass, shadow or blur | Import `effects` and `style` from `meltygui`. Wrap a fill in [`with style(effect=effects.glass):`](GUI_STYLING.md#effects) |
@@ -115,6 +116,41 @@ For a fast callable, `ran, _, form = draw_function(f, return_extras=True)`
 also returns the form's state. Read `form.result` when `ran` is true.
 See [the function example](../examples/gui_function.py).
 
+### Error windows
+
+Click an error to inspect its source and locals. Shift-click a second
+frame tab to compare. The editor uses the same file-backed `Source` as
+other editors. Clicking a local selects its value at failure. Pin keeps
+the snapshot on screen after recovery. On Python 3.12+ with a free
+monitoring slot, a return from the same code in that view also shows
+the new value. Replacing the code requires a new pin.
+
+Melty calls `draw_error` in the local window by default. To replace the
+contents for the process, register a callable receiving one `Failure`.
+Use `meltygui.on_error(None)` to restore the default.
+
+```python
+import meltygui
+from meltygui import Failure, gui, imgui
+from meltygui.rust import draw_frame
+
+
+@gui
+def draw_custom_error(input_value: Failure):
+    imgui.text(input_value.summary)
+    if input_value.frames:
+        draw_frame(input_value.frames[-1])
+
+
+meltygui.on_error(draw_custom_error)
+```
+
+For a caught exception use `Failure(exc)` in the handler. Its
+`summary` includes the view name when available. Its `traceback` is
+printable text. Its `frames` are the last 32 calls in caller order.
+Each `Frame` has a name, path, line, and read-only view of its locals.
+Snapshots bound container size and depth, show tensor metadata and
+describe other objects by type. Copy traceback excludes locals.
 ### Tabs
 
 `_, state.tab = draw_tabs(state.tab, options=tabs)` returns the selected

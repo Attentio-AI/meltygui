@@ -25,6 +25,7 @@ from meltygui.core.rendering.gui_any import draw_any
 from meltygui.core.rendering.gui_prototype import constructor, gui, needs_arguments
 from meltygui.view.common.button_view import draw_button
 from meltygui.view.common.dict_view import pitch
+from meltygui.model.error_model import Failure
 from meltygui.view.common.error_view import show_error
 
 GAP = 6.0                               # space between the parameters and the button
@@ -78,9 +79,9 @@ def call(function, arguments):
     return function(*ahead, **named)
 
 
-@gui(listen=(), height=None, no_save=('seen', 'result', 'error'))
+@gui(listen=(), height=None, no_save=('seen', 'result', 'error', 'failure'))
 def draw_function(input_value: Callable, arguments: dict, label='', seen=None, result=None, error='', width=0.0,
-                  draw_state=None, cache=None):
+                  draw_state=None, cache=None, failure=None):
     """Returns (True, function) in the run its button called the function and it returned."""
     if not callable(input_value):
         return False, input_value
@@ -100,12 +101,13 @@ def draw_function(input_value: Callable, arguments: dict, label='', seen=None, r
     if pressed:
         try:
             draw_state.result = call(input_value, arguments)
-            error = ''
+            failure = None
             ran = True
-        except Exception as failure:
+        except Exception as exc:
             traceback.print_exc()
-            error = f'{type(failure).__name__}: {failure}'
-        draw_state.error = error
-    if error:
-        show_error(f'{name}  {error}', cache)
+            failure = Failure(exc, name)
+        draw_state.failure = failure
+        draw_state.error = failure.message if failure else ''
+    if failure:
+        show_error(failure, cache)
     return ran, input_value

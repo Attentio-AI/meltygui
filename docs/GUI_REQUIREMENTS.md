@@ -62,6 +62,10 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-12-15** — Each axis wraps with `None` or fills with `1e8`.
   Place ordinary controls through their public calls. Melty owns pane
   and tile dividers. Use local coordinates for custom drawing.
+- **2026-12-24** — Use the public `draw_error` by default. Applications
+  can replace the contents with `meltygui.on_error(draw_custom_error)`.
+  Publish `draw_frame` for reuse in custom renderers. This extends the
+  December 12 local failure decision and supersedes the text-only display.
 - **2026-12-12** — Keep drawing after a local failure wherever possible.
   A local floating error view uses `melty_window=True` and takes no layout
   space. An invalid style property leaves its inherited value in effect
@@ -184,6 +188,10 @@ contains open questions. A promising prototype alone does not settle them.
   2026-12-09.
 
 ## Color and styling
+
+- **2026-12-24** — Open the [MeltyGUI color picker](HDR_PORTABILITY.md#picker)
+  from inline tuple and hex swatches in the code editor. This supersedes
+  the editor’s separate channel sliders.
 
 - **2026-12-22** — `font_color` measures an offset from the resolved
   opaque background under the text. A scalar or RGB tuple pins that

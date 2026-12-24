@@ -44,6 +44,9 @@ from meltygui.core.rendering.gui_layout_prototype import rows as rows
 from meltygui.model.source_model import Source as Source
 from meltygui.model.live_dict_model import LiveDict as LiveDict
 from meltygui.core.rendering.gui_prototype import gui as gui
+from meltygui.view.common.error_view import on_error as on_error
+from meltygui.model.error_model import Failure as Failure
+from meltygui.model.error_model import Frame as Frame
 from meltygui.core.rendering.gui_prototype import os_window as os_window
 from meltygui.core.input.context_menu import context_menu as context_menu
 from meltygui.core.styling.relative_style import style as style

@@ -100,7 +100,6 @@ import signal
 import sys
 import threading
 import time
-import traceback
 import types
 from pathlib import Path
 
@@ -1383,7 +1382,9 @@ class App:
         return max(int(state.width), 1), max(int(self.room or state.height), 1)
 
     def fail(self):
-        self.error, self.ready = traceback.format_exc(), False
+        from meltygui.model.error_model import Failure
+        self.failure = Failure(sys.exception(), self.program.code.co_filename)
+        self.error, self.ready = self.failure.traceback, False
 
     def start(self, args, wake=None, again=None, background=False, show=None):
         """Run the module up to where its frame loop starts. With `background`, on the loader
@@ -1694,7 +1695,7 @@ def gui_module(path, *, background=True, live=None, **decoration):
             imgui.text(f'Loading {label}')
         elif app.error is not None:
             from meltygui.view.common.error_view import show_error
-            show_error(f'{label} failed\n{app.error}', cache)
+            show_error(app.failure, cache)
 
     if known is not None:
         _views[known] = view

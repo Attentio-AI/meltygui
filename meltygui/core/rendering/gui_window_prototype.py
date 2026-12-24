@@ -10,18 +10,8 @@ def _render_error(func, error, name=''):
     window = _window.get()
     if window is None or not window.cache.graphics:
         return False
-    import traceback
-    from meltygui.view.common.error_view import show_error
-    message = ''.join(traceback.format_exception_only(error)).strip()
-    if window.cache.reporting:
-        # Do not declare another error window if drawing the diagnostic itself failed.
-        traceback.print_exception(error)
-        return True
-    window.cache.reporting = True
-    try:
-        show_error(f'{func.__name__}  {message}', window.cache, name)
-    finally:
-        window.cache.reporting = False
+    from meltygui.view.common.error_view import report
+    report(func.__name__, error, window.cache, name)
     return True
 
 
