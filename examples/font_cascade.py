@@ -6,7 +6,7 @@ FILLS = ((0.12, 0.17, 0.33), (0.14, 0.29, 0.54), (0.06, 0.42, 0.52))
 PAD = 14
 
 
-@os_window(name="Font cascade", app_id="meltygui-font-cascade", width=520, height=338)
+@os_window(name="Font cascade", width=520, height=338)
 def font_cascade(step=2, width=0., height=0., draw_state=None):
     imgui.set_cursor_pos((PAD, PAD))
     imgui.text("Points per level")

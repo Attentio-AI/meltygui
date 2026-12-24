@@ -47,7 +47,7 @@ def loupe(input_value: str, width=0., height=0., zoom=5., ev=-1., zebra=True, dr
 
 
 if __name__ == '__main__':
-    @os_window(name='HDR loupe', width=1080, height=704, app_id='meltygui-glass-loupe')
+    @os_window(name='HDR loupe', width=1080, height=704)
     def inspect_scene(width=0., height=0.):
         dl = imgui.get_window_draw_list()
         with style(effect=SILK):

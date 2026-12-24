@@ -28,7 +28,7 @@ def preview(step: int):
         draw_any(data, expand=3, editable=False, height=None)
 
 
-@os_window(name="Font cascade in draw_any", app_id="meltygui-font-cascade-any", width=540, height=344)
+@os_window(name="Font cascade in draw_any", width=540, height=344)
 def font_cascade(step=2, width=0., height=0., draw_state=None):
     imgui.set_cursor_pos((PAD, PAD))
     imgui.text("Points per level")

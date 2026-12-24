@@ -51,6 +51,6 @@ def swatch(input_value: tuple, width=0., height=0.):
                        '  '.join(f'{part:.2f}' for part in input_value))
 
 
-@os_window(name='draw_any', app_id='meltygui-gui-any', width=560, height=640, use_cache=False)
+@os_window(name='draw_any', width=560, height=640, use_cache=False)
 def app(width=None, height=None):
     draw_any(DATA, name='data', expand=2, left=8., top=8., width=width - 16., height=height - 16.)

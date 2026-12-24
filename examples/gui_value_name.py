@@ -40,7 +40,7 @@ def press(input_value: str = ''):
     return imgui.button(input_value), input_value
 
 
-@os_window(name='Value name', app_id='meltygui-gui-value-name', width=WIDE + 2 * PAD, height=6 * (ROW + PAD),
+@os_window(name='Value name', width=WIDE + 2 * PAD, height=6 * (ROW + PAD),
            use_cache=False)
 def app():
     step = ROW + PAD
