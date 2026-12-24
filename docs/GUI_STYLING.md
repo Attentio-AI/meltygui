@@ -51,8 +51,36 @@ For instance, a local `radius=lambda: 4` sets the radius to 4 inside
 continues down the hierarchy until changed. Effects have
 [local scope](#effects).
 
-`style(Dusk)` reads supported class fields, including inherited ones.
-Explicit keywords win. Reassign a list or mapping when changing it.
+`style(Dusk)` reads supported class fields using Python attribute lookup.
+A subclass can replace selected fields while keeping the rest live.
+
+```python
+from meltygui import effects
+
+
+class Prism(Dusk):
+    radius = 55
+    effect = effects.glass
+
+
+def preview():
+    with style(Prism):
+        draw_any(Camera.settings)
+```
+
+Here `Prism.radius` replaces the offset from `Dusk`. It adds 55 to the
+written radius. Use `radius = lambda: 55` for a fixed radius.
+An explicit keyword such as `style(Prism, radius=0)` wins over both
+classes. Delete `Prism.radius` to follow `Dusk.radius` again.
+
+`draw_any(Prism)` shows the data fields declared on Prism itself.
+Edit inherited fields on `Dusk`. Callable effects like `effects.glass`
+apply in the preview even though the class inspector skips them.
+
+Editing a class's list of stops in place takes effect on the next frame.
+From outside the UI, reassign the list to [wake an idle window](#when-a-live-edit-appears)
+on CPython 3.12 or later. Reassign mappings when changing them.
+
 `style_editor(Look)` is also available for direct class-attribute editing.
 Use [Source](NATIVE_EDITOR.md#what-gets-written) for the code-backed inspector.
 
