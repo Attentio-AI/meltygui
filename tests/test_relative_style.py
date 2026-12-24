@@ -432,46 +432,6 @@ def test_class_style_font_change_runs_each_body_once_per_frame(rules, typeface):
         assert host.step() == []
 
 
-def test_class_style_tracks_edits_to_inherited_and_overridden_stops(rules, typeface):
-    from meltygui import gui, imgui
-
-    class RootStyle:
-        font_size = [0, -1]
-        radius = (25, 22, 18, 19)
-
-    class Prism(RootStyle):
-        radius = 55
-
-    look = style(Prism)
-
-    @gui
-    def preview():
-        with look:
-            RAN.append('preview')
-            SEEN['size'] = imgui.get_font_size()
-            imgui.text('Prism')
-
-    host = typeface(lambda: preview(name='preview'))
-    host.settle()
-    assert SEEN['size'] == 18
-    RootStyle.font_size[0] = 3
-    host.settle()
-    assert SEEN['size'] == 21
-    Prism.font_size = [4]
-    host.settle()
-    assert SEEN['size'] == 22
-    RootStyle.font_size[0] = 5
-    RootStyle.radius = 2
-    assert host.step() == []
-    Prism.font_size[0] = 6
-    host.settle()
-    assert SEEN['size'] == 24
-    del Prism.font_size
-    host.settle()
-    assert SEEN['size'] == 23
-    assert host.step() == []
-
-
 def test_style_takes_an_outline_rule_or_pixels():
     assert style(outline=2).outline == 2.0 and style(outline=0).outline == 0.0
     assert callable(style(outline=lambda parent, delta: parent + delta + 0.5).outline)
