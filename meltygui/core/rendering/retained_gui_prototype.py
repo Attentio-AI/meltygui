@@ -138,7 +138,7 @@ class _Binding:
     """One view identity: the definition's shared native engine, this
     identity's handle and state. The native declaration table remembers the
     identity's last resolved call under the same handle."""
-    __slots__ = ('native', 'renderer', 'call', 'func', 'state', 'unique', 'handle')
+    __slots__ = ('native', 'renderer', 'call', 'func', 'state', 'unique', 'handle', 'fills')
 
     def __init__(self, native, renderer, func, state, unique, handle):
         self.native, self.renderer, self.func = native, renderer, func
@@ -218,14 +218,11 @@ class RetainedGui:
         self.cursors = {}
         # Views a worker thread asked to run again (`wake`), drained by flush().
         self.woken = deque()
-        # Views that asked, while running, to run on the next frame (`wake_next`); process_host_input hands them to `woken`.
-        self.later = []
-        # Those, from the input pass until the host's tree has run (`frame`): the ones no caller ran are woken
-        # then. `since` is Executor.runs at that input pass; `hosted`: a host declares through `frame`.
-        self.due, self.since, self.hosted = [], 0, False
-        # The host runs an input pass every frame (`_take_later`), the only place `later` is served: a host
-        # without one (a direct graph user) would never run a view whose wake waits there.
-        self.paced = False
+        # Next-frame requests in order. True holds a late resize through this frame's final flush.
+        self.later = {}
+        # The baseline spans input, root declarations, retirement and the final flush.
+        # Outside a frame (including a direct graph) there is no execution history to check.
+        self.due, self.since, self.hosted = {}, None, False
         self.confirming = False
         # Under a host with a tree, what runs every view (a bake of the font atlas, a rule that was
         # written) counts an epoch instead of marking them all (`_renew`): `atlas` is the epoch as
@@ -233,10 +230,8 @@ class RetainedGui:
         # view runs again where it is declared, with the views inside it. `drawn` is Executor.runs
         # when the epoch began: a view that ran since has it.
         self.epoch = self.atlas = self.drawn = 0
-        # The frame's input pass has begun (`_take_later`) and its tree has not (`frame`): the
-        # rules and the atlas were looked at there, and what a source edit changes from here on
-        # is the next frame's (`_renew`, `_edited`).
-        self.marked = False
+        # While input runs, remember how many queued requests predate it.
+        self.before_input = None
         # For threads without the interpreter (`waker`): what hands out their handles, and what
         # turns the tokens they queued into `wake` calls. None until a view asks for a waker.
         self.wakers = self.drain = None
@@ -334,33 +329,65 @@ class RetainedGui:
         return count
 
     def _invalidate(self, value, sender=0):
-        """Outside a frame the graph can mark every reader in one call."""
+        """Notify each window that receives this value."""
         alias = _alias(value)
-        # Other windows are between frames. Only this graph has a sender or needs pacing.
         if self._windows and type(value) not in _SCALARS and not isinstance(value, (FunctionType, Path)):
             for cache, inputs in self._windows.items():
-                if cache is not self and (cache.graph.invalidate(alias, 0) or alias in inputs):
+                if cache is not self and (cache._readers(alias) or alias in inputs):
                     cache.geometry.frozen.clear()
                     if cache.request_frame:
                         cache.request_frame()
-        if not self.paced or (not sender and not self.stack and self.frame_roots is None):
+        return self._readers(alias, sender)
+
+    def _readers(self, alias, sender=0):
+        if self.hosted and not sender and (self.since is None or self.before_input is not None and not self.stack):
+            peers = self.graph.peers(alias)
+            self.woken.extend(peers)
+            return len(peers)
+        # Before the first body runs, every reader can still run together in the native graph.
+        if self.since is None or (not self.stack and self.executor.runs == self.since):
             return self.graph.invalidate(alias, sender)
         count = 0
         for peer in self.graph.peers(alias):
             if peer == sender:
                 continue
-            if peer in self.stack or self.executor.ran_since(peer, self.since):
-                self.wake_next(peer)
-            else:
-                self.graph.invalidate_node(peer)
+            self._schedule(peer)
             count += 1
         return count
 
-    def invalidate_id(self, unique):
-        self.geometry.frozen.discard(unique)
-        self.graph.invalidate_node(unique)
-        if self.request_frame:
+    def invalidate_node(self, node):
+        """Render thread. True if accepted, False if already run this frame or retired."""
+        if node not in self.records:
+            return False
+        if self.hosted and self.since is None:
+            self.wake(node)
+            return True
+        if not self._schedule(node):
+            return False
+        self.geometry.frozen.discard(node)
+        if self.since is None and self.request_frame:
             self.request_frame()
+        return True
+
+    def invalidate_id(self, unique):
+        self.invalidate_node(unique)
+
+    def _defer(self, node):
+        if self.since is None or (node not in self.stack and not self.executor.ran_since(node, self.since)):
+            return False
+        self.wake_next(node)
+        return True
+
+    def _schedule(self, node):
+        """Mark a view at its earliest opportunity. Layout can keep it frozen during a drag."""
+        if self._defer(node):
+            return False
+        if self.before_input is not None and not self.stack and node not in self.fresh:
+            # Keep unrelated raw ImGui input free to resolve pointer ownership before layout.
+            self.woken.append(node)
+        else:
+            self.graph.invalidate_node(node)
+        return True
 
     def wake(self, node):
         """Thread safe: run `node` again on the next frame, for a view whose
@@ -390,7 +417,9 @@ class RetainedGui:
         nothing else ran by then: its caller may have a new size or value for
         it, and a run ahead of that would be a second one in the frame (which
         also appends to its child windows)."""
-        self.later.append(node)
+        if self.since is not None and node in self.later:
+            return
+        self.later.setdefault(node, False)
         if self.request_frame:
             self.request_frame()
 
@@ -400,13 +429,16 @@ class RetainedGui:
         declares through `frame` has no tree to wait for: there it runs with the input."""
         # A frame after the app's first push (Styles.refresh): the recorders are swapped here, ahead
         # of the input pass, so a view the input runs has one and the tree leaves it alone.
-        self.since, self.paced = self.executor.runs, True
+        self.since = self.executor.runs
         if self.hosted:
-            self.marked = True
+            self.before_input = len(self.woken)
             self.confirming = self.graph.confirm(self.graphics)
             self._renew()
         if self.later:
-            (self.due if self.hosted else self.woken).extend(self.later)
+            if self.hosted:
+                self.due.update(self.later)
+            else:
+                self.woken.extend(self.later)
             self.later.clear()
 
     def on_retire(self, node, callback):
@@ -433,12 +465,24 @@ class RetainedGui:
             self._frame_started = time.monotonic()
         self.identities.begin_frame()
         self.hosted = True
-        marked, self.marked = self.marked, False
-        if not marked:
-            # A host with no input pass: the tree is where its frame begins.
+        queued, self.before_input = self.before_input, None
+        if queued is None:
+            # Tree-only hosts may never flush after declaring their roots.
             self.since = self.executor.runs
+            if self.later:
+                for node in self.later:
+                    self.invalidate_node(node)
+                self.later.clear()
             self._renew()
             self.graph.confirm(self.graphics)
+        elif queued:
+            # Input may have served an earlier request. New arrivals still need scheduling.
+            for _ in range(queued):
+                node = self.woken.popleft()
+                if not self.executor.ran_since(node, self.since):
+                    self.invalidate_node(node)
+        if self.woken:
+            self._wake_views()
         # A view follows its caller within a few frames of an edit the caller did not take (retained.rs, `SETTLE`).
         if self.graph.settle() and self.request_frame:
             self.request_frame()
@@ -586,12 +630,14 @@ class RetainedGui:
             identities, declared = self.identities, self.declared
             geometry, graph = self.geometry, self.graph
             kind = type(outcome)
+            clips = now[0].clips
+            cell_extra = coordinates = None
             if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
                 key = kwargs['key'] = str(key)
-            if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
+            if kind is list and len(outcome) == 2 and (clips or _fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
                 outcome, kind = outcome[0], int
             portal = popup = False
@@ -671,6 +717,7 @@ class RetainedGui:
                 extras = kwargs.pop('return_extras', False)
                 w, h = kwargs.pop('width', width), kwargs.pop('height', height)
                 asked = w, h
+                binding.fills = _fills(w), _fills(h)
                 minimum = kwargs.pop('min_height', min_height)
                 maximum = kwargs.pop('max_height', max_height)
                 if (not math.isfinite(minimum) or not math.isfinite(maximum)
@@ -691,7 +738,7 @@ class RetainedGui:
                     # The host's cursor is in surface coordinates, a root level view's in the root's space.
                     x, y = x - self.origin[0], y - self.origin[1]
                 if allocation is not None:
-                    ax, ay, w, h = allocation
+                    ax, ay, w, h, cell_extra, coordinates = allocation
                     px, py = self._position(parent)
                     x, y = ax-px, ay-py
                 automatic_width = automatic_height = None
@@ -758,6 +805,20 @@ class RetainedGui:
                 x, y, w, h = _settle(func, state, caller, initial,
                                      float(x) if left is None else left, float(y) if top is None else top,
                                      w, h, minimum, maximum, 28. if portal and not popup else 0.)
+                if clips and parent and not portal and allocation is None:
+                    from meltygui.core.styling import clip_stack
+                    rect = x, y, w, h
+                    placed, coordinates = clip_stack.place(
+                        self, parent, clips, rect, (wrap_width is not None, auto_height))
+                    if placed != rect:
+                        x, y, w, h = placed
+                        h = min(maximum, max(minimum, h))
+                        values = dict(left=x, top=y, width=w, height=h)
+                        state.configure(values, values, {})
+                        if wrap_width is not None:
+                            wrap_width = max(MIN_WIDTH, wrap_width + rect[0] - x)
+                        if auto_height:
+                            wrap_height = max(0., wrap_height + rect[1] - y)
                 arguments = {**layout, **kwargs, 'width': w, 'height': None if auto_height else h,
                              'min_height': minimum, 'max_height': maximum}
                 if wrap_width is not None:
@@ -799,15 +860,30 @@ class RetainedGui:
                                       (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
+                if clips or node in geometry.styled_fills:
+                    geometry.styled_fills[node] = binding.fills
             pending, dirty = flags & 1, flags & 2
+            if kind is not list:
+                if coordinates is not None:
+                    if levels.coordinates.get(node) != coordinates:
+                        levels.coordinates[node] = coordinates
+                        if not dirty:
+                            dirty = self._schedule(node)
+                elif levels.coordinates:
+                    levels.coordinates.pop(node, None)
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
-                    and levels.call(node, around)):
-                graph.invalidate_node(node)
+                    and levels.call(node, around) and self._schedule(node)):
                 dirty = True
             invocations = self.invocations
             previous = invocations.get(node)
             if previous is not None:
                 old_input, old_args = previous
+                # An input handler may have drawn before its caller supplied the new size.
+                # A drag ending or an unrelated edit can clear geometry.frozen in this same frame.
+                if (old_args is not arguments and
+                        (old_args['width'] != arguments['width'] or old_args['height'] != arguments['height'])
+                        and self._defer(node)):
+                    self.later[node] = True
                 # The graph accepts the other arguments immediately, but keeps the input until delivery.
                 if pending:
                     input_value = old_input
@@ -821,12 +897,10 @@ class RetainedGui:
                                    if k not in PLACED)))):
                     # A second run for fresh arguments would overwrite an undelivered edit.
                     # A caller can also normalize the value after the input pass.
-                    if pending or (new_input and not dirty and self.hosted and self.paced
-                                   and self.executor.ran_since(node, self.since)):
+                    if pending:
                         self.wake_next(node)
-                    else:
-                        graph.invalidate_node(node)
-                        dirty = True
+                    elif not dirty:
+                        dirty = self._schedule(node)
             # A remembered call (including a new placement) keeps all its other data arguments.
             if previous is None or new_input or kind is not list:
                 graph.set_inputs(node, _references(input_value, arguments, caller_keys))
@@ -873,7 +947,7 @@ class RetainedGui:
                 self.focus.push(identity_handle, node, parent)
             visible = flags & 8
             if portal or geometry.cell_scope is not None or geometry.bindings or node in geometry.windows:
-                geometry.bind(node, parent, portal=portal)
+                geometry.bind(node, parent, portal=portal, extra=cell_extra)
                 # Rebinding a layout cell can invalidate this view.
                 dirty = graph.dirty(node)
                 if flags & 4:
@@ -888,7 +962,7 @@ class RetainedGui:
             # parent's packet needs its children's textures even outside the
             # ancestor viewport. Unmeasured auto-height tiles need one capture
             # before culling.
-            if (dirty and not pending and node not in geometry.frozen
+            if (dirty and not pending and node not in geometry.frozen and not self.later.get(node)
                     and (not flags & 4 or (auto_height and node not in self.backgrounds) or visible)):
                 self._execute(node, independent=False)
             # Root layout settles before the immediate caller places later items.
@@ -1299,21 +1373,21 @@ class RetainedGui:
         self._eviction_inputs = (inputs[0], self._scroll_tile_revision, *inputs[2:])
 
     def _edited(self, func):
-        """A source edit replaced `func`'s code (`flush` found it): its views run again, now. Under
-        a host with a tree, one that already ran in this frame (the input ran it, or the tree, and
-        the edit landed after) runs in the next instead (`wake_next`): no body runs twice in a frame."""
+        """A source edit replaced the code of a view's function."""
         if not self.hosted:
             return self.invalidate(func)
-        ran, since = self.executor.ran_since, self.since
         self.geometry.frozen.clear()
         for node, record in self.records.items():
             if record[2] is func:
-                if ran(node, since):
-                    self.wake_next(node)
-                else:
-                    self.graph.invalidate_node(node)
+                self._schedule(node)
         if self.request_frame:
             self.request_frame()
+
+    def _wake_views(self):
+        while self.woken:
+            node = self.woken.popleft()
+            if node in self.records and self._schedule(node):
+                self.geometry.frozen.discard(node)
 
     def flush(self):
         """Run only dirty functions, then replay retained packets bottom-up."""
@@ -1328,17 +1402,8 @@ class RetainedGui:
         if self.drain is not None:
             self.drain()
         self.levels.refresh()
-        # Under a host with a tree and an input pass, a wake for a view that already ran in this frame (a
-        # worker's answer that landed after) is served in the next (`wake_next`): no body runs twice in a frame.
-        ran, since = (self.executor.ran_since, self.since) if self.hosted and self.paced else (None, 0)
-        while self.woken:
-            node = self.woken.popleft()
-            if node in self.records:
-                if ran is not None and ran(node, since):
-                    self.wake_next(node)
-                    continue
-                self.geometry.frozen.discard(node)
-                self.graph.invalidate_node(node)
+        if self.woken and self.before_input is None:
+            self._wake_views()
         for definition in self.renderers:
             func, old_code, refresh_positions = definition
             if func.__code__ is not old_code:
@@ -1354,9 +1419,12 @@ class RetainedGui:
         # A legitimate deep chain may need one upward layout wave per level.
         limit = max(64, len(self.records) * 2 + 1)
         for _ in range(limit):
-            dirty = [node for node in self.graph.dirty_nodes() if node not in self.geometry.frozen]
+            # During input the caller can still reverse a pending resize.
+            dirty = [node for node in self.graph.dirty_nodes()
+                     if node not in self.geometry.frozen and not self.later.get(node)
+                     and not (self.before_input is not None and self.due.get(node))]
             if not dirty:
-                if self.watches and self.frame_roots is None and not self.marked and self._follow():
+                if self.watches and self.frame_roots is None and self.before_input is None and self._follow():
                     continue
                 break
             for node in dirty:
@@ -1371,6 +1439,8 @@ class RetainedGui:
         self._compose()
         self._evict_scroll_tiles()
         self._retire()
+        if self.hosted and self.frame_roots is None and self.before_input is None and not self.stack:
+            self.since = None
 
     def _retire(self):
         for node in self.graph.take_retired():
@@ -1429,10 +1499,7 @@ class RetainedGui:
                 if (node in self.states and not self.executor.ran_since(node, since)
                         and self.states[node].scroll_offset == scroll and self._box(node, reader) == box):
                     continue
-                if self.hosted and self.paced and self.executor.ran_since(reader, self.since):
-                    self.wake_next(reader)
-                else:
-                    self.graph.invalidate_node(reader)
+                if self._schedule(reader):
                     again = True
                 break
         return again
@@ -1443,7 +1510,7 @@ class RetainedGui:
 
     def send(self, node, key, value=True):
         self.events.setdefault(node, {})[key] = value
-        self.graph.invalidate_node(node)
+        self.invalidate_node(node)
 
     def _position(self, node):
         return self.graph.origin(node) if node else (0., 0.)
@@ -1695,7 +1762,7 @@ class RetainedGui:
     def _draw_image(self,dl,node,x,y,w,h):
         texture,tw,th=self.gpu.image(node)
         left,top,right,bottom=(math.floor(v+.5) for v in (x,y,x+w,y+h))
-        dl.push_clip_rect(left,top,right,bottom,True)
+        dl._push_image_clip(left,top,right,bottom)
         try:
             dl.add_image(texture,(left,top),(left+tw,top+th),(0,1),(1,0))
         finally:

@@ -57,7 +57,7 @@ from meltygui.core.styling.style_table import EMPTY, Table
 
 FILLS = ('background', 'radius', 'outline', 'font_color')         # folded by the binding, per shape
 LETTERS = ('font_size', 'weight', 'font', 'level')  # carried by the binding's FontRun
-GIVEN = FILLS + ('margin',) + LETTERS + ('hierarchy', 'effect', 'inside', 'view')
+GIVEN = FILLS + ('margin', 'clip') + LETTERS + ('hierarchy', 'effect', 'inside', 'view')
 ABSENT = inspect.Parameter.empty                    # what a view is called with when no value is passed
 
 SERIAL = [0]                                # the last number given to a layer or a context
@@ -125,10 +125,6 @@ def named(rule):
     TypeError for a name the binding does not have (meltygui-imgui: `style_arguments`)."""
     arguments = getattr(sys.modules.get('meltygui_imgui'), 'style_arguments', None)
     return None if arguments is None else arguments(rule)
-
-
-def _sides(value):
-    return _four(value, 'margin', 'sides (left, top, right, bottom)')
 
 
 def number(value):
@@ -510,20 +506,22 @@ def fold(entries, below, own, ask):
 
 # --- Margins -----------------------------------------------------------------------------------------
 
-def spaced(margin, level=None):
+def spaced(margin, level=None, name='margin'):
     """A `margin` as a layer keeps it: ('add', four sides), ('rule', rule, the arguments it names)
     or ('stops', entries, level). TypeError for anything else."""
     if isinstance(margin, list):
         if not margin:
-            raise TypeError('margin needs at least one stop')
-        return 'stops', tuple(spaced(stop) for stop in margin), level
+            raise TypeError(f'{name} needs at least one stop')
+        return 'stops', tuple(spaced(stop, name=name) for stop in margin), level
     if callable(margin):
         rule = kept(margin)
         names = named(rule)
         if names is None:
             names = ('parent', 'delta')
+        if name == 'clip' and any(arg not in ('parent', 'delta') for arg in names):
+            raise TypeError('a clip rule takes parent and delta')
         return 'rule', rule, tuple(names)
-    return 'add', Sides(_sides(margin))
+    return 'add', Sides(_four(margin, name, 'sides (left, top, right, bottom)'))
 
 
 MARKS = ('rect', 'line')    # painted things that hold no item: only a rule that names `kind` gives them a margin
@@ -566,7 +564,8 @@ def space(entry, parent, delta, own, depth, kind='view', item=False):
     given = {'parent': parent, 'delta': delta, 'depth': depth, 'kind': kind, '_written': own}
     asked = tuple([given[name] for name in entry[2]])
     got = entry[1](*asked)
-    remember(entry[1], asked, got)
+    # Clip positions can differ for every child, even on a uniform grid.
+    remember(entry[1], asked, got, 4096 if kind == 'clip' else MOST)
     if got is None:
         return None
     if number(got):
@@ -589,13 +588,13 @@ MOST = 256                              # Lever: answers kept per margin rule. P
 DROPPED = object()
 
 
-def remember(rule, asked, got):
+def remember(rule, asked, got, limit=MOST):
     """`rule` answered `got` for `asked`."""
     try:
         kept_ = ANSWERS.get(rule)
         if kept_ is None:
             kept_ = ANSWERS[rule] = {}
-        elif len(kept_) >= MOST:
+        elif len(kept_) >= limit:
             kept_.clear()
             kept_[DROPPED] = True
         kept_[asked] = got
@@ -718,7 +717,7 @@ def layer(values):
         # The rules whose answers are kept (by the binding; a margin's here, `ANSWERS`): asked again where
         # the layer comes into force (`recheck`).
         made.rules = tuple(rule for rule in [entry(values.get(name)) for name in FILLS] + [values.get(name) for name in LETTERS]
-                           + ruled(values.get('margin')) if callable(rule))
+                           + ruled(values.get('margin')) + ruled(values.get('clip')) if callable(rule))
         if key is not None:
             LAYERS[key] = made
     return made
@@ -750,7 +749,7 @@ class Context:
     block, or a body). The rest is read off the layers once: `fills` (background, radius, outline
     and font_color as ((layer id, entry), ...) each, or None), `spaces` the same for margins, `lettered` and
     `hierarchy`. `steps` remembers what each kind of call runs under."""
-    __slots__ = ('layers', 'table', 'start', 'stamp', 'kids', 'steps', 'fills', 'ink', 'spaces', 'lettered', 'hierarchy',
+    __slots__ = ('layers', 'table', 'start', 'stamp', 'kids', 'steps', 'fills', 'ink', 'spaces', 'clips', 'lettered', 'hierarchy',
                  'effect', 'parent', 'fonts', 'letters', 'fixed_margin', 'fixed_items', '__weakref__')
 
     def __init__(self, layers, table, start=None, effect=None, parent=None):
@@ -774,6 +773,7 @@ class Context:
                           for one in layers if one.background is not None or one.font_color is not None)
             self.fills = tones, fills[1], fills[2]
         self.spaces = tuple((one.id, one.margin) for one in layers if one.margin is not None)
+        self.clips = tuple(one.clip for one in layers if one.clip is not None)
         # Numeric margins add the same offset to every item. Rules and stops
         # still need the parent and the current spacing when the view runs.
         self.fixed_margin = self.fixed_items = None
@@ -886,6 +886,7 @@ def read(values):
         'background': given('background', colours, level), 'radius': given('radius', _radius, level),
         'font_color': given('font_color', _ink, level),
         'outline': given('outline', stroke, level), 'margin': given('margin', spaced, level),
+        'clip': given('clip', spaced, level, 'clip'),
         'font_size': None if font_size is MISSING or font_size is None else _checked(sized, 'font_size', font_size),
         'weight': None if weight is MISSING or weight is None else _checked(sized, 'weight', weight),
         'font': given('font', faced), 'level': level, 'hierarchy': given('hierarchy', _hierarchy),
@@ -902,6 +903,7 @@ class style:
     class each time it comes into force, so an assignment shows; explicit keywords win.
     A number offsets, a rule answers from `parent` and `delta`, a list gives one stop per level.
     For `font_color` an offset is measured from the resolved background under the text.
+    For `clip` each view, pane and explicit clip takes a stop relative to its enclosing clip.
     `inside` is a table {path: style} for the calls made under it, `view` (in a row) what draws
     the thing in place of the function the code called."""
     __slots__ = ('source', 'values', 'read', 'raw', 'live', 'opened', '__weakref__')
@@ -1021,6 +1023,14 @@ def block(context, entered, other, opens):
         imgui = styles.owner.imgui
         capture.margins(boxed(context.spaces, NO_TRAIL, halves(imgui), imgui.forget_style)
                         if context.spaces else None)
+    if capture is not None and entered is not None and entered.clip is not None:
+        from . import clip_stack
+        clip_stack.flow(styles.owner, node, capture, context)
+        if opens:
+            styles.owner.graph.cascade(node, capture)
+        if not (entered.lettered or entered.margin or entered.effect or
+                any(getattr(entered, name) is not None for name in FILLS)):
+            return
     if opens:
         # Its capture was made before the process had a style: it gets one that takes a style, a frame on.
         styles.late.add(node)
@@ -1386,6 +1396,7 @@ def recheck(entered, styles=None, node=0):
 
 def recorder(base):
     """The binding's DrawCapture, told the context of its view as each run begins."""
+    from . import clip_stack
     cascades = hasattr(base, 'cascaded')
 
     class Capture(base):
@@ -1516,6 +1527,8 @@ def recorder(base):
                 self.items = items
             if context.hierarchy:
                 owner.imgui.core._show_hierarchy(self, True)
+            if context.clips:
+                clip_stack.flow(owner, node, self, context)
 
         def inner(self, context):
             """What the binding is told for the margin of what the body lays out: the change of
@@ -1556,6 +1569,8 @@ def recorder(base):
                     self.items = items
             if entered.hierarchy is not None:
                 owner.imgui.core._show_hierarchy(self, bool(context.hierarchy))
+            if entered.clip is not None or (context.clips and entered.hierarchy is not None):
+                clip_stack.flow(owner, self.node, self, context)
             if entered.lettered:
                 if opens:
                     face, level, at, _ = letters(context, len(context.layers) - 1)
@@ -1574,6 +1589,8 @@ def recorder(base):
 
         def finish(self):
             if self.running:
+                if self.context.clips:
+                    self.styles().drawing.pop(self.node, None)
                 self.running = False
                 if RUNNING and RUNNING[-1][1] is self:
                     RUNNING.pop()
@@ -1617,6 +1634,9 @@ class Styles:
         self.contexts = {}          # view -> the Context it was last called under
         self.gaps = {}              # view -> its margin as written where it was called, under a margin rule
         self.led = {}               # leading sides spent at each call, x=1 and y=2
+        self.coordinates = {}       # clip layers retained for an independent child run
+        self.drawing = {}           # active clip projections by capture
+        self.rule_epoch = 0
         self.painted = set()        # views whose body opens a block that gives fills or effects: styled runs
         self.leading = None         # what `lead` did for the call being made: read by `call`
         self.readers = {}           # view -> [(style, the layer it gave)] its body read from a live class
@@ -1803,8 +1823,7 @@ class Styles:
 
     def call(self, node, around):
         """A view is called (RetainedGui's wrapper): the context in force is its own from here on.
-        True when it is to run again now: it was drawn under another context or font. One the
-        frame's input already ran runs in the next frame instead, so no body runs twice in one."""
+        Return whether it was drawn under another context or font. The caller schedules the redraw."""
         context, owner = NOW[0], self.owner
         again = False
         if self.leading and self.leading[0] is context:
@@ -1829,9 +1848,6 @@ class Styles:
             if self.gaps.get(node) != gap:
                 self.gaps[node] = gap
                 again = True
-        if again and owner.executor.ran_since(node, owner.since):
-            owner.wake_next(node)
-            again = False
         if self.lettered.get(node) != around and self.letter(node, around):
             again = True
         return again
@@ -1856,9 +1872,6 @@ class Styles:
             if old is None:
                 return False
             if old & FONT:
-                if owner.executor.ran_since(node, owner.since):
-                    owner.wake_next(node)
-                    return False
                 return True
             if old == around & ~FONT:
                 return False
@@ -1935,6 +1948,7 @@ class Styles:
         owner = self.owner
         if owner is None:
             return
+        self.rule_epoch += 1
         users = [user for user, scope in owner.captures.items() if scope.__class__ is self.kind
                  and any(rule in one.rules for one in (*scope.context.layers, *scope.opened))]
         if not users:
@@ -1945,8 +1959,8 @@ class Styles:
             inside.add(child)
             pending.extend(owner.capture_children.get(child, ()))
         for user in users:
-            if user in inside and not owner.executor.ran_since(user, owner.since):
-                owner.graph.invalidate_node(user)
+            if user in inside:
+                owner.invalidate_node(user)
             elif user != node and user not in owner.stack and user in owner.records:
                 owner.wake_next(user)
 
@@ -2039,11 +2053,14 @@ class Styles:
         self.contexts.pop(node, None)
         self.gaps.pop(node, None)
         self.led.pop(node, None)
+        self.coordinates.pop(node, None)
+        self.drawing.pop(node, None)
 
     def release(self):
         """The surface is closed: nothing of it is kept."""
         SURFACES.discard(self)
-        for kept_ in (self.contexts, self.gaps, self.led, self.readers, self.lettered, self.late, self.programs, self.moving,
+        for kept_ in (self.contexts, self.gaps, self.led, self.coordinates, self.drawing, self.readers,
+                      self.lettered, self.late, self.programs, self.moving,
                       self.glass, self.backdrops, self.demote):
             kept_.clear()
         self.owner = None

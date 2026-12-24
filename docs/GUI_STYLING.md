@@ -110,6 +110,7 @@ gives 0.35. Returning a constant discards that relationship.
 | `radius` | One adjustment or a tuple of four corners clockwise from top left |
 | `outline` | Width of an existing rectangular outline. `lambda: 0` hides it. |
 | `margin` | Uniform adjustment or a tuple of left, top, right and bottom |
+| `clip` | Transform each clipping rectangle relative to its enclosing clip |
 | `font_size`, `weight` | Signed offsets. `font_size=2` adds 2 points and `font_size=lambda: 18` sets 18. |
 | `font` | A family name such as `"JetBrains Mono"`, or a list of families |
 | `level` | Offset or transform the position on the stops, e.g. `lambda parent: parent + 0.5` |
@@ -152,6 +153,43 @@ The optional dynamic contrast adjustment still runs at display time.
 
 In Style Studio, open **Dusk** and edit **font_color**. Remove the
 assignment in Python to inherit the previous rule.
+
+## Clip
+
+Use `clip` to adjust a view, pane or explicit clip and carry its contents
+and pointer targets together. Try [Clip Stack](../examples/clip_stack.py).
+Choose **Raw**, then **Stops**. Drag a highlighted number to edit that
+level throughout the view. Hold **Original** to compare.
+
+```python
+with style(clip=3):
+    draw_any(Settings)
+
+with style(clip=lambda parent, delta: parent + delta * 0.5):
+    draw_panel()
+```
+
+Measure each side inward from the window’s content edge. For each layer,
+`parent` is the resolved enclosing edge. `delta` is the child’s position
+minus the enclosing edge’s position as both entered the layer.
+A number adds to that distance. A callable returns a position.
+A tuple specifies left, top, right and bottom. Lists advance by clip
+level and repeat their last stop.
+
+| Rule | Three nested left edges originally at 10, 20 and 30 px |
+| --- | --- |
+| `3` or `[3]` | 13, 26, 39 |
+| `[3, 0]` | 13, 23, 33 |
+| `lambda parent: parent + 3` | 3, 6, 9 |
+| `lambda: 3` | 3, 3, 3 |
+
+Each retained view, layout pane and explicit ImGui or draw-list clip
+push counts, including a wrapper with identical bounds. A pane and the
+view in it take two levels. An ordinary item inside a clip moves with
+it. The crop used to display the retained image adds no extra level.
+A view can draw to its new size. An explicit clip can crop its contents,
+including text. Siblings may overlap. Moving one across the midpoint
+or changing the order of paint leaves the other's reference unchanged.
 
 ## Levels and margins
 

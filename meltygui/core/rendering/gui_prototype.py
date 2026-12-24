@@ -277,6 +277,13 @@ def _view_call(func, decoration, local=None):
             around = cache.atlas + call.font_here()
             stamp = (around + call.generation) ^ call.context_stamp[0]
             geometry = cache.geometry
+            if call.now[0].clips and parent:
+                # Equal rectangles can belong to different pushes.
+                levels = cache.levels
+                drawing = levels.drawing.get(parent)
+                raw = drawing.current(cache.imgui) if drawing else None
+                stamp ^= hash((levels.coordinates.get(parent), raw, cache.graph.constraints(parent),
+                               levels.rule_epoch)) & 0xffffffffffffffff
             scope = geometry.cell_scope
             outcome = cache.declared.declare(parent, call.renderer, keyed, key, kwargs.get('name', decoration_name),
                                              stamp, scope is None or scope[0].owner != parent, True,

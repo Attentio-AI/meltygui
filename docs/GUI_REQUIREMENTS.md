@@ -176,6 +176,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Runtime
 
+- **2026-12-24** — Use `cache.invalidate_node(node)` on the render thread
+  to request one view. Run it this frame if it has yet to run, otherwise
+  next frame. This extends the 17 December once-per-frame decision and
+  supersedes checking execution history at each invalidation site.
+  An explicit `wake_next` still asks for the next frame. Workers use `wake`.
+
 - **Platform scope.** Desktop `@gui` uses the OpenGL host. The [iOS host](../meltygui/platforms/ios/README.md)
   still runs plain ImGui. A Metal port of the retained path is open.
 
@@ -209,6 +215,13 @@ contains open questions. A promising prototype alone does not settle them.
   2026-12-09.
 
 ## Color and styling
+
+- **2026-12-24** — Adopt Stack for [relative clip styles](GUI_STYLING.md#clip).
+  Every retained view, pane and explicit clip push takes a level, even
+  when its edges coincide with its parent. Use the enclosing clip as
+  the reference. Overlap, midpoint crossings and paint order leave that
+  relationship unchanged. This supersedes the experimental spatial
+  inference for `clip`. Existing `margin` rules keep their own hierarchy.
 
 - **2026-12-24** — Inherit effects through nested views like other style
   properties. An inner effect replaces the inherited one. `effect=[]`
