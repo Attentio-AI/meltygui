@@ -1,6 +1,7 @@
 """Render draw_tiles during right-button drags on a reserved desktop.
 
     .venv/bin/python tests/benchmark_gui_tiles.py --steps 24 --output /tmp/tiles.json
+    .venv/bin/python tests/benchmark_gui_tiles.py --entry-points --output /tmp/tiles-apps.json
 
 One step is one submitted frame. Each drag goes out and back without releasing.
 The surface acknowledges native bounds synchronously. OpenGL drawing is real,
@@ -8,7 +9,7 @@ but display presentation and compositor latency are outside this benchmark.
 """
 import argparse
 import json
-from contextlib import closing
+from contextlib import closing, nullcontext
 from math import prod
 from pathlib import Path
 from statistics import median
@@ -32,7 +33,7 @@ MARGIN = (128, 96)
 SCREEN = tuple(span + 2 * gap for span, gap in zip(SIZE, MARGIN))
 BOUNDS = tuple((gap, gap + span) for span, gap in zip(SIZE, MARGIN))
 
-# Split counts alternate axes. Each leaf contains eight retained views.
+# Split counts alternate axes. Each leaf hosts either the chart panel or Entry Points.
 CASES = {
     'local': ((8, 8), (1, 0)),
     'continued': ((8, 8), (1, 0)),
@@ -46,6 +47,8 @@ CASES = {
     'walls': ((8, 8), (1, 1)),
     'dense': ((16, 16), (1, 1)),
     'jumps': ((16, 16), (1, 1)),
+    'four': ((2, 2), (1, 1)),
+    'sixteen': ((4, 4), (-1, -1)),
 }
 
 
@@ -84,8 +87,9 @@ def tile(input_value: dict):
 
 class Surface:
     """Immediate acknowledgements keep the pointer path independent of compositor timing."""
-    def __init__(self, renderer, splits, rows_first):
+    def __init__(self, renderer, splits, rows_first, view=tile):
         self.renderer = renderer
+        self.view = view
         self.impl = SimpleNamespace()
         self.bounds = BOUNDS
         self.tree = tree(splits)
@@ -125,7 +129,7 @@ class Surface:
         draw = imgui.get_window_draw_list()
         draw.push_clip_rect(0, 0, *SCREEN, False)
         self.host.solve_native(self)
-        self.host.draw(self, draw_tiles, {'value': self.tree, 'views': tile})
+        self.host.draw(self, draw_tiles, {'value': self.tree, 'views': self.view})
         draw.pop_clip_rect()
         imgui.end()
         imgui.render()
@@ -140,6 +144,24 @@ class Surface:
         root, = self.cache.root_ids
         return {'cpu_us': (submitted - start) / 1000, 'finished_us': (finished - start) / 1000,
                 'runs': self.cache.executor.runs - before, 'tiles_ran': self.cache.executor.ran_since(root, before)}
+
+    def settle(self, pointer, down):
+        # The frame after confirming a size edit can still deliver a hover change to a hosted item.
+        self.frame(pointer, down)
+        sample = self.frame(pointer, down)
+        if self.view is not tile and sample['runs']:
+            sample = self.frame(pointer, down)
+        assert not sample['runs'], (pointer, sample)
+        return sample
+
+    def apps(self, count):
+        if self.view is tile:
+            return []
+        apps = [b.state.app for b in self.cache.bindings.values() if hasattr(b.state, 'app')]
+        assert len(apps) == len(set(apps)) == count
+        for app in apps:
+            assert app.ready and app.namespace['st'].apps, app.error
+        return apps
 
     def cells(self):
         hand, = self.cache.geometry.tiles.values()
@@ -193,7 +215,7 @@ def check_peak(name, side, direction, bounds, cells):
     return contacts
 
 
-def measure(renderer, name, steps):
+def measure(renderer, name, steps, view=tile):
     splits, direction = CASES[name]
     side = prod(splits[::2])
     spans = [size // side for size in SIZE]
@@ -216,20 +238,19 @@ def measure(renderer, name, steps):
     def point(fraction, path=distance):
         return tuple(round(p + d * fraction) for p, d in zip(press, path))
 
-    with closing(Surface(renderer, splits, name == 'rows')) as surface:
+    with closing(Surface(renderer, splits, name == 'rows', view)) as surface:
         frame, geometry = surface.frame, surface.cache.geometry
         # Independent cases can start at the same coordinates. Advance past double-click time.
         io = imgui.get_io()
         io.delta_time = io.mouse_double_click_time + .01
-        frame(press, False)
+        mount = frame(press, False)
         io.delta_time = 1 / 120
-        frame(press, False)
-        idle = frame(press, False)
-        assert idle['runs'] == 0, idle
+        idle = surface.settle(press, False)
         original = surface.cells()
         assert len(original) == prod(splits)
         views = len(surface.cache.records)
-        assert views == 1 + 8 * len(original), views
+        apps = surface.apps(len(original))
+        assert views == 1 + (2 if apps else 8) * len(original), views
         frame(press, True)
         gesture = geometry.gesture
         assert gesture and gesture['button'] == 1
@@ -242,15 +263,21 @@ def measure(renderer, name, steps):
             opposite.append(graph.position(other))
         # Warm the collision and window paths. Only "continued" carries the last
         # size edit straight into the timed moves without a stationary sample.
-        initial = pixels()
+        initial = None if apps else pixels()
         for fraction in (.25, .5, 1., .5, 0.):
             frame(point(fraction, push), True)
         if name != 'continued':
-            frame(press, True)
-            held = frame(press, True)
-            assert held['runs'] == 0, held
-        assert surface.cells() == original and surface.bounds == BOUNDS and pixels() == initial
+            surface.settle(press, True)
+        assert surface.cells() == original and surface.bounds == BOUNDS
+        if apps:
+            # The first layout settles hosted scrollbars. Hover and fades can still
+            # change pixels at identical bounds, so compare the actual app extents.
+            initial = pixels()
+            extents = [app.extent() for app in apps]
+        else:
+            assert pixels() == initial
         samples = []
+        draws = sum(app.runs for app in apps)
         previous = original
         previous_travel = (0, 0)
         for step in range(1, steps * 2 + 1):
@@ -267,6 +294,10 @@ def measure(renderer, name, steps):
             cells = surface.cells()
             resized = sum(size(box) != size(previous[key]) for key, box in cells.items())
             assert resized, (name, step)
+            if apps:
+                total = sum(app.runs for app in apps)
+                sample['app_draws'] = total - draws
+                draws = total
             sample.update(travel=travel, resized_tiles=resized, bounds=surface.bounds,
                           phase=phase(previous_travel, travel, slack, limit))
             samples.append(sample)
@@ -275,7 +306,13 @@ def measure(renderer, name, steps):
                 peak = surface.bounds
                 assert pixels() != initial
                 contacts = check_peak(name, side, direction, peak, cells)
-        assert previous == original and surface.bounds == BOUNDS and pixels() == initial
+        assert previous == original and surface.bounds == BOUNDS
+        if apps:
+            assert [app.extent() for app in apps] == extents
+            assert all(app.ready and app.runs == app.namespace['st'].count for app in apps)
+            assert all(s['app_draws'] > 0 for s in samples)
+        else:
+            assert pixels() == initial
 
         # Release with a last move, so the owner must write new sizes to the tree.
         release = frame(point(.75), False)
@@ -283,9 +320,8 @@ def measure(renderer, name, steps):
         committed = surface.cells()
         assert committed != original
         surface.check_sizes(surface.tree)
-        frame(point(.75), False)
-        settled = frame(point(.75), False)
-        assert settled['runs'] == 0 and surface.cells() == committed
+        surface.settle(point(.75), False)
+        assert surface.cells() == committed
 
         cpu = summary([sample['cpu_us'] for sample in samples])
         finished = summary([sample['finished_us'] for sample in samples])
@@ -297,17 +333,27 @@ def measure(renderer, name, steps):
                 'over_120hz_budget': sum(s['cpu_us'] > 1e6 / 120 for s in samples),
                 'median_runs': median(runs), 'max_runs': max(runs), 'peak_bounds': peak,
                 'tree_redraws': sum(s['tiles_ran'] for s in samples),
-                'idle': idle, 'release': release, 'samples': samples}
+                'apps': len(apps), 'median_app_draws': median(s.get('app_draws', 0) for s in samples),
+                'mount': mount, 'idle': idle, 'release': release, 'samples': samples}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--steps', type=int, default=24, help='frames in each direction')
     parser.add_argument('--cases', nargs='+', choices=CASES, default=list(CASES))
+    parser.add_argument('--entry-points', type=Path, nargs='?', const=Path.home() / 'Desktop/entry-points/main.py',
+                        help='use the wrapped Entry Points app in every tile, optionally supply main.py')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.steps < 1:
         parser.error('--steps must be positive')
+    if args.entry_points:
+        from gui_tiles_entry_points import entry_points
+        if not args.entry_points.is_file():
+            parser.error(f'Entry Points not found at {args.entry_points}. Pass --entry-points /path/to/main.py')
+        workload = entry_points(args.entry_points)
+    else:
+        workload = nullcontext(tile)
     window, renderer = _ensure_gl_context()
     glfw.set_window_size(window, *SCREEN)
     glfw.poll_events()
@@ -320,15 +366,18 @@ def main():
     Toggles.developer_mode = True
     results = []
     try:
-        for name in args.cases:
-            row = measure(renderer, name, args.steps)
-            results.append(row)
-            print(f'{name:9} {row["views"]:4} views  CPU {row["cpu"]["median_ms"]:6.2f} ms  '
-                  f'p95 {row["cpu"]["p95_ms"]:6.2f}  finished {row["finished"]["median_ms"]:6.2f}  '
-                  f'runs {row["median_runs"]:4.0f}/{row["max_runs"]:4}  '
-                  f'tree {row["tree_redraws"]:2}/{len(row["samples"])}', flush=True)
+        with workload as view:
+            for name in args.cases:
+                row = measure(renderer, name, args.steps, view)
+                results.append(row)
+                print(f'{name:9} {row["views"]:4} views  CPU {row["cpu"]["median_ms"]:6.2f} ms  '
+                      f'p95 {row["cpu"]["p95_ms"]:6.2f}  finished {row["finished"]["median_ms"]:6.2f}  '
+                      f'runs {row["median_runs"]:4.0f}/{row["max_runs"]:4}  '
+                      f'tree {row["tree_redraws"]:2}/{len(row["samples"])}'
+                      + (f'  app draws {row["median_app_draws"]:4.0f}' if row['apps'] else ''), flush=True)
         report = {'renderer': GL.glGetString(GL.GL_RENDERER).decode(), 'steps': args.steps,
                   'screen': SCREEN, 'initial_bounds': BOUNDS, 'results': results}
+        report['workload'] = 'entry_points' if args.entry_points else 'charts'
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2) + '\n')
     finally:

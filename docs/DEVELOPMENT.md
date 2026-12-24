@@ -155,7 +155,7 @@ runs per build. These measurements cover that workload only.
 ### Right-drag tile resizing
 
 Run the [tile benchmark](../tests/benchmark_gui_tiles.py) on a reserved
-desktop. Each tile has eight retained views drawing four small bar charts.
+desktop. By default each tile has eight retained views drawing four small bar charts.
 The 8 by 8 grid has 512 views under `draw_tiles`. The 16 by 16 grid has 2,048.
 
 ```sh
@@ -165,11 +165,12 @@ The 8 by 8 grid has 512 views under `draw_tiles`. The 16 by 16 grid has 2,048.
 Use `--cases local continued` to run a subset. A step is a moving frame.
 Each drag reverses under the same right press. Each leg uses up to
 `--steps` whole-pixel moves. The benchmark checks collision minima,
-outer edges, exact geometry and pixels on return, saved split sizes on
-a moving release, duplicate runs and idle frames.
+outer edges, exact geometry on return, saved split sizes on a moving
+release, duplicate runs and idle frames. The charts also check exact pixels.
 
 | Cases | What changes |
 | --- | --- |
+| `four`, `sixteen` | Resize diagonally in a 2 by 2 or 4 by 4 grid with room to see the task list. |
 | `local`, `continued` | Same short drag after pushing the window and returning. Only `local` holds still first so the last size edit can settle. |
 | `left`, `right`, `top`, `bottom` | Compress four neighbours to their minima and push the corresponding window edge. |
 | `rows` | Repeat `bottom` with rows as the outer split, so a whole row resizes. |
@@ -184,7 +185,32 @@ Finished time includes waiting for that frame's GPU work. The `runs` column
 shows the median and maximum number of view bodies executed per moving
 frame. The `tree` column counts frames that ran `draw_tiles` itself. The JSON
 includes each sample, the number of resized tiles, the phase of the drag
-and separate idle and release timings.
+and separate mount, idle and release timings.
+
+#### Wrapped Entry Points
+
+Add `--entry-points` to put an independent [wrapped app](../tests/gui_tiles_entry_points.py)
+in every tile. It defaults to `~/Desktop/entry-points/main.py`. Pass another
+checkout's `main.py` after the flag to use it instead. For a quick comparison,
+run both commands with the same cases and step count.
+
+```sh
+.venv/bin/python tests/benchmark_gui_tiles.py --cases four local nested jumps --output /tmp/charts.json
+.venv/bin/python tests/benchmark_gui_tiles.py --entry-points --cases four local nested jumps --output /tmp/apps.json
+```
+
+The benchmark stages the app in a temporary directory and runs its own
+`draw()` through `gui_module` inside a styled `@gui` tile. It replaces startup
+and the event loop with a fixed Tasks list of seven projects, three tasks
+each and one project expanded. It starts no scanners or live feeds. The
+app uses half scale so tabs fit through a minimum-width collision. Each
+tile has two views, the wrapper and the app. `dense` and `jumps` host 256
+apps for 512 views under `draw_tiles`.
+
+The runner checks that every app loaded and drew, and that its viewport
+returns to the starting size. Hover and scrollbar fades can change the
+pixels. Compare `app_draws` with `resized_tiles` in each sample. The console
+reports the median number of app draws per moving frame.
 
 ## Comparing relative styles
 
