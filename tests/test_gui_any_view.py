@@ -480,6 +480,37 @@ def test_a_static_method_is_a_branch_of_its_class(show, tmp_path, monkeypatch):
     assert path.read_text() == FUNCTIONS
 
 
+@pytest.mark.parametrize('where', ['class', 'inherited', 'nested', 'direct'])
+def test_lambda_expression_edits_the_live_rule(show, tmp_path, monkeypatch, where):
+    from meltygui.model.function_model import live
+
+    text = '''def external():
+    return 1
+
+
+class Rules:
+    margin = lambda parent, delta: 0
+    alias = external
+
+
+class Theme(Rules):
+    pass
+'''
+    module, path = imported(tmp_path, monkeypatch, text, 'lambda_rules')
+    margin = module.Rules.margin
+    assert class_view.names(module.Theme) == ['margin']
+    live(margin)
+    item, depth = {'class': (module.Rules, 1), 'inherited': (module.Theme, 1),
+                   'nested': ({'style': module.Rules}, 2), 'direct': (margin, 0)}[where]
+    host = show(item, width=400., height=260., expand=depth + 1)
+    x, y = field(depth + 1)  # parameters closed, expression just below
+    drag(host, x, x + 20, y)
+    assert module.Rules.margin is margin and margin(1, 2) == 5
+    host.frame(editable=False)
+    drag(host, x, x + 20, y)
+    assert margin(1, 2) == 5 and path.read_text() == text
+
+
 def test_a_class_that_cannot_be_written_is_read_only(show):
     host = show(int)
     host.click(12, 10)

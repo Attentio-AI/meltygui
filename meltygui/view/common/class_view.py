@@ -15,6 +15,8 @@ SIZES = WeakKeyDictionary()
 def written(cls, name, value):
     """Whether `value` is a class or function written in the body of `cls` under `name`."""
     value = value.__func__ if isinstance(value, staticmethod) else value
+    if isinstance(value, FunctionType) and value.__name__ == '<lambda>':
+        name = '<lambda>'
     return isinstance(value, (type, FunctionType)) and value.__qualname__ == f'{cls.__qualname__}.{name}'
 
 

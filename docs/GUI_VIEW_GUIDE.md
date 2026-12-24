@@ -110,8 +110,9 @@ and [value views](../meltygui/view/common/value_view.py). A tuple of three
 floats can draw as a color. Keep the default [HDR picker](HDR_PORTABILITY.md).
 
 Expand a static method under `draw_any(StylePresets)` to see its
-`parameters` and `locals`. Dragging a local literal changes the running
-function for this session. Inspecting it does not call the function.
+`parameters` and `locals`. A lambda shows `parameters` and `expression`.
+For `margin = lambda parent, delta: 0`, drag the `0` to change the
+running rule for this session. Inspecting it does not call the function.
 For a fast callable, `ran, _, form = draw_function(f, return_extras=True)`
 also returns the form's state. Read `form.result` when `ran` is true.
 See [the function example](../examples/gui_function.py).

@@ -137,6 +137,10 @@ contains open questions. A promising prototype alone does not settle them.
   I/O and the tree. Use `draw_editor(source)` and `draw_any(source)`.
   Direct indexing and held branches must update cached readers. This
   supersedes requiring `source.tree`. The tree is still available.
+- **2026-12-24** — `draw_any` shows a lambda directly or under its class
+  field with `parameters` and an editable `expression`. Keep edits on the
+  running function. For lambdas this supersedes the 23 December
+  `parameters` and `locals` layout.
 - **2026-12-23** — `draw_any(f)` shows a Python function as `parameters`
   and `locals`, like `Source(f)`. A static method in a class opens the
   same way. Edits change the running function in memory and leave its

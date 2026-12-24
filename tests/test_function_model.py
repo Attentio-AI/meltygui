@@ -8,6 +8,7 @@ import pytest
 from meltygui.model.function_model import live
 from meltygui.model.source_file_model import flush
 from meltygui.model.source_model import Source
+from meltygui.model.tree_model import Code, EMPTY
 
 TEXT = '''BASE = 4
 RAN = []
@@ -28,6 +29,19 @@ class Presets:
             offset = 0.5
             other = 0.5
             return (parent + delta + offset) * gain + other + BASE + sizes[1]
+
+
+class Rules:
+    margin = lambda parent, delta: 0
+    size = lambda parent, gain=2: parent * gain
+    first, second = lambda: 4, lambda: 8
+    small, large = lambda x=3: x, lambda x=6: x
+    low, high = lambda a=1: 0, lambda b=2: 0
+    soft, hard = lambda x=1: 0, lambda x=2: 0
+
+
+def shifted(step):
+    return lambda x, *, gain=3: (x + step) * gain
 
 
 def make(step):
@@ -60,6 +74,47 @@ def test_a_live_function_reads_like_its_source(code):
     assert list(rows['parameters']) == ['parent', 'delta', 'gain', 'sizes']
     assert (rows['parameters']['gain'], rows['locals']['offset'], rows['locals']['other']) == (1.0, 0.5, 0.5)
     assert live(len) is None and code.RAN == ['background']    # looking ran nothing
+
+
+def test_lambda_rules_have_their_own_parameters_and_expression(code):
+    rules = code.Rules
+    margin = rules.margin
+    rows = live(margin)
+    assert list(rows) == ['parameters', 'expression']
+    assert rows['parameters'].plain() == {'parent': EMPTY, 'delta': EMPTY}
+    assert rows['expression'] == 0
+    rows['expression'] = -5
+    assert rules.margin is margin and margin(1, 2) == -5
+    assert live(margin)['expression'] == -5 and rules.size(4) == 8
+    live(rules.size)['parameters']['gain'] = 7
+    assert rules.size(4) == 28 and margin(1, 2) == -5
+    assert code.path.read_text() == TEXT and code.RAN == ['background']
+
+
+def test_lambdas_on_one_line_edit_independently(code):
+    first, second = code.Rules.first, code.Rules.second
+    assert live(first)['expression'] == 4 and live(second)['expression'] == 8
+    live(first)['expression'] = 9
+    assert (first(), second()) == (9, 8)
+    assert live(code.Rules.large)['parameters']['x'] == 6
+    assert live(code.Rules.high)['parameters'].plain() == {'b': 2}
+    assert live(code.Rules.hard)['parameters'].plain() == {'x': 2}
+
+
+def test_lambda_expression_preserves_closure_and_last_working_code(code):
+    f, other = code.shifted(2), code.shifted(10)
+    cells = f.__closure__
+    rows = live(f)
+    assert isinstance(rows['expression'], Code)
+    rows['parameters']['gain'] = 2
+    rows['expression'] = Code('x +')
+    assert f(1) == 6
+    rows['expression'] = Code('')
+    rows.source.settle()
+    assert rows['expression'] == '' and f(1) == 6
+    rows['expression'] = Code('x + step + gain')
+    assert f(1) == 5 and f.__closure__ is cells and other(1) == 33
+    assert code.path.read_text() == TEXT
 
 
 def test_a_local_is_written_into_the_live_function_alone(code):
