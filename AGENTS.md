@@ -23,6 +23,7 @@ Use `~/Desktop/meltygui` for new work on `@gui`. Keep legacy apps out
 of scope unless requested. Preserve other sessions and their edits.
 The editor refactor is deferred.
 
+- When writing new `@gui` views (including `@os_window` examples), consult only the framework documentation in `docs/` and never search or read existing implementations, examples, tests or stubs for guidance.
 - Before writing a view or changing `@gui`, read the [view guide](docs/GUI_VIEW_GUIDE.md).
   For a bug, start with [symptoms and tests](docs/repo-map.md#chat-symptoms).
 - [Decisions](docs/GUI_REQUIREMENTS.md) describe intended behavior.
