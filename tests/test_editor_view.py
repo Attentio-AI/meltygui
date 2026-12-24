@@ -1,4 +1,6 @@
 """The native editor view end to end, on a hidden GL window (reserved desktop)."""
+from ast import literal_eval
+
 import pytest
 
 import meltygui.core.windowing.window_constants as glfw
@@ -285,27 +287,45 @@ def test_lead_cells_move_the_line_through_the_column_map(editor):
     assert ed.insets(4) == ([9], [2]), 'the cells follow their token'
     editor.click(ed.x(4, 9) - cw, at(editor, 4, 0)[1])
     editor.frame()
-    assert ed.doc.place(ed.doc.caret) == (4, 4) and declared(editor, 'picker'), 'the swatch takes its own click'
-    # The picker is a temporary popup (core/input/focus.py): a slider drag in it edits the literal and keeps
-    # it open, the keyboard stays with the editor, Escape or a click elsewhere closes it.
+    assert ed.doc.place(ed.doc.caret) == (4, 4) and declared(editor, 'draw_color_picker'), 'the swatch takes its own click'
     focus, editor_node = editor.cache.focus, declared(editor, 'draw_editor')[0]
     assert focus.keyboard == editor_node and ed.focused
-    x, y = editor.cache.position(declared(editor, 'picker')[0])
-    editor.frame((x + 20., y + 14.), True)
-    editor.frame((x + 80., y + 14.), True)
-    editor.frame((x + 80., y + 14.), False)
+    # Drag into the HDR band. The field keeps the popover open and the editor keeps the keyboard.
+    x, y = editor.cache.position(declared(editor, 'field')[0])
+    editor.cache.executor.end_frame()
+    for point, down in [((x + 80., y + 125.), True), ((x + 2., y + 2.), True), ((x + 2., y + 2.), False)]:
+        editor.frame(point, down)
+        assert not editor.cache.executor.end_frame(), 'an inline edit must not run a view twice in one frame'
     editor.frame()
-    assert ed.doc.line(4).startswith('TIxyNT = (0.') and '(0.2,' not in ed.doc.line(4) and declared(editor, 'picker')
-    assert focus.keyboard == editor_node, 'the sliders take no keyboard'
+    assert min(literal_eval(ed.doc.line(4).removeprefix('TIxyNT = '))) > 1.
+    assert declared(editor, 'draw_color_picker') and focus.keyboard == editor_node
     keys(editor, glfw.KEY_ESCAPE)
     editor.frame()
-    assert not declared(editor, 'picker') and focus.keyboard == editor_node
+    assert not declared(editor, 'draw_color_picker') and focus.keyboard == editor_node
     editor.click(ed.x(4, 9) - cw, at(editor, 4, 0)[1])
     editor.frame()
-    assert declared(editor, 'picker')
+    assert declared(editor, 'draw_color_picker')
     editor.click(*at(editor, 1, 2))
     editor.frame()
-    assert not declared(editor, 'picker') and ed.doc.place(ed.doc.caret)[0] == 1, 'the closing click also places the caret'
+    assert not declared(editor, 'draw_color_picker') and ed.doc.place(ed.doc.caret)[0] == 1, 'the closing click also places the caret'
+
+
+@pytest.mark.parametrize('floating', [False, True])
+def test_inline_hex_keeps_quotes_and_alpha_for_an_hdr_pick(editor, floating):
+    source = Source('TINT = "#33669980"')
+    editor.frame(input_value=source, name='colors', melty_window=floating)
+    editor.frame()
+    ed = editor.state.editor
+    x, y = editor.cache.position(declared(editor, 'colour_hex')[0])
+    editor.click(x + ed.cw, y + ed.lh / 2)
+    editor.frame()
+    assert source.text == 'TINT = "#33669980"'
+    assert editor.cache.graph.windows()[-1] == declared(editor, 'draw_color_picker')[0]
+    x, y = editor.cache.position(declared(editor, 'field')[0])
+    editor.click(x + 2., y + 2.)
+    editor.frame()
+    assert source.text == 'TINT = "#ffffff80"'
+    assert declared(editor, 'draw_color_picker')
 
 
 def test_widget_cells_appear_once_the_lexer_has_loaded(monkeypatch):

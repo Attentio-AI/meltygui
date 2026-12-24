@@ -47,6 +47,7 @@ from meltygui.model.source_file_model import File, opened
 from meltygui.model.source_model import Source
 from meltygui.model.source_scope_model import Scope
 from meltygui.model.spell_model import Spelling
+from meltygui.rust import draw_color
 from meltygui.state.editor_state import EditorState, LOADING
 import meltygui.core.windowing.window_constants as glfw
 
@@ -1340,8 +1341,8 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
     if ed.search.open:
         bar(ed, width, height)
     if changed:
-        # An inline widget edited the text: run again to follow it.
-        cache.invalidate_id(node)
+        # The block already painted this frame. Follow the inline edit on the next one.
+        cache.wake_next(node)
     if moved or edited:
         ed.rest()
     if ed.standin:
@@ -1477,32 +1478,10 @@ def drag(input_value: str, width=0., height=0., origin=None, draw_state=None):
 
 
 def _swatch(input_value, width, height, rgb, write):
-    """Shared colour widget body: a swatch in the colour, in its own cells
-    left of the literal; a click opens a picker (a temporary popup: a click
-    elsewhere or Escape closes it, core/input/focus.py)."""
-    dl = imgui.get_window_draw_list()
-    pressed = imgui.invisible_button('##colour', width, height)
-    dl.add_rect_filled(1, 3, width - 3, height - 3, rgb[:3], 3.)
-    edited, picked = picker(rgb, name='picker', popup=pressed, left=0., top=height + 2, height=len(rgb) * 24 + 12)
-    # (A held slider reports the literal's rounding as a change on every frame: only another text is an edit.)
+    """Fit the standard colour chip in the two cells before the literal."""
+    edited, picked = draw_color(tuple(rgb), left=1., top=3., width=width - 4., height=height - 6.)
     text = write(picked) if edited else input_value
     return text != input_value, text
-
-
-@gui(width=230, height=110)
-def picker(input_value, width=0., height=0.):
-    """Channel sliders over a preview of the colour."""
-    dl = imgui.get_window_draw_list()
-    dl.add_rect_filled(0, 0, width, height, look().pop, 4.)
-    dl.add_rect_filled(width - 34, 6, width - 6, height - 6, input_value[:3], 3.)
-    value, changed = list(input_value), False
-    imgui.push_item_width(width - 70)
-    for at, label in enumerate('rgba'[:len(value)]):
-        imgui.set_cursor_pos((6, 6 + at * 24))
-        moved, value[at] = imgui.slider_float(label, value[at], 0., 1.)
-        changed |= moved
-    imgui.pop_item_width()
-    return changed, value
 
 
 @inline('color3', lead=2)
@@ -1514,19 +1493,22 @@ def colour_tuple(input_value: str, width=0., height=0.):
         return False, input_value
     if len(rgb) not in (3, 4):
         return False, input_value
-    return _swatch(input_value, width, height, rgb,
-                   lambda picked: '(' + ', '.join(f'{part:.3g}' if part % 1 else f'{part:.1f}' for part in picked) + ')')
+    return _swatch(input_value, width, height, rgb, repr)
 
 
 @inline('colorhex', lead=2)
 def colour_hex(input_value: str, width=0., height=0.):
-    """A `'#rrggbb'` string."""
+    """A quoted #rgb, #rrggbb or #rrggbbaa colour."""
     rgb = syntax.tools()._parse_hex_color(input_value)
     if rgb is None:
         return False, input_value
-    quote = input_value[0]
-    return _swatch(input_value, width, height, rgb,
-                   lambda picked: quote + '#' + ''.join(f'{int(part * 255 + .5):02x}' for part in picked) + quote)
+
+    def write(picked):
+        # Only the hex literal is limited to byte channels.
+        channels = bytes(min(255, max(0, int(part * 255 + .5))) for part in picked)
+        return input_value[0] + '#' + channels.hex() + input_value[0]
+
+    return _swatch(input_value, width, height, rgb, write)
 
 
 # The icon picker registers itself for 'icon' tokens (it reads this module's look and font, so it is imported last).

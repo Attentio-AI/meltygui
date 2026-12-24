@@ -92,6 +92,10 @@ executed. A launch snapshot and the code currently executing can differ.
 
 ## Navigation and annotations
 
+- Click the swatch beside an RGB or RGBA tuple or a hex string to open
+  the [color picker](HDR_PORTABILITY.md#picker). Tuples can hold negative
+  and above-white channels. Hex strings store one byte per channel.
+  Click the literal itself to edit its text.
 - Ctrl+F opens search. A caller can pass `search=` and use
   `state.pane.find(1)` or `find(-1)`. The pane also exposes jump,
   selection, focus and geometry.
