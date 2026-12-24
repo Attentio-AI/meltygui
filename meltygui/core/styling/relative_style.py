@@ -943,6 +943,10 @@ class style:
         before = self.raw
         if (self.read is None or before[1] != rows or before[0].keys() != raw.keys()
                 or any(not same(before[0][name], value) for name, value in raw.items())):
+            # Keep the last stops separate from the lists the inspector edits in place.
+            for name, value in raw.items():
+                if type(value) is list:
+                    raw[name] = value.copy()
             self.read, self.raw = read({**raw, **self.values}), (raw, rows)
         if source is not MISSING:
             watch(source)
