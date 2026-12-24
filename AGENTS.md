@@ -150,5 +150,6 @@ This applies throughout the project, even when another change in the same reques
   Report coverage, GPU/backend, gaps and remaining coupling. Never report git state.
 - No new parameter, mechanism, guide rule or check without Lukas asking.
   Keep the view guide to his decisions. List every public name added.
-  For a fix or feature include a short fenced Python block labeled as
-  pseudocode explaining the change and the corrected behavior.
+- After changing code, walk Lukas through the changes in prose. Trace
+  the behavior through the relevant files and functions, explaining
+  what changed at each step and why.
