@@ -4,8 +4,9 @@ GLFW-compatible constants/callbacks let existing input/chrome code share this
 backend without loading GLFW. All protocol dispatch and graphics calls run on
 the render thread.
 
-Latency: the frame loop calls `pace` before it reads input (app.py). It waits
-there for the compositor's frame callback, so a frame is drawn from input read
+Latency: the frame loop calls `pace` before it reads input (app.py). A busy
+right drag can overlap drawing with the frame callback wait (`_pace_resize`).
+Otherwise it waits there for the callback, so a frame is drawn from input read
 after the previous one was taken, and `eglSwapBuffers` no longer blocks with a
 finished frame in hand: input reaches the screen one refresh sooner. It then
 waits on, so the frame is handed over shortly before the refresh it is for
@@ -120,6 +121,7 @@ WAIT = 0.05
 class NativeWindow:
     native_wayland = True
     cursor_motion_generation = 0
+    resize_sample = None    # input sample that changed the buffer size during a right drag
 
     def __init__(self, backend, width, height, title, hints):
         self.backend = backend
@@ -520,8 +522,20 @@ class Backend:
     def get_current_context(self):
         return getattr(self.current, 'window', None)
 
+    def _wait_frames(self, windows):
+        until = min(window.frame_asked for window in windows) + WAIT
+        while any(window.frame_due is not None for window in windows):
+            left = until - time.monotonic()
+            if left <= 0:
+                break
+            self.wait_events_timeout(left)
+
     def swap_buffers(self, window):
         if window.surface:
+            # A resize can start drawing early. Finish the callback wait here
+            # so a quick draw cannot replace a buffer the compositor hasn't taken.
+            if window.float_pending is not None and window.frame_due is not None:
+                self._wait_frames((window,))
             native = self.native
             if FINISH and self.late:
                 self.finish()
@@ -557,11 +571,31 @@ class Backend:
             return      # no frame was drawn for it (scene_target.present found no buffer free): keep the last
         self.egl_check(self.egl.eglSwapBuffers(self.egl_display, window.egl_surface), 'eglSwapBuffers')
 
+    def _pace_resize(self, window):
+        """A slow right drag can take a refresh to draw. Waiting for the compositor
+        to take that frame before starting the next costs a second refresh. Float
+        buffers can draw into a free buffer while the previous one is still in use.
+        Keep starts a period apart and leave the outstanding callback intact."""
+        period = window.refresh
+        if not (window.float and period and self.sampled and window.resize_sample == self.sampled
+                and window.buttons.get(codes.MOUSE_BUTTON_RIGHT) and window.costs):
+            return False
+        now = time.clock_gettime(self.clock)
+        if not 0 <= now - window.shown < 3 * period or self.cost(window, now) + min(self.guard, period * LONG) < period:
+            return False
+        start = self.sampled + period
+        while (left := start - time.clock_gettime(self.clock)) > 0:
+            self.wait_events_timeout(left)
+        self.late, self.aim = False, None
+        self.sampled = time.clock_gettime(self.clock)
+        return True
+
     def pace(self, drawing=lambda: True):
         """Call before the input of a frame is read. The frame is then drawn from input that is as
         fresh as it can be when the compositor takes it:
 
-        1. wait until the compositor has asked for the next frame of every window swapped since
+        1. except during a busy resize (`_pace_resize`), wait until the compositor
+           has asked for the next frame of every window swapped since
            (its frame callback), handling events meanwhile. This replaces the wait `eglSwapBuffers`
            would do after the frame is drawn, with input already read;
         2. when `drawing()` says a frame is wanted, and `LATE`, wait on so that the frame, drawn in
@@ -573,12 +607,9 @@ class Backend:
         Levers: the constants at the top of this file."""
         waiting = [window for window in self.windows if window.frame_due is not None]
         if waiting:
-            until = min(window.frame_asked for window in waiting) + WAIT
-            while any(window.frame_due is not None for window in waiting):
-                left = until - time.monotonic()
-                if left <= 0:
-                    break
-                self.wait_events_timeout(left)
+            if LATE and len(waiting) == 1 and self._pace_resize(waiting[0]):
+                return
+            self._wait_frames(waiting)
         self.late, self.aim = False, None
         if LATE and drawing():
             now = time.clock_gettime(self.clock)
@@ -1132,7 +1163,10 @@ class Backend:
         return window.width * window.scale, window.height * window.scale
 
     def set_window_size(self, window, width, height):
-        window.width, window.height = max(1, int(width)), max(1, int(height))
+        size = max(1, int(width)), max(1, int(height))
+        if size != (window.width, window.height) and window.buttons.get(codes.MOUSE_BUTTON_RIGHT):
+            window.resize_sample = self.sampled
+        window.width, window.height = size
         if window.egl_window:
             self.egl_window_resize(window.egl_window, *self.get_framebuffer_size(window), 0, 0)
         window.emit('window_size', window.width, window.height)

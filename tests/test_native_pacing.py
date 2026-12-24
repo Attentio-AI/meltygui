@@ -2,6 +2,8 @@
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from meltygui.core.windowing.backends import native_wayland
 from meltygui.core.windowing.backends.native_wayland import Backend, NativeWindow
 
@@ -113,6 +115,92 @@ def test_starting_late_hands_the_frame_over_just_before_the_next_refresh(monkeyp
     waits.clear()
     backend.pace()
     assert abs(sum(waits) - (.010 - native_wayland.GUARD - .002)) < 1e-9
+
+
+def test_slow_right_resize_starts_once_per_refresh_without_waiting_an_extra_flip(monkeypatch):
+    backend, window = backend_with_window()
+    now = [100.]
+    monkeypatch.setattr(time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(time, 'clock_gettime', lambda _: now[0])
+    period = window.refresh = 1 / 120
+    window.float = True
+    window.buttons[1] = 1
+
+    def wait(seconds):
+        # A busy frame just missed the refresh. The compositor asks for
+        # another buffer at the next one, almost two periods after input.
+        now[0] = min(now[0] + seconds, callback)
+        if now[0] >= callback:
+            window.frame_due = None
+
+    backend.wait_events_timeout = wait
+    for cost in (.007, .010):
+        start = backend.sampled = window.shown = now[0]
+        backend.set_window_size(window, window.width + 1, window.height)
+        now[0] += cost
+        window.costs = [(now[0], cost)]
+        window.frame_due, window.frame_asked = 7, now[0]
+        callback = start + 2 * period
+        backend.pace()
+        assert abs(backend.sampled - start - max(cost, period)) < 1e-9
+        assert window.frame_due == 7
+        # With no further size change, wait for the callback even if the button stays down.
+        backend.pace()
+        assert window.frame_due is None
+
+
+@pytest.mark.parametrize('case', ['released', 'fast', 'egl', 'stale', 'second window', 'no feedback', 'same size'])
+def test_resize_keeps_callback_pacing_without_a_busy_live_float_drag(monkeypatch, case):
+    backend, window = backend_with_window()
+    now = [100.]
+    monkeypatch.setattr(time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(time, 'clock_gettime', lambda _: now[0])
+    window.refresh = 0. if case == 'no feedback' else 1 / 120
+    window.float = case != 'egl'
+    backend.sampled = now[0]
+    window.shown = now[0] - (1 if case == 'stale' else 0)
+    window.buttons[1] = 1
+    backend.set_window_size(window, 800 if case == 'same size' else 801, 600)
+    if case == 'released':
+        window.buttons[1] = 0
+    cost = .002 if case == 'fast' else .009
+    now[0] += cost
+    window.costs = [(now[0], cost)]
+    if case == 'second window':
+        backend.windows.append(NativeWindow(backend, 200, 120, 'other', {}))
+    for item in backend.windows:
+        item.frame_due, item.frame_asked = 7, now[0]
+
+    def wait(seconds):
+        now[0] += min(seconds, .002)
+        for item in backend.windows:
+            item.frame_due = None
+
+    backend.wait_events_timeout = wait
+    backend.pace()
+    assert window.frame_due is None
+
+
+def test_overlapping_resize_waits_for_previous_buffer_before_handoff():
+    backend, window = backend_with_window()
+    events = []
+    window.surface, window.float = 9, True
+    window.float_pending = SimpleNamespace(proxy=24)
+    window.frame_due, window.frame_asked = 7, time.monotonic()
+    backend.callbacks_due[7] = window
+    backend.frame_table = None
+    backend.finish = lambda: None
+    backend.native.request = lambda surface, op, *a, **kw: events.append(op) or 8
+    backend.native.listen = backend.native.flush = lambda *args: None
+
+    def wait(seconds):
+        events.append('callback')
+        backend.frame_done(7, 0)
+
+    backend.wait_events_timeout = wait
+    backend.swap_buffers(window)
+    assert events == ['callback', 3, 1, 9, 6]  # request, attach, damage, commit
+    assert window.frame_due == 8 and backend.callbacks_due == {8: window}
 
 
 def test_120hz_margin_reacts_to_two_misses_and_still_allows_a_lift():
