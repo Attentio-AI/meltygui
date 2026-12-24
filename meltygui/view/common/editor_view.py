@@ -1493,7 +1493,11 @@ def colour_tuple(input_value: str, width=0., height=0.):
         return False, input_value
     if len(rgb) not in (3, 4):
         return False, input_value
-    return _swatch(input_value, width, height, rgb, repr)
+
+    def write(picked):
+        return repr(tuple(round(channel, 3) or 0.0 for channel in picked))
+
+    return _swatch(input_value, width, height, rgb, write)
 
 
 @inline('colorhex', lead=2)

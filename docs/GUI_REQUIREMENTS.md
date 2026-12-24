@@ -193,8 +193,10 @@ contains open questions. A promising prototype alone does not settle them.
 ## Color and styling
 
 - **2026-12-24** — Open the [MeltyGUI color picker](HDR_PORTABILITY.md#picker)
-  from inline tuple and hex swatches in the code editor. This supersedes
-  the editor’s separate channel sliders.
+  from inline tuple and hex swatches in the code editor. Round picked
+  tuple channels to at most three decimal places, about 10 bits from
+  zero to one. This supersedes the editor’s separate channel sliders
+  and full-precision tuple output.
 
 - **2026-12-22** — `font_color` measures an offset from the resolved
   opaque background under the text. A scalar or RGB tuple pins that
