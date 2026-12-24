@@ -109,15 +109,14 @@ above `@gui` to register a default. See [the dispatcher](../meltygui/core/render
 and [value views](../meltygui/view/common/value_view.py). A tuple of three
 floats can draw as a color. Keep the default [HDR picker](HDR_PORTABILITY.md).
 
-For a class field like `effect = effects.shadow(strength=1.0)`, expand
-`effect` in `draw_any(StylePresets)` and drag `strength`. The inspector uses
-the same keys as `Source`, with indices for positional arguments and names
-for keywords. Opening a call leaves the result alone. Editing an argument
-runs the call again and assigns the result to the class.
-Expand a static method under `draw_any(StylePresets)` to see its
-`parameters` and `locals`. A lambda shows `parameters` and `expression`.
-For `margin = lambda parent, delta: 0`, drag the `0` to change the
-running rule for this session. Inspecting it does not call the function.
+Class assignments in `draw_any(StylePresets)` use the same rows as
+`Source(StylePresets)`. Edit a lambda inline. For a tuple of effects,
+expand `effect`, then `0` or `1` to edit that call's arguments. Opening
+a field leaves its value alone. Editing an expression rebuilds that field.
+
+Inspect a lambda directly with `draw_any(StylePresets.margin)` to see
+`parameters` and drag a literal under `expression`. A static method shows
+`parameters` and `locals`. Inspecting a function does not call it.
 For a fast callable, `ran, _, form = draw_function(f, return_extras=True)`
 also returns the form's state. Read `form.result` when `ran` is true.
 See [the function example](../examples/gui_function.py).

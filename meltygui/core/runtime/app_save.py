@@ -191,7 +191,7 @@ class Pickled:
         for owner, name, label in self.fields:
             if label in values:
                 setattr(owner, name, values[label])
-        # Save the edited call instead of trying to pickle the object it returns.
+        # Keep the existing pickle key for saved calls and other expressions.
         for label, (original, text) in values.get('__calls__', {}).items():
             from meltygui.model.class_model import restore
             owner = self.cls
@@ -408,7 +408,17 @@ class Coded:
         if self.path is None or '<locals>' in cls.__qualname__:
             raise TypeError(f'@save(to_code=True) needs a class at the top of a file: {cls.__qualname__}')
         self.realpath = os.path.realpath(self.path)
-        self.held = {label: spelled(getattr(owner, name)) for owner, name, label in self.fields}
+        self.held = {}
+        for owner, name, label in self.fields:
+            value = getattr(owner, name)
+            try:
+                self.held[label] = spelled(value)
+            except TypeError:
+                # A container of calls can have no Python literal for its results.
+                from meltygui.model.class_model import _definitions
+                if type(value) not in (list, tuple, dict, set) or name not in _definitions(owner)[0]:
+                    raise
+        self.fields = [field for field in self.fields if field[2] in self.held]
 
     def again(self, cls):
         """The class body ran again from the file as it is now: its defaults are what the file holds."""
@@ -460,15 +470,17 @@ class Coded:
                 if body is None or name not in body or f'{name}#1' in body:
                     notes.append(f'{label} needs one plain assignment at the top of its class')
                     continue
-                now = read(body[name])
                 if label in calls:
-                    # The private tree already spliced only the edited argument. Do not run the call again.
+                    # Compare the original spelling, including the layout inside a container.
+                    _, low, high = tree.spot(body, name)
+                    now = source.native.slice(low, high)
                     if now == calls[label].original:
                         body[name] = Code(text)
                         wrote[label] = [(body, name, text)]
                     elif now != text:
                         notes.append(f'{label} changed in the file: left as it is')
                     continue
+                now = read(body[name])
                 owner, value = values[label]
                 try:
                     if spelled(given(text, owner)) != text:     # an Enum member is written by name: the file has to know it

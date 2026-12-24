@@ -893,6 +893,14 @@ impl Source {
         Some((line, column, last, end, facts.offset(line, column), facts.offset(last, end)))
     }
 
+    /// The written expression for a field whose live value would hide code or calls.
+    fn tree_expression(&self, node: u64, key: &Bound<'_, PyAny>) -> Option<(u8, String)> {
+        let tree = self.landed.as_ref()?.facts.tree()?;
+        let child = tree.find(node, &keyed(key)?)?;
+        if !tree.expression(child) { return None; }
+        self.tree_text(child)
+    }
+
     /// (kind, source text) of entry `node`; the module is (0, "").
     fn tree_text(&self, node: u64) -> Option<(u8, String)> {
         let facts = &self.landed.as_ref()?.facts;

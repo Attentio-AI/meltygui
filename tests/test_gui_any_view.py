@@ -499,15 +499,113 @@ class Theme(Rules):
     margin = module.Rules.margin
     assert class_view.names(module.Theme) == ['margin']
     live(margin)
-    item, depth = {'class': (module.Rules, 1), 'inherited': (module.Theme, 1),
-                   'nested': ({'style': module.Rules}, 2), 'direct': (margin, 0)}[where]
-    host = show(item, width=400., height=260., expand=depth + 1)
-    x, y = field(depth + 1)  # parameters closed, expression just below
+    if where == 'direct':
+        host = show(margin, width=400., height=260.)
+        x, y = field(1)  # The function inspector still exposes its expression separately.
+        drag(host, x, x + 20, y)
+        assert module.Rules.margin is margin and margin(1, 2) == 5
+        host.frame(editable=False)
+        drag(host, x, x + 20, y)
+    else:
+        cls = module.Theme if where == 'inherited' else module.Rules
+        nested = where == 'nested'
+        host = show({'style': cls} if nested else cls, width=400., height=260., expand=3)
+        host.click(374., field(int(nested))[1])
+        host.frame(keys=[(glfw.KEY_BACKSPACE, 0)])
+        assert cls.margin(1, 2) == 0
+        host.frame(text='5')
+        host.frame(keys=[ENTER])
+        assert cls.margin(1, 2) == 5
+        if where == 'inherited':
+            assert module.Rules.margin(1, 2) == 0
+    assert path.read_text() == text
+
+
+STYLE_INPUTS = '''import meltygui.effects
+from meltygui import save
+
+
+class StyleInputs:
+    background = lambda parent, delta: parent + delta + (0.1, 0.1, 0.1)
+    font_size = -1
+    margin = 0
+    outline = lambda parent, delta: 0
+    effect = (meltygui.effects.shadow(strength=1.3184), meltygui.effects.glass(bevel=0.9156))
+    radius = -0.23
+'''
+
+
+def test_class_source_uses_the_parsed_shape_without_reading_each_leaf(tmp_path, monkeypatch):
+    from meltygui.model.tree_model import Branch
+
+    text = """class Settings:
+    plain = [1, 2, 3, 4]
+    mixed = {'items': [(min(2, 3), 0)]}
+"""
+    module, _ = imported(tmp_path, monkeypatch, text, 'class_shapes')
+    reads = []
+    get = Branch.__getitem__
+
+    def track(branch, key):
+        if type(key) is int:
+            reads.append(key)
+        return get(branch, key)
+
+    monkeypatch.setattr(Branch, '__getitem__', track)
+    root = dict_view.Rows(module.Settings, 1, ()).top
+    assert root.item('plain') is module.Settings.plain and reads == []
+    root.item('mixed')['items'][0][0][0] = 1
+    assert module.Settings.mixed == {'items': [(1, 0)]}
+
+
+def test_class_source_rows_match_at_every_depth(tmp_path, monkeypatch):
+    from meltygui import Source
+
+    module, _ = imported(tmp_path, monkeypatch, STYLE_INPUTS, 'style_inputs')
+    cls = module.StyleInputs
+
+    def rows(item, depth):
+        tree = dict_view.Rows(item, depth, ())
+        for _, node, index in tree.window(0, tree.count):
+            key = node.keys[index]
+            value = node.item(key)
+            view = gui_any.default_for(value, key)
+            inner = dict_view.branch_keys(value, view)
+            yield node.path, key, view, inner.count(value) if inner else value
+
+    for depth in (1, 2, 3):
+        assert list(rows(cls, depth)) == list(rows(Source(cls), depth))
+
+
+@pytest.mark.parametrize('decorator', ['', '@save()', '@save(to_code=True)'])
+def test_class_source_edits_follow_the_save_mode(show, tmp_path, monkeypatch, decorator):
+    from meltygui import Source
+    from meltygui.core.runtime import app_save
+    from meltygui.model.tree_model import Code
+
+    text = STYLE_INPUTS.replace('class StyleInputs:', decorator + '\nclass StyleInputs:')
+    module, path = imported(tmp_path, monkeypatch, text, 'style_inputs')
+    cls = module.StyleInputs
+    source = Source(cls)
+    assert source['effect'][1]['bevel'] == .9156
+    host = show(cls, width=400., height=260., expand=3)
+    x, y = field(8)  # effect, 0, strength, 1, bevel
     drag(host, x, x + 20, y)
-    assert module.Rules.margin is margin and margin(1, 2) == 5
+    assert cls.effect[0].values['strength'] == (1.3184,)
+    assert cls.effect[1].values['bevel'] == pytest.approx((.9656,))
     host.frame(editable=False)
     drag(host, x, x + 20, y)
-    assert margin(1, 2) == 5 and path.read_text() == text
+    assert cls.effect[1].values['bevel'] == pytest.approx((.9656,))
+    rows = dict_view.Rows(cls, 1, ()).top
+    rows.put('outline', Code('lambda parent, delta: 3'))
+    assert cls.outline(1, 2) == 3 and source['outline'].endswith(': 0')
+    assert path.read_text() == text and app_save.write()
+    expected = text.replace('bevel=0.9156', 'bevel=0.9656').replace('delta: 0', 'delta: 3')
+    saved = expected if 'to_code' in decorator else text
+    assert path.read_text() == saved
+    again, _ = imported(tmp_path, monkeypatch, saved, 'style_inputs')
+    assert again.StyleInputs.outline(1, 2) == (3 if decorator else 0)
+    assert again.StyleInputs.effect[1].values['bevel'] == pytest.approx((.9656 if decorator else .9156,))
 
 
 CALLS = '''from meltygui import effects, save

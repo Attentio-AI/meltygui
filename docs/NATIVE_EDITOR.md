@@ -77,10 +77,11 @@ the scope. `scope.file` is its full document.
 | `@save(to_code=True)` | Checkpoint or clean exit writes changed literals over their previous locations. A competing edit to the same default is left alone and reported. |
 | Ordinary `@save` | Class values go into a pickle beside the module, or the path supplied to `@save`. A new field keeps its default. A broken store is set aside. |
 
-Expanding a call in `draw_any(Dusk)` shows its arguments as written.
-Edits run that call again. A local `@save` restores the edited call while
-its definition matches. With `@save(to_code=True)`, edits keep the call
-and its surrounding code intact.
+`draw_any(Dusk)` shows inline expressions and nested calls just like
+`draw_any(Source(Dusk))`. Editing an expression evaluates the assignment
+again on the class. A local `@save` restores it while its definition
+matches. With `@save(to_code=True)`, the checkpoint preserves the
+surrounding code.
 Source-backed saving writes the **defining file**, even for installed
 packages. Declare each field once at class scope. Supported values include
 simple literals, containers, enum members and dataclass objects. Unchanged

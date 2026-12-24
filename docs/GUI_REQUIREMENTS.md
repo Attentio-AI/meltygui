@@ -137,6 +137,11 @@ contains open questions. A promising prototype alone does not settle them.
   I/O and the tree. Use `draw_editor(source)` and `draw_any(source)`.
   Direct indexing and held branches must update cached readers. This
   supersedes requiring `source.tree`. The tree is still available.
+- **2026-12-24** — Show class assignments as `Source(cls)` does, including
+  inline lambda text and calls inside containers. Keep the class's save
+  policy. This supersedes the separate lambda layout for class fields
+  and the limitation to calls at the root of an assignment. Inspecting
+  the function itself still shows its parameters and expression.
 - **2026-12-24** — Use the `Source` tree for class inspection. A field
   assigned a call expands to its written arguments, including positional
   arguments and nested calls. Editing an argument rebuilds the live field

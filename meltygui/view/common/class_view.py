@@ -15,9 +15,8 @@ _FIELDS = WeakKeyDictionary()
 def written(cls, name, value):
     """Whether `value` is a class or function written in the body of `cls` under `name`."""
     value = value.__func__ if isinstance(value, staticmethod) else value
-    if isinstance(value, FunctionType) and value.__name__ == '<lambda>':
-        name = '<lambda>'
-    return isinstance(value, (type, FunctionType)) and value.__qualname__ == f'{cls.__qualname__}.{name}'
+    return isinstance(value, (type, FunctionType)) and value.__qualname__ in (
+        f'{cls.__qualname__}.{name}', f'{cls.__qualname__}.<lambda>')
 
 
 def _sizes(cls):
@@ -29,7 +28,7 @@ def _sizes(cls):
 class _Names(list, LiveKeys):
     """Follow both Python lookup order and Source's asynchronous first reading."""
     def __init__(self, cls, previous):
-        from meltygui.model.class_model import calls
+        from meltygui.model.class_model import expressions
 
         self.owner, self.sizes = ref(cls), _sizes(cls)
         if previous is not None and previous.sizes == self.sizes:
@@ -42,8 +41,8 @@ class _Names(list, LiveKeys):
                     if not name.startswith('_'):
                         plain = not callable(value) and not hasattr(value, '__get__')
                         self.members[name] = ref(base), plain or written(base, name, value)
-        self.calls, self.sources = calls(cls, self.members)
-        self.extend(name for name, (_, visible) in self.members.items() if visible or name in self.calls)
+        self.expressions, self.sources = expressions(cls, self.members)
+        self.extend(name for name, (_, visible) in self.members.items() if visible or name in self.expressions)
 
     def changed(self):
         return self.sizes != _sizes(self.owner()) or any(keys.updated() for keys in self.sources)
@@ -63,15 +62,19 @@ def count(cls):
 
 
 def _get(cls, name):
-    call = _FIELDS[cls].calls.get(name)
-    if call is None:
-        return getattr(cls, name)
-    from meltygui.model.class_model import arguments
-    base, branch = call
-    return arguments(cls, base(), name, branch)
+    field = _FIELDS[cls].expressions.get(name)
+    return getattr(cls, name) if field is None else field.get()
 
 
-FIELDS = Keyed(names, _get, setattr, count)
+def _put(cls, name, value):
+    field = _FIELDS[cls].expressions.get(name)
+    if field is None:
+        setattr(cls, name, value)
+    else:
+        field.put(value)
+
+
+FIELDS = Keyed(names, _get, _put, count)
 
 
 def fields(cls):
@@ -83,7 +86,7 @@ def fields(cls):
 @is_default_for(type)
 @gui(height=None)
 def draw_class(input_value: type | None = None, expand=1, editable=True):
-    """Edit live fields and the arguments of calls that build them. Return (changed, original class)."""
+    """Edit live class fields with the same expression rows as Source. Return (changed, original class)."""
     from meltygui.view.common.dict_view import draw_collection
 
     if fields(input_value) is None:

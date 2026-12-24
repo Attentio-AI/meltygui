@@ -349,6 +349,15 @@ class Branch:
             found = found.get(key) if isinstance(found, Branch) else None
         return found if isinstance(found, Branch) else None
 
+    def _expression(self, key):
+        """The complete expression if this field contains code. Literals can use the live value."""
+        node = self.at()
+        found = self.tree.source.native.tree_expression(node, key) if node >= 0 else None
+        if found is None:
+            return None
+        kind, text = found
+        return Code(text) if kind == CODE else text
+
     def found(self):
         """(kind, source text) of its entry, or None when the text has it no longer."""
         node = self.at()

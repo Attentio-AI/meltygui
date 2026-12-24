@@ -1,16 +1,15 @@
-"""The arguments of calls written in a class, edited on the live class."""
+"""Class assignments share Source's rows. Only edits to an expression evaluate it."""
 from weakref import WeakKeyDictionary, ref
 
 from meltygui.core.runtime import app_save
 from meltygui.model.source_file_model import framing
 from meltygui.model.source_model import Source
-from meltygui.model.tree_model import Branch
+from meltygui.model.tree_model import Code
 
-_CALLS = WeakKeyDictionary()
+_EDITED = WeakKeyDictionary()
 
 
-def definitions(base):
-    """The last definition of each call, and the reading to follow while the file loads."""
+def _definitions(base):
     try:
         scope = Source(base)
     except TypeError:
@@ -21,95 +20,94 @@ def definitions(base):
         body.tree.read()
         body = scope.tree
     keys = body.keys()
-    calls = {}
+    fields = {}
     for key in keys:
         name = key.partition('#')[0]
         if name.startswith('_') or name not in vars(base):
             continue
-        item = body[key]
-        if isinstance(item, Branch) and item.kind == 'call':
-            calls[name] = item
+        text = body._expression(key)
+        if text is None:
+            fields.pop(name, None)
         else:
-            calls.pop(name, None)
-    return calls, keys
+            fields[name] = text
+    return fields, keys
 
 
-def calls(cls, members):
-    """Match calls to the nearest definition and preserve edits made on a subclass."""
+def expressions(cls, members):
+    """Bind the winning definitions to the class being drawn, including inherited fields."""
     found, sources = {}, []
     for base in cls.__mro__[:-1]:
-        written, keys = definitions(base)
+        written, keys = _definitions(base)
         if keys is not None:
             sources.append(keys)
-        for name, branch in written.items():
-            owner, _ = members[name]
-            if owner() is base and not isinstance(vars(base)[name], (staticmethod, classmethod, property)):
-                found[name] = owner, branch
-    live = _CALLS.get(cls, {})
-    for name, call in list(live.items()):
-        if not call.current() or name not in members:
-            del live[name]
-        elif call.base() is not cls and name in vars(cls):
-            found[name] = call.base, call.branch
-        elif name not in found or call.applied == call.original and found[name][1].text != call.original:
-            del live[name]
+        for name, text in written.items():
+            owner, visible = members[name]
+            if owner() is not base or not visible and isinstance(text, Code):
+                continue
+            if isinstance(vars(base)[name], (staticmethod, classmethod, property)):
+                continue
+            inherited = _EDITED.get(base, {}).get(name)
+            if base is not cls and inherited is not None and inherited.current():
+                text = inherited.applied
+            found[name] = _Field(cls, base, name, text)
+    for name, field in _EDITED.get(cls, {}).items():
+        if field.current():
+            found[name] = field
     return found, sources
 
 
-def arguments(cls, base, name, branch):
-    """A subclass shares the starting expression, never a writable branch."""
-    calls = _CALLS.setdefault(cls, {})
-    call = calls.get(name)
-    if call is None or not call.current():
-        text = branch.text
-        inherited = _CALLS.get(base, {}).get(name)
-        if inherited is not None and inherited.current():
-            text = inherited.applied
-        call = calls[name] = _Call(cls, base, name, text)
-    if call.branch is None:
-        call.branch = next(call.source.tree.values(), None)
-    return call.branch
-
-
-class _Call:
-    """Use Source's call statement as the editable mapping. Only an edit invokes the call."""
+class _Field:
+    """One editable right-hand side. A private Source keeps edits off disk until a checkpoint."""
 
     def __init__(self, cls, base, name, text):
         self.owner, self.base, self.name = ref(cls), ref(base), name
         self.original = self.applied = text
         self.result = id(getattr(cls, name))
-        self.source = Source(text, app_save.module_file(base))
-        self.source._tree_edit = self.edit
-        self.branch = next(self.source.tree.values(), None)
+        self.source = None
+        self.typed = text if isinstance(text, Code) else None
 
     def current(self):
         owner = self.owner()
         return owner is not None and id(getattr(owner, self.name, None)) == self.result
 
+    def get(self):
+        if self.typed is not None:
+            return self.typed
+        if self.source is None:
+            self.source = Source('value = ' + self.applied, app_save.module_file(self.base()))
+            self.source._tree_edit = self.edit
+        return self.source.get('value')
+
+    def put(self, value):
+        if isinstance(value, Code):
+            self.typed = value
+            self.apply(value)
+        else:
+            self.source['value'] = value
+
     def edit(self, branch, key, value):
-        if self.current() and self.apply(self.source.text):
-            app_save._call_edit(self.owner(), self.name, self)
+        self.apply(self.source.text.removeprefix('value = '))
 
     def apply(self, text):
+        if not self.current():
+            return False
         try:
             value = app_save.given(text, self.base(), self.name)
             setattr(self.owner(), self.name, value)
         except Exception:
-            return False  # Keep the last working result during an incomplete edit.
+            return False  # Keep the last working value while typing.
         self.result, self.applied = id(value), text
+        _EDITED.setdefault(self.owner(), {})[self.name] = self
+        app_save._call_edit(self.owner(), self.name, self)
         return True
 
 
 def restore(owner, name, original, text):
-    """Only restore an edit while the class still defines the same call."""
+    """Restore a saved expression only while its definition still matches."""
     base = next((base for base in owner.__mro__ if name in vars(base)), None)
-    if base is None:
+    if base is None or _definitions(base)[0].get(name) != original:
         return None
-    branch = definitions(base)[0].get(name)
-    if branch is None or branch.text != original:
-        return None
-    call = _Call(owner, base, name, text)
-    call.original = original
-    if call.apply(text):
-        _CALLS.setdefault(owner, {})[name] = call
-        return call
+    field = _Field(owner, base, name, original)
+    if field.apply(text):
+        field.typed = text if isinstance(original, Code) else None
+        return field

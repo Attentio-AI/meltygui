@@ -324,6 +324,16 @@ impl Tree {
         unit.part.find(row, key).map(|row| node >> 32 << 32 | row as u64)
     }
 
+    /// Does this value contain code or calls? Stay inside the parsed tree even for large lists.
+    pub fn expression(&self, node: u64) -> bool {
+        match self.entry(node).map(|entry| entry.kind) {
+            Some(CALL | CODE) => true,
+            Some(LIST | TUPLE | DICT | SET) => (0..self.count(node))
+                .filter_map(|at| self.child(node, at)).any(|child| self.expression(child)),
+            _ => false,
+        }
+    }
+
     /// The place of `node` among its parent's entries.
     pub fn place(&self, node: u64) -> u32 {
         let Some(((unit, _), entry)) = self.part(node).zip(self.entry(node)) else { return 0 };
