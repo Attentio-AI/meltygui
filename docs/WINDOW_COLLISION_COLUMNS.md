@@ -126,6 +126,11 @@ Where cached tile pixels are replayed, preserve scale, clip to the new
 tile, align controls and scrollbars, and redraw when input, renderer,
 content or topology changes. Restore live content on release.
 
+**2026-12-24** — For `draw_tiles`, prefer a simple way to reuse the
+layout during a live resize drag. When the drag ends, the visible panes,
+hit areas and sizes in the tile tree must agree, even after a full
+reversal. This extends the [December 22 tile decision](GUI_REQUIREMENTS.md#what-belongs-in-a-view).
+
 ## What to exercise
 
 Try nested columns in rows and rows in columns, moves carried by a
