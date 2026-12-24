@@ -107,6 +107,21 @@ class File(Source):
         # (`disk` off: a text that is no file, which its maker fills: model/source_version_model.py.)
         self.native.open(path if disk else None, compiled(path) if disk else [])
 
+    def _tree_edit(self, branch, key, value):
+        """A nested edit updates the whole class assignment, including other pending edits."""
+        if not branch.path:
+            return
+        while branch.kind in ('list', 'tuple', 'dict', 'set', 'call'):
+            branch, key = branch.parent, branch.key
+        if branch.kind != 'class' or not isinstance(key, str) or f'{key}#1' in branch:
+            return
+        try:
+            _, low, high = self.grown.spot(branch, key)
+        except KeyError:
+            return  # An unfinished expression can temporarily remove the assignment.
+        from meltygui.core.runtime.app_save import _tree_edit
+        _tree_edit(self, branch.path, key, self.native.slice(low, high))
+
     def heed(self):
         """Have the io thread wake the frame loop when something arrives from the file. Asked
         by the first frame that reads the text: before one there is no loop, and callers wait."""

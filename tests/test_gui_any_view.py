@@ -316,8 +316,8 @@ def imported(tmp_path, monkeypatch, text, name):
 
 @pytest.mark.parametrize('decorator', ['', '@save\n', '@save(to_code=True)\n'])
 def test_a_class_is_edited_on_the_class_itself(show, tmp_path, monkeypatch, decorator):
+    from meltygui import Source
     from meltygui.core.runtime import app_save
-    from meltygui.model import source_file_model
 
     text = PRESETS.replace('@save(to_code=True)\n', decorator) + '\n\nclass Other:\n    on = True\n'
     module, path = imported(tmp_path, monkeypatch, text, 'class_presets')
@@ -335,9 +335,8 @@ def test_a_class_is_edited_on_the_class_itself(show, tmp_path, monkeypatch, deco
     host.frame(input_value=Other, editable=True)                # another class: its rows
     host.click(*field(0))
     assert Other.on is False and host.result[1] is Other
-    # The view wrote the class and nothing else: no `Source` of the file was opened, and the code
-    # is `@save(to_code=True)`'s to write, at exit or a checkpoint.
-    assert path.read_text() == text and str(path.resolve()) not in source_file_model.FILES
+    # Source supplies the structure. Only a checkpoint may write these edits to the file.
+    assert Source(Presets).file.text == path.read_text() == text
     assert app_save.write() is True
     saved = path.read_text()
     if 'to_code' in decorator:
@@ -509,6 +508,99 @@ class Theme(Rules):
     host.frame(editable=False)
     drag(host, x, x + 20, y)
     assert margin(1, 2) == 5 and path.read_text() == text
+
+
+CALLS = '''from meltygui import effects, save
+
+events = []
+
+
+def make(size, *, extra):
+    events.append((size, extra))
+    return lambda: size + extra
+
+
+@save()
+class Rules:
+    effect = effects.shadow(strength=1.0)  # keep the call
+    scale = make(2, extra=max(3, 4))
+    outline = lambda parent, delta: 0
+    size = int(7.5)
+
+
+class Child(Rules):
+    pass
+'''
+
+
+@pytest.mark.parametrize('decorator', ['', '@save()', '@save(to_code=True)'])
+def test_class_call_edits_follow_the_class_save_mode(show, tmp_path, monkeypatch, decorator):
+    from meltygui import Source, effects
+    from meltygui.core.runtime import app_save
+
+    text = CALLS.replace('@save()', decorator)
+    module, path = imported(tmp_path, monkeypatch, text, 'class_calls')
+    rules = module.Rules
+    assert Source(rules)['effect'].plain() == {'strength': 1.0}
+    assert class_view.names(rules) == ['effect', 'scale', 'outline', 'size']
+    host = show(rules, width=400., height=260., expand=2)
+    assert module.events == [(2, 4)]
+    x, y = field(1)
+    drag(host, x, x + 40, y)
+    assert host.result[1] is rules
+    assert rules.effect.values['strength'] == pytest.approx((1.1,))
+    assert effects.shadow.values['strength'] == (0.35,)
+    host.frame(editable=False)
+    drag(host, x, x + 40, y)
+    assert rules.effect.values['strength'] == pytest.approx((1.1,))
+    assert Source(rules)['effect']['strength'] == 1. and path.read_text() == text
+    assert app_save.write()
+    expected = text.replace('strength=1.0', 'strength=1.1') if 'to_code' in decorator else text
+    assert path.read_text() == expected
+    again, _ = imported(tmp_path, monkeypatch, expected, 'class_calls')
+    want = 1.1 if decorator else 1.
+    assert again.Rules.effect.values['strength'] == pytest.approx((want,))
+    assert dict_view.Rows(again.Rules, 2, ()).top.item('effect')['strength'] == pytest.approx(want)
+
+
+def test_call_arguments_use_source_keys_and_rebuild_only_the_edited_field(tmp_path, monkeypatch):
+    from meltygui import Source
+
+    module, path = imported(tmp_path, monkeypatch, CALLS, 'class_calls')
+    rules, child = module.Rules, module.Child
+    root = dict_view.Rows({'child': child}, 4, ()).top.open[0]
+    scale = root.item('scale')
+    assert scale.plain() == Source(rules)['scale'].plain() == {0: 2, 'extra': {0: 3, 1: 4}}
+    assert module.events == [(2, 4)]
+    scale['extra'][1] = 8
+    scale[0] = 5
+    assert module.events == [(2, 4), (2, 8), (5, 8)]
+    assert child.scale() == 13 and rules.scale() == 6
+    assert dict_view.Rows(child, 2, ()).top.item('scale')[0] == 5
+    root.item('size')[0] = 12.5
+    assert child.size == 12 and rules.size == 7
+    assert path.read_text() == CALLS
+
+
+def test_class_call_follows_a_new_definition_without_losing_edits(tmp_path, monkeypatch):
+    from meltygui import Source
+
+    module, _ = imported(tmp_path, monkeypatch, CALLS, 'class_calls')
+    source = Source(module.Rules)
+    rows = dict_view.Rows(module.Rules, 2, ())
+    first = rows.top.item('effect')
+    first['strength'] = .75
+    source['effect']['strength'] = .5
+    source.file.settle()
+    rows.top = rows.check(rows.top)
+    assert rows.top.item('effect')['strength'] == .5
+    first['strength'] = .25
+    assert module.Rules.effect.values['strength'] == (.5,)
+
+
+def test_class_call_with_no_arguments_keeps_an_empty_branch(tmp_path, monkeypatch):
+    module, _ = imported(tmp_path, monkeypatch, CALLS.replace('strength=1.0', ''), 'class_calls')
+    assert dict_view.Rows(module.Rules, 2, ()).top.item('effect').plain() == {}
 
 
 def test_a_class_that_cannot_be_written_is_read_only(show):

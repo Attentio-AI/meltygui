@@ -137,6 +137,11 @@ contains open questions. A promising prototype alone does not settle them.
   I/O and the tree. Use `draw_editor(source)` and `draw_any(source)`.
   Direct indexing and held branches must update cached readers. This
   supersedes requiring `source.tree`. The tree is still available.
+- **2026-12-24** — Use the `Source` tree for class inspection. A field
+  assigned a call expands to its written arguments, including positional
+  arguments and nested calls. Editing an argument rebuilds the live field
+  under the class's existing save policy. This supersedes the 23 December
+  requirement to pass a `Source` explicitly to edit call arguments.
 - **2026-12-24** — `draw_any` shows a lambda directly or under its class
   field with `parameters` and an editable `expression`. Keep edits on the
   running function. For lambdas this supersedes the 23 December

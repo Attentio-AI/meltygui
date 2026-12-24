@@ -218,8 +218,9 @@ ImGui function cannot.
 in one file. Choose a sample and look using the two tab strips in the
 right column. Shift-click another look to layer it. Toggle **Background**
 below the tabs to see the sample with or without the pattern. Expand **Glass**
-and **effect** on the left and drag **blur**. The inspector writes the
-new value directly into `StylePresets.Glass` in `examples/style_studio.py`.
+and **effect** on the left and drag **blur**. The preview uses the new
+effect immediately. The preset's `@save(to_code=True)` writes the argument
+back to `examples/style_studio.py` at checkpoint or exit.
 
 Use a [built-in effect](../meltygui/effects.py) as it is or call it with
 keyword overrides. This draws a glass panel with a shadow over earlier content.

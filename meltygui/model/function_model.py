@@ -7,7 +7,7 @@ from types import CodeType, FunctionType
 
 from meltygui.core.runtime import dispatch
 from meltygui.model.source_model import Source
-from meltygui.model.tree_model import INLINE, Code, Tree
+from meltygui.model.tree_model import Code
 
 LIVE = weakref.WeakKeyDictionary()
 
@@ -41,8 +41,7 @@ def live(function):
             text = scope.file.native.span(first, last + 1)
             tree = Live(function, code, keys, first, Source(text, scope.path))
         LIVE[function] = tree
-    tree.sync()
-    tree.note()
+    tree.source.tree.at()
     return tree.rows()
 
 
@@ -76,35 +75,26 @@ def default(function, name, inside, value):
         function.__defaults__ = tuple(top)
 
 
-class Live(Tree):
+class Live:
     """Compile edited literals without executing the definition, its decorators or its defaults."""
 
     def __init__(self, function, code, keys, first, source):
-        super().__init__(source)
         self.target = weakref.ref(function)
         self.code, self.keys, self.first = code, keys, first
-        source.grown = self
-        source.models.add(self)
-        if source.native.size <= INLINE:
-            self.read()
-        else:
-            self.ask()
+        self.source = source
+        source._tree_edit = self.edit
 
     def rows(self):
-        return self.under(self.keys)
+        return self.source.grown.under(self.keys)
 
     def replacement(self):
         flags = self.code.co_flags & __future__.annotations.compiler_flag
         block = compile('\n' * self.first + self.source.text, self.source.path, 'exec', flags, True)
         return named(block, {}).get(self.code.co_qualname)
 
-    def put(self, branch, key, value):
+    def edit(self, branch, key, value):
         function = self.target()
         if function is None or dispatch.code(function) is not self.code:
-            return
-        head = self.source.head
-        super().put(branch, key, value)
-        if self.source.head == head:
             return
         path = branch.path[len(self.keys):] + (key,)
         if path[0] == 'parameters':
@@ -205,17 +195,17 @@ class _Lambda(Live):
     def __getitem__(self, key):
         if key == 'expression' and self.typed is not None:
             return self.typed
-        rule = self.top['rule']
+        rule = self.source['rule']
         return rule['parameters'] if key == 'parameters' else rule['locals'][key]
 
     def __setitem__(self, key, value):
         # Keep the row present even while the expression is blank or incomplete.
         self.typed = value if isinstance(value, Code) else None
-        self.top['rule']['locals'][key] = str(value) if self.typed is not None else value
+        self.source['rule']['locals'][key] = str(value) if self.typed is not None else value
 
     def replacement(self):
         body = self.typed
         if body is None:
-            _, low, high = self.spot(self.top['rule']['locals'], 'expression')
+            _, low, high = self.source.grown.spot(self.source['rule']['locals'], 'expression')
             body = self.source.native.slice(low, high)
         return _compile_lambda(self.code, self.args, body) if body.strip() else None

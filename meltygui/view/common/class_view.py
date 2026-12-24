@@ -1,15 +1,15 @@
 """Edit the fields of a class on the class itself."""
 from enum import EnumMeta
 from types import FunctionType
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, ref
 
 from meltygui.core.rendering.gui_any import is_default_for
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.core.rendering.keyed import Keyed
+from meltygui.core.rendering.keyed import Keyed, LiveKeys
 from meltygui.view.common.value_view import draw_value
 
 IMMUTABLE = 1 << 8  # Py_TPFLAGS_IMMUTABLETYPE
-SIZES = WeakKeyDictionary()
+_FIELDS = WeakKeyDictionary()
 
 
 def written(cls, name, value):
@@ -26,23 +26,52 @@ def _sizes(cls):
     return tuple(len(vars(base)) for base in cls.__mro__[:-1])
 
 
+class _Names(list, LiveKeys):
+    """Follow both Python lookup order and Source's asynchronous first reading."""
+    def __init__(self, cls, previous):
+        from meltygui.model.class_model import calls
+
+        self.owner, self.sizes = ref(cls), _sizes(cls)
+        if previous is not None and previous.sizes == self.sizes:
+            self.members = previous.members
+        else:
+            # Source can arrive later. Only a change to the namespace needs another scan.
+            self.members = {}
+            for base in reversed(cls.__mro__[:-1]):
+                for name, value in vars(base).items():
+                    if not name.startswith('_'):
+                        plain = not callable(value) and not hasattr(value, '__get__')
+                        self.members[name] = ref(base), plain or written(base, name, value)
+        self.calls, self.sources = calls(cls, self.members)
+        self.extend(name for name, (_, visible) in self.members.items() if visible or name in self.calls)
+
+    def changed(self):
+        return self.sizes != _sizes(self.owner()) or any(keys.updated() for keys in self.sources)
+
+    updated = changed
+
+
 def names(cls):
-    """Keep each field in its original position, with the nearest definition winning."""
-    definitions = {name: (base, value) for base in reversed(cls.__mro__[:-1])
-                   for name, value in vars(base).items() if not name.startswith('_')}
-    keys = [name for name, (base, value) in definitions.items() if
-            written(base, name, value) or not callable(value) and not hasattr(value, '__get__')]
-    SIZES[cls] = _sizes(cls), len(keys)
-    return keys
+    found = _FIELDS.get(cls)
+    if found is None or found.changed():
+        found = _FIELDS[cls] = _Names(cls, found)
+    return found
 
 
 def count(cls):
-    # Replacing a field leaves the namespace sizes alone, including during a drag.
-    sizes, visible = SIZES.get(cls, (None, 0))
-    return visible if _sizes(cls) == sizes else len(names(cls))
+    return len(names(cls))
 
 
-FIELDS = Keyed(names, getattr, setattr, count)
+def _get(cls, name):
+    call = _FIELDS[cls].calls.get(name)
+    if call is None:
+        return getattr(cls, name)
+    from meltygui.model.class_model import arguments
+    base, branch = call
+    return arguments(cls, base(), name, branch)
+
+
+FIELDS = Keyed(names, _get, setattr, count)
 
 
 def fields(cls):
@@ -54,7 +83,7 @@ def fields(cls):
 @is_default_for(type)
 @gui(height=None)
 def draw_class(input_value: type | None = None, expand=1, editable=True):
-    """Edit live class attributes by name. Return (changed, original class)."""
+    """Edit live fields and the arguments of calls that build them. Return (changed, original class)."""
     from meltygui.view.common.dict_view import draw_collection
 
     if fields(input_value) is None:

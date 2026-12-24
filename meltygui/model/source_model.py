@@ -127,6 +127,7 @@ class Source(_SourceMapping):
     """
     # A text nobody may change: a version of the code that is not the file (model/source_version_model.py).
     fixed = False
+    _tree_edit = None  # A file or live object can receive edits after the tree has spliced its text.
 
     @staticmethod
     def _layout(text, *, partial=False):

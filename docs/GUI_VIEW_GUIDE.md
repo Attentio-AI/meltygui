@@ -109,6 +109,11 @@ above `@gui` to register a default. See [the dispatcher](../meltygui/core/render
 and [value views](../meltygui/view/common/value_view.py). A tuple of three
 floats can draw as a color. Keep the default [HDR picker](HDR_PORTABILITY.md).
 
+For a class field like `effect = effects.shadow(strength=1.0)`, expand
+`effect` in `draw_any(StylePresets)` and drag `strength`. The inspector uses
+the same keys as `Source`, with indices for positional arguments and names
+for keywords. Opening a call leaves the result alone. Editing an argument
+runs the call again and assigns the result to the class.
 Expand a static method under `draw_any(StylePresets)` to see its
 `parameters` and `locals`. A lambda shows `parameters` and `expression`.
 For `margin = lambda parent, delta: 0`, drag the `0` to change the

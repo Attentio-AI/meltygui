@@ -138,13 +138,26 @@ def fields(cls, label=''):
             yield cls, name, label + name
 
 
+def _call_edit(owner, name, call):
+    """Register a successful edit with the closest saved class, including nested presets."""
+    key = f'{owner.__module__}.{owner.__qualname__}'
+    while key:
+        kept = _kept.get(key)
+        if kept is not None:
+            kept.calls[name] = call
+            return
+        key, _, parent = key.rpartition('.')
+        name = f'{parent}.{name}'
+
+
 class Pickled:
     """A class kept in a pickle of its own, read when it is made."""
-    __slots__ = ('cls', 'fields', 'path', 'wrote')
+    __slots__ = ('cls', 'fields', 'path', 'wrote', 'calls')
 
     def __init__(self, cls, path):
         self.cls = cls
         self.fields = list(fields(cls))
+        self.calls = {}
         self.path = path
         self.wrote = None          # the bytes the file holds, as read or as last written
         self.load()
@@ -178,6 +191,19 @@ class Pickled:
         for owner, name, label in self.fields:
             if label in values:
                 setattr(owner, name, values[label])
+        # Save the edited call instead of trying to pickle the object it returns.
+        for label, (original, text) in values.get('__calls__', {}).items():
+            from meltygui.model.class_model import restore
+            owner = self.cls
+            *parents, name = label.split('.')
+            for parent in parents:
+                owner = vars(owner).get(parent)
+                if not isinstance(owner, type):
+                    break
+            else:
+                call = restore(owner, name, original, text)
+                if call is not None:
+                    self.calls[label] = call
 
     def again(self, cls):
         """The class body ran again (a hotswap): the live class keeps what it holds."""
@@ -185,6 +211,11 @@ class Pickled:
     def write(self):
         import pickle
         values = {label: getattr(owner, name) for owner, name, label in self.fields}
+        calls = {label: (call.original, call.applied) for label, call in self.calls.items() if call.current()}
+        if calls:
+            for label in calls:
+                values.pop(label, None)
+            values['__calls__'] = calls
         data = pickle.dumps(values, protocol=pickle.HIGHEST_PROTOCOL)
         if data != self.wrote:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -367,11 +398,12 @@ def _tree_edit(file, keys, name, text):
 class Coded:
     """A class kept in its own source: its file, and the literal each field had when the file
     last agreed with it (at launch, and after every write)."""
-    __slots__ = ('cls', 'fields', 'held', 'path', 'realpath')
+    __slots__ = ('cls', 'fields', 'held', 'path', 'realpath', 'calls')
 
     def __init__(self, cls):
         self.cls = cls
         self.fields = list(fields(cls))
+        self.calls = {}
         self.path = module_file(cls)
         if self.path is None or '<locals>' in cls.__qualname__:
             raise TypeError(f'@save(to_code=True) needs a class at the top of a file: {cls.__qualname__}')
@@ -394,7 +426,10 @@ class Coded:
         changed = {}               # label -> its literal on one line: what is compared, never the layout
         values = {}                # label -> (the class it is a field of, its value)
         notes = []
+        calls = {label: call for label, call in self.calls.items() if call.current()}
         for owner, name, label in self.fields:
+            if label in calls:
+                continue
             try:
                 text = spelled(getattr(owner, name))
             except TypeError as error:
@@ -402,6 +437,7 @@ class Coded:
                 continue
             if text != self.held[label]:
                 changed[label], values[label] = text, (owner, getattr(owner, name))
+        changed.update((label, call.applied) for label, call in calls.items() if call.original != call.applied)
         if not changed:
             return notes
         from meltygui.model.source_model import Source
@@ -425,6 +461,14 @@ class Coded:
                     notes.append(f'{label} needs one plain assignment at the top of its class')
                     continue
                 now = read(body[name])
+                if label in calls:
+                    # The private tree already spliced only the edited argument. Do not run the call again.
+                    if now == calls[label].original:
+                        body[name] = Code(text)
+                        wrote[label] = [(body, name, text)]
+                    elif now != text:
+                        notes.append(f'{label} changed in the file: left as it is')
+                    continue
                 owner, value = values[label]
                 try:
                     if spelled(given(text, owner)) != text:     # an Enum member is written by name: the file has to know it
@@ -472,7 +516,11 @@ class Coded:
                             raise ValueError(f'{label} did not read back as written')
                 replace(self.path, text.encode('utf-8'), data)
                 stale(self.path)
-                self.held.update({label: changed[label] for label in wrote})
+                for label in wrote:
+                    if label in calls:
+                        calls[label].original = changed[label]
+                    else:
+                        self.held[label] = changed[label]
             return notes
         finally:
             source.close()
