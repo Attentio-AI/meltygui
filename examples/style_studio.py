@@ -53,9 +53,9 @@ rim = meltygui.effect("""
 @save(to_code=True)
 class StylePresets:
     class Ours:
-        margin = 3
-        outline = 3
-        radius = 16
+        margin = 4
+        outline = 0
+        radius = 10
 
         @staticmethod
         def background(parent, delta):
@@ -64,7 +64,7 @@ class StylePresets:
 
     class Plain:
         background = (0.0, 0.0, 0.0)
-        font_size = 51
+        font_size = -1
 
     class Glass:
         test = 69
@@ -78,7 +78,7 @@ class StylePresets:
 
 
     class Frost:
-        radius = 28
+        radius = 23
         effect = meltygui.effects.glass(blur=10.99364, frost=0.43, bend=8., bevel=26., zoom=1., shine=0.3)
 
     class Prism:

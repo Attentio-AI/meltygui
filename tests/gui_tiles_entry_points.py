@@ -19,12 +19,15 @@ st.system = SimpleNamespace(watch=offline)
 st.chats = SimpleNamespace(groups={}, stale=set(), watch=offline, track=offline, fetch=offline)
 st.prefs.update(tab='all', tab_shown=['tasks'], tab_open={'all': ['Atlas']}, overrides={})
 names = ('Atlas', 'Brush', 'Canvas', 'Display', 'Engine', 'Fonts', 'Gallery')
+if _studio:
+    names += tuple(f'Project {i:02d}' for i in range(40))
+    st.prefs['tab_long'] = ['all']
 apply(json.dumps({'projects': [
     {'path': str(HERE / name), 'where': name, 'icon': '', 'tint': None,
      'tasks': [{'name': task, 'cmd': ''} for task in ('Preview', 'Build', 'Test')]}
     for name in names]}))
 # A full-size gear and its padding consume 54 px, more than the narrowest tile.
-st.scale = .5
+st.scale = 1. if _studio else .5
 fonts(st.scale)
 style()
 while True:
@@ -39,7 +42,7 @@ while True:
 
 
 @contextmanager
-def entry_points(path):
+def offline_app(path, *, studio=False):
     """Stage a private app for gui_module, keeping the real module and all its local imports."""
     body, marker, _ = path.read_text().rpartition('\ndef main():')
     if not marker:
@@ -50,8 +53,15 @@ def entry_points(path):
             if source != path and not source.name.startswith('test_'):
                 copyfile(source, root / source.name)
         main = root / 'main.py'
-        main.write_text(body + DRIVER)
-        guest = gui_module(main, height=None, background=False, live=False)
+        main.write_text(body + f'\n_studio = {studio!r}\n' + DRIVER)
+        with patch.dict(os.environ, XDG_STATE_HOME=str(root / 'state'), XDG_CACHE_HOME=str(root / 'cache'),
+                        XDG_CONFIG_HOME=str(root / 'config')):
+            yield gui_module(main, height=None, background=False, live=False)
+
+
+@contextmanager
+def entry_points(path):
+    with offline_app(path) as guest:
         # The styled app from tile-view/entry_point_wrapped_minimal.py.
         shadow = effect("""
             float distance = shape(p - vec2(0.0, 8.0));
@@ -66,6 +76,4 @@ def entry_points(path):
             with look:
                 guest(name='app')
 
-        with patch.dict(os.environ, XDG_STATE_HOME=str(root / 'state'), XDG_CACHE_HOME=str(root / 'cache'),
-                        XDG_CONFIG_HOME=str(root / 'config')):
-            yield wrapped
+        yield wrapped
