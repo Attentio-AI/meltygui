@@ -472,6 +472,38 @@ def test_initial_fixed_and_maximum_spans(axis):
     finally:cache.close()
 
 
+@pytest.mark.parametrize('axis', [0, 1])
+def test_drag_keeps_already_solved_dividers_but_repairs_an_invalid_span(axis):
+    cache = RetainedGui(graphics=False)
+    geometry = cache.geometry
+    graph = geometry.axes[axis]
+    changes = []
+    layouts = []
+
+    @cache.gui(width=400, height=400)
+    def root():
+        before = graph.mutations
+        layout = geometry.declare(2, axis=axis, key='pair', mins=60, maxes=(260, None))
+        changes.append(graph.mutations - before)
+        layouts.append(layout)
+
+    try:
+        root()
+        geometry.pointer((170, 170), right_pressed=True, right_down=True)
+        geometry.pointer((200, 200), right_down=True)
+        cache.invalidate(root)
+        root()
+        assert layouts[-1].sizes() == [230, 170]
+        assert changes[-1] == 0
+        for at, expected in ((25, 60), (350, 260)):
+            graph.set_positions({layouts[-1].edges[1]: at})
+            cache.invalidate(root)
+            root()
+            assert layouts[-1].sizes() == [expected, 400 - expected]
+    finally:
+        cache.close()
+
+
 def test_capability_loss_cancels_gesture_and_becomes_fixed_boundary():
     cache,root,calls,ids,layouts,_=scene()
     try:

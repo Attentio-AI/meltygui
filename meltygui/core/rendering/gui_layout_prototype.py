@@ -656,6 +656,10 @@ class GuiGeometry:
         layout._cursor = None
         layout.children.clear()
         self.changes[0] += 1
+        # The drag already solved the shared edges. A window resize redeclares
+        # every split, but only a changed or unsatisfied layout needs projection.
+        if self.gesture and not changed and graph._satisfied():
+            return layout
         # Normalize initial dividers with BOTH frame edges held. The requested
         # minima are never silently lowered to fit an impossible allocation.
         near, far = layout.edges[0], layout.edges[-1]

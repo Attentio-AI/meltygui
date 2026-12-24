@@ -27,7 +27,7 @@ The value is any dict, edited in place. {} is one tile; a dict with 'cells' is a
 The root is a split (a root without 'cells' is wrapped in one). `id` is the tile's identity across
 splits and joins, unique in the tree: a missing or repeated one is replaced. `axis` is 'x' (side by
 side) at the root and the other one than the parent's below it. `sizes` are equal shares until a
-divider moves, and written back on every run. A split never holds a split of its own axis once it
+divider moves, and written back when the drag ends. A split never holds a split of its own axis once it
 was edited (`tidy` keeps that). A view is handed its tile's dict, `id` included.
 
 Gestures, from the grips in three corners of a tile (the bottom left stays free):
@@ -494,7 +494,12 @@ def place(node, views, layouts):
         else:
             changed |= pane(cell, views, slot)
     measured = layout.sizes()
-    if measured != node.get('sizes'):
+    if measured != sizes:
+        # A window resize can run the tree mid-drag. Reporting every intermediate
+        # size would run it again to confirm the edit. Layout.sizes wakes it on release.
+        drag = layout.manager.gesture
+        if sizes is not None and drag and any(owner == layout.owner for _, _, owner in drag['targets'].values()):
+            return changed
         node['sizes'] = measured
         changed = True
     return changed

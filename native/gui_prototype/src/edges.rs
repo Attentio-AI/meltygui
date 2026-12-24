@@ -457,6 +457,13 @@ impl EdgeGraph {
         if self.gesture.is_some() { self.mutations += 1; }
         self.gesture = None;
     }
+    /// If all shared constraints hold, no divider needs projecting back into range.
+    fn _satisfied(&self) -> bool {
+        self.cells.values().flatten().all(|&(a, b, min, max)| {
+            let span = self.edges[&b].value - self.edges[&a].value;
+            span >= min && max.map_or(true, |limit| span <= limit)
+        })
+    }
     #[pyo3(signature=(near, far, maximum=false))]
     fn span(&self, near: u64, far: u64, maximum: bool) -> Option<f64> {
         Self::chain(

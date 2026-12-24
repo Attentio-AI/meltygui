@@ -211,8 +211,8 @@ def stage(monkeypatch):
     token = _window.set(host)
     tree = {'cells': [{}, {}]}
 
-    def frame(x=400., down=False, y=300., views=scene):
-        mouse.update(was=mouse['down'], down=(down, False, False), pos=(x, y))
+    def frame(x=400., down=False, y=300., views=scene, *, right=False):
+        mouse.update(was=mouse['down'], down=(down, right, False), pos=(x, y))
         runs.clear()
         host.cache.process_host_input(drag_position=mouse['pos'])     # _GuiWindow.draw
         host.cache.flush()
@@ -239,6 +239,28 @@ def test_a_divider_released_while_the_pointer_moves_runs_each_tile_once_at_its_n
     assert frame(430.0, False) is None
     assert tree['sizes'] == [430.0, 370.0]
     assert sorted(width for _, width in runs) == [366.0, 426.0]
+
+
+@pytest.mark.parametrize('direction', [-1, 1])
+def test_resize_owner_redraw_does_not_keep_the_tree_running_on_reversal(stage, direction):
+    frame, tree, cache, runs = stage
+    frame()
+    frame()
+    root, = cache.root_ids
+    press = 400 - direction * 60
+    frame(press, right=True)
+    # Even if a window resize runs the owner, the live edges belong to the gesture.
+    cache.invalidate_id(root)
+    assert frame(press + direction * 100, right=True) is None
+    assert sorted(width for _, width in runs) == [296., 496.]
+    before = cache.graph.info(root)['executions']
+    for travel in (80, 40, 0):
+        assert frame(press + direction * travel, right=True) is None
+        assert sorted(width for _, width in runs) == [396. - travel, 396. + travel]
+    assert cache.graph.info(root)['executions'] == before
+    assert tree['sizes'] == [400., 400.]
+    assert frame(press + direction * 20) is None
+    assert tree['sizes'] == [400. + direction * 20, 400. - direction * 20]
 
 
 def test_three_tiles_are_direct_children_and_resize_only_two_views(stage):
