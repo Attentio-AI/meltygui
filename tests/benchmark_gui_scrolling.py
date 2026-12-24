@@ -12,7 +12,8 @@ from time import perf_counter_ns
 from meltygui.core.rendering.retained_gui_prototype import RetainedGui
 
 
-def scene(count, depth, graphics, width, height):
+def scene(count, depth, graphics, width, height, *, reuse=False):
+    values = tuple(range(count)) if reuse else None
     cache = RetainedGui(graphics=graphics)
     calls = [0, 0]
     states = []
@@ -29,7 +30,7 @@ def scene(count, depth, graphics, width, height):
         calls[1] += 1
         states.append(draw_state)
         for i in range(count):
-            row(i, key=i, left=0, top=i*20)
+            row(i if values is None else values[i], key=i, left=0, top=i*20)
 
     def wrap(child):
         @cache.gui(width=width, height=height, scroll=True)
@@ -86,10 +87,12 @@ def main():
                         gpu.append(elapsed.value/1000)
                 assert calls == before, (calls, before)
                 stats = cache.gpu.stats() if graphics else (0, 0, 0, 0)
-                print(json.dumps(dict(rows=count, depth=depth, viewport=[args.width, args.height], mount_ms=round(mount_ms, 2),
-                    cpu_us=round(median(cpu), 2), gpu_us=round(median(gpu), 2) if gpu else None,
-                    body_calls_during_scroll=0, texture_bytes=stats[2], packet_bytes=stats[3],
-                    candidates_per_frame=(cache.graph.geometry_stats()[0]-before_candidates)/args.frames)), flush=True)
+                print(json.dumps({
+                    'rows': count, 'depth': depth, 'viewport': [args.width, args.height], 'mount_ms': round(mount_ms, 2),
+                    'cpu_us': round(median(cpu), 2), 'gpu_us': round(median(gpu), 2) if gpu else None,
+                    'body_calls_during_scroll': 0, 'texture_bytes': stats[2], 'packet_bytes': stats[3],
+                    'candidates_per_frame': (cache.graph.geometry_stats()[0] - before_candidates) / args.frames,
+                }), flush=True)
             finally:
                 cache.close()
     if graphics: GL.glDeleteQueries(1, [query])

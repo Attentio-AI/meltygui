@@ -122,6 +122,30 @@ GPU completion. [Profile](../tests/profile_gui_overhead.py) one cost at
 a time and check the same output. For the editor compare frame cost
 against file size, then check contention with background models enabled.
 
+For the expanded comparison, run the same hosted trees with the
+[additional workloads](../tests/gui_redraw_workloads.py) on a reserved desktop.
+
+```sh
+.venv/bin/python tests/benchmark_gui_redraw.py --extended --hot --warm 25 --frames 160 --output /tmp/redraw-extended.json
+```
+
+The `2:512` tree interleaves full redraws with stable objects, reused integers
+and fresh equal integers. Each executes 513 bodies and matches the raw pixels.
+The JSON keeps tree timings in `results`. The `extended` section reports
+mean, median and p95 in milliseconds and individual samples in microseconds.
+
+| Workload | What the timer includes |
+| --- | --- |
+| CPU tree | Parent-only redraw with 512 or 2,048 children, plus full redraw with 512. No graphics calls. |
+| List | Parent invalidation and flush of 512 or 10,000 integer rows in a 600 by 400 viewport. The large list also runs with reused integers. |
+| Cached scroll | Alternate offsets 0 and 200 across 100, 1,000 and 10,000 rows with no body runs. A separate pass profiles all dirty-node checks per scroll. |
+| Graph commit | Commit 10,000 children unchanged, reversed or with one removed. Declaration and restoration are outside the timer. |
+| Shared replay | Submit 65,536 vertices to a 512 by 512 OpenGL target as 512 packets of 128 vertices or 8 of 8,192. |
+
+The 10,000-row cases cap warmups at 6 and recorded samples at 40. Explicit
+GPU waits and pixel checks stay outside the timers. Compare each row with
+the same workload and sample count on the other build.
+
 **Dated baseline.** In the 17 December 2026 Essential comparison on
 Linux, CPython 3.12 and an RTX 4090, the median full redraw of 512
 children plus their parent went from 4.88 to 4.39 ms CPU submission.

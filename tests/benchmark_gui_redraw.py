@@ -8,6 +8,10 @@ config/state/cache directories:
 
     .venv/bin/python tests/benchmark_gui_redraw.py --trees 5:4,4:8,2:512 --output /tmp/redraw.json
 
+--extended includes the 512-child comparison with fresh and reused integers, CPU-only
+trees, scrolling lists, graph commits and shared packet replay. The 10,000-row cases
+use up to 6 warmups and 40 samples.
+
 A tree is depth:fanout; 5:4 is 341 views, 4:8 is 585, 2:512 is one parent with
 512 children. --mounts N times fresh mounts; --hot adds unchanged frames and a
 root-only redraw (gui_parent). --tables adds each of those under a `style(inside=...)` block
@@ -34,6 +38,7 @@ def tables():
     matched_look: a row for every view with a colour rule that draws it as written.
     matched_block: a row for every view whose table is a rule: a block is still written around each call."""
     from benchmark_gui_overhead import Node
+
     from meltygui.core.styling.relative_style import style
     look = style(background=lambda parent, delta: parent + delta)
     kinds = [type(f'Kind{at}', (), {}) for at in range(50)]
@@ -55,6 +60,11 @@ def under(scene, block):
     scene.view = root
 
 
+def summary(values):
+    return {'mean_ms': mean(values) / 1000, 'median_ms': median(values) / 1000,
+            'p95_ms': sorted(values)[int(.95 * (len(values) - 1))] / 1000, 'samples_us': values}
+
+
 def measure(tree_spec, args, graphics, surface):
     from benchmark_gui_overhead import Scene, tree
     from profile_gui_overhead import mount
@@ -64,6 +74,8 @@ def measure(tree_spec, args, graphics, surface):
     variants = ['raw', 'gui_redraw'] + (['gui_parent', 'gui_hot'] if args.hot else [])
     blocks = tables() if args.tables else {}
     variants += [f'{label}+{name}' for name in blocks for label in variants[1:]]
+    if args.extended and tree_spec == '2:512':
+        variants += ['gui_redraw_reused', 'gui_redraw_fresh']
     scenes, samples, mounts = {}, {}, []
     reference = expected = None
     try:
@@ -78,7 +90,11 @@ def measure(tree_spec, args, graphics, surface):
             scene.close()
         for label in variants:
             kind, _, table = label.partition('+')
-            scene = Scene(tree(depth, fanout, False), 'gui_hot' if kind == 'gui_parent' else kind, 0, True)
+            if kind in ('gui_redraw_reused', 'gui_redraw_fresh'):
+                from gui_redraw_workloads import integer_scene
+                scene = integer_scene(reuse=kind == 'gui_redraw_reused')
+            else:
+                scene = Scene(tree(depth, fanout, False), 'gui_hot' if kind == 'gui_parent' else kind, 0, True)
             scenes[label] = scene
             if table:
                 under(scene, blocks[table])
@@ -140,15 +156,14 @@ def measure(tree_spec, args, graphics, surface):
                     samples[label].append(elapsed)
                 if frame == args.warm + args.frames - 1:
                     assert graphics.pixels() == reference, ('final pixels', label)
-        row = dict(tree=tree_spec, views=views)
+        row = {'tree': tree_spec, 'views': views}
         if mounts:
             row['mount_ms'] = mounts
             print(f'{tree_spec:7} {"mount":11} views={views:5} median={median(mounts):7.3f} ms '
                   f'per view={median(mounts) * 1000 / views:6.2f} us', flush=True)
         for label, values in samples.items():
-            row[label] = dict(mean_ms=mean(values) / 1000, median_ms=median(values) / 1000,
-                              p95_ms=sorted(values)[int(.95 * (len(values) - 1))] / 1000,
-                              us_per_view=mean(values) / views, samples_us=values)
+            row[label] = summary(values)
+            row[label]['us_per_view'] = row[label]['mean_ms'] * 1000 / views
             print(f'{tree_spec:7} {label:24} views={views:5} mean={row[label]["mean_ms"]:7.3f} ms '
                   f'median={row[label]["median_ms"]:7.3f} p95={row[label]["p95_ms"]:7.3f} '
                   f'per view={row[label]["us_per_view"]:6.2f} us', flush=True)
@@ -156,7 +171,7 @@ def measure(tree_spec, args, graphics, surface):
             rows = [(own * 1e6 / args.frames, cumulative * 1e6 / args.frames, calls / args.frames,
                      f'{Path(filename).name}:{line}:{name}')
                     for (filename, line, name), (_, calls, own, cumulative, _) in pstats.Stats(profiler).stats.items()]
-            row['profile'] = [dict(self_us=own, cumulative_us=cumulative, calls=calls, function=where)
+            row['profile'] = [{'self_us': own, 'cumulative_us': cumulative, 'calls': calls, 'function': where}
                               for own, cumulative, calls, where in sorted(rows, reverse=True)[:40]]
             for entry in row['profile'][:25]:
                 print(f'  {entry["self_us"]:9.1f} self us {entry["cumulative_us"]:10.1f} cumulative '
@@ -174,6 +189,7 @@ def main():
     parser.add_argument('--warm', type=int, default=30)
     parser.add_argument('--seed', type=int, default=1027)
     parser.add_argument('--hot', action='store_true', help='also time unchanged frames and a parent-only redraw')
+    parser.add_argument('--extended', action='store_true', help='add 2:512, scalar inputs, CPU, lists and replay')
     parser.add_argument('--mounts', type=int, default=0, help='fresh trees to mount and time before the frame loop')
     parser.add_argument('--tables', action='store_true', help='also time each @gui variant under a style(inside=...) block')
     parser.add_argument('--profile', nargs='?', const='gui_redraw', default=None,
@@ -182,16 +198,28 @@ def main():
     args = parser.parse_args()
     assert args.frames > 0 and args.warm >= 0
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    from benchmark_gui_overhead import Graphics
     from benchmark_bare_gui import FixedSurface
+    from benchmark_gui_overhead import Graphics
+
     from meltygui.core.runtime.toggles import Toggles
     previous = Toggles.Rust.auto_cache
     Toggles.Rust.auto_cache = True
     graphics, surface = Graphics(), FixedSurface()
     try:
-        rows = [measure(spec, args, graphics, surface) for spec in args.trees.split(',')]
-        args.output.write_text(json.dumps(dict(renderer=graphics.renderer_name, frames=args.frames, warm=args.warm,
-                                               seed=args.seed, results=rows), indent=2) + '\n')
+        trees = args.trees.split(',')
+        if args.extended and '2:512' not in trees:
+            trees.append('2:512')
+        rows = [measure(spec, args, graphics, surface) for spec in trees]
+        report = {'renderer': graphics.renderer_name, 'frames': args.frames, 'warm': args.warm,
+                  'seed': args.seed, 'results': rows}
+        if args.extended:
+            from gui_redraw_workloads import workloads
+            report['extended'] = {}
+            for name, values in workloads(args.warm, args.frames):
+                stats = report['extended'][name] = {'frames': len(values), **summary(values)}
+                print(f'{name:36} n={len(values):4} mean={stats["mean_ms"]:7.3f} ms '
+                      f'median={stats["median_ms"]:7.3f} p95={stats["p95_ms"]:7.3f}', flush=True)
+        args.output.write_text(json.dumps(report, indent=2) + '\n')
     finally:
         Toggles.Rust.auto_cache = previous
         graphics.close()
