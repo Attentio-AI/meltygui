@@ -152,6 +152,40 @@ children plus their parent went from 4.88 to 4.39 ms CPU submission.
 Warm start for the to-do app went from 305 to 250 ms. Six alternating
 runs per build. These measurements cover that workload only.
 
+### Right-drag tile resizing
+
+Run the [tile benchmark](../tests/benchmark_gui_tiles.py) on a reserved
+desktop. Each tile has eight retained views drawing four small bar charts.
+The 8 by 8 grid has 512 views under `draw_tiles`. The 16 by 16 grid has 2,048.
+
+```sh
+.venv/bin/python tests/benchmark_gui_tiles.py --steps 24 --output /tmp/tiles.json
+```
+
+Use `--cases local continued` to run a subset. A step is a moving frame.
+Each drag reverses under the same right press. Each leg uses up to
+`--steps` whole-pixel moves. The benchmark checks collision minima,
+outer edges, exact geometry and pixels on return, saved split sizes on
+a moving release, duplicate runs and idle frames.
+
+| Cases | What changes |
+| --- | --- |
+| `local`, `continued` | Same short drag after pushing the window and returning. Only `local` holds still first so the last size edit can settle. |
+| `left`, `right`, `top`, `bottom` | Compress four neighbours to their minima and push the corresponding window edge. |
+| `rows` | Repeat `bottom` with rows as the outer split, so a whole row resizes. |
+| `diagonal`, `nested` | Same top-left drag in the same grid with two split levels or six. |
+| `walls` | Push to the right and bottom display limits, then continue until the left and top also reach the display limits. |
+| `dense`, `jumps` | Push right and down through eight neighbours. Compare smooth travel with jumping to the extreme and back every two frames. |
+
+The benchmark injects right-button samples through ImGui in a hidden GLFW
+window and renders with OpenGL. It models the window responding immediately
+and excludes compositor latency and buffer swaps. CPU time ends at submission.
+Finished time includes waiting for that frame's GPU work. The `runs` column
+shows the median and maximum number of view bodies executed per moving
+frame. The `tree` column counts frames that ran `draw_tiles` itself. The JSON
+includes each sample, the number of resized tiles, the phase of the drag
+and separate idle and release timings.
+
 ## Comparing relative styles
 
 Run the full suite when changing the implementation it was written for.
