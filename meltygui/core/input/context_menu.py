@@ -16,10 +16,8 @@ dict of options is a submenu, to any depth; its functions are called the same wa
 
 Where things are, and how to change them:
 - `MENUS`: view name -> its options. The decorator writes that row and one in `AFTER`
-  (core/rendering/gui_prototype.py) and hands the view back as it was: a view without a menu runs
-  the code it always did, and with no menu in the app a frame pays one truth test
-  (`ImGuiInput.process`, core/rendering/gui_imgui_input.py). Rows are by name, so a source edit of
-  the options is the row the live views read.
+  (core/rendering/gui_prototype.py) and hands the view back as it was. When no view offers actions,
+  the surface shows the clicked view's name.
 - `click`: the router calls it for a right click. It gathers the sections and has the innermost
   view that has one run again.
 - `attached`, `show`: after that view's body (`AFTER`) the menu is declared as its popup. The menu
@@ -128,9 +126,14 @@ def click(cache, hit, position):
     options = MENUS.get(router.root)
     if options:
         sections.append((0, options))
-    if not sections:
+    if sections:
+        target = sections[0][0]
+    elif hit in records or router.root:
+        target = 0
+        name = records[hit][2].__name__ if hit else router.root.split(':')[-1].split('.')[-1]
+        sections.append((hit or 0, {name: None}))
+    else:
         return
-    target = sections[0][0]
     if target:
         left, top = router.local(target, position)
     else:
@@ -156,7 +159,8 @@ def show(cache, node):
         # Measured where it is declared: with the font in force there (`style(font_size=...)`).
         menu.width, menu.height = extent(menu.sections)
     _, _, state = draw_context_menu(menu.sections, name='context menu', popup=menu.fresh, return_extras=True,
-                                    left=menu.left, top=menu.top, width=menu.width, height=menu.height)
+                                    left=menu.left, top=menu.top, width=menu.width, height=menu.height,
+                                    movable=True, resizable=True)
     menu.fresh = False
     if state is None and router.menu is menu:
         router.menu = None                  # it closed: a pick, Escape or a press outside

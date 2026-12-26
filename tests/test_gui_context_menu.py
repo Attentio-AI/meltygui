@@ -176,6 +176,15 @@ def test_a_view_without_a_menu_shows_the_menu_of_the_view_around_it(host):
     assert RUNS.count('toolbar') > 2
 
 
+def test_right_click_on_a_view_without_actions(host, monkeypatch):
+    monkeypatch.setattr(menus, 'MENUS', {})
+    host.frame(root=True)
+    right_click(host, OPENER)
+    assert menu(host) is not None
+    assert host.cache.position(menu(host)) == OPENER
+    assert labels(host) == [['opener']]
+
+
 def test_nothing_under_the_pointer_has_a_menu(host):
     right_click(host, EMPTY)
     assert menu(host) is None and host.cache.imgui_input.menu is None

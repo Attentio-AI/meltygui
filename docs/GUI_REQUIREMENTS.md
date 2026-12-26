@@ -106,6 +106,8 @@ contains open questions. A promising prototype alone does not settle them.
   inline in `draw_tabs`. Only the background changes on selection.
   See the [published calls](GUI_VIEW_GUIDE.md#public-views) for the
   existing dropdown's spelling. Text and list widget trials remain open.
+- **2026-12-26** — Right-click a view to open a dialog even if no actions
+  were registered. This supersedes requiring `@context_menu` to open one.
 - **2026-11-12 to 2026-12-16** — Preserve empty-space movement, right-drag
   resize and release-only context menus. Movable child windows and popups
   keep user geometry. [Window rules](WINDOW_COLLISION_COLUMNS.md) govern

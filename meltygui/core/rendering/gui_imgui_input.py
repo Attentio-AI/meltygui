@@ -403,7 +403,7 @@ class ImGuiInput:
                 focus.escape(self.keys)
         if inputs:
             self.deliver(position, buttons, old, wheel, modifiers, scrolled)
-        if context_menu.MENUS:
+        if buttons[1] or self.right is not None:
             self.right_click(position, buttons)
         if self.keys:
             self.keys.clear()

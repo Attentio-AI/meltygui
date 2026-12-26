@@ -152,6 +152,8 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
     if not picked:
         return
     cache.focus.close()             # the keyboard returns to whoever had it
+    if action is None:
+        return
     try:
         call(action, cache, owner)
     except Exception:
