@@ -129,14 +129,35 @@ the widths are equal.
 Think of the drawing operation asking “Was I right-clicked?” and, if so,
 requesting the menu right there. The author adds nothing to either
 function. MeltyGUI can deliver the event, wake cached drawing code, place
-the popup and keep it open. The popup can paint later. Once the drawing
-returns, looking up the enclosing view alone loses the distinction
-between the two calls.
+the popup and keep it open. Once the drawing returns, looking up the
+enclosing view alone loses the distinction between the two calls.
 
-This is the [design goal](GUI_REQUIREMENTS.md#inputs-identity-and-edits)
-for automatic inspection. The first step ends when the dialog opens
-from that live call. Later, differentiation can start from `width` and
-follow its dependence on `gain` or the shared factor `200`.
+**Now move the breakpoint into the inspector's drag handler.** Drag the
+lower bar's gain. The inspector stays a child of the drawing operation
+throughout the gesture, even when the mixer is a floating Melty window.
+The [intended call stack](GUI_REQUIREMENTS.md#inputs-identity-and-edits)
+looks like this with framework frames omitted.
+
+```text
+app()
+    mixer()
+        bar()
+            add_rect_filled()
+                draw_inspector()
+                    draw_float()
+                        mouse_drag()
+```
+
+The popup can paint later. When its control handles input, the drawing
+and its callers are executing. Moving the pointer into the popup still
+leaves you inside the lower bar's call.
+
+Drag the gain from 0.5 to 0.6 and back. The lower bar should grow from
+100 to 120 pixels and shrink again while the upper bar stays at 100.
+There is a timing question here. By the time the drag handler receives
+the edit, Python has already evaluated `width = 200 * gain` for this
+call. The new gain must reach the calculation that supplies the visible
+width. How to schedule that work is open.
 
 ## Build the house before painting the mailbox
 
