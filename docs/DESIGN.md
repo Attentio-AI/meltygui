@@ -104,10 +104,44 @@ as written, even if it mixes manual positions, conditional calls and a
 field that takes all the space before its button runs. The style author
 can choose either visual order without rewriting the view.
 
+### Inspect a drawing while it runs
+
+Imagine right-clicking the lower of two identical bars. The author wrote
+ordinary Python. Both gains are 0.5, so both widths are 100.
+
+```python
+def bar(draw, y, gain):
+    width = 200 * gain
+    draw.add_rect_filled(10, y, 10 + width, y + 12, (0.2, 0.7, 0.8))
+
+def mixer(draw, levels):
+    bar(draw, 10, levels["left"])
+    bar(draw, 30, levels["right"])
+```
+
+**Put a breakpoint where the drawing asks to open the inspection menu.**
+It should stop while the second rectangle is being drawn. Look up the
+Python stack. In `bar`, you can see `y = 30`, `gain = 0.5` and
+`width = 100`. In `mixer`, you are at the call that reads `levels["right"]`.
+The live call tells you which calculation you pointed at even though
+the widths are equal.
+
+Think of the drawing operation asking “Was I right-clicked?” and, if so,
+requesting the menu right there. The author adds nothing to either
+function. MeltyGUI can deliver the event, wake cached drawing code, place
+the popup and keep it open. The popup can paint later. Once the drawing
+returns, looking up the enclosing view alone loses the distinction
+between the two calls.
+
+This is the [design goal](GUI_REQUIREMENTS.md#inputs-identity-and-edits)
+for automatic inspection. The first step ends when the dialog opens
+from that live call. Later, differentiation can start from `width` and
+follow its dependence on `gain` or the shared factor `200`.
+
 ## Build the house before painting the mailbox
 
 Build the simplest version that lets someone perform the whole task. For
-the inspector, change one field, see every dependent control respond, then
+the style inspector, change one field, see every dependent control respond, then
 change it back. Try it in a second layout before spending a day perfecting
 the spacing of one row. That second layout may change what you think a
 margin means.

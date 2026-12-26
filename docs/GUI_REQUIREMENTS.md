@@ -76,6 +76,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-26** — For automatic view controls, the drawing operation
+  under the pointer requests inspection while its callers are still on
+  the Python stack. MeltyGUI can route the click, schedule a redraw and
+  manage the popup. This supersedes opening the inspector from the window
+  after looking up the enclosing view. See the [two bars and the
+  breakpoint](DESIGN.md#inspect-a-drawing-while-it-runs).
+
 - **2026-12-22** — Use [Pair](DIFF_PAIR.md) for view comparisons.
   Follow the exact call returned by `return_extras=True` with
   `cache.watch(handle)`. A view can expose positions through its

@@ -14,6 +14,11 @@ want to adjust without leaving the result? Keep the
 
 ## Edit a running design
 
+- **Open the inspection menu.** Right-click each of the [two equal
+  bars](DESIGN.md#inspect-a-drawing-while-it-runs) in turn. Break where
+  the drawing requests the menu. Can you see the corresponding call
+  in `mixer` and the live locals in `bar` each time? Stop here before
+  adding input discovery, differentiation or editing.
 - **Follow a gap.** Two gaps depend on one literal, a third looks the
   same by coincidence. Can a person see the affected uses before a
   local or shared edit, then undo it? Compare two ways to move an edge.
