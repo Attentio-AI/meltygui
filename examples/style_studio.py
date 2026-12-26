@@ -50,17 +50,32 @@ rim = meltygui.effect("""
 """, ink=(0.16, 0.82, 1.15), strength=0.38, spread=3.)
 
 
+
 @save(to_code=True)
 class StylePresets:
     class Ours:
-        margin = 4
-        outline = 0
+        margin = 7
+        outline = 2
         radius = 10
 
         @staticmethod
         def background(parent, delta):
             offset = 0.09
             return parent + delta + offset
+
+    class RootStyle:
+        background = tone((0.016, 0.008, 0.094), brightness=0., saturation=0.)
+        font_color = (0.3859592013888889, 0.3859592013888889, 0.3859592013888889)
+        weight = lambda parent, delta: parent + delta + 1
+        radius = (22, 13, 19, 36)
+        margin = (11, 0, 3, 0)
+        level = 0.42
+        font_size: ClassVar[list] = [0, -1]
+        effect = meltygui.effects.shadow(strength=0.26, blur=0.3, offset=(0., 6.96))
+
+    class Prism(RootStyle):
+        radius = 24
+        effect = meltygui.effects.glass(blur=0., frost=0.09, bend=28., bevel=26., zoom=1.45, shine=0.3)
 
     class Plain:
         background = (0.0, 0.0, 0.0)
@@ -78,12 +93,10 @@ class StylePresets:
 
 
     class Frost:
-        radius = 23
+        radius = 49
         effect = meltygui.effects.glass(blur=10.99364, frost=0.43, bend=8., bevel=26., zoom=1., shine=0.3)
 
-    class Prism:
-        radius = 55
-        effect = meltygui.effects.glass(blur=0., frost=0.09, bend=28., bevel=26., zoom=1.45, shine=0.3)
+
 
     class Blur:
         effect = meltygui.effects.blur(radius=10.32)

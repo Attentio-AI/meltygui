@@ -396,6 +396,10 @@ that receive the object directly, even as a secondary argument like
 `options=records`. For a change inside a plain container, invalidate
 the container passed to the view.
 
+To redraw just one view on the render thread, call `cache.invalidate_node(node)`
+with its `cache.current` from the same window. A view already running or
+drawn this frame runs next frame. Repeated requests share one run.
+
 `Source` and [LiveDict](APPS.md#share-a-computed-result) wake their own
 readers. Avoid blanket invalidation and cache overrides. Show failures
 locally in a `melty_window=True` error view, leaving the rest usable.

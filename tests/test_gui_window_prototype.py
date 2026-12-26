@@ -340,6 +340,36 @@ def test_render_error_before_root_is_presented(monkeypatch, gl_context):
         window.close()
 
 
+def test_failed_input_pass_does_not_strand_an_invalidation(monkeypatch):
+    window, surface = host(monkeypatch)
+    requests, runs = [], []
+    surface.request_frame = lambda: requests.append(True)
+    cache = window.cache
+
+    @gui
+    def view(cache=None):
+        runs.append(cache.current)
+
+    try:
+        window.draw(surface, view, {})
+        requests.clear()
+
+        def fail(**kwargs):
+            cache._take_later()
+            cache.invalidate_node(runs[0])
+            raise ValueError('interrupted input')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(cache, 'process_host_input', fail)
+            with pytest.raises(ValueError, match='interrupted input'):
+                window.draw(surface, view, {})
+        assert requests
+        window.draw(surface, view, {})
+        assert len(runs) == 2
+    finally:
+        window.close()
+
+
 def test_window_scope_unwinds_on_error_and_survives_replaced_body(monkeypatch):
     window, surface = host(monkeypatch)
 

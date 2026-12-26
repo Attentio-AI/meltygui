@@ -22,6 +22,7 @@ class _GuiWindow:
         self.native = _new_native(graphics=graphics, identities=self.cache.identities)
         self.bindings = {}
         self.closed = False
+        self.retrying = False
         self.input_backend = None
         # The size the host gave the last frame: a different one is a window resize (`draw`).
         self.size = None
@@ -121,9 +122,11 @@ class _GuiWindow:
                 # The frame's ordered key presses and repeats, for the views with an Event and open popups (Escape).
                 self.cache.imgui_input.keys.extend(Melty.frame_key_events)
             resizing, self.size = self.size not in (None, (width, height)), (width, height)
-            if not self.cache.process_host_input(
-                    drag_position=(self.input_backend.drag_mouse_pos
-                                   if self.input_backend is not None else None), resizing=resizing):
+            held = self.cache.process_host_input(
+                drag_position=self.input_backend.drag_mouse_pos if self.input_backend is not None else None,
+                resizing=resizing)
+            # Without an input pass, the tree opens the frame and serves queued wakes.
+            if not held and self.cache.since is not None:
                 self.cache.flush()
             if self.cache.geometry.native is not None:
                 pairs=self.cache.geometry.native.pairs
@@ -149,6 +152,7 @@ class _GuiWindow:
                 # after all dirty views ran, rather than from cache bounds.
                 self.cache.register_host_pointer(Melty.event_handler, imgui.get_mouse_pos())
             self.cache.present(self.cache.origin)
+            self.retrying = False
             # Settings edit their dict after the root has already drawn this frame.
             if settings_changed and not self.cache.invalidate(view):
                 surface.request_frame()
@@ -156,11 +160,18 @@ class _GuiWindow:
                 surface.request_frame()
             return result
         except Exception as error:
-            # Declaration, layout and replay can fail outside any view body.
+            # An interrupted frame can leave work pending. Retry once, even if the error persists.
+            cache = self.cache
+            if not self.retrying and (cache.due or cache.woken or cache.later or cache.graph.dirty_nodes()):
+                self.retrying = True
+                surface.request_frame()
             if not _render_error(func, error):
                 raise
             return False, None if value is ABSENT else value
         finally:
+            # Input or layout errors can bypass the final flush.
+            self.cache.since = None
+            self.cache.before_input = None
             self.native.end_frame()
             _window.reset(token)
 

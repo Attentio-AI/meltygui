@@ -123,6 +123,33 @@ def test_a_workers_wake_served_after_its_reader_ran_in_the_frame_runs_it_on_the_
         host.close()
 
 
+def test_a_worker_with_the_callers_context_only_queues_the_wake():
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
+
+    model, ran = Model(), []
+
+    @gui(height=30)
+    def reader(input_value):
+        ran.append(model.value)
+
+    @gui
+    def root(input_value=None):
+        reader(None)
+        if model.held == 'old':
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(copy_context().run, model.swap, 'new').result()
+
+    host = Host(root, width=300, height=100)
+    try:
+        assert ran == ['old']
+        host.frame()
+        host.frame()
+        assert ran == ['old', 'new']
+    finally:
+        host.close()
+
+
 def test_reading_outside_a_view_notes_nothing():
     model = Model()
     assert model.value == 'old' and not model.readers.found

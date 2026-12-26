@@ -453,6 +453,181 @@ def test_a_view_run_twice_between_presents_is_reported_once():
     cache.close()
 
 
+@pytest.mark.parametrize('input_pass', [False, True])
+def test_invalidate_node_during_a_run_after_a_run_and_between_frames(input_pass):
+    cache = RetainedGui(graphics=False)
+    runs, requests = [], []
+    cache.request_frame = lambda: requests.append(True)
+
+    @cache.gui
+    def child(value):
+        runs.append(cache.current)
+        if len(runs) == 1:
+            assert not cache.invalidate_node(cache.current)
+
+    def frame(repeat=False):
+        if input_pass:
+            cache._take_later()
+            cache.flush()
+        with cache.frame():
+            child(None)
+            if repeat:
+                for _ in range(5):
+                    assert not cache.invalidate_node(runs[0])
+        cache.flush()
+        assert cache.executor.end_frame() is None
+
+    try:
+        frame(repeat=True)
+        assert len(runs) == 1 and requests
+        frame()
+        assert len(runs) == 2
+        requests.clear()
+        frame()
+        assert len(runs) == 2 and not requests
+        for _ in range(5):
+            assert cache.invalidate_node(runs[0])
+        assert requests
+        frame()
+        assert len(runs) == 3
+        with cache.frame():
+            pass
+        requests.clear()
+        assert not cache.invalidate_node(runs[0]) and not requests
+    finally:
+        cache.close()
+
+
+def test_invalidate_node_before_declaration_uses_this_frame():
+    cache = RetainedGui(graphics=False)
+    runs = []
+
+    @cache.gui
+    def child(value):
+        runs.append(cache.current)
+
+    try:
+        for _ in range(2):
+            cache._take_later()
+            with cache.frame():
+                if runs:
+                    assert cache.invalidate_node(runs[0])
+                child(None)
+            cache.flush()
+            assert cache.executor.end_frame() is None
+        assert len(runs) == 2 and not cache.later
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize('when', ['input', 'retire', 'flush'])
+@pytest.mark.parametrize('by_value', [False, True])
+def test_invalidate_node_covers_the_whole_frame(when, by_value):
+    cache = RetainedGui(graphics=False)
+    data, runs = [], []
+
+    def notify():
+        if by_value:
+            cache.invalidate(data)
+        else:
+            cache.invalidate_node(runs[0])
+
+    @cache.gui
+    def reader(value):
+        runs.append(cache.current)
+
+    @cache.gui
+    def temporary(value):
+        cache.on_retire(cache.current, notify)
+
+    try:
+        for index in range(4):
+            cache._take_later()
+            if index == 1:
+                cache.graph.invalidate_node(runs[0])  # Raw ImGui input runs before the tree.
+            cache.flush()
+            if index == 1 and when == 'input':
+                notify()
+            with cache.frame():
+                reader(data)
+                if index == 0 and when == 'retire':
+                    temporary(None)
+            if index == 1 and when == 'flush':
+                notify()
+            cache.flush()
+            assert cache.executor.end_frame() is None
+            assert len(runs) == min(index + 1, 3)
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize('when', ['idle', 'input'])
+@pytest.mark.parametrize('request_kind', ['invalidate_node', 'invalidate_id', 'invalidate', 'wake', 'event'])
+@pytest.mark.parametrize('final', [140, 100])
+def test_invalidate_node_draws_at_the_new_child_width(when, request_kind, final):
+    cache = RetainedGui(graphics=False)
+    sizes, nodes, data = [], [], []
+
+    @cache.gui(height=30)
+    def child(input_value, width=0.):
+        sizes.append(width)
+        nodes.append(cache.current)
+
+    @cache.gui(height=100)
+    def parent(input_value):
+        child(data, width=input_value)
+        if input_value == 140:
+            cache.invalidate([])  # An unrelated change can thaw a drag, but cannot rerun this child.
+
+    try:
+        for index, width in enumerate((100, 140, final, final)):
+            if when == 'input':
+                cache._take_later()
+            if index == 1:
+                if request_kind == 'event':
+                    cache.imgui_input.wake(nodes[0])
+                else:
+                    getattr(cache, request_kind)(data if request_kind == 'invalidate' else nodes[0])
+            if when == 'idle':
+                cache._take_later()
+            cache.flush()
+            with cache.frame():
+                parent(width)
+            cache.flush()
+            assert cache.executor.end_frame() is None
+        # A fresh event must run before its caller. Only then is the new width known.
+        if request_kind == 'event' and when == 'input':
+            assert sizes == [100, 100, final]
+        else:
+            assert sizes == ([100, 140] if final == 140 else [100, 140, final])
+    finally:
+        cache.close()
+
+
+def test_input_already_served_a_queued_invalidation():
+    cache = RetainedGui(graphics=False)
+    runs = []
+
+    @cache.gui()
+    def view(value):
+        runs.append(cache.current)
+
+    try:
+        for index in range(3):
+            if index == 1:
+                cache.invalidate_node(runs[0])
+            cache._take_later()
+            if index == 1:
+                cache.graph.invalidate_node(runs[0])  # Raw ImGui input runs before the tree.
+            cache.flush()
+            with cache.frame():
+                view(None)
+            cache.flush()
+        assert len(runs) == 2
+    finally:
+        cache.close()
+
+
 def test_wake_next_runs_a_view_once_in_a_frame_that_also_resizes_it():
     cache = RetainedGui(graphics=False)
     runs, ids = [], {}

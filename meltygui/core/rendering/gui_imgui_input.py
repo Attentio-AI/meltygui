@@ -149,10 +149,7 @@ class ImGuiInput:
         """Run `node` again: its Event was told something. The run reads it and the executor clears it."""
         cache = self.cache
         cache.fresh.add(node)
-        cache.geometry.frozen.discard(node)
-        cache.graph.invalidate_node(node)
-        if cache.request_frame:
-            cache.request_frame()
+        cache.invalidate_node(node)
 
     def count(self, button, position):
         """Which press in a row this one of `button` is: 1, 2 or 3 (the levers CLICK_SECONDS and CLICK_PIXELS)."""
@@ -194,13 +191,7 @@ class ImGuiInput:
                 event.gained = True
             else:
                 event.lost = True
-            cache = self.cache
-            if cache.stack and (node in cache.stack or cache.executor.ran_since(node, cache.since)):
-                # A view's body moved the keyboard: one that runs or ran in this frame reads it in the next.
-                cache.fresh.add(node)
-                cache.wake_next(node)
-            else:
-                self.wake(node)
+            self.wake(node)
 
     def deliver(self, position, buttons, old, wheel, modifiers, scrolled):
         """Turn this frame's sample into what the views' events say (core/input/event.py), and
