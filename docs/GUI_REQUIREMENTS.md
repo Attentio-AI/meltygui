@@ -79,12 +79,12 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-12-26** — The inspector remains an ordinary child of the
   drawing operation for as long as it is open. Interacting with a
   control runs the drawing code with its callers on the Python stack,
-  including through `melty_window=True`. Show the effect of an edit
-  during the gesture. Ideally, reuse the drawing when the changed
-  values leave its appearance unchanged. An open inspector alone
-  does no work. This extends the opening decision below and supersedes
-  treating a live stack at menu creation as sufficient. See the
-  [drag example](DESIGN.md#inspect-a-drawing-while-it-runs).
+  including through `melty_window=True`. The control edits the value
+  now and the drawing shows the change on the next frame. Finish the
+  current call once. Ideally, reuse the drawing when its appearance
+  is unchanged. An open inspector alone does no work. This extends
+  the opening decision below and supersedes the earlier open timing
+  question in the [drag example](DESIGN.md#inspect-a-drawing-while-it-runs).
 - **2026-12-26** — For automatic view controls, the drawing operation
   under the pointer requests inspection while its callers are still on
   the Python stack. MeltyGUI can route the click, schedule a redraw and

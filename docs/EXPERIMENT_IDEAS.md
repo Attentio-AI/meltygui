@@ -21,9 +21,10 @@ want to adjust without leaving the result? Keep the
   adding input discovery, differentiation or editing.
 - **Drag inside the live call.** Once opening works, put the breakpoint
   in the inspector's drag handler. Can you still see the lower bar's
-  callers inline and through `melty_window=True`? When does the new width
-  first appear? Compare a visible change with an edit that rounds to
-  the same pixel. Which bodies ran, and which drawings could be reused?
+  callers inline and through `melty_window=True`? Look for the new width
+  on the next frame, even if the pointer has stopped. Compare a visible
+  change with an edit that rounds to the same pixel. Which bodies ran,
+  and which drawings could be reused?
 - **Follow a gap.** Two gaps depend on one literal, a third looks the
   same by coincidence. Can a person see the affected uses before a
   local or shared edit, then undo it? Compare two ways to move an edge.

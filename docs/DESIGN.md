@@ -152,12 +152,11 @@ The popup can paint later. When its control handles input, the drawing
 and its callers are executing. Moving the pointer into the popup still
 leaves you inside the lower bar's call.
 
-Drag the gain from 0.5 to 0.6 and back. The lower bar should grow from
-100 to 120 pixels and shrink again while the upper bar stays at 100.
-There is a timing question here. By the time the drag handler receives
-the edit, Python has already evaluated `width = 200 * gain` for this
-call. The new gain must reach the calculation that supplies the visible
-width. How to schedule that work is open.
+By the time the drag handler changes `levels["right"]` from 0.5 to 0.6,
+`bar` has already calculated a width of 100 pixels. Let it finish.
+On the next frame, `mixer` reads 0.6 and `bar` draws 120 pixels.
+Drag back to 0.5 and the next frame shows 100 again. The upper bar
+stays at 100 throughout.
 
 ## Build the house before painting the mailbox
 
