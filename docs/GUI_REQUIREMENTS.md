@@ -76,6 +76,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-26** — The first use for differentiation in the inspector
+  is a slider that moves the result linearly. For `width = 400 * gain ** 2`,
+  equal slider steps should take the bar from 100 to 120 to 140 pixels
+  and back. The corresponding changes in `gain` differ in size. This
+  extends the [drag example](DESIGN.md#inspect-a-drawing-while-it-runs)
+  and supersedes treating a slider on the input alone as sufficient.
 - **2026-12-26** — A function should return automatic differentiation
   results for the current Python scope, independently of how inspection
   opens. Include the function's inputs and constants wherever practical.
