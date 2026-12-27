@@ -13,7 +13,7 @@ from typing import NamedTuple
 from weakref import WeakValueDictionary
 
 from meltygui import Expression, Source
-from meltygui.core.rendering.gui_prototype import ABSENT, FILLED, _window
+from meltygui.core.rendering.gui_prototype import ABSENT, _window
 from meltygui.core.runtime import dispatch
 from meltygui.model.source_binding_model import (
     _arguments,
@@ -451,8 +451,12 @@ class _Scope:
             if 'input_value' not in call or 'kwargs' not in call:
                 return False
             first, arguments = call['input_value'], call['kwargs']
-        return (name not in FILLED and name not in arguments
-                and (name != code.co_varnames[0] or first is ABSENT))
+            # The first call enters the native wrapper through _GuiWindow.call.
+            view = call.get('view') or frame.f_back.f_locals.get('view')
+            options = getattr(view, '__gui_definition__', (None, {}))[1]
+            if name in options or name in (arguments.get('initial') or options.get('initial') or {}):
+                return False
+        return name not in arguments and (name != code.co_varnames[0] or first is ABSENT)
 
     def source(self):
         if self.origin is not None:

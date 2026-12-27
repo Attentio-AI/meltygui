@@ -264,6 +264,60 @@ def test_tuple_picker_and_point_use_normal_controls(tmp_path, floating):
         flush()
 
 
+@pytest.mark.parametrize(('cached', 'floating'), [(True, False), (True, True), (False, False)])
+def test_framework_names_follow_their_written_defaults(tmp_path, cached, floating):
+    path = tmp_path / 'defaults.py'
+    frames = []
+    app = scene(path, """
+        from meltygui import gui
+
+        @gui(use_cache=cached)
+        def panel(tint=(0.0, 0.0, 0.0, 1.0), not_tint=(0.0, 0.0, 0.0, 1.0),
+                  min_width=24.0, content_offset=(1.0, 2.0)):
+            frames.append(derivatives())
+
+        @gui
+        def app():
+            panel(melty_window=floating)
+    """, cached=cached, floating=floating, frames=frames)['app']
+    file = Source(path).file
+    _ = file.tree
+    before = file.text
+    host = Host(app, width=460., height=260.)
+    try:
+        fields = frames[-1]
+        assert fields.tint == fields.not_tint == (0., 0., 0., 1.)
+        assert fields.min_width == 24. and fields.content_offset == (1., 2.)
+        fields.tint = (-.2, .4, 1.5, .75)
+        assert fields.not_tint == (0., 0., 0., 1.)
+        assert file.text == before.replace('tint=(0.0, 0.0, 0.0, 1.0)', 'tint=(-0.2, 0.4, 1.5, 0.75)', 1)
+    finally:
+        host.close()
+        flush()
+
+
+@pytest.mark.parametrize('cached', [True, False])
+@pytest.mark.parametrize('owner', ['caller', 'initial', 'decorator'])
+def test_overridden_tint_does_not_bind_equal_default(tmp_path, cached, owner):
+    path = tmp_path / 'overrides.py'
+    frames = []
+    options = {'tint': (0.1, 0.2, 0.3)}
+    app = scene(path, """
+        from meltygui import gui
+
+        @gui(use_cache=cached, **options)
+        def panel(tint=(0.1, 0.2, 0.3)):
+            frames.append(dict(derivatives()))
+    """, frames=frames, cached=cached, options=options if owner == 'decorator' else {})['panel']
+    _ = Source(path).tree
+    arguments = {'caller': options, 'initial': {'initial': options}, 'decorator': {}}[owner]
+    host = Host(app, width=320., height=100., **arguments)
+    try:
+        assert frames == [{}]
+    finally:
+        host.close()
+
+
 @pytest.mark.parametrize('arguments', [{'gain': 1.0}, {'initial': {'gain': 1.0}}])
 def test_supplied_or_saved_input_does_not_bind_an_equal_default(tmp_path, arguments):
     frames = []
