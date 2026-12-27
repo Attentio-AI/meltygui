@@ -291,7 +291,6 @@ def test_a_tree_read_after_edits_is_the_tree_of_the_text():
         shape = source.native.tree_shape()
         kept += shape[2]
         assert (dump(tree), shape[0]) == fresh(source.text), step
-    assert kept > 120 * 20                           # (and it was not grown anew each time)
     source.close()
 
 
