@@ -617,6 +617,115 @@ def test_signed_style_font_stops_over_an_offset_and_explicit_answers(rules, type
     assert seen[-3:] == [24, 15, 22]
 
 
+def vertex_red(draw, i):
+    import ctypes
+    from meltygui import imgui
+    address = draw.vtx_buffer_data + i * imgui.VERTEX_SIZE + imgui.VERTEX_BUFFER_COL_OFFSET
+    return ctypes.c_ubyte.from_address(address).value
+
+
+@pytest.mark.parametrize('immediate', [True, False])
+def test_decoration_layers_use_the_mark_colour_and_leave_text_alone(immediate):
+    from editor_host import Host
+    from meltygui import gui, imgui
+
+    seen = []
+
+    def check(parent, delta):
+        seen.append((parent[0], delta[0]))
+        return parent + delta
+
+    colours = []
+
+    def shapes():
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(0, 0, 140, 80, (.2, .2, .2))
+        first = draw.vtx_buffer_size
+        draw.add_rect_filled(8, 5, 10, 55, (.4, .4, .4))
+        arrow = draw.vtx_buffer_size
+        draw.add_triangle_filled(20, 12, 30, 22, 20, 32, (.4, .4, .4, .5))
+        text = draw.vtx_buffer_size
+        draw.add_text(45, 10, (.4, .4, .4), 'A')
+        colours.extend(vertex_red(draw, i) for i in (first, arrow, text))
+
+    paint = shapes if immediate else gui(width=140, height=80)(shapes)
+
+    def app():
+        with style(background=.1), style(decoration=.1), style(background=.1, decoration=check):
+            paint()
+
+    host = Host(app)
+    try:
+        assert seen and seen[-1] == pytest.approx((.4, .3), abs=.005)
+        assert colours[-3:] == pytest.approx([179, 179, 153], abs=1)
+    finally:
+        host.close()
+
+
+def test_decoration_stops_and_removing_a_live_override():
+    from editor_host import Host
+    from meltygui import gui, imgui
+
+    class Look:
+        decoration = [.1, .2]
+
+    colours = []
+
+    @gui(width=150, height=80)
+    def panel():
+        draw = imgui.get_window_draw_list()
+        for start in (0, 20):
+            draw.add_rect_filled(start, 0, 150, 80, (.2, .2, .2))
+            draw.add_rect_filled(start, 4, start + 2, 60, (.4, .4, .4))
+            colours.append(vertex_red(draw, draw.vtx_buffer_size - 1))
+
+    def app():
+        with style(Look):
+            panel()
+
+    host = Host(app)
+    try:
+        assert colours == pytest.approx([128, 153], abs=1)
+        host.frame()
+        assert len(colours) == 2
+        Look.decoration = None
+        host.frame()
+        assert colours[2:] == [102, 102]
+    finally:
+        host.close()
+
+
+def test_decoration_follows_each_split_scope_during_replay():
+    from editor_host import Host
+    from meltygui import columns, gui, imgui, rows
+
+    layouts = []
+
+    @gui(width=320, height=220)
+    def panel():
+        with style(decoration=lambda: .8):
+            pair = columns(2)
+            layouts.append(pair)
+            with pair[0], style(decoration=lambda: .2):
+                rows(2)
+
+    host = Host(panel)
+    try:
+        for delta in (0, 30, -30):
+            if delta:
+                layouts[0].move(1, delta)
+                host.cache.flush()
+            with host.cache.capture_frame():
+                draw = imgui.get_window_draw_list()
+                first = draw.vtx_buffer_size
+                host.cache.geometry.paint(draw, (0, 0))
+                colours = [vertex_red(draw, i) for i in range(first, draw.vtx_buffer_size, 4)]
+                assert sorted(colours) == pytest.approx([51, 204], abs=1)
+        assert len(layouts) == 1
+    finally:
+        host.close()
+
+
 @pytest.mark.parametrize('immediate', [True, False])
 def test_font_color_only_layers_use_the_background_at_their_position(rules, immediate):
     from editor_host import Host

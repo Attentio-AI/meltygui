@@ -46,6 +46,7 @@ import sys
 import types
 import weakref
 from contextvars import ContextVar
+from functools import partial
 
 from meltygui.core.rendering import gui_prototype
 from meltygui.core.rendering.gui_prototype import _renderer_name, _window
@@ -54,7 +55,7 @@ from meltygui.core.runtime import dispatch
 from meltygui.core.styling import effect as effects, style_table
 from meltygui.core.styling.style_table import EMPTY, Table
 
-FILLS = ('background', 'radius', 'outline', 'font_color')         # folded by the binding, per shape
+FILLS = ('background', 'radius', 'outline', 'font_color', 'decoration')         # folded by the binding, per shape
 LETTERS = ('font_size', 'weight', 'font', 'level')  # carried by the binding's FontRun
 GIVEN = FILLS + ('margin',) + LETTERS + ('hierarchy', 'effect', 'inside', 'view')
 ABSENT = inspect.Parameter.empty                    # what a view is called with when no value is passed
@@ -139,7 +140,7 @@ def colour(value, alpha=0.0):
         return (value, value, value, alpha)
     if isinstance(value, tuple) and len(value) in (3, 4) and all(number(c) for c in value):
         return value if len(value) == 4 else (*value, alpha)
-    raise TypeError('A background or font_color takes a grey value, an RGB or RGBA tuple, a rule, or a list of these')
+    raise TypeError('A background, decoration or font_color takes a grey value, an RGB or RGBA tuple, a rule, or a list of these')
 
 
 def corners(value):
@@ -175,14 +176,8 @@ def channels(rule, convert):
     return kept(lambda parent, delta: rule(*[parent if name == 'parent' else delta for name in names]))
 
 
-def colours(value, level):
-    return _fills(value, level, colour)
-
-
-def _ink(value, level):
-    if isinstance(value, list) and not value:
-        raise TypeError('font_color needs at least one stop')
-    return colours(value, level)
+def colours(value, level, name='background'):
+    return _fills(value, level, colour, name)
 
 
 def _radius(value, level):
@@ -196,7 +191,7 @@ def _shift(amount):
     return rule
 
 
-def _fills(value, level, convert):
+def _fills(value, level, convert, name=None):
     """A literal offsets the original value. Only a rule can compound at each level."""
     if callable(value):
         named(value)
@@ -205,12 +200,12 @@ def _fills(value, level, convert):
         amount = convert(value)
         return amount if convert is _width else _shift(amount)
     if not value:
-        name = {corners: 'radius', colour: 'background', _width: 'outline'}[convert]
+        name = name or ('radius' if convert is corners else 'outline')
         raise TypeError(f'{name} needs at least one stop')
-    return _palette(tuple(channels(stop, convert) for stop in value), level, convert)
+    return _palette(tuple(channels(stop, convert) for stop in value), level, convert, keep_alpha=name == 'decoration')
 
 
-def _palette(stops, level, convert):
+def _palette(stops, level, convert, keep_alpha=False):
     step = channels(level, convert) if callable(level) else None
     last = len(stops) - 1
 
@@ -242,7 +237,7 @@ def _palette(stops, level, convert):
                 if None in value:
                     relative = parent + delta
                     value = tuple(relative[i] if c is None else c for i, c in enumerate(value))
-            return colour(value, 1.0) if convert is colour else corners(value)
+            return colour(value, _written[3] if keep_alpha else 1.0) if convert is colour else corners(value)
 
         left, right = components(low), components(answer(index + 1))
         if convert is _width or convert is float:
@@ -763,10 +758,10 @@ def entry(value):
 class Context:
     """The styles in force somewhere: `layers` outer first, and the `table` for the calls made
     there. `start` is where the layers that came into force at a view's own call begin (None: a
-    block, or a body). The rest is read off the layers once: `fills` (background, radius, outline
-    and font_color as ((layer id, entry), ...) each, or None), `spaces` the same for margins, `lettered` and
+    block, or a body). The rest is read off the layers once: `fills`, `ink` and `marks` hold
+    ((layer id, entry), ...) per property, `spaces` the same for margins, `lettered` and
     `hierarchy`. `steps` remembers what each kind of call runs under."""
-    __slots__ = ('layers', 'table', 'start', 'stamp', 'kids', 'steps', 'fills', 'ink', 'spaces', 'lettered', 'hierarchy',
+    __slots__ = ('layers', 'table', 'start', 'stamp', 'kids', 'steps', 'fills', 'ink', 'marks', 'spaces', 'lettered', 'hierarchy',
                  'effect', 'parent', 'fonts', 'letters', 'fixed_margin', 'fixed_items', '__weakref__')
 
     def __init__(self, layers, table, start=None, effect=None, parent=None):
@@ -782,12 +777,13 @@ class Context:
         self.steps = {}
         fills = tuple(tuple((one.id, entry(getattr(one, name))) for one in layers if getattr(one, name) is not None)
                       for name in FILLS)
-        self.ink = fills[3]
+        self.ink, self.marks = fills[3:]
         self.fills = fills[:3] if any(fills) else None
-        if self.ink and fills[0] and any(one.font_color is not None and one.background is None for one in layers):
-            # Keep a place in the fill's trail for a text rule between background changes.
+        if (self.ink or self.marks) and fills[0]:
+            # Keep the background at each foreground rule, even between two background changes.
             tones = tuple((one.id, entry(one.background) if one.background is not None else (0.,) * 4)
-                          for one in layers if one.background is not None or one.font_color is not None)
+                          for one in layers if one.background is not None or one.font_color is not None
+                          or one.decoration is not None)
             self.fills = tones, fills[1], fills[2]
         self.spaces = tuple((one.id, one.margin) for one in layers if one.margin is not None)
         # Numeric margins add the same offset to every item. Rules and stops
@@ -900,7 +896,8 @@ def read(values):
     inside = values.get('inside', MISSING)
     return layer({
         'background': given('background', colours, level), 'radius': given('radius', _radius, level),
-        'font_color': given('font_color', _ink, level),
+        'font_color': given('font_color', colours, level, 'font_color'),
+        'decoration': given('decoration', colours, level, 'decoration'),
         'outline': given('outline', stroke, level), 'margin': given('margin', spaced, level),
         'font_size': None if font_size is MISSING or font_size is None else _checked(sized, 'font_size', font_size),
         'weight': None if weight is MISSING or weight is None else _checked(sized, 'weight', weight),
@@ -917,6 +914,7 @@ class style:
     first: each works on what the one before made. `style(MyClass)` reads the keywords from the
     class each time it comes into force, so an assignment shows; explicit keywords win.
     A number offsets, a rule answers from `parent` and `delta`, a list gives one stop per level.
+    `decoration` colours marks such as lines and triangles. Its offsets adjust the mark itself.
     For `font_color` an offset is measured from the resolved background under the text.
     `inside` is a table {path: style} for the calls made under it, `view` (in a row) what draws
     the thing in place of the function the code called."""
@@ -1020,8 +1018,8 @@ def block(context, entered, other, opens):
     if ran is None:
         if opens and entered is not None and entered.rules:
             recheck(entered)
-        if entered is not None and (entered.lettered or entered.font_color is not None
-                                    or (entered.background is not None and context.ink)):
+        if entered is not None and (entered.lettered or entered.font_color is not None or entered.decoration is not None
+                                    or (entered.background is not None and (context.ink or context.marks))):
             loose(context, opens)
         return
     styles, scope, node = ran
@@ -1376,8 +1374,8 @@ def loose(context, opens, start=-1):
     face, level, at, given = letters(context, start)
     baked(binding)
     layers = context.fonts
-    if context.ink:
-        layers += (context.ink, context.fills[0])
+    if context.ink or context.marks:
+        layers += (context.ink, context.fills[0], context.marks)
     binding.open_style_font(None, None, given['font_size'] is not None, given['weight'] is not None, face, level,
                             given['font'] is not None, at is None and given['level'] is not None, at, layers)
 
@@ -1471,9 +1469,10 @@ def recorder(base):
                 self.styled = styled
                 self.told = context, tint
                 if fills is not None:
-                    if context.ink and above is not None and not above.context.ink:
-                        styles.text_ground(above.node)
-                    self.layers(*fills, font_color=context.ink)
+                    if (above is not None and (context.ink or context.marks)
+                            and not (above.context.ink or above.context.marks)):
+                        styles.record_fills(above.node)
+                    self.paint_layers(context)
                 elif styled:
                     self.layers((), (), ())
                 else:
@@ -1545,6 +1544,19 @@ def recorder(base):
                 return context.fixed_items
             return boxed(context.spaces, self.trail, self.spacing, self.styles().owner.imgui.forget_style)
 
+        def paint_layers(self, context, running=False):
+            if context.marks:
+                self.layers(*context.fills, running=running, font_color=context.ink, decoration=context.marks)
+            else:
+                self.layers(*context.fills, running=running, font_color=context.ink)
+
+        @property
+        def foreground(self):
+            """Preserve local overrides for drawing deferred until after a block closes."""
+            marks = NOW[0].marks
+            if marks and marks != self.context.marks:
+                return partial(self.styles().owner.imgui.core._foreground, decoration=marks)
+
         def block(self, context, entered, other, opens):
             """A block opens or closes in the body that is running: the binding is told what
             `entered` gives, as `context` has it now."""
@@ -1554,9 +1566,9 @@ def recorder(base):
             if opens and entered.rules:
                 self.opened = [*self.opened, entered]
             paints = (entered.background is not None or entered.radius is not None
-                      or entered.outline is not None or entered.font_color is not None)
-            if opens and entered.font_color is not None and not self.context.ink:
-                self.styles().text_ground(self.node)
+                      or entered.outline is not None or entered.font_color is not None or entered.decoration is not None)
+            if opens and (entered.font_color is not None or entered.decoration is not None):
+                self.styles().record_fills(self.node)
             elif paints or entered.effect is not None:
                 self.styles().painted.add(self.node)
             if paints or (entered.effect is not None and opens):
@@ -1564,7 +1576,7 @@ def recorder(base):
                 if fills is None:
                     self.layers((), (), (), running=True)
                 else:
-                    self.layers(*fills, running=True, font_color=context.ink)
+                    self.paint_layers(context, running=True)
             if entered.margin is not None:
                 spaces = context.spaces
                 if spaces and context.fixed_margin is None:
@@ -1898,7 +1910,7 @@ class Styles:
         if own is not None and given.rules:
             recheck(given)
         # An immediate root starts on a fresh ImGui stack. All inherited layers open here.
-        if root and (context.lettered or context.ink):
+        if root and (context.lettered or context.ink or context.marks):
             loose(context, True, start=0)
             self.rooted = True
         return True
@@ -1932,8 +1944,8 @@ class Styles:
             elif user != node and user not in owner.stack and user in owner.records:
                 owner.wake_next(user)
 
-    def text_ground(self, node):
-        """An ink rule can start after its background was drawn. Record earlier fills
+    def record_fills(self, node):
+        """A foreground rule can start after its background was drawn. Record earlier fills
         on the next run, including those behind transparent ancestors."""
         owner = self.owner
         while node and node not in self.painted:
@@ -1945,7 +1957,7 @@ class Styles:
                 self.late.add(node)
             elif not scope.styled:
                 owner.wake_next(node)
-            elif scope.context.ink:
+            elif scope.context.ink or scope.context.marks:
                 break
             node = owner.graph.parent(node)
 

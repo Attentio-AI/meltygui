@@ -106,6 +106,7 @@ gives 0.35. Returning a constant discards that relationship.
 | Property | Meaning in this engine |
 | --- | --- |
 | `background` | Adjust opaque fills. A grey or RGB offset preserves alpha. Rules use extended Rec. 2020 channels with an sRGB transfer curve. Keep the [HDR range](HDR_PORTABILITY.md). |
+| `decoration` | Adjust lines, triangles and other marks. Numbers and tuples offset their own color. |
 | `font_color` | Pin text to a signed offset from its styled background. A number offsets RGB equally. A tuple supplies individual channels. |
 | `radius` | One adjustment or a tuple of four corners clockwise from top left |
 | `outline` | Width of an existing rectangular outline. `lambda: 0` hides it. |
@@ -152,6 +153,30 @@ The optional dynamic contrast adjustment still runs at display time.
 
 In Style Studio, open **Dusk** and edit **font_color**. Remove the
 assignment in Python to inherit the previous rule.
+
+## Decoration
+
+```python
+with style(decoration=lambda: (0.82, 0.48, 0.58)):
+    left, right = columns(2)
+    with left:
+        draw_any(settings)
+    with right:
+        draw_tiles(tiles)
+```
+
+This makes the divider, disclosure triangles and tile grips pink. Put
+the style around the split itself to include its divider. An inner
+block can give a nested split its own color.
+
+Thin rectangles (under 4 px on either axis), strokes, triangles and
+translucent fills are marks. Text and glyph icons use `font_color`.
+A number or tuple adds to the incoming mark color. RGB offsets and
+rules returning RGB keep opacity, including the difference between idle
+and hovered grips. Supply RGBA to change opacity too.
+A rule receives the resolved fill under the mark as `parent` and
+the incoming difference as `delta`. Returning `parent + delta` keeps
+the default. A list follows the depth of the surrounding fills.
 
 ## Levels and margins
 
