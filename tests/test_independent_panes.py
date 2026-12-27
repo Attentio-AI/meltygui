@@ -296,6 +296,119 @@ def test_last_layout_retired_releases_automatic_attachment(cache):
 
 
 @pytest.mark.parametrize('make', [columns, rows])
+def test_split_follows_the_cursor_and_releases_the_gap(make):
+    from editor_host import Host
+    from meltygui import gui, imgui, style
+    from meltygui.rust import draw_editor
+
+    seen = []
+
+    @gui
+    def root(input_value: int):
+        for _ in range(input_value):
+            imgui.text('Should not overlap')
+        x, y = imgui.get_cursor_screen_pos()
+        with style(margin=0):
+            panes = make(2)
+            with panes[0]:
+                draw_editor('first line')
+        seen.append((panes, x, y, imgui.get_cursor_screen_pos().y))
+
+    host = Host(root, input_value=1, width=600, height=400, left=0, top=0)
+    try:
+        cache = host.cache
+        geometry = cache.geometry
+        editor, = [n for n, r in cache.records.items() if r[2] is draw_editor.__gui_definition__[0]]
+        for count in (1, 3, 0, 1):
+            host.frame(input_value=count)
+            panes, x, y, after = seen[-1]
+            assert geometry.layout_rect(panes) == (x, y, 600, 400 - y)
+            assert after == 400 + imgui.get_style().item_spacing.y
+            assert cache.graph.rect(editor) == geometry.cell_rect(panes, 0)
+            assert cache.graph.rect(editor)[:2] == (x + 4, y + 4)
+            if count:
+                assert not geometry.hit(300, y - 1)[1]
+                assert all(n != editor for n, *_ in cache.graph.hits(10, y - 1)[1])
+            assert geometry.hit(300, y + 1)[1] == [panes]
+            assert sum(panes.sizes()) == (600 if make is columns else 400 - y)
+        before = cache.executor.runs
+        host.frame()
+        assert cache.executor.runs == before
+    finally:
+        host.close()
+
+
+def test_split_follows_a_header_added_above_a_cached_panel():
+    from editor_host import Host
+    from meltygui import gui, imgui
+
+    @gui
+    def panel():
+        rows(2, padding=0)
+
+    @gui
+    def root(input_value: bool):
+        if input_value:
+            imgui.text('Heading')
+        with columns(2, padding=0)[1]:
+            panel()
+
+    host = Host(root, input_value=False, width=600, height=400, left=0, top=0)
+    try:
+        geometry = host.cache.geometry
+        host.cache.executor.end_frame()
+        for header in (True, False, True):
+            host.frame(input_value=header)
+            outer, inner = sorted(geometry.layouts.values(), key=lambda layout: layout.axis)
+            rect = geometry.cell_rect(outer, 1)
+            assert geometry.layout_rect(inner) == rect
+            assert rect[1] + rect[3] == 400
+            assert not host.cache.executor.end_frame()
+    finally:
+        host.close()
+
+
+def test_split_after_same_line_and_nested_header():
+    from editor_host import Host
+    from meltygui import gui, imgui
+    from meltygui.rust import draw_tabs
+
+    seen = []
+
+    @gui
+    def root():
+        imgui.dummy(90, 20)
+        imgui.same_line(spacing=10)
+        outer = columns(2, padding=0)
+        with outer[1]:
+            draw_tabs(options=('Code', 'GUI'))
+            cursor = imgui.get_cursor_screen_pos()
+            inner = rows(2, padding=0)
+            seen.append((outer, inner, cursor))
+
+    host = Host(root, width=600, height=400, left=0, top=0)
+    try:
+        geometry = host.cache.geometry
+        outer, inner, (x, y) = seen[-1]
+        assert geometry.layout_rect(outer) == (100, 0, 500, 400)
+        assert outer.sizes() == [250, 250]
+        assert x == 350 and y > 0
+        assert geometry.layout_rect(inner) == (x, y, 250, 400 - y)
+        # When the tabs wrap, the rows move down while the column divider
+        # is still held. Reverse before releasing it.
+        for at in (350, 536, 540, 400, 350):
+            host.frame((at, 180), True)
+            _, current, cursor = seen[-1]
+            assert geometry.gesture is not None
+            assert cursor.y > y if at > 500 else cursor.y == y
+            assert geometry.layout_rect(current) == (at, cursor.y, 600 - at, 400 - cursor.y)
+        host.frame((350, 180), False)
+        assert geometry.layout_rect(outer) == (100, 0, 500, 400)
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('make', [columns, rows])
 def test_pane_cursor_places_tabs_above_editor_and_reflows_on_drag(make):
     from editor_host import Host
     from meltygui import gui, imgui

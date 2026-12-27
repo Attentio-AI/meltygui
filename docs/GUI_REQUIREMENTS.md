@@ -14,6 +14,10 @@ contains open questions. A promising prototype alone does not settle them.
   with one click.
   This extends the 15 December decision to start with the caller and
   the 17 December decision to use the existing view engine.
+- **2026-12-27** — Start `columns()` and `rows()` at the current cursor.
+  A heading or menu above the split keeps its space, including during a
+  divider drag. This extends the pane flow decision below and supersedes
+  always starting a split at the enclosing view's origin.
 - **2026-12-27** — Draw controls directly in a column or row in call order.
   New lines return to the pane's left edge. Wrapped controls take their
   measured size and filling views take the space left in the pane.
@@ -307,6 +311,11 @@ contains open questions. A promising prototype alone does not settle them.
   charging the inherited margin again inside each view and inferring
   ordinary widget spacing from painted rectangles.
 
+- **2026-12-27** — Give marks their own `decoration` color rule, with the
+  same offsets, functions and stops as `background`. It covers disclosure
+  triangles, pane dividers and tile grips. This supersedes always keeping
+  their original color difference from the fill. Omitting the rule keeps
+  that behavior.
 - **2026-12-27** — Draw dividers and tile overlays in the foreground of
   the view that declared them. They follow the same rules as ordinary
   drawing in that view. This supersedes drawing them outside the view’s

@@ -105,7 +105,7 @@ class _Slot:
             # clipping at that outer edge to its final capture.
             if layout.owner in manager.anchored:
                 cross = 1 - layout.axis
-                if layout.wraps[cross] and layout.cross == manager.frames[layout.owner][1][cross]:
+                if layout.wraps[cross] and layout._bounds[cross] == manager.frames[layout.owner][1][cross]:
                     if cross:
                         bottom = UNBOUNDED
                     else:
@@ -159,8 +159,10 @@ class Layout:
     kept: bool = False
     children: dict = field(default_factory=dict)
     _remember: tuple | None = None
+    _bounds: tuple | None = None  # enclosing edges before the cursor advances
     _parent: tuple | None = None
     _cursor: object = None
+    _foreground: object = None
     _header = False     # the fixed row above a tile, without a draggable divider
 
     def __len__(self):
@@ -579,6 +581,48 @@ class GuiGeometry:
             node = self.bindings[node][0].owner
         return node
 
+    def _cursor_gap(self, owner, bounds):
+        """Space already used in the owner, or in the pane containing this split."""
+        if not self.cache.graphics or owner in self.tiles:
+            return 0., 0.
+        import meltygui_imgui as imgui
+        x, y = imgui.get_cursor_screen_pos()
+        # _Slot carries the active margin into each pane.
+        offset = getattr(imgui.core, '_margin_offset', None)
+        if offset:
+            dx, dy = offset()
+            x -= dx
+            y -= dy
+        padding = 0.
+        if self.cell_scope and self.cell_scope[0].owner == owner:
+            ox, oy = self.position(owner)
+            x -= self.axes[0].position(bounds[0][0]) - ox
+            y -= self.axes[1].position(bounds[1][0]) - oy
+            padding = self.cell_scope[0].padding
+        # A directly nested split shares the original edges. Ignore float32
+        # cursor rounding at fractional dividers.
+        return (0. if abs(x - padding) < .001 else max(0., x),
+                0. if abs(y - padding) < .001 else max(0., y))
+
+    def _constraints(self, layout, axis, cells, gap):
+        """Tie the start to the parent with a fixed gap. A wrapping header
+        can change that gap without replacing the dividers being dragged."""
+        graph = self.axes[axis]
+        near = layout._bounds[axis][0]
+        start = cells[0][0]
+        if start != near:
+            cells.append((near, start, gap, gap))
+        try:
+            changed = graph.replace_cells(layout.serial, cells)
+        except ValueError:
+            if not self.loosen(layout.owner, axis): raise
+            changed = graph.replace_cells(layout.serial, cells)
+        if changed:
+            self.snug.discard((self._frame_owner(layout.owner), axis))
+            if start != near:
+                graph.solve(start, graph.position(near) + gap, [near])
+        return changed
+
     def declare(self, keys, *, axis, key, sizes=None, mins=None, maxes=None, fixed=None, padding=4.):
         if not self.cache.stack:
             raise RuntimeError('rows/columns require a cached @gui owner')
@@ -613,10 +657,11 @@ class GuiGeometry:
             bounds = (along,outer.cross) if outer.axis==0 else (outer.cross,along)
         else:
             bounds = self.bounds(owner)
+        gap = self._cursor_gap(owner, bounds)
         pair, cross = bounds[axis], bounds[1-axis]
         graph = self.axes[axis]
         layout = self.layouts.get(identity)
-        if layout is None or layout.keys!=keys or (layout.edges[0],layout.edges[-1])!=pair:
+        if layout is None or layout.keys != keys or layout._bounds != bounds:
             if layout is not None:
                 self.remove_layout(identity)
                 # Refit a clipped root before seeding the replacement split
@@ -629,6 +674,7 @@ class GuiGeometry:
                         if graph.position(end)>limit:graph.solve(end,limit,[start])
             serial = self._id()
             a, b = map(graph.position,pair)
+            a += gap[axis]
             weights = values(sizes, None)
             explicit = sum(v for v in weights if v is not None)
             missing = sum(v is None for v in weights)
@@ -641,24 +687,37 @@ class GuiGeometry:
             at = a
             for index, width in enumerate(widths[:-1]):
                 at += width
-                edges.append(graph.edge(serial,str(keys[index]),at))
+                edges.append(graph.edge(serial, f'divider:{index}', at))
             edges.append(pair[1])
             layout = Layout(self,owner,identity,serial,axis,keys,edges,cross,float(padding),minima,maxima,
-                            children=_Tracked(self.changes))
+                            children=_Tracked(self.changes), _bounds=bounds)
             self.layouts[identity] = layout
             self.owner_layouts.setdefault(owner,set()).add(identity)
+        # Untouched axes still share the original edge, including nested tiles.
+        along_start = gap[axis] and layout.edges[0] == pair[0]
+        cross_start = gap[1-axis] and layout.cross == cross
+        if along_start or cross_start:
+            # A cached child frame may still be tied to the old near edge.
+            # Let bind reconnect it when this split first gains a header.
+            for child in layout.children:
+                if child in self.frames:
+                    self.bindings.pop(child, None)
+        if along_start:
+            start = graph.edge(layout.serial, 'start', graph.position(pair[0]) + gap[axis])
+            layout.edges = [start, *layout.edges[1:]]
+        if cross_start:
+            across = self.axes[1-axis]
+            start = across.edge(layout.serial, 'start', across.position(cross[0]) + gap[1-axis])
+            layout.cross = start, cross[1]
+        if layout.cross != cross:
+            self._constraints(layout, 1-axis, [(*layout.cross, 0., None)], gap[1-axis])
         cells = [(a,b,float(lo),None if hi is None else float(hi))
                  for a,b,lo,hi in zip(layout.edges,layout.edges[1:],minima,maxima)]
-        try:
-            changed = graph.replace_cells(layout.serial, cells)
-        except ValueError:
-            if not self.loosen(owner, axis):raise
-            changed = graph.replace_cells(layout.serial, cells)
-        if changed and self.snug:
-            self.snug.discard((self._frame_owner(owner), axis))     # a wrapping view is measured again
-        layout.cross, layout.padding = cross, float(padding)
+        changed = self._constraints(layout, axis, cells, gap[axis])
+        layout.padding = float(padding)
         layout.minima, layout.maxima, layout.raw, layout.kept = minima, maxima, False, False
         layout._parent = self.cell_scope
+        layout._foreground = getattr(self.cache.captures.get(owner), 'foreground', None)
         layout._cursor = None
         layout.children.clear()
         self.changes[0] += 1
@@ -852,7 +911,7 @@ class GuiGeometry:
         # spanning the surface still fill just the visible cross axis.
         if (self.native and self.native.hosted and self.native.mode=='walls'
                 and layout.owner in self.cache.root_ids
-                and layout.cross==self.frames[layout.owner][1][1-layout.axis]):
+                and layout._bounds[1-layout.axis]==self.frames[layout.owner][1][1-layout.axis]):
             d=min(d,self.native.last[1-layout.axis][1])
         x,y,w,h = (a,c,b-a,d-c) if layout.axis==0 else (c,a,d-c,b-a)
         p=layout.padding
@@ -1083,7 +1142,9 @@ class GuiGeometry:
             # The surface input adapter already removes native window movement.
             # Adding the moving OS origin again feeds our resize back into itself.
             pointer=tuple(drag_position)
-        if self.gesture and self.gesture['versions']!=tuple(g.stats()[2] for g in self.axes):
+        # A header wrapping vertically leaves a horizontal drag intact.
+        if self.gesture and any(self.gesture['versions'][axis] != self.axes[axis].stats()[2]
+                                for axis in self.gesture['targets']):
             self.end_gesture()
         if pressed and self.tiles and self.cache.imgui_input.corner is not None:
             self.claim = (True, False)
@@ -1250,7 +1311,8 @@ class GuiGeometry:
             x, y = x + shift[0], y + shift[1]
             px, py = self.projected_position(node)
             delta = x - px, y - py
-            with foreground(self.cache.captures.get(node), x, y) if foreground else nullcontext():
+            capture = self.cache.captures.get(node)
+            with foreground(capture, x, y) if foreground else nullcontext():
                 draw_list.push_clip_rect(clip[0]+origin[0],clip[1]+origin[1],clip[2]+origin[0],clip[3]+origin[1],True)
                 try:
                     for key in keys:
@@ -1259,10 +1321,11 @@ class GuiGeometry:
                         rx,ry,w,h=self.layout_rect(layout)
                         rx, ry = rx + delta[0], ry + delta[1]
                         left,top,right,bottom=(math.floor(v+.5) for v in (rx,ry,rx+w,ry+h))
-                        for edge in layout.edges[1:-1]:
-                            at = math.floor(self.axes[layout.axis].position(edge) + delta[layout.axis] + .5)
-                            if layout.axis==0:draw_list.add_rect_filled(at-1,top,at+1,bottom,0xFF777777)
-                            else:draw_list.add_rect_filled(left,at-1,right,at+1,0xFF777777)
+                        with layout._foreground(capture, x, y) if layout._foreground else nullcontext():
+                            for edge in layout.edges[1:-1]:
+                                at = math.floor(self.axes[layout.axis].position(edge) + delta[layout.axis] + .5)
+                                if layout.axis==0:draw_list.add_rect_filled(at-1,top,at+1,bottom,0xFF777777)
+                                else:draw_list.add_rect_filled(left,at-1,right,at+1,0xFF777777)
                     tiles = self.tiles.get(node)
                     if tiles is not None:
                         tiles.paint(draw_list, x, y)
@@ -1273,16 +1336,17 @@ class GuiGeometry:
         if layout is None:return
         self.owner_layouts[layout.owner].discard(identity)
         if not self.owner_layouts[layout.owner]:self.owner_layouts.pop(layout.owner)
-        if self.snug:self.snug.discard((self._frame_owner(layout.owner),layout.axis))
-        dependents=self.axes[layout.axis].remove(layout.serial)
-        for key,other in tuple(self.layouts.items()):
-            if other.serial in dependents:self.remove_layout(key)
-        # A layout of the other axis declared in one of this layout's cells spans
-        # between its dividers. They are retired now: it is declared anew with its owner.
-        retired=set(layout.edges[1:-1])
-        for key,other in tuple(self.layouts.items()):
-            if (key in self.layouts and other.owner==layout.owner and other.axis!=layout.axis
-                    and not retired.isdisjoint(other.cross)):
+        dependents = self.axes[layout.axis].remove(layout.serial)
+        cross = 1 - layout.axis
+        if layout.cross != layout._bounds[cross]:
+            dependents.extend(self.axes[cross].remove(layout.serial))
+            self.snug.discard((self._frame_owner(layout.owner), cross))
+        self.snug.discard((self._frame_owner(layout.owner), layout.axis))
+        # Directly nested splits can also borrow edges on their cross axis
+        # without registering any constraints there.
+        for key, other in tuple(self.layouts.items()):
+            if other.serial in dependents or (other.owner == layout.owner and other._parent
+                                             and other._parent[0] is layout):
                 self.remove_layout(key)
         for node,frame in tuple(self.frames.items()):
             if frame[0] in dependents:
@@ -1351,7 +1415,7 @@ def _panes(axis, keys, specs, key, sizes, mins, maxes, fixed, padding):
         # on the window, keyed by the declaring view's persistent identity.
         window = owner if owner in manager.windows else manager.holder(owner)
         state = cache.graph.state(window)
-        saved = state.get('meltygui.dividers')
+        saved = state._peek('meltygui.dividers')
         if saved is None:
             saved = {}
             state.configure({'meltygui.dividers': saved}, {}, {})
@@ -1359,7 +1423,7 @@ def _panes(axis, keys, specs, key, sizes, mins, maxes, fixed, padding):
         storage = saved, slot
         entry = saved.get(slot)
         if entry is None and window != owner:
-            previous = cache.graph.state(owner).get('meltygui.dividers')
+            previous = cache.graph.state(owner)._peek('meltygui.dividers')
             if previous and (axis, key) in previous:
                 entry = saved[slot] = previous[axis, key]
         if entry and entry[0] == keys:
