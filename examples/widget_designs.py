@@ -75,7 +75,7 @@ def run():
 MENUS = {"File": {"Recent": {path: path for path in FILES}}, "Run": {"Run again": run}}
 
 
-@os_window(width=488, height=300)
+# @os_window(width=488, height=300)
 def review():
     picked, command = draw_menu_bar(MENUS)
     if picked and isinstance(command, str):
