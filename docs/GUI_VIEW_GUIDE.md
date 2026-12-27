@@ -158,6 +158,7 @@ printable text. Its `frames` are the last 32 calls in caller order.
 Each `Frame` has a name, path, line, and read-only view of its locals.
 Snapshots bound container size and depth, show tensor metadata and
 describe other objects by type. Copy traceback excludes locals.
+
 ### File browser
 
 `changed, path = draw_file_browser()` lets the view keep the selection.
@@ -166,6 +167,12 @@ empty path the browser starts in the working directory. Use the folder
 name to jump to an ancestor and the circular arrow to read the folder again.
 Browsing leaves the selected file alone. Picking another file returns its
 absolute path, preserving a string or `pathlib.Path` input.
+
+The Favorites sidebar shows the GTK bookmarks shared by Nautilus and
+Nemo, in their saved order. Drag the divider to resize it. Refresh or
+open another folder to pick up changes. If there are no bookmarks the
+file list uses the full width. For network favorites, **Connect** asks
+GIO to mount the location. File picks still return a local filesystem path.
 
 ### Tabs
 

@@ -163,7 +163,8 @@ def draw_error(input_value: Failure = None, expanded=False, *, name: str = ..., 
 
 def draw_file_browser(input_value: str | Path = '', *, directory: Directory = ..., location=('', ''), name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., on_scroll: Callable[[float], bool] | None = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
     """Pick a file. Start in the given folder, a file's parent or the working directory.
-    Browsing keeps the current selection. A new file returns an absolute str or Path matching the input."""
+    Favorites follow the desktop's GTK bookmarks. Browsing keeps the current selection.
+    A new file returns an absolute str or Path matching the input."""
 
 
 def draw_float(input_value: float = ..., editable=True, field=None, start=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., on_scroll: Callable[[float], bool] | None = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:

@@ -8,7 +8,8 @@ contains open questions. A promising prototype alone does not settle them.
 ## What belongs in a view
 
 - **2026-12-27** — Build the file browser as a plain `@gui` view.
-  This applies the 15 December decision to start with the caller and
+  Its Favorites sidebar reads the bookmarks shared by Nautilus and Nemo.
+  This extends the 15 December decision to start with the caller and
   the 17 December decision to use the existing view engine.
 - **2026-12-27** — Draw controls directly in a column or row in call order.
   New lines return to the pane's left edge. Wrapped controls take their
@@ -135,6 +136,12 @@ contains open questions. A promising prototype alone does not settle them.
   vertical scrolling. This supersedes the explicit `cache.watch` step
   of the 22 December [Pair](DIFF_PAIR.md) decision. Keep
   `draw_diff(before, after)` and its replaceable marker.
+
+- **2026-12-27** — Add up wheel movement on each axis between frames.
+  Scroll views and `on_scroll` use 80 logical pixels per wheel unit,
+  including sideways scrolling in the editor. This supersedes the
+  40-pixel step and keeping only the last event. Keep the system wheel
+  multiplier and deliver raw steps to controls that ask for them.
 
 - **2026-11-06 to 2026-11-17** — Identity comes from the parent, view and
   stable key, name or ordinal. Avoid deriving it from the input or source
