@@ -7,6 +7,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
+- **2026-12-27** — Draw controls directly in a column or row in call order.
+  New lines return to the pane's left edge. Wrapped controls take their
+  measured size and filling views take the space left in the pane.
+  This extends the 22 December pane decision and supersedes assigning
+  the entire pane to every child.
 - **2026-12-23** — [Write client code for where MeltyGUI is going](DESIGN.md#start-with-the-interfaces).
   A source-backed control edits the author's Python file directly. Use the
   desired call to expose gaps in the framework. App code need not supply
@@ -186,6 +191,9 @@ contains open questions. A promising prototype alone does not settle them.
   I/O and the tree. Use `draw_editor(source)` and `draw_any(source)`.
   Direct indexing and held branches must update cached readers. This
   supersedes requiring `source.tree`. The tree is still available.
+- **2026-12-27** — `draw_any` should show an RGBA `background` as a color
+  chip that opens the picker with alpha. This supersedes RGB-only
+  detection for color tuples.
 - **2026-12-24** — Show class assignments as `Source(cls)` does, including
   inline lambda text and calls inside containers. Keep the class's save
   policy. This supersedes the separate lambda layout for class fields

@@ -924,7 +924,7 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     return True, type(input_value)(color)
 
 
-@is_default_for(Shaped(tuple, (3,), float))
+@is_default_for(Shaped(tuple, (3,), float), Shaped(tuple, (4,), float))
 @gui(cursor=mouse_cursor.HAND, height=None)
 def draw_color(input_value: tuple, selector=HDR, headroom=PEAK, hardware_max=None, sdr_white_max=None, editable=True,
                width=0.0, height=0.0, canvas=None, event=None):

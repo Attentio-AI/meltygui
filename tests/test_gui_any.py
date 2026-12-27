@@ -44,6 +44,15 @@ def test_built_in_views_by_type():
     assert default_for(object()) is value_view.draw_value
 
 
+def test_rgb_and_rgba_use_the_picker():
+    from meltygui.view.common.color_picker_view import draw_color
+
+    rgba = (0.153, 0.045, 0.119, 0.18)
+    assert default_for(rgba[:3]) is draw_color
+    assert default_for(rgba, 'background') is draw_color
+    assert default_for((0, 0, 0, 0), 'margin') is dict_view.draw_collection
+
+
 def test_subclass_goes_to_its_nearest_registered_base(registry):
     class Level(int):
         pass

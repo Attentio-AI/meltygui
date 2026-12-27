@@ -60,11 +60,11 @@ branch follows its key path across edits. Reads subscribe cached views.
 Use the editor to add, rename or remove a statement. Assignment to
 a missing key raises `KeyError`.
 
-Literal tuples stay Python tuples. A three-float color gets the regular
-picker. Replace the tuple to edit it. Containers and calls can expose
-branches. Other expressions can appear as code. `source.tree` exposes
-branch details such as `kind`, `span` and `plain()`. `scope.key_path` locates
-the scope. `scope.file` is its full document.
+Literal tuples stay Python tuples. RGB and RGBA tuples with at least
+one float get the regular picker. Replace the tuple to edit it.
+Containers and calls can expose branches. Other expressions can appear
+as code. `source.tree` exposes branch details such as `kind`, `span` and
+`plain()`. `scope.key_path` locates the scope. `scope.file` is its full document.
 
 ## What gets written
 

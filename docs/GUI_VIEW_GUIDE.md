@@ -106,8 +106,9 @@ expressions within an app.
 
 `draw_any` chooses a view by name, shape or type. Use `@is_default_for(...)`
 above `@gui` to register a default. See [the dispatcher](../meltygui/core/rendering/gui_any.py)
-and [value views](../meltygui/view/common/value_view.py). A tuple of three
-floats can draw as a color. Keep the default [HDR picker](HDR_PORTABILITY.md).
+and [value views](../meltygui/view/common/value_view.py). Numeric RGB and
+RGBA tuples with at least one float get a color chip. Keep the default
+[HDR picker](HDR_PORTABILITY.md).
 
 Class assignments in `draw_any(StylePresets)` use the same rows as
 `Source(StylePresets)`. Edit a lambda inline. For a tuple of effects,
