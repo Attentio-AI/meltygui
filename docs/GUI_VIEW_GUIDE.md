@@ -163,8 +163,9 @@ describe other objects by type. Copy traceback excludes locals.
 
 `changed, path = draw_file_browser()` lets the view keep the selection.
 Pass a folder to start there or a file to show it in its folder. With an
-empty path the browser starts in the working directory. Use the folder
-name to jump to an ancestor and the circular arrow to read the folder again.
+empty path the browser starts in the working directory. Double-click a folder
+in the list to enter it. Click once to pick a file or visit a favorite.
+Use the folder name to jump to an ancestor and the circular arrow to refresh.
 Browsing leaves the selected file alone. Picking another file returns its
 absolute path, preserving a string or `pathlib.Path` input.
 

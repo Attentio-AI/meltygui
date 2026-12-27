@@ -37,8 +37,8 @@ def _navigation(input_value: str, parents: dict):
 
 
 @style(background=0.06)
-@gui(scroll=True)
-def _files(input_value: tuple, listing, height, event, canvas, scroll_offset=(0, 0)):
+@gui(scroll=True, no_save=('last_press',))
+def _files(input_value: tuple, listing, height, event, canvas, draw_state, scroll_offset=(0, 0), last_press=None):
     event.scrolled()
     entries = listing.entries
     if not entries:
@@ -56,10 +56,12 @@ def _files(input_value: tuple, listing, height, event, canvas, scroll_offset=(0,
         entry = entries[i]
         name, is_folder = entry
         label = f'  {name}' if is_folder else f'  {name}'
-        pressed, _ = draw_tab(label, key=name, selected=entry == input_value,
-                              width=None, height=pitch, top=i * pitch)
+        pressed, _, tab = draw_tab(label, key=name, selected=entry == input_value,
+                                   width=None, height=pitch, top=i * pitch, return_extras=True)
         if pressed:
-            picked = entry
+            draw_state.last_press = entry
+            if not is_folder or (tab.event.clicks == 2 and last_press == entry):
+                picked = entry
     return picked != input_value, picked
 
 
@@ -87,7 +89,7 @@ def draw_file_browser(input_value: str | Path = '', *, directory: Directory, loc
     if listing.favorites:
         sidebar, main = columns(192, ..., mins=(192, 216) if width is None else (72, 160))
         with sidebar:
-            imgui.align_text_to_frame_padding()
+            # imgui.align_text_to_frame_padding()
             imgui.text('    Favorites')
             moved, favorite = _favorites(active, favorites=listing.favorites, width=width, height=height)
             if moved:

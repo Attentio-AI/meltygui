@@ -9,6 +9,8 @@ contains open questions. A promising prototype alone does not settle them.
 
 - **2026-12-27** — Build the file browser as a plain `@gui` view.
   Its Favorites sidebar reads the bookmarks shared by Nautilus and Nemo.
+  Double-click a folder in the file list to enter it. This supersedes
+  single-click navigation in the list. Files and Favorites keep one click.
   This extends the 15 December decision to start with the caller and
   the 17 December decision to use the existing view engine.
 - **2026-12-27** — Draw controls directly in a column or row in call order.
