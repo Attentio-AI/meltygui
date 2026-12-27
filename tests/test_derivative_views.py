@@ -63,3 +63,79 @@ def test_draw_any_in_decorated_view_keeps_the_callers_inputs(tmp_path, floating)
     finally:
         host.close()
         flush()
+
+
+@pytest.mark.parametrize(('cached', 'floating'), [(True, False), (True, True), (False, False)])
+def test_window_default_and_shadowed_names_stay_editable(tmp_path, cached, floating):
+    frames = []
+    path = tmp_path / 'editor.py'
+    app = scene(path, """
+        from meltygui import gui
+        from meltygui.rust import draw_any
+
+        @gui
+        def draw_cool_graph(some_input=1.0):
+            factor_one = 116.2914 * some_input
+            factor_two = 358.582317868431 * some_input
+            deltas = derivatives()
+            draw_any(deltas)
+            frames.append(dict(deltas))
+
+        @gui(use_cache=cached)
+        def editor_window(some_input=1):
+            factor_one = 116.2914 * some_input
+            factor_two = 358.582317868431 * some_input
+            draw_cool_graph(factor_one, melty_window=floating)
+    """, frames=frames, cached=cached, floating=floating)['editor_window']
+    file = Source(path).file
+    before = file.text
+    _ = file.tree
+    host = Host(app, width=640., height=300.)
+    try:
+        first = frames[-1]
+        assert first == {
+            'some_input': 116.2914,
+            'factor_one': 116.2914 * 116.2914,
+            'factor_two': 358.582317868431 * 116.2914,
+            'editor_window.factor_one': 116.2914,
+            'editor_window.some_input': 1,
+        }
+        cache = host.cache
+        row, = (n for n, record in cache.records.items() if record[2].__name__ == 'draw_int')
+        x, y = cache.position(row)
+        host.frame((x + 32, y + 8), True)
+        host.frame((x + 52, y + 8), True)
+        host.frame((x + 72, y + 8), True)
+        host.frame((x + 72, y + 8), False)
+        host.frame()
+        last = frames[-1]
+        assert last.keys() == first.keys()
+        edited = last['editor_window.some_input']
+        assert edited > 1
+        assert last['some_input'] == last['editor_window.factor_one'] == 116.2914 * edited
+        assert last['factor_two'] == 358.582317868431 * last['some_input']
+        assert file.text == before.replace('editor_window(some_input=1)', f'editor_window(some_input={edited})')
+    finally:
+        host.close()
+        flush()
+
+
+@pytest.mark.parametrize('arguments', [{'gain': 1.0}, {'initial': {'gain': 1.0}}])
+def test_supplied_or_saved_input_does_not_bind_an_equal_default(tmp_path, arguments):
+    frames = []
+    path = tmp_path / 'override.py'
+    app = scene(path, """
+        from meltygui import gui
+
+        @gui
+        def panel(gain=1.0):
+            bias = 2.0
+            total = gain + bias
+            frames.append(dict(derivatives()))
+    """, frames=frames)['panel']
+    _ = Source(path).tree
+    host = Host(app, width=320., height=100., **arguments)
+    try:
+        assert frames == [{'bias': 2.0}]
+    finally:
+        host.close()

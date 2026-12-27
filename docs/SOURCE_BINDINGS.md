@@ -22,6 +22,10 @@ Run `.venv/bin/python examples/derivatives_plan.py` to try this on a disposable 
 
 Inside a view, use `draw_any(derivatives())` from `meltygui.rust`. The rows for `scale` and `some_value` edit the same literal. The view keeps those bindings during a drag. Existing Python locals keep their values until the edited code runs.
 
+An omitted numeric argument can be edited at its literal default in the function signature. A supplied argument takes precedence even when it has the same value. An input taken from saved view state has no default to edit through this mapping.
+
+The nearest scope keeps the short name. If both the inspected function and its caller `editor_window` use `some_input`, use `source.some_input` for the local and `source["editor_window.some_input"]` for the caller. Only caller names used by the calculation appear.
+
 Discovery follows straight-line scalar arithmetic and direct calls in Python bytecode. It skips calculations it cannot trace, including ambiguous branches and results from opaque calls. While a file loads, some or all rows can be absent.
 
 ## Explicit bindings

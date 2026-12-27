@@ -113,6 +113,91 @@ def test_chain_across_files_and_keyword_order(tmp_path):
     assert 'côté = 40.0' in (tmp_path / 'app.py').read_text()
 
 
+def test_omitted_inputs_use_numeric_defaults_only(tmp_path):
+    path = tmp_path / 'defaults.py'
+    calls = scene(path, """
+        def measure(amount=2.0, /, *, gain=-3.0):
+            total = amount * gain
+            return derivatives()
+
+        def omitted():
+            return measure()
+
+        def explicit():
+            value = 2.0
+            return measure(value, gain=-3.0)
+
+        def unknown():
+            return measure(float('2.0'), gain=-3.0)
+    """)
+    before = path.read_text()
+    try:
+        assert 'amount' not in calls['unknown']()
+        supplied = calls['explicit']()
+        supplied.amount = 4.0
+        assert supplied.value == 4.0
+        defaults = calls['omitted']()
+        assert dict(defaults) == {'amount': 2., 'gain': -3., 'total': -6.}
+        defaults.gain = -5.
+        assert defaults.total == -10.
+    finally:
+        flush()
+    assert path.read_text() == before.replace('value = 2.0', 'value = 4.0').replace('*, gain=-3.0', '*, gain=-5.0')
+
+
+def test_omitted_argument_at_a_guarded_entry_point(tmp_path):
+    data = scene(tmp_path / 'guard.py', """
+        def inspect_gain(gain=2.0):
+            return derivatives()
+        if enabled:
+            result = inspect_gain()
+    """, enabled=True)
+    assert dict(data['result']) == {'gain': 2.0}
+
+
+def test_same_named_definitions_never_edit_each_others_defaults(tmp_path):
+    path = tmp_path / 'two_defs.py'
+    call = scene(path, """
+        def scale(gain=2.0):
+            return derivatives()
+
+        def scale(gain=2.0):
+            return derivatives()
+
+        def call():
+            return scale()
+    """)['call']
+    before = path.read_text()
+    source = call()
+    source.gain = 3.
+    flush()
+    first, _, rest = before.rpartition('gain=2.0')
+    assert path.read_text() == first + 'gain=3.0' + rest
+
+
+def test_caller_collisions_use_function_names(tmp_path):
+    path = tmp_path / 'names.py'
+    app = scene(path, """
+        def graph(some_input):
+            factor_one = 3 * some_input
+            return derivatives()
+
+        def editor_window():
+            some_input = 2.0
+            factor_one = 1.0 * some_input
+            return graph(factor_one)
+    """)['editor_window']
+    values = app()
+    assert dict(values) == {
+        'some_input': 2., 'factor_one': 6.,
+        'editor_window.some_input': 2., 'editor_window.factor_one': 2.,
+    }
+    values['editor_window.some_input'] = 4.
+    assert values.some_input == values['editor_window.factor_one'] == 4.
+    assert values.factor_one == 12.
+    flush()
+
+
 def test_no_replay_or_guessing(tmp_path):
     scene_data = scene(tmp_path / 'opaque.py', """
         calls = []

@@ -9,9 +9,10 @@ from typing import NamedTuple
 from weakref import WeakValueDictionary
 
 from meltygui import Expression, Source
-from meltygui.core.rendering.gui_prototype import _window
+from meltygui.core.rendering.gui_prototype import ABSENT, FILLED, _window
 from meltygui.core.runtime import dispatch
 from meltygui.model.source_file_model import opened
+from meltygui.model.tree_model import keys_of
 
 _document = lru_cache(maxsize=128)(opened)
 # While draw_any holds a binding, follow Source's edits to its span across frames.
@@ -23,17 +24,42 @@ class _Literal(NamedTuple):
     end: tuple
     value: int | float
 
-    def bind(self, code):
-        path = code.co_filename
-        owner = _document(path) if path.startswith('/') else code
-        if _window.get() is None:
-            return Source(owner, self.start, self.end, self.value)
-        key = code, path, self
-        field = _view_sites.get(key)
+
+def _default(document, code, name):
+    """Use the live definition's parameter branch, including Source's repeated-name suffix."""
+    root = document.tree
+    definition = root.tree.under(keys_of(code.co_qualname))
+    span = definition.span
+    first = code.co_firstlineno  # Includes decorators.
+    body = next((line for _, _, line in code.co_lines() if line and line > first), first)
+    if span and first <= span[0] + 1 <= body:
+        return Source(document, (*definition.path, 'parameters', name))
+
+
+def _site(code, site, value):
+    path = code.co_filename
+    if path.startswith('<'):
+        return None
+    window = _window.get()
+    key = code, path, site, value
+    try:
+        field = _view_sites.get(key) if window is not None else None
         if field is None:
-            field = _view_sites[key] = Source(owner, self.start, self.end, self.value)
-        _ = field.value  # Subscribe the view and reject edits over the literal.
+            document = _document(path)
+            if isinstance(site, _Literal):
+                field = Source(document, site.start, site.end, value)
+            else:
+                field = _default(document, code, site)
+                written = field.value if field is not None else None
+                if type(written) is not type(value) or written != value:
+                    return None
+            if window is not None:
+                _view_sites[key] = field
+        if window is not None:
+            _ = field.value  # Subscribe the view and reject edits over the literal.
         return field
+    except (LookupError, TypeError, ValueError):
+        return None  # Still loading, no longer current or not a numeric literal.
 
 
 class _Calculation(NamedTuple):
@@ -81,8 +107,11 @@ def _plan(code, here):
             break
         op, arg = inst.opname, inst.argval
         if inst.is_jump_target or inst.opcode in dis.hasjrel or inst.opcode in dis.hasjabs:
-            # The frame cannot tell us which assignments ran after a branch.
-            return dict.fromkeys(params), None
+            # A branch obscures earlier assignments, but we can still tell
+            # which arguments the active call supplied after the jump.
+            stores = None
+            stack.clear()
+            keywords = ()
         call = None
         if op in ('LOAD_FAST', 'LOAD_FAST_CHECK', 'LOAD_DEREF', 'LOAD_GLOBAL', 'LOAD_NAME'):
             stack.append(arg)
@@ -94,7 +123,8 @@ def _plan(code, here):
                 stack.append(None)
         elif op in ('STORE_FAST', 'STORE_DEREF', 'STORE_NAME'):
             term = stack.pop() if stack else None
-            stores[arg] = None if arg in stores or arg in params else term
+            if stores is not None:
+                stores[arg] = None if arg in stores or arg in params else term
         elif op == 'BINARY_OP' and len(stack) >= 2:
             b, a = stack.pop(), stack.pop()
             symbol = inst.argrepr
@@ -120,7 +150,7 @@ def _plan(code, here):
             keywords = ()
         elif op not in ('PRECALL', 'PUSH_NULL', 'UNARY_POSITIVE', 'EXTENDED_ARG', 'NOP'):
             stack.clear()
-    return stores, call
+    return (stores if stores is not None else dict.fromkeys(params)), call
 
 
 class _Scope:
@@ -163,6 +193,34 @@ class _Scope:
                 if key in keywords:
                     self.inputs[key] = keywords[key]
 
+    def omitted(self, name):
+        """A window can receive a value or keep its own override without a Python call site."""
+        code = self.code
+        if name not in code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]:
+            return False
+        window = _window.get()
+        if window is None:
+            return self.caller is not None
+        cache = window.cache
+        for node in reversed(cache.stack):
+            if dispatch.code(cache.records[node][2]) is code:
+                _, _, overrides = cache.states[node].save_state()
+                if name in overrides:
+                    return False
+                first, arguments = cache.invocations[node]
+                break
+        else:
+            # Immediate views have no retained invocation. Their wrapper is still active.
+            frame = self.frame.f_back
+            if frame is None or frame.f_globals.get('__name__') != 'meltygui.core.rendering.gui_prototype':
+                return self.caller is not None
+            call = frame.f_locals
+            if 'input_value' not in call or 'kwargs' not in call:
+                return False
+            first, arguments = call['input_value'], call['kwargs']
+        return (name not in FILLED and name not in arguments
+                and (name != code.co_varnames[0] or first is ABSENT))
+
     def named(self, name):
         if name in self.fields:
             return self.fields[name]
@@ -175,9 +233,12 @@ class _Scope:
         else:
             if self.inputs is None:
                 self.arguments()
-            if name not in self.inputs:
+            if name in self.inputs:
+                field, original = self.caller.bind(self.inputs[name])
+            elif self.omitted(name):
+                field, original = _site(self.code, name, value), value
+            else:
                 return None
-            field, original = self.caller.bind(self.inputs[name])
         if original == value:
             self.fields[name] = field
         return self.fields[name]
@@ -187,10 +248,7 @@ class _Scope:
         if isinstance(term, str):
             return self.named(term), self.locals.get(term)
         if isinstance(term, _Literal):
-            try:
-                return term.bind(self.code), term.value
-            except (ValueError, LookupError):
-                return None, None
+            return _site(self.code, term, term.value), term.value
         if isinstance(term, _Calculation):
             inputs, values = {}, {}
             for key, item in term.inputs.items():
@@ -212,7 +270,14 @@ def derivatives():
     fields = {}
     while scope:
         for name, field in scope.fields.items():
-            if field is not None:
-                fields.setdefault(name, field)
+            if field is None:
+                continue
+            if name in fields:
+                qualified = name = f'{scope.code.co_name}.{name}'
+                index = 1
+                while name in fields:
+                    name = f'{qualified}#{index}'
+                    index += 1
+            fields[name] = field
         scope = scope.caller
     return Source(fields)
