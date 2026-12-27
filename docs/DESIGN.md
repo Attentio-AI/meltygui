@@ -158,6 +158,79 @@ On the next frame, `mixer` reads 0.6 and `bar` draws 120 pixels.
 Drag back to 0.5 and the next frame shows 100 again. The upper bar
 stays at 100 throughout.
 
+### Edit a result through a chosen input
+
+**Current direction, 26 December 2026.** Right-click the lower bar and
+ask for 120 pixels. You choose whether to change its gain or the scale
+shared by both bars. In either case the slider measures pixels. Equal
+movements of the slider should move the bar's edge equal distances.
+
+#### What the inspector receives
+
+The scope experiment returned a dictionary of inputs, values and
+derivatives. The next step is to return the original calculation as
+[`Source`](NATIVE_EDITOR.md#read-and-edit-properties), with the values
+and derivatives of this particular call available alongside it. The
+inspector can use the same expression you see in the editor. The two
+calls to `bar` share a definition and have their own arguments.
+
+Give the same two bars a nonlinear width and calculate the right edge.
+
+```python
+width = 400 * gain ** 2
+right = start + width
+```
+
+You can ask how `width` changes with `gain`, then how `right` changes
+with `width`. A local can be the result of one question and the input
+to the next. Include arguments, named constants and individual numeric
+literals where practical. Two occurrences of `400` can be edited
+separately. Two uses of the same `scale` definition share that edit.
+
+This is the intended use of the scope query, with provisional names.
+
+```python
+draw_inspector(derivatives())
+```
+
+The query belongs in the scope being inspected. It should also work in
+ordinary Python without a window. Keep click handling and instrumentation
+separate from this part of the implementation.
+
+#### How the slider uses the calculation
+
+Start both gains at 0.5. Each bar is 100 pixels wide. Try the same
+drag twice. First change only `levels["right"]`. Then start over and
+change only the shared literal `400`.
+
+| Requested width | Right gain at fixed coefficient | Shared coefficient at fixed gain |
+| ---: | ---: | ---: |
+| 100 px | 0.50000 | 400 |
+| 120 px | 0.54772 | 480 |
+| 140 px | 0.59161 | 560 |
+
+Through the right gain, the upper bar stays at 100 pixels. Through the
+shared coefficient, both bars move together. Reverse the drag to 100
+and the chosen input should return to its starting value.
+
+At gain 0.5 the slope is 400 pixels per unit of gain. A 20-pixel move
+suggests adding `20 / 400` to the gain. That gives 0.55, which produces
+121 pixels. The inspector needs to ask **what would the width and slope
+be at this candidate gain?** It can then refine the estimate using the
+same expression. The slope at the start of the drag alone is insufficient.
+
+Try candidates without changing the model, writing source or running the
+drawing again. Apply the chosen edit through its existing owner and
+[keep its persistence policy](NATIVE_EDITOR.md#what-gets-written).
+The next frame draws the result. The slider can work with numerical
+answers alone. Generating source for the derivative or finding a
+symbolic inverse can wait.
+
+Keep an unknown derivative distinct from a known zero. At zero gain
+the slope vanishes, yet increasing the gain still widens the bar.
+How to handle that point and choose between two possible gains remains
+[open for experiment](EXPERIMENT_IDEAS.md#edit-a-running-design).
+
 ## Build the house before painting the mailbox
 
 Build the simplest version that lets someone perform the whole task. For

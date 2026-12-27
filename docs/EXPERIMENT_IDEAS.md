@@ -14,11 +14,21 @@ want to adjust without leaving the result? Keep the
 
 ## Edit a running design
 
+- **Explore the [result slider](DESIGN.md#edit-a-result-through-a-chosen-input).**
+  Start with the calculation alone. Can the same `Source` show the
+  expression and answer questions about its value and slope at several
+  gains while the drawing stays untouched? Then try the 100, 120, 140
+  pixel drag and reverse it through each input in turn.
+- **Find the way back.** With `width = 400 * gain ** 2`, start at
+  `gain = -0.5`, drag to zero width and reverse. Both signs can give
+  the requested width, and the slope at zero vanishes. What keeps the
+  gesture reversible? What should the inspector show when a clamp or an
+  unsupported operation prevents an exact answer?
 - **Open the inspection menu.** Right-click each of the [two equal
   bars](DESIGN.md#inspect-a-drawing-while-it-runs) in turn. Break where
   the drawing requests the menu. Can you see the corresponding call
-  in `mixer` and the live locals in `bar` each time? Stop here before
-  adding input discovery, differentiation or editing.
+  in `mixer` and the live locals in `bar` each time? This isolates the
+  opening gesture from input discovery, differentiation and editing.
 - **Drag inside the live call.** Once opening works, put the breakpoint
   in the inspector's drag handler. Can you still see the lower bar's
   callers inline and through `melty_window=True`? Look for the new width

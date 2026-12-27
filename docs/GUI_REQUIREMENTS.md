@@ -76,6 +76,14 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-26** — [Edit a result through a chosen input](DESIGN.md#edit-a-result-through-a-chosen-input).
+  Return the original expression as `Source` with access to this call's
+  values and derivatives. Let the inspector evaluate both at candidate
+  inputs without rerunning the drawing or applying trial edits. The
+  person chooses which input changes and drags in units of the result.
+  This supersedes the scope prototype's dictionary of numbers as the
+  final interface. The Python API is open. Generating symbolic derivative
+  code can wait.
 - **2026-12-26** — The first use for differentiation in the inspector
   is a slider that moves the result linearly. For `width = 400 * gain ** 2`,
   equal slider steps should take the bar from 100 to 120 to 140 pixels
