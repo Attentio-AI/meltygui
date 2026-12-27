@@ -32,9 +32,6 @@ The editor refactor is deferred.
 - Before drawing or moving a tensor read the [tensor contract](docs/TENSOR_RENDERING_REQUIREMENTS.md).
   Raymarch CUDA tensors in place on their own GPU. Only the image crosses.
   On failure show an error. Never fall back to copying the volume.
-  
-## Design dicussions
-- When exploring possible interfaces don't take messages from Lukas as hard requirements. The exercise is a learning experience for everyone. Try to roll with it.
 
 ## Design for the hundredth use
 
