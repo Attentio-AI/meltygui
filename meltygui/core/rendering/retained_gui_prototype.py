@@ -1076,6 +1076,11 @@ class RetainedGui:
             # parent's packet needs its children's textures even outside the
             # ancestor viewport. Unmeasured auto-height tiles need one capture
             # before culling.
+            # Rows newly exposed by a wrapping viewport normally run after
+            # measurement. Live inspection needs them while the caller is here.
+            if (dirty and flags & 4 and not visible and self._inspected and self.hosted
+                    and self.invocations[parent][1]['height'] is None and self._needs_callers(node)):
+                visible = True
             if (dirty and not pending and node not in geometry.frozen and not self.later.get(node)
                     and (not flags & 4 or (auto_height and node not in self.backgrounds) or visible)):
                 self._execute(node, independent=False)

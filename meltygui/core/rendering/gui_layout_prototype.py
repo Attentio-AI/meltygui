@@ -93,7 +93,11 @@ class _Slot:
             import meltygui_imgui as imgui
             self.cursor = imgui.get_cursor_screen_pos()
             ox, oy = manager.position(layout.owner)
-            imgui.set_cursor_screen_pos((x-ox, y-oy))
+            # Setting the pane origin replaces the caller's cursor. Carry
+            # its active margin with it, leaving the pane clip where it is.
+            offset = getattr(imgui.core, '_margin_offset', None)
+            dx, dy = offset() if offset else (0., 0.)
+            imgui.set_cursor_screen_pos((x-ox+dx, y-oy+dy))
             dl = imgui.get_window_draw_list()
             imgui.begin_group()  # New lines return to the pane's left edge.
             right, bottom = x-ox+w, y-oy+h

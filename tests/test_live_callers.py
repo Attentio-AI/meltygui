@@ -96,6 +96,32 @@ def test_drag_runs_under_live_callers_with_511_siblings_asleep(windows):
         host.close()
 
 
+def test_wrapped_inspector_captures_visible_rows_with_their_callers_on_first_draw():
+    from meltygui.rust import draw_any
+
+    class Look:
+        margin = (2, 1, 0, 0)
+        radius = 7.
+
+    @gui(width=400, height=240)
+    def app(cache):
+        cache.with_callers()
+        draw_any(Look, height=None)
+
+    host = Host(app)
+    try:
+        cache = host.cache
+        rows = [n for n, (_, _, fn) in cache.records.items() if fn.__name__ in ('branch', 'draw_float')]
+        assert len(rows) == 2
+        assert all(cache.graph.info(n)['executions'] == 1 for n in rows)
+        host.frame()
+        before = cache.executor.runs
+        host.frame()
+        assert cache.executor.runs == before
+    finally:
+        host.close()
+
+
 def test_two_selected_branches_share_a_caller_and_an_unrelated_wake_stays_local():
     nodes, calls = {}, []
 

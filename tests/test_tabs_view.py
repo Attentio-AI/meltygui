@@ -131,6 +131,50 @@ def test_caption_stays_put_when_a_tab_is_clipped(show, monkeypatch, height):
         assert (prefix() == initial).all()
 
 
+@pytest.mark.parametrize("cached", [False, True])
+def test_margin_outside_columns_moves_the_tab_strip_once(cached, monkeypatch):
+    import numpy as np
+    from test_relative_style import raster
+    from meltygui import columns, gui, style
+    from meltygui.core.runtime.toggles import Toggles
+    from meltygui.effects import shadow
+
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', cached)
+    choices = ('Code', 'GUI')
+
+    @gui
+    def page(input_value: int):
+        with style(margin=(input_value, 1, 0, 0), effect=shadow(strength=.26)):
+            with columns(4) as panes:
+                with panes[2]:
+                    return draw_tabs(options=choices)
+
+    host = Host(lambda gap: page(gap, left=0, top=0, width=800, height=240), gap=2)
+    try:
+        cache = host.cache
+        root, = cache.root_ids
+        strip, = [n for n, record in cache.records.items() if record[2] is draw_tabs.__gui_definition__[0]]
+        original = None
+        for gap in (2, 14, 30, 5, 2):
+            host.frame(gap=gap)
+            host.frame()
+            x, y, w, h = map(int, cache.graph.rect(strip))
+            first, second = boxes(host)
+            width = int(first[2])
+            assert (x, y, w) == (404 + gap, 5, 192)
+            assert first[:2] == (0, 0)
+            assert second[0] == first[2] + 2 + gap
+            image = raster(cache, root)[y:y+h, x:x+width]
+            if original is None:
+                original = image.copy()
+            np.testing.assert_allclose(image, original, atol=.004)
+            assert image[h // 2, -2, 3] > .5
+        host.frame(position=(x + width - 3, y + h // 2), down=True)
+        assert host.result == (True, 'Code')
+    finally:
+        host.close()
+
+
 def test_no_idle_runs(show):
     host = show(input_value='A', options=('A', 'B'))
     press(host, 1)
