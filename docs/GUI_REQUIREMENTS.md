@@ -92,6 +92,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-27** — Inspect follows a named number through its Source
+  path, including a dictionary key used by a caller. Equal numbers
+  stay independent. A dictionary supplied as live state keeps its
+  existing owner. This extends the inspection decision below and
+  supersedes identifying a named number by its position and value.
 - **2026-12-27** — Automatic differentiation determines which values
   appear in the dictionary-like result of inspecting a calculation.
   Each entry writes back through `Source`. A named input in the caller
@@ -295,6 +300,12 @@ contains open questions. A promising prototype alone does not settle them.
   2026-12-09.
 
 ## Color and styling
+
+- **2026-12-27** — Allow relative rules to use Python `min`, `max` and
+  ordered comparisons on individual RGB channels, corners and margin
+  sides. Preserve opacity when operating on RGB. This supersedes requiring
+  a vector operation for every comparison. Rules can still use the full
+  value to combine channels or set alpha.
 
 - **2026-12-27** — Margins move explicitly placed views and their hit
   areas while preserving their size. This supersedes the proposed

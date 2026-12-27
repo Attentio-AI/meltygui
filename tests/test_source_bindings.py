@@ -168,6 +168,50 @@ def test_external_edits_and_empty_mapping():
     assert document.text == 'other = 1.0\ngain = 202.0'
 
 
+def test_held_paths_follow_reordered_equal_keys_and_reject_a_rename():
+    doc = Source('levels = {"left": 0.5, "right": 0.5}\n')
+    left, right = [Source(doc, ('levels', name)) for name in ('left', 'right')]
+    doc.text = 'levels = {"right": 0.5, "left": 0.5}\n'
+    right.value = 0.625
+    assert doc.text == 'levels = {"right": 0.625, "left": 0.5}\n'
+    assert Source(doc, ('levels', 'left')) is left
+    assert Source(doc, ('levels', 'right')) is right
+    doc.text = doc.text.replace('right', 'other')
+    with pytest.raises(ValueError):
+        right.value = 5
+    left.value = 1
+    assert doc.text == 'levels = {"other": 0.625, "left": 1}\n'
+
+
+def test_rename_during_pending_read_cannot_authorize_a_fresh_binding():
+    doc = Source("left = 0.5\n")
+    old = Source(doc, "left")
+    doc.text = "gain = 0.5\n"
+    with pytest.raises((LookupError, ValueError)):
+        Source(doc, "left").value = 3
+    with pytest.raises(ValueError):
+        old.value = 4
+    assert doc.text == "gain = 0.5\n"
+
+
+def test_dict_key_cannot_turn_into_a_call_argument():
+    doc = Source('levels = {"right": 0.5}\n')
+    right = Source(doc, ('levels', 'right'))
+    doc.text = 'levels = factory(right=0.5)\n'
+    with pytest.raises(ValueError):
+        right.value = .8
+    assert doc.text == 'levels = factory(right=0.5)\n'
+
+
+def test_held_assignment_rejects_an_ambiguous_duplicate():
+    doc = Source('left = 0.5\n')
+    left = Source(doc, 'left')
+    doc.splice(0, 0, 'left = 0.5\n')
+    with pytest.raises(ValueError):
+        left.value = 0.75
+    assert doc.text == 'left = 0.5\nleft = 0.5\n'
+
+
 def test_rebind_after_crossing_zero():
     document = Source('base = 2.0\nwidth = 3.0 ** 2\n')
     a = Source(document, 'base')

@@ -4,6 +4,10 @@ import operator
 import sys
 from collections.abc import Callable
 from functools import lru_cache
+from io import StringIO
+from itertools import pairwise
+from json import dumps
+from tokenize import COMMENT, ENDMARKER, NEWLINE, NL, TokenError, generate_tokens
 from types import FunctionType
 from typing import NamedTuple
 from weakref import WeakValueDictionary
@@ -11,11 +15,16 @@ from weakref import WeakValueDictionary
 from meltygui import Expression, Source
 from meltygui.core.rendering.gui_prototype import ABSENT, FILLED, _window
 from meltygui.core.runtime import dispatch
+from meltygui.model.source_binding_model import (
+    _arguments,
+    _ItemRef,
+    _numeric_text,
+    _sites,
+)
 from meltygui.model.source_file_model import opened
 from meltygui.model.tree_model import keys_of
 
 _document = lru_cache(maxsize=128)(opened)
-# While draw_any holds a binding, follow Source's edits to its span across frames.
 _view_sites = WeakValueDictionary()
 
 
@@ -25,46 +34,29 @@ class _Literal(NamedTuple):
     value: int | float
 
 
-def _default(document, code, name):
-    """Use the live definition's parameter branch, including Source's repeated-name suffix."""
-    root = document.tree
-    definition = root.tree.under(keys_of(code.co_qualname))
-    span = definition.span
-    first = code.co_firstlineno  # Includes decorators.
-    body = next((line for _, _, line in code.co_lines() if line and line > first), first)
-    if span and first <= span[0] + 1 <= body:
-        return Source(document, (*definition.path, 'parameters', name))
+class _Item(NamedTuple):
+    name: str
+    keys: tuple
+
+    @property
+    def label(self):
+        return self.name + ''.join(f'[{dumps(key, ensure_ascii=False)}]' for key in self.keys)
 
 
-def _site(code, site, value):
-    path = code.co_filename
-    if path.startswith('<'):
-        return None
-    window = _window.get()
-    key = code, path, site, value
-    try:
-        field = _view_sites.get(key) if window is not None else None
-        if field is None:
-            document = _document(path)
-            if isinstance(site, _Literal):
-                field = Source(document, site.start, site.end, value)
-            else:
-                field = _default(document, code, site)
-                written = field.value if field is not None else None
-                if type(written) is not type(value) or written != value:
-                    return None
-            if window is not None:
-                _view_sites[key] = field
-        if window is not None:
-            _ = field.value  # Subscribe the view and reject edits over the literal.
-        return field
-    except (LookupError, TypeError, ValueError):
-        return None  # Still loading, no longer current or not a numeric literal.
+class _Keys(NamedTuple):
+    value: str | tuple
+
+
+class _Argument(NamedTuple):
+    name: str
+    position: tuple
+    key: str | int
 
 
 class _Calculation(NamedTuple):
     run: Callable
     inputs: dict
+    syntax: tuple
 
     def __call__(self, **values):
         return self.run(values)
@@ -73,33 +65,74 @@ class _Calculation(NamedTuple):
 _BINARY = {'+': operator.add, '-': operator.sub, '*': operator.mul, '/': operator.truediv}
 
 
-def _combine(function, *operands):
+def _combine(symbol, *operands):
     """One Expression per assignment. Repeated reads like gain * gain share a named input."""
-    if None in operands:
+    if any(not isinstance(o, (str, _Item, _Literal, _Calculation)) for o in operands):
         return None
     inputs = {}
+    syntax = (symbol, *(o.syntax if isinstance(o, _Calculation) else o for o in operands))
 
     def read(term):
         if isinstance(term, _Calculation):
             inputs.update(term.inputs)
             return term.run
-        key = term if isinstance(term, str) else f'@{term.start[0]}:{term.start[1]}'
+        if isinstance(term, _Item):
+            key = term.label
+        else:
+            key = term if isinstance(term, str) else f'@{term.start[0]}:{term.start[1]}'
         inputs[key] = term
         return operator.itemgetter(key)
 
     left = read(operands[0])
     if len(operands) == 1:
-        return _Calculation(lambda values: function(left(values)), inputs)
+        return _Calculation(lambda values: -left(values), inputs, syntax)
+    if symbol == '**':
+        power = operands[1].value
+        return _Calculation(lambda values: left(values) ** power, inputs, syntax)
     right = read(operands[1])
-    return _Calculation(lambda values: function(left(values), right(values)), inputs)
+    function = _BINARY[symbol]
+    return _Calculation(lambda values: function(left(values), right(values)), inputs, syntax)
+
+
+def _mapping(stack, count, constant):
+    size = count + 1 if constant else 2 * count
+    if len(stack) < size:
+        stack.clear()
+        return None
+    start = len(stack) - size
+    parts = stack[start:]
+    del stack[start:]
+    if constant:
+        if not isinstance(parts[-1], _Keys):
+            return None
+        keys, values = parts[-1].value, parts[:-1]
+    else:
+        keys = [k.value if isinstance(k, (_Keys, _Literal)) else None for k in parts[::2]]
+        values = parts[1::2]
+    if all(type(k) in (str, int) for k in keys) and len(set(keys)) == count:
+        return dict(zip(keys, values))
+
+
+def _subscript(base, index):
+    if isinstance(index, (_Keys, _Literal)) and type(index.value) in (str, int):
+        if isinstance(base, str):
+            return _Item(base, (index.value,))
+        if isinstance(base, _Item):
+            return _Item(base.name, (*base.keys, index.value))
 
 
 @lru_cache(maxsize=128)
 def _plan(code, here):
     """Keep names and instruction positions only. Equal code can live in different files."""
     params = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
-    stores = {}
-    stack = []
+    stores, stack, assigned = {}, [], set()
+
+    def store(name):
+        assigned.add(name)
+        term = stack.pop() if stack else None
+        if stores is not None:
+            stores[name] = None if name in stores or name in params else term
+
     keywords = ()
     call = None
     for inst in dis.get_instructions(code):
@@ -115,34 +148,54 @@ def _plan(code, here):
         call = None
         if op in ('LOAD_FAST', 'LOAD_FAST_CHECK', 'LOAD_DEREF', 'LOAD_GLOBAL', 'LOAD_NAME'):
             stack.append(arg)
+        elif op == 'LOAD_FAST_LOAD_FAST':
+            stack.extend(arg)
+        elif op == 'STORE_FAST_LOAD_FAST':
+            store(arg[0])
+            stack.append(arg[1])
+        elif op == 'STORE_FAST_STORE_FAST':
+            store(arg[0])
+            store(arg[1])
         elif op == 'LOAD_CONST':
             p = inst.positions
             if type(arg) in (float, int) and p.lineno == p.end_lineno and p.col_offset is not None:
                 stack.append(_Literal((p.lineno, p.col_offset), (p.end_lineno, p.end_col_offset), arg))
+            elif type(arg) in (str, tuple):
+                stack.append(_Keys(arg))
             else:
                 stack.append(None)
         elif op in ('STORE_FAST', 'STORE_DEREF', 'STORE_NAME'):
-            term = stack.pop() if stack else None
+            store(arg)
+        elif op in ('BUILD_MAP', 'BUILD_CONST_KEY_MAP'):
+            stack.append(_mapping(stack, arg, op == 'BUILD_CONST_KEY_MAP'))
+        elif op == 'BINARY_SUBSCR' and len(stack) >= 2:
+            index, base = stack.pop(), stack.pop()
+            stack.append(_subscript(base, index))
+        elif op in ('STORE_SUBSCR', 'DELETE_SUBSCR'):
             if stores is not None:
-                stores[arg] = None if arg in stores or arg in params else term
+                for key, term in stores.items():
+                    if isinstance(term, dict):
+                        stores[key] = None
+            stack.clear()
         elif op == 'BINARY_OP' and len(stack) >= 2:
             b, a = stack.pop(), stack.pop()
             symbol = inst.argrepr
-            if symbol in _BINARY:
-                stack.append(_combine(_BINARY[symbol], a, b))
-            elif symbol == '**' and isinstance(b, _Literal) and abs(b.value) <= 64:
-                stack.append(_combine(lambda x, power=b.value: x ** power, a))
+            if symbol in _BINARY or (symbol == '**' and isinstance(b, _Literal) and abs(b.value) <= 64):
+                stack.append(_combine(symbol, a, b))
             else:
                 stack.append(None)
         elif op == 'UNARY_NEGATIVE' and stack:
-            stack.append(_combine(operator.neg, stack.pop()))
+            stack.append(_combine('-', stack.pop()))
         elif op == 'KW_NAMES':
             keywords = code.co_consts[inst.arg]
-        elif op == 'CALL':
+        elif op in ('CALL', 'CALL_KW'):
+            if op == 'CALL_KW' and stack:
+                names = stack.pop()
+                keywords = names.value if isinstance(names, _Keys) else ()
             if len(stack) > arg:
                 split = len(stack) - len(keywords)
                 start = len(stack) - arg
-                call = stack[start - 1], stack[start:split], dict(zip(keywords, stack[split:]))
+                call = stack[start - 1], stack[start:split], dict(zip(keywords, stack[split:])), inst.positions
                 del stack[start - 1:]
             else:
                 stack.clear()
@@ -150,7 +203,84 @@ def _plan(code, here):
             keywords = ()
         elif op not in ('PRECALL', 'PUSH_NULL', 'UNARY_POSITIVE', 'EXTENDED_ARG', 'NOP'):
             stack.clear()
-    return (stores if stores is not None else dict.fromkeys(params)), call
+    # Crossing a branch loses local definitions. An untouched parameter
+    # still belongs to its caller, including after the first pane closes.
+    return (stores if stores is not None else dict.fromkeys(assigned)), call
+
+
+# Match a Source expression to the operations Python actually executed. Only
+# numeric operands of that expression can supply editable offsets.
+@lru_cache(maxsize=256)
+def _operands(syntax, text):
+    tokens = [t for t in generate_tokens(StringIO(text).readline)
+              if t.type not in (COMMENT, ENDMARKER, NEWLINE, NL)]
+    offsets = [0]
+    for line in text.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
+    spans = {}
+
+    def match(term, parts):
+        if not parts:
+            return False
+        if isinstance(term, _Item):
+            if len(parts) != 1 + 3 * len(term.keys) or parts[0].string != term.name:
+                return False
+            for i, key in enumerate(term.keys):
+                a, b, c = parts[1 + i * 3:4 + i * 3]
+                if a.string != '[' or c.string != ']' or b.string not in (repr(key), dumps(key, ensure_ascii=False)):
+                    return False
+            return True
+        if isinstance(term, str):
+            return len(parts) == 1 and parts[0].string == term
+        if isinstance(term, _Literal):
+            if len(parts) != 1 and not (len(parts) == 2 and parts[0].string in ('-', '+')):
+                return False
+            first, last = parts[0].start, parts[-1].end
+            low = offsets[first[0] - 1] + first[1]
+            high = offsets[last[0] - 1] + last[1]
+            value = _numeric_text(text[low:high])
+            spans[term] = (low, high, value)
+            return True
+        # Look for the outermost operation, respecting parentheses, signs
+        # and right-associative powers. Never evaluate text from the file.
+        depth, split, rank, unary = 0, None, 10, True
+        for i, part in enumerate(parts):
+            word = part.string
+            if word in ('(', '['):
+                depth += 1
+            elif word in (')', ']'):
+                depth -= 1
+            elif not depth and word in ('+', '-', '*', '/', '**') and (not unary or i == 0):
+                level = 3 if unary else 4 if word == '**' else 2 if word in ('*', '/') else 1
+                if level < rank or (level == rank and level < 3):
+                    rank, split = level, i
+            unary = word in ('(', '[', '+', '-', '*', '/', '**')
+        if split is None:
+            return parts[0].string == '(' and parts[-1].string == ')' and match(term, parts[1:-1])
+        return (parts[split].string == term[0] and len(term) == (3 if split else 2)
+                and (not split or match(term[1], parts[:split])) and match(term[-1], parts[split+1:]))
+
+    if not match(syntax, tokens):
+        raise ValueError('The calculation changed')
+    return spans
+
+
+@lru_cache(maxsize=128)
+def _calls(code, name):
+    starts, calls = set(), {}
+    for inst, following in pairwise(dis.get_instructions(code)):
+        p = inst.positions
+        start = p.lineno, p.col_offset
+        if inst.opname.startswith('LOAD_') and inst.argval == name:
+            starts.add(start)
+        if inst.opname in ('CALL', 'CALL_KW') and start in starts:
+            target = None
+            if following.opname in ('STORE_FAST', 'STORE_NAME', 'STORE_DEREF'):
+                target = following.argval
+            elif following.opname in ('STORE_FAST_LOAD_FAST', 'STORE_FAST_STORE_FAST'):
+                target = following.argval[0]
+            calls[start] = target
+    return dict(sorted(calls.items()))
 
 
 class _Scope:
@@ -162,6 +292,9 @@ class _Scope:
         self.fields = {}
         self.inputs = None
         self.caller = None
+        self.items = {}
+        self.document = None
+        self.origin = None
 
     def arguments(self):
         self.inputs = {}
@@ -175,7 +308,7 @@ class _Scope:
         caller = _Scope(frame)
         if not caller.call:
             return
-        name, positional, keywords = caller.call
+        name, positional, keywords, position = caller.call
         if not isinstance(name, str):
             return
         function = caller.locals.get(name, caller.frame.f_globals.get(name))
@@ -186,12 +319,14 @@ class _Scope:
             return
         self.caller = caller
         code = self.code
-        self.inputs.update(zip(code.co_varnames[:code.co_argcount], positional))
+        site = position.lineno, position.col_offset
+        for index, (key, term) in enumerate(zip(code.co_varnames[:code.co_argcount], positional)):
+            self.inputs[key] = term, _Argument(name, site, index)
         if keywords:
             end = code.co_argcount + code.co_kwonlyargcount
             for key in code.co_varnames[code.co_posonlyargcount:end]:
                 if key in keywords:
-                    self.inputs[key] = keywords[key]
+                    self.inputs[key] = keywords[key], _Argument(name, site, key)
 
     def omitted(self, name):
         """A window can receive a value or keep its own override without a Python call site."""
@@ -221,6 +356,158 @@ class _Scope:
         return (name not in FILLED and name not in arguments
                 and (name != code.co_varnames[0] or first is ABSENT))
 
+    def source(self):
+        if self.origin is not None:
+            return self.document, self.origin
+        code = self.code
+        if code.co_filename.startswith('<'):
+            raise LookupError('No source file')
+        doc = self.document = _document(code.co_filename)
+        root = doc.tree
+        _sites(doc).refresh()
+        if code.co_name == '<module>':
+            self.origin = ()
+        else:
+            definition = root.tree.under(keys_of(code.co_qualname))
+            if definition.kind != 'def':
+                raise LookupError('Missing definition')
+            if any('#' in key for key in definition.path):
+                first = code.co_firstlineno
+                body = next((line for _, _, line in code.co_lines() if line and line > first), first)
+                if not first <= definition.span[0] + 1 <= body:
+                    raise LookupError('Ambiguous definition')
+            self.origin = (*definition.path, 'locals')
+        return doc, self.origin
+
+    def argument(self, doc, path, owner):
+        calls = _calls(self.code, owner.name)
+        target = calls[owner.position]
+        if target is not None:
+            body = doc.tree.down(path)
+            call = body[target]
+            if (f'{target}#1' in body or getattr(call, 'kind', None) != 'call'
+                    or call.text.partition('(')[0].strip() != owner.name):
+                raise ValueError('The assigned call changed')
+            _, low, high = call.tree.spot(call, owner.key)
+            return low, doc.native.slice(low, high)
+
+        line = doc.tree.down(path[:-1]).span[0] if path else None
+        current = _arguments(doc, doc.head, line, owner.name)
+        if len(calls) != len(current):
+            raise ValueError('The call sites changed')
+        args = current[list(calls).index(owner.position)]
+        if len(calls) > 1:
+            # Equal gains can belong to different channels. Check the other
+            # arguments that distinguish these calls before trusting the order.
+            _, positional, keywords, _ = self.call
+            for key, other in (*enumerate(positional), *keywords.items()):
+                if key == owner.key:
+                    continue
+                text = args[key][1]
+                if isinstance(other, _Keys) and isinstance(other.value, str):
+                    if text not in (repr(other.value), dumps(other.value, ensure_ascii=False)):
+                        raise ValueError('The channel changed')
+                elif isinstance(other, (_Item, str)):
+                    _operands(other, text)
+                elif isinstance(other, _Literal) and _numeric_text(text) != other.value:
+                    raise ValueError('The call argument changed')
+        return args[owner.key]
+
+    def expression(self, owner, term):
+        """Locate the current RHS or call argument through Source, even after preceding edits."""
+        doc, path = self.source()
+        tree = doc.tree.tree
+        if isinstance(owner, _Argument):
+            offset, text = self.argument(doc, path, owner)
+        else:
+            branch = doc.tree.down(path)
+            if branch is None or f'{owner}#1' in branch:
+                raise LookupError('Ambiguous assignment')
+            _, offset, high = tree.spot(branch, owner)
+            text = doc.native.slice(offset, high)
+        syntax = term.syntax if isinstance(term, _Calculation) else term
+        spans = _operands(syntax, text)
+        if isinstance(term, _Calculation):
+            for literal, (_, _, number) in spans.items():
+                if literal not in term.inputs.values() and number != literal.value:
+                    raise ValueError('The fixed exponent changed')
+        return offset, spans
+
+    def literal(self, term, path=None, location=None):
+        doc, _ = self.source()
+        sites = _sites(doc)
+        value = term.value
+        window = _window.get()
+        key = self.code, sites, sites.external, path, term
+        field = _view_sites.get(key) if window is not None else None
+        if field is None:
+            if path is not None:
+                field = Source(doc, path)
+                written = field.value
+            else:
+                offset, spans = location
+                low, high, written = spans[term]
+                field = sites.bind(offset + low, offset + high, written)
+            if type(written) is not type(value) or written != value:
+                raise ValueError('The literal changed')
+            if window is not None:
+                _view_sites[key] = field
+        if window is not None:
+            _ = field.value
+        return field
+
+    def item(self, item):
+        """Follow a subscript through aliases and parameters to a literal or live dictionary."""
+        name, keys = item
+        root = self.locals.get(name, self.frame.f_globals.get(name))
+        owner = root
+        for key in keys[:-1]:
+            if type(owner) is not dict:
+                return None, None
+            owner = owner.get(key)
+        if type(owner) is not dict:
+            return None, None
+        value = owner.get(keys[-1])
+        if type(value) not in (int, float):
+            return None, None
+        if name in self.stores:
+            term = self.stores[name]
+            if isinstance(term, (str, _Item)):
+                self.expression(name, term)
+                base, prefix = (term, ()) if isinstance(term, str) else term
+                return self.item(_Item(base, prefix + keys))
+            for key in keys:
+                if type(term) is not dict:
+                    return None, None
+                term = term.get(key)
+            doc, path = self.source()
+            body = doc.tree.down(path)
+            if f'{name}#1' in body:
+                return None, None
+            branch = body[name]
+            for key in keys:
+                if getattr(branch, 'kind', None) != 'dict':
+                    return None, None
+                branch = branch[key]
+            if isinstance(term, str) and branch == term:
+                return self.bind(term)
+            if not isinstance(term, _Literal):
+                return None, None
+            return self.literal(term, (*path, name, *keys)), term.value
+
+        if self.inputs is None:
+            self.arguments()
+        if name in self.inputs:
+            arg, site = self.inputs[name]
+            if isinstance(arg, (str, _Item)):
+                self.caller.expression(site, arg)
+                base, prefix = (arg, ()) if isinstance(arg, str) else arg
+                return self.caller.item(_Item(base, prefix + keys))
+        identity = id(owner), keys[-1]
+        if identity not in self.items:
+            self.items[identity] = _ItemRef(root, keys, owner)
+        return self.items[identity], value
+
     def named(self, name):
         if name in self.fields:
             return self.fields[name]
@@ -228,31 +515,54 @@ class _Scope:
         if type(value) not in (int, float):
             return None
         self.fields[name] = None
-        if name in self.stores:
-            field, original = self.bind(self.stores[name])
-        else:
-            if self.inputs is None:
-                self.arguments()
-            if name in self.inputs:
-                field, original = self.caller.bind(self.inputs[name])
-            elif self.omitted(name):
-                field, original = _site(self.code, name, value), value
+        try:
+            if name in self.stores:
+                term = self.stores[name]
+                if isinstance(term, _Literal):
+                    doc, path = self.source()
+                    if f'{name}#1' in doc.tree.down(path):
+                        return None
+                    field, original = self.literal(term, (*path, name)), term.value
+                else:
+                    field, original = self.bind(term, name)
             else:
-                return None
-        if original == value:
-            self.fields[name] = field
+                if self.inputs is None:
+                    self.arguments()
+                if name in self.inputs:
+                    field, original = self.caller.bind(*self.inputs[name])
+                elif self.omitted(name):
+                    _, path = self.source()
+                    field = self.literal(_Literal((), (), value), (*path[:-1], 'parameters', name))
+                    original = value
+                else:
+                    return None
+            if type(original) is type(value) and original == value:
+                self.fields[name] = field
+        except (LookupError, TypeError, ValueError, TokenError, IndentationError):
+            pass  # Missing, still loading or no longer the calculation Python ran.
         return self.fields[name]
 
-    def bind(self, term):
+    def bind(self, term, owner=None):
         """Match the running calculation to its original operands. The editor sees the live ones."""
+        if term is None:
+            return None, None
+        location = self.expression(owner, term) if owner is not None else None
         if isinstance(term, str):
             return self.named(term), self.locals.get(term)
+        if isinstance(term, _Item):
+            field, value = self.item(term)
+            if field is not None:
+                self.fields[term.label] = field
+            return field, value
         if isinstance(term, _Literal):
-            return _site(self.code, term, term.value), term.value
+            return self.literal(term, location=location), term.value
         if isinstance(term, _Calculation):
             inputs, values = {}, {}
             for key, item in term.inputs.items():
-                inputs[key], values[key] = self.bind(item)
+                if isinstance(item, _Literal):
+                    inputs[key], values[key] = self.literal(item, location=location), item.value
+                else:
+                    inputs[key], values[key] = self.bind(item)
                 if inputs[key] is None:
                     return None, None
             return Expression(term, **inputs), term.run(values)
@@ -267,8 +577,11 @@ def derivatives():
     scope = _Scope(sys._getframe(1))
     for name in scope.locals:
         scope.named(name)
-    fields = {}
+    fields, revisions = {}, {}
     while scope:
+        if scope.document is not None:
+            sites = _sites(scope.document)
+            revisions[sites] = sites.external
         for name, field in scope.fields.items():
             if field is None:
                 continue
@@ -280,4 +593,6 @@ def derivatives():
                     index += 1
             fields[name] = field
         scope = scope.caller
-    return Source(fields)
+    result = Source(fields)
+    object.__setattr__(result, '_revisions', revisions)
+    return result

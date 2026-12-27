@@ -1,6 +1,6 @@
 # Editing a result through Source
 
-Call `derivatives()` after the calculation you want to inspect. It returns an editable Source mapping. Assigning a result gives the optimizer a target and writes the chosen input back to its Python file.
+Call `derivatives()` after the calculation you want to inspect. It returns an editable Source mapping. Assigning a result gives the optimizer a target and writes the chosen input back to its owner.
 
 ```python
 from meltygui.model.derivatives_model import derivatives
@@ -25,6 +25,27 @@ Inside a view, use `draw_any(derivatives())` from `meltygui.rust`. The rows for 
 An omitted numeric argument can be edited at its literal default in the function signature. A supplied argument takes precedence even when it has the same value. An input taken from saved view state has no default to edit through this mapping.
 
 The nearest scope keeps the short name. If both the inspected function and its caller `editor_window` use `some_input`, use `source.some_input` for the local and `source["editor_window.some_input"]` for the caller. Only caller names used by the calculation appear.
+
+### Dictionary entries
+
+```python
+def meter(gain):
+    width = gain * 200
+    return derivatives()
+
+
+def mixer(levels):
+    return meter(levels["left"]), meter(levels["right"])
+
+
+def app():
+    levels = {"left": 0.5, "right": 0.5}
+    return mixer(levels)
+```
+
+With `left, right = app()`, setting `right.gain = 0.6` edits the literal under `"right"`. The rows `gain` and `levels["right"]` share that edit. The mappings now report widths of 100 and 120. Drawing code sees the new literal when it runs the edited definition.
+
+A plain dictionary supplied as runtime state, such as `mixer(Mixer.levels)` with an `@save` class, receives the change in place. Its usual persistence policy applies. Discovery follows constant string and integer keys through nested dictionaries and aliases. It skips custom lookups and dynamic keys. A missing input can leave other arguments editable.
 
 Discovery follows straight-line scalar arithmetic and direct calls in Python bytecode. It skips calculations it cannot trace, including ambiguous branches and results from opaque calls. While a file loads, some or all rows can be absent.
 
@@ -65,5 +86,7 @@ The solver evaluates only the arithmetic in each `Expression`. Keep drawing and 
 Candidate evaluations run in memory. When a step crosses the target, the solver refines between the last two candidates. An unsuccessful search raises `ValueError` without applying the candidates. This is a bounded numerical search, not a guarantee of finding every solution. The prototype uses floating-point tolerance and can change an integer input into a float.
 
 A successful solve prepares the changes for every affected document and uses one splice per changed document. A shared input has one gradient and one written location. The file worker handles persistence. There is no cross-file disk transaction. The next execution of the edited Python sees the new inputs. Already running Python locals keep their values.
+
+A named numeric reference follows its Source path when statements or keys move. A missing key or a changed number invalidates it. An Inspector calculation also depends on its calls and operators. After an outside edit, call `derivatives()` again before assigning a result. A view doing this as it draws already gets the new mapping. If an operand or repeated call no longer matches, the affected calculation can disappear until the edited Python runs.
 
 Use positions from the current document and keep the resulting references. An edit before a bound literal shifts its location. An outside edit touching the literal invalidates it. Bind again after such an edit. A range checks the expected numeric type and value. The caller supplies the correct document and location when two numbers are identical. Create bindings once the document is available.

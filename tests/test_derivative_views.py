@@ -34,6 +34,11 @@ def test_draw_any_in_decorated_view_keeps_the_callers_inputs(tmp_path, floating)
     before = file.text
     host = Host(app, width=480., height=280.)
     try:
+        # The text and the background tree can arrive in separate frames.
+        if not frames[-1]:
+            file.settle()
+            file.land()
+            host.frame()
         first = frames[-1]
         assert first == {
             'scaler_one': 2.7555, 'scaler_two': 3.1283064288,
@@ -115,6 +120,93 @@ def test_window_default_and_shadowed_names_stay_editable(tmp_path, cached, float
         assert last['some_input'] == last['editor_window.factor_one'] == 116.2914 * edited
         assert last['factor_two'] == 358.582317868431 * last['some_input']
         assert file.text == before.replace('editor_window(some_input=1)', f'editor_window(some_input={edited})')
+    finally:
+        host.close()
+        flush()
+
+
+@pytest.mark.parametrize('floating', [False, True])
+def test_drag_inspected_dict_entry_and_idle(tmp_path, floating):
+    path = tmp_path / 'levels.py'
+    rows = []
+    app = scene(path, """
+        from meltygui import gui
+        from meltygui.rust import draw_any
+
+        @gui
+        def bar(gain):
+            width = 200 * gain
+            fields = derivatives()
+            draw_any(fields)
+            rows.append(dict(fields))
+
+        @gui
+        def mixer():
+            levels = {"left": 0.5, "right": 0.5}
+            bar(levels["right"], melty_window=floating,
+                initial=dict(left=4, top=4, width=400, height=190))
+    """, rows=rows, floating=floating)['mixer']
+    file = Source(path).file
+    before = file.text
+    _ = file.tree
+    host = Host(app, width=480., height=260.)
+    try:
+        cache = host.cache
+        assert rows[-1]['levels["right"]'] == rows[-1]['gain'] == 0.5
+        controls = [n for n, r in cache.records.items() if r[2].__name__ == 'draw_float']
+        x, y = cache.position(controls[0])
+        for delta, down in [(0, True), (20, True), (40, True), (40, False)]:
+            host.frame((x + 32 + delta, y + 8), down)
+        host.frame()
+        edited = rows[-1]['gain']
+        assert edited > 0.5 and rows[-1]['width'] == 200 * edited
+        assert file.text == before.replace('"right": 0.5', f'"right": {edited}')
+        count = len(rows)
+        host.frame()
+        assert len(rows) == count
+    finally:
+        host.close()
+        flush()
+
+
+def test_dict_parameter_in_both_panes_and_next_frame(tmp_path):
+    frames = {}
+    path = tmp_path / 'channels.py'
+    app = scene(path, """
+        from meltygui import gui, columns
+        from meltygui.rust import draw_any
+
+        @gui
+        def bar(gain, name):
+            width = gain * 400
+            d = derivatives()
+            draw_any(d)
+            frames[name] = width, dict(d)
+
+        @gui
+        def mixer(levels):
+            left, right = columns(2)
+            with left:
+                bar(levels["left"], name="left")
+            with right:
+                bar(levels["right"], name="right")
+    """, frames=frames)['mixer']
+    file = Source(path).file
+    _ = file.tree
+    before = file.text
+    levels = {'left': 0.5, 'right': 0.5}
+    host = Host(app, levels=levels, width=720., height=200.)
+    try:
+        assert frames['right'][1]['levels["right"]'] == frames['left'][1]['levels["left"]'] == .5
+        cache = host.cache
+        positions = [cache.position(n) for n, r in cache.records.items() if r[2].__name__ == 'draw_float']
+        x, y = max(positions)
+        for delta, down in [(0, True), (20, True), (40, True), (40, False)]:
+            host.frame((x + 32 + delta, y + 8), down)
+        host.frame()
+        assert levels['right'] > .5 and frames['right'][0] == levels['right'] * 400
+        assert levels['left'] == .5 and frames['left'][0] == 200
+        assert file.text == before
     finally:
         host.close()
         flush()

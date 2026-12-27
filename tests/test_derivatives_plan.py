@@ -3,6 +3,7 @@ from pathlib import Path
 from runpy import run_path
 from shutil import copyfile
 from textwrap import dedent
+from types import SimpleNamespace
 
 import pytest
 
@@ -195,6 +196,272 @@ def test_caller_collisions_use_function_names(tmp_path):
     values['editor_window.some_input'] = 4.
     assert values.some_input == values['editor_window.factor_one'] == 4.
     assert values.factor_one == 12.
+    flush()
+
+
+def test_first_inspection_after_inserting_equal_assignments(tmp_path):
+    path = tmp_path / 'move.py'
+    app = scene(path, """
+        def app():
+            left = 0.5
+            width = 200 * left
+            return derivatives()
+    """)['app']
+    new = path.read_text().replace('left =', 'gain = 0.5\n    left =').replace('width =', 'other = 200 * left\n    width =')
+    path.write_text(new)
+    source = app()
+    source.left = 0.75
+    source.width = 180
+    flush()
+    assert path.read_text() == new.replace('left = 0.5', 'left = 0.75').replace('width = 200', 'width = 240.0')
+
+
+def test_renamed_or_changed_calculation_cannot_write(tmp_path):
+    path = tmp_path / 'changed.py'
+    app = scene(path, """
+        def app():
+            left = 0.5
+            width = 200 * left
+            return derivatives()
+    """)['app']
+    held = app()
+    doc = Source(path).file
+    doc.text = doc.text.replace('200 *', '200 +')
+    with pytest.raises(ValueError):
+        held.width = 80
+    assert 'width' not in app()
+    doc.text = doc.text.replace('left =', 'gain =')
+    with pytest.raises(ValueError):
+        held.left = 0.7
+    assert not app()
+    flush()
+
+
+def test_dict_leaf_through_caller_aliases_and_subscripts(tmp_path):
+    path = tmp_path / 'mixer.py'
+    app = scene(path, """
+        def bar(gain):
+            width = 200 * gain
+            return derivatives()
+
+        def mixer(levels):
+            a = bar(levels["left"])
+            b = bar(gain=levels["right"])
+            return a, b
+
+        def app():
+            gains = {"left": 0.5, "right": 0.5}
+            return mixer(gains)
+    """)['app']
+    before = path.read_text()
+    left, right = app()
+    assert right['levels["right"]'] == right.gain == 0.5
+    assert 'levels["left"]' not in right
+    right.gain = 0.6
+    assert left.width == 100 and right.width == 120
+    flush()
+    assert path.read_text() == before.replace('"right": 0.5', '"right": 0.6')
+
+
+def test_nested_dict_inputs_share_the_original_literal(tmp_path):
+    path = tmp_path / 'nested.py'
+    app = scene(path, """
+        def app():
+            levels = {3: {"right": 0.5}}
+            link = levels
+            gain = link[3]["right"]
+            total = levels[3]["right"] + gain
+            return derivatives()
+    """)['app']
+    before = path.read_text()
+    source = app()
+    source.total = 4
+    assert source.gain == source['levels[3]["right"]'] == 2
+    flush()
+    assert path.read_text() == before.replace('0.5', '2.0')
+
+
+def test_runtime_dict_mutates_in_place_and_opaque_read_keeps_other_arguments(tmp_path):
+    path = tmp_path / 'runtime.py'
+    mixer = scene(path, """
+        def bar(scale, gain):
+            width = scale * gain
+            return derivatives()
+
+        def mixer(levels):
+            scale = 200
+            return bar(scale, levels["right"])
+    """)['mixer']
+    before = path.read_text()
+    state = SimpleNamespace(levels={'left': 0.5, 'right': 0.5})
+    levels = state.levels
+    result = mixer(state.levels)
+    result.gain = 0.6
+    assert levels == {'left': 0.5, 'right': 0.6}
+    assert result.width == 120
+    del levels['right']
+    with pytest.raises(ValueError):
+        result.gain = 1.
+    assert 'right' not in levels
+
+    class Count(dict):
+        calls = 0
+
+        def __getitem__(self, key):
+            self.calls += 1
+            return super().__getitem__(key)
+
+    custom = Count(right=.5)
+    partial = mixer(custom)
+    assert 'gain' not in partial and partial.scale == 200 and custom.calls == 1
+    flush()
+    assert path.read_text() == before
+
+
+def test_inspected_named_value_survives_an_unrelated_insertion(tmp_path):
+    path = tmp_path / 'moving.py'
+    app = scene(path, """
+        def app():
+            left = 0.5
+            return derivatives()
+    """)['app']
+    source = app()
+    file = Source(path).file
+    new = file.text.replace('left =', 'gain = 0.5\n    left =')
+    file.text = new
+    source.left = .7
+    flush()
+    assert path.read_text() == new.replace('left = 0.5', 'left = 0.7')
+
+
+def test_equal_dict_cannot_replace_an_alias_or_forwarded_parameter(tmp_path):
+    path = tmp_path / 'forwarded.py'
+    app = scene(path, """
+        def bar(gain):
+            return derivatives()
+
+        def mixer(levels):
+            return bar(levels['right'])
+
+        def app():
+            left = {'right': 0.5}
+            next = {'right': 0.5}
+            link = left
+            return mixer(link)
+    """)['app']
+    doc = Source(path).file
+    before = doc.text
+    doc.text = before.replace('link = left', 'link = next')
+    assert 'gain' not in app()
+    doc.text = before.replace('mixer(link)', 'mixer(next)')
+    assert 'gain' not in app()
+    flush()
+
+
+def test_nested_bar_and_module_caller_keep_the_dictionary_key(tmp_path):
+    path = tmp_path / 'nested_bar.py'
+    data = scene(path, """
+        def app():
+            def bar(gain):
+                return derivatives()
+            levels = {'left': .5, 'right': .5}
+            return bar(levels['right'])
+
+        def meter(gain):
+            return derivatives()
+        settings = {'left': .5, 'right': .5}
+        top = meter(settings['left'])
+    """)
+    before = path.read_text()
+    data['app']().gain = .8
+    data['top'].gain = .6
+    flush()
+    expected = before.replace("'right': .5", "'right': 0.8", 1)
+    assert path.read_text() == expected.replace("settings = {'left': .5", "settings = {'left': 0.6")
+
+
+def test_call_after_widening_an_earlier_literal_uses_current_offsets(tmp_path):
+    path = tmp_path / 'wider.py'
+    app = scene(path, """
+        def bar(gain):
+            return derivatives()
+
+        def app():
+            a = bar(0.5)
+            return a, bar(0.5)
+    """)['app']
+    before = path.read_text()
+    first, _ = app()
+    first.gain = 120.0
+    _, second = app()
+    second.gain = 0.6
+    flush()
+    assert path.read_text() == before.replace('a = bar(0.5)', 'a = bar(120.0)').replace('a, bar(0.5)', 'a, bar(0.6)')
+
+
+def test_argument_with_an_equal_replacement_is_no_longer_the_same_call(tmp_path):
+    path = tmp_path / 'redirect.py'
+    app = scene(path, """
+        def bar(gain):
+            return derivatives()
+
+        def app():
+            left = 0.5
+            next = 0.5
+            return bar(left)
+    """)['app']
+    path.write_text(path.read_text().replace('bar(left)', 'bar(next)'))
+    assert 'gain' not in app()
+
+
+def test_reordered_calls_keep_the_named_assignment(tmp_path):
+    path = tmp_path / 'owners.py'
+    app = scene(path, """
+        def bar(gain):
+            return derivatives()
+
+        def app():
+            left = bar(0.5)
+            next = bar(0.5)
+            return left, next
+    """)['app']
+    current = path.read_text().replace('left = bar(0.5)\n    next', 'next = bar(0.5)\n    left')
+    path.write_text(current)
+    left, _ = app()
+    left.gain = 0.9
+    flush()
+    assert path.read_text() == current.replace('left = bar(0.5)', 'left = bar(0.9)')
+
+
+def test_equal_inline_arguments_with_different_channels_cannot_trade_places(tmp_path):
+    path = tmp_path / 'channels.py'
+    app = scene(path, """
+        def bar(channel, gain):
+            return derivatives()
+
+        def app():
+            return bar("left", .5), bar("right", .5)
+    """)['app']
+    path.write_text(path.read_text().replace('"left", .5), bar("right"', '"right", .5), bar("left"'))
+    assert all('gain' not in result for result in app())
+
+
+def test_repeated_call_cannot_adopt_an_inserted_equal_argument(tmp_path):
+    path = tmp_path / 'calls.py'
+    app = scene(path, """
+        def bar(gain):
+            return derivatives()
+
+        def app():
+            return bar(0.5), bar(0.5)
+    """)['app']
+    first, second = app()
+    assert first.gain == second.gain == 0.5
+    doc = Source(path).file
+    doc.text = doc.text.replace('return bar', 'return bar(0.5), bar')
+    with pytest.raises(ValueError):
+        second.gain = 0.75
+    assert all('gain' not in row for row in app())
     flush()
 
 
