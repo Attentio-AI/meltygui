@@ -6,7 +6,7 @@ from conftest import begin_frame, end_frame
 from editor_host import Host
 from meltygui_imgui.layout import Record, Recorder
 from test_layout_axes import columns, partition
-from test_layout_styles import ROWS, feed, fills, scope_of, solved, styles  # noqa: F401
+from test_layout_styles import ROWS, feed, fills, painted, scope_of, solved, styles  # noqa: F401
 
 from meltygui import gui, imgui, style
 from meltygui.core.styling.layout_children import Children
@@ -110,7 +110,7 @@ def test_bottom_margin_moves_later_cards_their_hits_and_the_view_edge(gap):
     view = gui(height=None)(feed)
 
     def app():
-        with style(margin=[0, 0, (0, 0, 0, gap)]):
+        with style(margin=painted(0, (0, 0, 0, gap))):
             return view(ROWS, width=190, left=0, top=0)
 
     host = Host(app)

@@ -318,14 +318,14 @@ def tops(host):
 
 @pytest.mark.parametrize('mode', ['Flow', 'Spacer', 'Cursor'])
 def test_rows_written_three_ways_take_one_gap_each_and_come_back(mode):
-    """A list of stops places the boxes a body paints: `[0, (0, 0, 0, gap)]` opens `gap` under
+    """A rule targeting painted boxes opens `gap` under
     every row however the body advances (item spacing, a spacer, a cursor it sets), the first
     row included; a negative gap overlaps, and 0 is the picture it started from."""
     from editor_host import Host
     picked = []
 
     def app(gap):
-        with style(margin=[0, (0, 0, 0, gap)]):
+        with style(margin=lambda kind: (0, 0, 0, gap) if kind == 'box' else None):
             changed, value = stack('c', ('a', 'b', 'c'), mode, width=200, left=0, top=0)
             if changed:
                 picked.append(value)
@@ -353,9 +353,8 @@ def test_rows_written_three_ways_take_one_gap_each_and_come_back(mode):
         host.close()
 
 
-def test_a_number_and_a_list_reach_what_they_name():
-    """Who takes part: a number is for the view, its boxes and its plain items; a list is for
-    framed things, one stop each, and leaves plain items their spacing."""
+def test_numbers_and_stops_both_reach_plain_items():
+    """A list specifies the outer margin and the inner gap separately."""
     from editor_host import Host
     gaps = []
 
@@ -374,7 +373,7 @@ def test_a_number_and_a_list_reach_what_they_name():
     host = Host(app, margin=(0, 0, 0, 5))
     try:
         spacing = imgui.get_style().item_spacing.y
-        for margin, gap in (((0, 0, 0, 5), spacing + 5), ([0, (0, 0, 0, 5)], spacing), ([(0, 0, 0, 9), 0], spacing)):
+        for margin, gap in (((0, 0, 0, 5), spacing + 5), ([0, (0, 0, 0, 5)], spacing + 5), ([(0, 0, 0, 9), 0], spacing)):
             for _ in range(3):
                 host.frame(margin=margin)
             assert gaps[-1] == gap, margin
@@ -578,13 +577,14 @@ def test_capture_without_native_margin_hooks(monkeypatch):
         host.close()
 
 
-def test_nested_fill_keeps_one_trailing_margin():
+def test_nested_fill_keeps_its_size_through_every_wrapper():
     from editor_host import Host
     rooms = []
 
     @gui
-    def fill(input_value: int, cache=None):
-        rooms.append((cache.current, tuple(imgui.get_content_region_available())))
+    def fill(input_value: int, cache=None, width=0., height=0.):
+        assert (width, height) == imgui.get_content_region_available()
+        rooms.append((cache.current, (width, height)))
         if input_value:
             fill(input_value - 1)
 
@@ -595,10 +595,10 @@ def test_nested_fill_keeps_one_trailing_margin():
 
     host = Host(lambda: parent(width=200, height=120, left=0, top=0))
     try:
-        assert [room for _, room in rooms] == [(192, 112)] * 3
+        assert [room for _, room in rooms] == [(200, 120)] * 3
         host.cache.graph.invalidate_node(rooms[-1][0])
         host.frame()
-        assert rooms[-1][1] == (192, 112)
+        assert rooms[-1][1] == (200, 120)
     finally:
         host.close()
 

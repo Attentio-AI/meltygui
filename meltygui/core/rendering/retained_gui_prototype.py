@@ -674,7 +674,8 @@ class RetainedGui:
                 if left is None or top is None:
                     parent = self.graph.parent(node)
                     if parent: self.graph.invalidate_node(parent)
-        renderer_id = self.identities.renderer(_renderer_name(func, state_id))
+        renderer_name = _renderer_name(func, state_id)
+        renderer_id = self.identities.renderer(renderer_name)
         definition = [func, func.__code__, refresh_positions]
         self.renderers.append(definition)
         graphics, imgui, bindings = self.graphics, self.imgui, self.bindings
@@ -725,10 +726,12 @@ class RetainedGui:
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
                 key = kwargs['key'] = str(key)
-            if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
+            if kind is list and len(outcome) == 2 and (now[0].spaces or renderer_name in relative_style.DECORATED
+                                                      or _fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
                 outcome, kind = outcome[0], int
             portal = popup = pane_flow = False
+            placed = 0
             if kind is list and len(outcome) == 4:
                 # Declared from the remembered resolution; continue below with
                 # change detection, execution and placement.
@@ -825,6 +828,13 @@ class RetainedGui:
                 if reads_cursor and not parent:
                     # The host's cursor is in surface coordinates, a root level view's in the root's space.
                     x, y = x - self.origin[0], y - self.origin[1]
+                # A flow cursor includes the leading margin. Fill and wrap
+                # measure from the same cursor before that translation.
+                dx = dy = 0.
+                if parent and graphics and now[0].spaces and not portal:
+                    offset = getattr(imgui.core, '_margin_offset', None)
+                    if offset is not None:
+                        dx, dy = offset()
                 automatic_width = automatic_height = None
                 # The room a wrapping view is laid out in: its body's `width` / `height`.
                 wrap_width, wrap_height = None, UNBOUNDED
@@ -838,8 +848,8 @@ class RetainedGui:
                     pane_flow = parent not in geometry.tiles and not (
                         x == ax and y == ay and _fills(w) and _fills(h) and minimum == 0 and maximum == 8192)
                     if pane_flow:
-                        wide = max(MIN_WIDTH, aw - (x - ax))
-                        tall = max(0., ah - (y - ay))
+                        wide = max(MIN_WIDTH, aw - (x - ax) + (dx if kwargs.get('left', left) is None else 0.))
+                        tall = max(0., ah - (y - ay) + (dy if kwargs.get('top', top) is None else 0.))
                         if w is None: wrap_width = wide
                         elif _fills(w): w = wide
                         if h is None: wrap_height = tall
@@ -864,7 +874,7 @@ class RetainedGui:
                     automatic_width = room - x
                     edge = kwargs.get('left')
                     if edge is None: edge = left
-                    span = min(max(room - (x if edge is None else edge), MIN_WIDTH), 8192.)
+                    span = min(max(room - (x - dx if edge is None else edge), MIN_WIDTH), 8192.)
                     if w is None or (parent and self.invocations[parent][1].get('width', 0.) is None):
                         wrap_width = span
                     else:
@@ -873,7 +883,7 @@ class RetainedGui:
                     room = graph.constraints(parent)[1] if parent else imgui.get_content_region_available()[1] + y
                     edge = kwargs.get('top')
                     if edge is None: edge = top
-                    span = max(room - (y if edge is None else edge), 0.)
+                    span = max(room - (y - dy if edge is None else edge), 0.)
                     if h is not None:
                         automatic_height = room - y
                         h = None if parent and room < 0 else span
@@ -882,6 +892,22 @@ class RetainedGui:
                         # view, or a parent that wraps too, nothing bounds it (UNBOUNDED).
                         automatic_height = room - y
                         wrap_height = span
+                # Explicit axes bypass ImGui's cursor. Move the resolved
+                # rectangle before registering its drawing and hit area.
+                context = now[0]
+                px, py = kwargs.get('left', left), kwargs.get('top', top)
+                if not portal and (px is not None or py is not None):
+                    context = relative_style.position_context(context, renderer_name)
+                    if context.spaces and graphics:
+                        l, t, _, _ = relative_style.perimeter(context)
+                        if px is not None:
+                            placed |= 1
+                            caller['left'] = x = (x if allocation is not None else px) + l
+                        if py is not None:
+                            placed |= 2
+                            caller['top'] = y = (y if allocation is not None else py) + t
+                        if allocation is not None and (x != ax or y != ay) and parent not in geometry.tiles:
+                            pane_flow = True
                 auto_height = h is None
                 if wrap_width is not None:
                     # Until it is measured (and where it is not: no host), the width measured last.
@@ -939,7 +965,7 @@ class RetainedGui:
                     if (top is not None or 'top' in caller) and automatic_height is None and 'top' not in flowed: flow_y = None
                 # Layout cells and portals re-resolve every declaration: their
                 # rectangle comes from the constraint solver, not these inputs.
-                if portal or allocation is not None:
+                if portal or allocation is not None or (context.spaces and context.fixed_margin is None):
                     declared.forget(identity_handle)
                 else:
                     # Also records the state geometry this call resolved to.
@@ -947,10 +973,17 @@ class RetainedGui:
                                       (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
+                if pane_flow and context.spaces and hasattr(graph, '_pane_clip'):
+                    graph._pane_clip(node, (ax, ay, ax + aw, ay + ah))
                 if move is not None:
                     self.scroll_handlers[node] = move
                 elif self.scroll_handlers:
                     self.scroll_handlers.pop(node, None)
+            if kind is not list:
+                if placed:
+                    levels.placed[node] = placed
+                elif levels.placed:
+                    levels.placed.pop(node, None)
             pending, dirty = flags & 1, flags & 2
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
                     and levels.call(node, around) and self._schedule(node)):

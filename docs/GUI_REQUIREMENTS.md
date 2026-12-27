@@ -289,6 +289,14 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Color and styling
 
+- **2026-12-27** — Margins move explicitly placed views and their hit
+  areas while preserving their size. This supersedes the proposed
+  reduction of width and height inside an allocation. A flush edge
+  starts at zero and only siblings divide an existing gap. Use the
+  same placement for numbers, lists and rules. This extends the
+  earlier December 27 scope decision and supersedes inferring painted
+  boxes from a list of stops. A rule can still select boxes explicitly.
+
 - **2026-12-27** — Apply a relative margin once around a run of content
   and on both facing sides of a sibling gap. A view, ImGui group or
   ID scope inherits the space already placed by its caller. Wrapping a

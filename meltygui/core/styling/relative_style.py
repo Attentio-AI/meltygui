@@ -644,7 +644,6 @@ def boxed(spaces, trail, spacing, forget):
 
     def rule(depth, kind, _written):
         depth = int(depth)
-        item = kind == 'view'
         while len(chain) < depth:
             chain.append(fold(spaces, chain[-1] if chain else trail, spacing, space))
         below = chain[depth - 1] if depth else trail
@@ -655,20 +654,50 @@ def boxed(spaces, trail, spacing, forget):
             if got is not None:
                 took.append(True)
             return got
-        # A local ImGui spacing override starts its own pair of shares.
-        # Inherited spacing keeps the view's resolved parent at each layer.
+        # Local spacing changes the written shares, never the current stop.
         written = Sides(_written)
-        made = fold(spaces, NO_TRAIL if item and written != spacing and not depth else below, written, ask)
+        made = fold(spaces, below, written, ask)
         if not took:
             return None             # every layer skipped it: no margin, and no stop taken
         if kind == 'box' and len(chain) == depth:
             chain.append(made)
         return tuple(made.styled - made.written)
     rule._margin_stops = True
-    rule._painted = any((entry[0] == 'stops' and len(entry[1]) > 1)
-                        or any('kind' in (named(fn) or ()) for fn in ruled(entry)) for _, entry in spaces)
+    # A rule selecting painted marks skips ordinary layout. Merely naming
+    # kind or using a list must not move an already placed control again.
+    selects = any('kind' in (named(fn) or ()) for _, entry in spaces for fn in ruled(entry))
+    rule._painted = selects and rule(0, 'view', spacing) is None
     forget(id(rule))                # no answer kept for another rule that had this address
     return rule
+
+
+def position_context(context, name):
+    """Include a decorator before the caller places an explicitly positioned view."""
+    own = DECORATED.get(name)
+    if own is not None:
+        layer = own.layer()
+        if layer.margin is not None:
+            return context.enter(layer)
+    return context
+
+
+def perimeter(context=None):
+    """Resolve a new allocation at the current depth, starting with four flush edges."""
+    if context is None:
+        context = NOW[0]
+    if not context.spaces:
+        return NO_SIDES
+    if context.fixed_margin is not None:
+        return context.fixed_margin.styled
+    ran = running()
+    if ran is None:
+        return fold(context.spaces, NO_TRAIL, NO_SIDES, space).styled
+    styles, above, _ = ran
+    outer = getattr(above, 'trail', NO_TRAIL)
+    depth = getattr(styles.owner.imgui.core, '_margin_depth', None)
+    for _ in range(depth() if depth else 0):
+        outer = fold(context.spaces, outer, NO_SIDES, space)
+    return fold(context.spaces, outer, NO_SIDES, space).styled
 
 
 def told(trail):
@@ -1405,6 +1434,8 @@ def recorder(base):
             if styles.readers:
                 styles.readers.pop(node, None)
             called = styles.contexts.get(node, ROOT)
+            if hasattr(self, '_placed_axes'):
+                self._placed_axes(styles.placed.get(node, 0))
             if called is ROOT and self.bare and not DECORATED and node not in styles.painted:
                 # Nothing is in force and the binding was told nothing: the run it always made.
                 self.before = NOW[0]
@@ -1604,6 +1635,7 @@ class Styles:
         self.kind = None            # the capture class of this surface's binding (`recorder`)
         self.contexts = {}          # view -> the Context it was last called under
         self.gaps = {}              # view -> written sides and group depth for a solo redraw
+        self.placed = {}            # axes inset before the view was declared
         self.painted = set()        # views whose body opens a block that gives fills or effects: styled runs
         self.readers = {}           # view -> [(style, the layer it gave)] its body read from a live class
         self.lettered = {}          # view -> the font and epoch around its last call (`letter`)
@@ -1988,11 +2020,12 @@ class Styles:
         self.lettered.pop(node, None)
         self.contexts.pop(node, None)
         self.gaps.pop(node, None)
+        self.placed.pop(node, None)
 
     def release(self):
         """The surface is closed: nothing of it is kept."""
         SURFACES.discard(self)
-        for kept_ in (self.contexts, self.gaps, self.readers, self.lettered, self.late, self.programs, self.moving,
+        for kept_ in (self.contexts, self.gaps, self.placed, self.readers, self.lettered, self.late, self.programs, self.moving,
                       self.glass, self.backdrops, self.demote):
             kept_.clear()
         self.owner = None

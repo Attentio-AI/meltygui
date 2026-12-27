@@ -2242,7 +2242,7 @@ def raster(cache, node):
 
 
 @pytest.mark.parametrize("axis", ["columns", "rows"])
-@pytest.mark.parametrize("placement, origin", [({"left": 0, "top": 0}, (4, 4)), ({"height": None}, (14, 14))])
+@pytest.mark.parametrize("placement, origin", [({"left": 0, "top": 0}, (14, 14)), ({"height": None}, (14, 14))])
 def test_pane_margin_keeps_the_same_origin_on_resize_and_replay(axis, placement, origin, monkeypatch):
     from editor_host import Host
     from meltygui import columns, gui, imgui, rows
@@ -2263,13 +2263,16 @@ def test_pane_margin_keeps_the_same_origin_on_resize_and_replay(axis, placement,
         nodes["root"] = cache.current
         with split(2) as (first, second):
             with first, style(margin=10):
-                # Explicit placement starts at the pane padding. Flow follows
-                # the cursor inset by the style block opened inside the pane.
+                # Both axes move once, even when the pane places a filling view.
                 panel(**placement)
 
     host = Host(root, width=400, height=200, left=0, top=0)
     try:
         initial = raster(host.cache, nodes["root"])
+        # Overflow belongs to the pane's clip on the first draw and on replay.
+        if axis == 'columns':
+            assert not (initial[:, 196:, 0] > .9).any()
+            assert all(item[0] != nodes["panel"] for item in host.cache.graph.hits(200, 18)[1])
         # Changing just the second pane replays the first. Resizing across both redraws it.
         for width, height in ((404, 204), (408, 204), (408, 208), (400, 200)):
             host.frame(width=width, height=height, resizing=True)
@@ -2347,11 +2350,12 @@ def test_margin_corner_decoration_does_not_capture_a_larger_view(rules, typeface
     host.settle()
     graph = host.cache.graph
     assert pixels(host.cache, NODES['panel'], 260, 180)[34, 118, 1] > .9
-    assert graph.clip_rect(NODES['editor']) == (0, 0, 260, 66)
-    assert graph.hits(118, 34)[1][0] == (NODES['editor'], 0, 0)
+    assert graph.rect(NODES['editor']) == (-22, -4, 260, 66)
+    assert graph.clip_rect(NODES['editor']) == (0, 0, 238, 62)
+    assert graph.hits(118, 34)[1][0] == (NODES['editor'], -22, -4)
     x, y = host.cache.origin
     host.click(x + 118, y + 34)
-    assert presses == [((118, 34), (118, 34))]
+    assert presses == [((140, 38), (140, 38))]
     assert not host.step()
 
 
@@ -3021,6 +3025,7 @@ def edit_while_hovering(typeface, kind, engine=False):
     host.settle()
     body, every = hover_body.__code__, ['a', 'b', 'c', 'hover', 'panel']
     initial = raster(host.cache, NODES['hover'])
+    initial_origin = host.cache.graph.origin(NODES['hover'])
 
     try:
         del WHERE[:]
@@ -3042,7 +3047,11 @@ def edit_while_hovering(typeface, kind, engine=False):
         if kind in ('font_size', 'level'):
             assert SEEN['hover'] == 28
         assert host.settle() <= 2
-        assert not numpy.array_equal(raster(host.cache, NODES['hover']), initial)
+        if kind == 'margin':
+            # The view moves as a unit, including the hit region and its contents.
+            assert host.cache.graph.origin(NODES['hover']) == tuple(p + 4 for p in initial_origin)
+        else:
+            assert not numpy.array_equal(raster(host.cache, NODES['hover']), initial)
         # A cached answer may be reused on reversal. Compare the same hovered image.
         del WHERE[:], ASKED[:]
         style(**{kind: written})(HOVER)
@@ -3050,6 +3059,7 @@ def edit_while_hovering(typeface, kind, engine=False):
         ran = host.step(position=(30.0, 22.0))
         assert 'hover' in ran
         numpy.testing.assert_allclose(raster(host.cache, NODES['hover']), hovered, atol=0.004)
+        assert host.cache.graph.origin(NODES['hover']) == initial_origin
         if engine:
             assert 'old' in ASKED and sorted(ran) == every and WHERE == ['hover', 'root']
         if kind in ('font_size', 'level'):

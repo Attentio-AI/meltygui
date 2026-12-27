@@ -52,6 +52,7 @@ from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
+from meltygui.core.styling.relative_style import perimeter
 from meltygui.view.common.class_view import draw_class, fields
 from meltygui.view.common.function_locals_view import coded, draw_function_locals
 from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
@@ -383,11 +384,16 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     split = max(width * SPLIT, NARROW)
     wide = max(width - split - BAR - PAD, 1.)
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
-    line = _pitch(rows.top.deepest)
-    tall = line - 2. * GAP
-    arrow = ARROW * line / ROW
+    # Keys are drawn here. The field and chevron get the same offset
+    # from their view calls. Only the distance between rows changes.
+    left, above, _, below_row = perimeter()
+    body = _pitch(rows.top.deepest)
+    line = max(1., body + above + below_row)
+    tall = body - 2. * GAP
+    arrow = ARROW * body / ROW
     changed = False
-    first, count = int(top // line), int(height // line) + 2
+    first = max(0, int((top - above - body) // line) + 1)
+    count = max(0, int((top + height - above) // line) + 2 - first)
     shown = rows.window(first, count)
     items = [node.item(node.keys[index]) for _, node, index in shown]
     if any(item is MISSING for item in items):
@@ -409,18 +415,18 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         view = default_for(value, key)
         inner = branch_keys(value, view)
         label, name = str(key)[:LABEL], named(node.name, key)
-        y, x = row * line - top, PAD + node.depth * INDENT
+        y, x = row * line + above - top, PAD + node.depth * INDENT
         if inner is not None:
             # A branch: its chevron is a view over its key that a press flips, no wider than they are.
             size = imgui.core._box_text(label, node.depth + 2)
-            text_y = (line - size.y) * .5
+            text_y = (body - size.y) * .5
             wide_key = min(arrow + size.x + PAD, max(split - PAD - x, 1.))
-            flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=line)
+            flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=body)
             if flipped:
                 # A flip moves only the rows below this one: they are read again, and this same
                 # run declares them where they are now.
                 rows.flip(row)
-                if _pitch(rows.top.deepest) != line:
+                if _pitch(rows.top.deepest) != body:
                     cache.wake_next(cache.current)
                 save_flips = True
                 shown = rows.window(first, count)
@@ -428,17 +434,17 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             # Its box, around its own row and its open rows, which are painted after it. To inset
             # the boxes, change the left and right here and in the loop above.
             below = node.open[index].rows if index in node.open else 0
-            box(draw_list, node.depth * INDENT, y, width, y + (1 + below) * line)
-            draw_list.push_clip_rect(0., y, x + wide_key, y + line, True)
-            draw_list.add_text(x + arrow, y + text_y, table.text, label)
+            box(draw_list, node.depth * INDENT, y - above, width, y - above + (1 + below) * line)
+            draw_list.push_clip_rect(0., y, x + left + wide_key, y + body, True)
+            draw_list.add_text(x + left + arrow, y + text_y, table.text, label)
             draw_list.pop_clip_rect()
             held = inner.count(value)
-            draw_list.add_text(split + PAD, y + text_y, table.dim, f'{held} item{"s" * (held != 1)}')
+            draw_list.add_text(split + left + PAD, y + text_y, table.dim, f'{held} item{"s" * (held != 1)}')
             continue
         # A leaf's key, painted here in view coordinates: the body runs for every scroll.
-        text_y = (line - imgui.core._box_text('', node.depth + 1).y) * .5
-        draw_list.push_clip_rect(0., y, split - PAD, y + line, True)
-        draw_list.add_text(x + arrow, y + text_y, table.text, label)
+        text_y = (body - imgui.core._box_text('', node.depth + 1).y) * .5
+        draw_list.push_clip_rect(0., y, split + left - PAD, y + body, True)
+        draw_list.add_text(x + left + arrow, y + text_y, table.text, label)
         draw_list.pop_clip_rect()
         # (The identity as it always was, with the keys that lead to the value: keyed.py, KeyPath.)
         edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row * line + GAP, width=wide, height=tall,
@@ -448,8 +454,10 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             changed = True
     if save_flips:
         tree.flipped = sorted(rows.flipped, key=repr)
-    end(None, name='end', left=0., top=max(rows.count - 1, 0) * line, width=1., height=line)
-    reach = rows.count * line - height
+    last = max(rows.count - 1, 0) * line
+    extent = body + max(0., below_row)
+    end(None, name='end', left=0., top=last, width=1., height=extent)
+    reach = last + above + extent - height
     if reach > 0:
         # The scroll thumb: where the rows in view are among all of them.
         size = max(height * height / (reach + height), 24.)

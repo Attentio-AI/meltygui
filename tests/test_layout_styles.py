@@ -35,6 +35,14 @@ def solved(body):
     return draw
 
 
+def painted(*stops):
+    """Opt into placement of the boxes in a custom drawing."""
+    def margin(kind, depth):
+        if kind == 'box':
+            return stops[min(depth, len(stops) - 1)]
+    return margin
+
+
 def spacing():
     return 8
 
@@ -200,7 +208,7 @@ def guest_rows(tmp_path, top, bottom, nested):
     guest = gui_module(path, background=False, live=False)
 
     def app(reverse):
-        with style(margin=[0] * (2 if nested else 1) + [(0, top, 0, bottom)]):
+        with style(margin=painted(*([0] if nested else []), (0, top, 0, bottom))):
             guest(reverse=reverse, name="guest", left=0, top=0, width=430, height=250)
 
     host = Host(app, reverse=False)
@@ -405,7 +413,7 @@ def signed_feed():
     view = gui(height=None)(feed)
 
     def app(delta, rows):
-        with style(margin=[0, 0, (0, 0, 0, delta)]):
+        with style(margin=painted(0, (0, 0, 0, delta))):
             return view(rows, name="rows", width=190)
 
     host = Host(app, rows=ROWS, delta=12)
@@ -441,7 +449,7 @@ def test_ordinary_margins_do_not_invoke_the_solver(monkeypatch):
     view = gui(height=None)(feed)
 
     def app(gap):
-        with style(margin=[0, 0, (0, 0, 0, gap)]):
+        with style(margin=painted(0, (0, 0, 0, gap))):
             view(ROWS, width=190)
 
     host = Host(app, gap=0)
@@ -479,7 +487,7 @@ def test_leading_margin_is_inside_the_panel_and_precisely_once_between_rows(side
     view = gui(height=None)(feed)
 
     def app():
-        with style(margin=[0, 0, sides]):
+        with style(margin=painted(0, sides)):
             return view(ROWS, width=190, name="cards")
 
     host = Host(app)
@@ -548,7 +556,7 @@ def test_distinct_leading_edge_moves_first_control_and_panel(sides):
     view = gui(height=None)(inset_feed)
 
     def app():
-        with style(margin=[0, 0, sides], hierarchy=True):
+        with style(margin=painted(0, sides), hierarchy=True):
             return view(ROWS, width=190, name="inset")
 
     host = Host(app)
@@ -570,12 +578,12 @@ def test_distinct_leading_edge_moves_first_control_and_panel(sides):
 @pytest.mark.parametrize("margin", [6, [0, 6], [0, 0, (0, 4, 0, 12)]])
 def test_first_measurement_matches_warm_frame_even_on_reorder(margin):
     view = gui(height=None)(feed)
-    # The cards sit at the third stop. Its last entry holds there.
+    # Only the third case explicitly targets painted cards inside a panel.
     sides = margin[-1] if isinstance(margin, list) else margin
     top, bottom = (sides, sides) if isinstance(sides, int) else (sides[1], sides[3])
 
     def app(rows):
-        with style(margin=margin):
+        with style(margin=painted(0, sides) if isinstance(margin, list) and len(margin) == 3 else margin):
             view(rows, name="rows", width=190)
 
     host = Host(app, rows=ROWS)
@@ -660,7 +668,7 @@ def test_measurements_do_not_escape_into_app_state():
 
 
 def test_style_preserves_the_total_calculated_before_drawing():
-    @style(margin=[0, 0, (0, 0, 0, 12)])
+    @style(margin=painted(0, (0, 0, 0, 12)))
     @gui(height=None)
     def measured(input_value: tuple):
         total = sum(extent(row) for row in input_value)
@@ -867,7 +875,7 @@ def test_ordinary_style_moves_literal_advance_without_ast(monkeypatch, top, lite
         node, capture = scope_of(host, simple.__gui_definition__[0])
         assert not calls
         # Each 48 px advance grows by the row's top and bottom margin, after one item gap.
-        starts = [top + i * (48 + imgui.get_style().item_spacing.y + top + 7) for i in range(3)]
+        starts = [i * (48 + imgui.get_style().item_spacing.y + top + 7) for i in range(3)]
         assert [fill[1] for fill in fills(capture, 0xff443322)] == starts
         height = host.cache.graph.rect(node)[3]
         assert not host.cache.later
@@ -910,7 +918,7 @@ def test_inline_vertical_flow_is_stable_at_first_paint_and_reorder(inline_stack,
     node, capture = scope_of(host, stack.__gui_definition__[0])
     # Side insets leave the vertical flow alone. Margin 6 adds its top and bottom to each row.
     lead = 6 if margin == 6 else 0
-    starts = [lead + i * (48 + imgui.get_style().item_spacing.y + 2 * lead) for i in range(3)]
+    starts = [i * (48 + imgui.get_style().item_spacing.y + 2 * lead) for i in range(3)]
     for rows in (ROWS, ROWS[::-1]):
         if rows is not ROWS:
             host.frame(rows=rows)
@@ -923,7 +931,7 @@ def test_inline_vertical_flow_is_stable_at_first_paint_and_reorder(inline_stack,
 
 
 def test_cursor_pair_and_literal_horizontal_spacing():
-    @style(margin=[0, (0, 0, 0, 6)])
+    @style(margin=painted((0, 0, 0, 6)))
     @gui(height=None)
     def stack(input_value: tuple):
         draw = imgui.get_window_draw_list()
@@ -961,7 +969,7 @@ def test_cursor_pair_and_literal_horizontal_spacing():
 
 
 def test_literal_measurement_pass_grows_wrapping_panel():
-    @style(margin=[0, 0, (0, 0, 0, 7)])
+    @style(margin=painted(0, (0, 0, 0, 7)))
     @gui(height=None)
     def simple(input_value: tuple):
         imgui.push_style_var(imgui.STYLE_ITEM_SPACING, (0., 0.))

@@ -169,9 +169,22 @@ second control inside a wrapper creates a new sibling gap.
 A **list** supplies successive stops. For example, `margin=[4, 1]`
 adds 4 px around a group and 1 px on each facing side of the items
 inside. A four-number **tuple** gives left, top, right and bottom.
-Custom canvases can still target painted boxes with a `kind` rule
-or successive stops. A plain margin moves a custom widget with its
-layout position. Its drawing should use the cursor as its origin.
+A flush outer edge starts at zero. Only siblings split existing spacing.
+With a 4 px gap, `margin=lambda: 4` gives a 4 px outer margin and an
+8 px gap. A numeric stop adds to each incoming share. A callable
+returns the new share and can use the resolved `parent` and incoming
+`delta` to compound through the hierarchy.
+
+An explicit `left` or `top` moves by its leading margin. For example,
+`left=20, top=20, width=100, height=40` under `margin=10` draws a
+100 × 40 control at (30, 30). The hit area moves with it. A wrapped
+parent measures the space after the control too. A filling view keeps
+the room it had before the margin moved it. At the edge of a fixed
+parent, content can clip or scroll.
+
+Draw a custom widget from its layout position. Ordinary margins leave
+draw-list coordinates alone, including when using a list of stops.
+To target drawing explicitly, select a painted kind and skip `view`.
 
 With a 4 px gap, adjusting both facing sides by −1 leaves 2 px. At −2
 they touch. At −4 the items overlap by 4 px. Compare with the style

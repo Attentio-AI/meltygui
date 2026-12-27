@@ -34,6 +34,8 @@ struct Node {
     declared: Option<Vec<u64>>,
     // Only a match in the parent's current list counts, even after an aborted draw.
     declared_at: usize,
+    // A flowing view may extend past its pane. The clip stays in parent coordinates.
+    pane_clip: Option<Rect>,
     // The call owns supplied arguments. Its state only borrows them.
     inputs: Rc<Inputs>,
     caller_input: Py<PyAny>,
@@ -62,6 +64,9 @@ struct Node {
     aliases: Vec<(String, Option<Py<PyAny>>)>,
 }
 
+fn intersect(a: Rect, b: Rect) -> Rect {
+    (a.0.max(b.0), a.1.max(b.1), a.2.min(b.2), a.3.min(b.3))
+}
 pub(crate) fn scalar(value: &Bound<'_, PyAny>) -> bool {
     value.is_exact_instance_of::<PyInt>() || value.is_exact_instance_of::<PyBool>()
         || value.is_exact_instance_of::<PyFloat>() || value.is_exact_instance_of::<PyString>()
@@ -325,6 +330,7 @@ impl RetainedGraph {
             origin = (origin.0 + x, origin.1 + y);
             clip = ((clip.0 + x).max(0.), (clip.1 + y).max(0.),
                     (clip.2.min(w) + x).min(p.2), (clip.3.min(h) + y).min(p.3));
+            if let Some(pane) = n.pane_clip { clip = intersect(clip, pane); }
             id = parent;
         }
         let (x, y) = self.geometry.origin(py, id);
@@ -342,7 +348,11 @@ impl RetainedGraph {
         let area = (point.0 + scroll.0, point.1 + scroll.1, NOISE, NOISE);
         let area = self.cascades.get(&id).map_or(area, |c| c.candidates(area));
         for child in self.geometry.children(py, id, area).into_iter().rev() {
-            if self.nodes[&child].portal { continue; }
+            let node = &self.nodes[&child];
+            if node.portal { continue; }
+            if let Some((l,t,r,b)) = node.pane_clip {
+                if point.0 < l || point.1 < t || point.0 >= r || point.1 >= b { continue; }
+            }
             let (left, top, w, h) = self.drawn(py, id, child, scroll);
             let offset = self.geometry.offset(py, child);
             let (left, top) = (left + offset.0, top + offset.1);
@@ -456,6 +466,7 @@ impl RetainedGraph {
                     children: vec![],
                     declared: None,
                     declared_at: 0,
+                    pane_clip: None,
                     inputs: Rc::new(Inputs {
                         value: RefCell::new(input.clone_ref(py)),
                         kwargs: RefCell::new(kwargs.clone_ref(py)),
@@ -503,6 +514,7 @@ impl RetainedGraph {
         // never content hashing or inspection of arbitrary mutable Python objects.
         let node = self.nodes.get_mut(&id).unwrap();
         node.declared_at = declared_at;
+        node.pane_clip = None;
         if node.portal != portal || node.scrollable != scrollable || node.auto_height != (rect.3<0.) {
             self.visibility_revision += 1;
             node.dirty = true;self.dirty_set.insert(id);if !in_scroll {self.unclipped_dirty.insert(id);}
@@ -566,6 +578,9 @@ impl RetainedGraph {
         scrollable: bool,
     ) -> PyResult<(u64, u8)> {
         self.declare_flags(py, parent, renderer, key, input, kwargs, rect, portal, state, scrollable, true)
+    }
+    fn _pane_clip(&mut self, id: u64, clip: Rect) {
+        if let Some(node) = self.nodes.get_mut(&id) { node.pane_clip = Some(clip); }
     }
     /// A consumed result plus the current extent; see `conclude`.
     #[pyo3(name = "conclude")]
@@ -661,8 +676,10 @@ impl RetainedGraph {
                     if backgrounds.contains(child)? {
                         let rect = (x, y, w, h);
                         let (x, y, w, h) = self.cascades.get(node).map_or(rect, |c| c.remap(py, rect));
+                        let bounds = (x, y, x+w, y+h);
+                        let clip = self.nodes[&child].pane_clip.map_or(bounds, |pane| intersect(bounds, pane));
                         cache.place_child(*node, child, (x as f32, y as f32, w as f32, h as f32),
-                                          (x as f32, y as f32, (x+w) as f32, (y+h) as f32))?;
+                                          (clip.0 as f32, clip.1 as f32, clip.2 as f32, clip.3 as f32))?;
                     }
                 }
             }
@@ -1128,7 +1145,10 @@ impl RetainedGraph {
         while let Some(n)=self.nodes.get(&current) {
             if n.portal || n.parent==0 {break;}
             current=n.parent;let p=self.geometry.origin(py,current);let r=self.geometry.rect(py,current);
-            clip=(clip.0.max(p.0),clip.1.max(p.1),clip.2.min(p.0+r.2),clip.3.min(p.1+r.3));
+            clip = intersect(clip, (p.0,p.1,p.0+r.2,p.1+r.3));
+            if let Some((l,t,r,b)) = n.pane_clip {
+                clip = intersect(clip, (p.0+l,p.1+t,p.0+r,p.1+b));
+            }
         }
         clip
     }
