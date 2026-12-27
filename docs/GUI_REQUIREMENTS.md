@@ -76,6 +76,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-26** — A function should return automatic differentiation
+  results for the current Python scope, independently of how inspection
+  opens. Include the function's inputs and constants wherever practical.
+  In the [bar example](DESIGN.md#inspect-a-drawing-while-it-runs),
+  `width = 200 * gain`. At `gain = 0.5`, the slope of `width` is 200
+  with respect to `gain` and 0.5 with respect to the literal 200.
+  This supersedes limiting the question to one predetermined control.
 - **2026-12-26** — The inspector remains an ordinary child of the
   drawing operation for as long as it is open. Interacting with a
   control runs the drawing code with its callers on the Python stack,
