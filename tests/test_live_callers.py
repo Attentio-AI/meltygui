@@ -122,6 +122,83 @@ def test_wrapped_inspector_captures_visible_rows_with_their_callers_on_first_dra
         host.close()
 
 
+@pytest.mark.parametrize('auto_cache', [True, False])
+@pytest.mark.parametrize('late', [False, True])
+def test_scroll_waits_for_live_capture_without_holding_other_roots(monkeypatch, auto_cache, late):
+    from test_retained_gui_gpu import pixels
+
+    from meltygui import imgui
+    from meltygui.core.runtime.toggles import Toggles
+
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', auto_cache)
+    red, green, blue = 0xFF0000FF, 0xFF00FF00, 0xFFFF0000
+    nodes, calls = {}, []
+
+    @gui(width=120, height=40, listen=())
+    def row(input_value, cache):
+        calls.append((input_value, stack()[:3]))
+        nodes[input_value] = cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 120, 40, input_value)
+
+    @gui(width=120, height=40, scroll=True, listen=())
+    def pane():
+        row(red, key=0, left=0, top=0)
+        row(green, key=1, left=0, top=40)
+
+    @gui(width=120, height=40, listen=())
+    def root(cache, view_events):
+        nodes['root'] = cache.current
+        cache.with_callers()
+        _, _, state = pane(left=0, top=0, return_extras=True)
+        if 'jump' in view_events:
+            state.scroll_offset = (0., 40.)  # The pane's call site has already passed.
+
+    @gui(width=120, height=40, listen=())
+    def other(input_value, cache):
+        nodes['other'] = cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 120, 40, input_value)
+
+    def app(color=red):
+        root(left=0, top=0)
+        other(color, left=125, top=0)
+
+    def pixel(name):
+        return tuple(pixels(cache.gpu.texture(nodes[name]), 120, 40)[10, 10, :3])
+
+    host = Host(app)
+    try:
+        cache = host.cache
+        cache.max_scroll_tiles = 1
+        cache.executor.end_frame()
+        assert green not in nodes and pixel('root') == (255, 0, 0)
+        calls.clear()
+        if late:
+            cache.send(nodes['root'], 'jump')
+            host.frame(color=blue)
+            assert pixel('other') == (0, 0, 255)
+            assert pixel('root') == (255, 0, 0) and not calls
+            assert cache.later and not cache.executor.end_frame()
+            host.frame()
+        else:
+            host.frame((20, 20), False, wheel=-4)
+        assert pixel('root') == (0, 255, 0)
+        assert calls == [(green, ['row', 'pane', 'root'])]
+        assert not cache.executor.end_frame()
+
+        # The first row has run before, but its drawing has been evicted.
+        assert nodes[red] not in cache.capture_info
+        host.frame((20, 20), False, wheel=4)
+        assert pixel('root') == (255, 0, 0)
+        assert calls[1:] == [(red, ['row', 'pane', 'root'])]
+        assert not cache.executor.end_frame()
+        host.frame()
+        before = cache.executor.runs
+        host.frame()
+        assert cache.executor.runs == before and not cache.later
+    finally:
+        host.close()
+
+
 def test_two_selected_branches_share_a_caller_and_an_unrelated_wake_stays_local():
     nodes, calls = {}, []
 

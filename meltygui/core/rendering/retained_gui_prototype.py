@@ -1416,7 +1416,7 @@ class RetainedGui:
                                 graph.request_composition(child)
                                 self._track_capture(child)
 
-    def _compose(self):
+    def _compose(self, waiting=()):
         if self.graphics and self.gpu:
             if self.melty:
                 self._glyphs()
@@ -1426,7 +1426,23 @@ class RetainedGui:
             # skipped: their packets are incomplete.
             if self._glass_windows and not self._scene_dirty and self.graph.composition_order():
                 self._scene_dirty = True
-            touched = self.graph.compose(self.gpu, self.backgrounds, self.stack)
+            skip = self.stack
+            if waiting and self._inspected and self.hosted:
+                # A revealed row may be waiting for its caller to capture it for
+                # the first time or after eviction. Keep its composition pending
+                # up to the root or floating window that paints it.
+                blocked = set()
+                for node in waiting:
+                    if node in self.capture_info or not self._needs_callers(node):
+                        continue
+                    while node and node not in blocked:
+                        blocked.add(node)
+                        if self.graph.is_portal(node):
+                            break
+                        node = self.graph.parent(node)
+                if blocked:
+                    skip = [*self.stack, *blocked]
+            touched = self.graph.compose(self.gpu, self.backgrounds, skip)
             if len(self.levels.programs) >= self.levels.next_trim and not self.stack:
                 self.levels.trim()
             tiles = self.scroll_tiles
@@ -1539,7 +1555,8 @@ class RetainedGui:
         limit = max(64, len(self.records) * 2 + 1)
         for _ in range(limit):
             # During input the caller can still reverse a pending resize.
-            dirty = [node for node in self.graph.dirty_nodes()
+            pending = self.graph.dirty_nodes()
+            dirty = [node for node in pending
                      if node not in self.geometry.frozen and not self.later.get(node)
                      and not (self.before_input is not None and self.due.get(node))
                      and not (self._inspected and self.hosted and self._hold_call(node))]
@@ -1559,7 +1576,7 @@ class RetainedGui:
                        for node in self.graph.dirty_nodes()]
             raise RuntimeError(f'retained invalidation did not converge in {limit} passes: {pending}; '
                                f'recent layout changes: {list(self.layout_log)[-8:]}')
-        self._compose()
+        self._compose(pending)
         self._evict_scroll_tiles()
         self._retire()
         if self.hosted and self.frame_roots is None and self.before_input is None and not self.stack:
