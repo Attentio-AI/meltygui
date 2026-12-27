@@ -148,6 +148,8 @@ class _Binding:
 
 
 class RetainedGui:
+    _inspected = None  # Also covers open windows when the runtime is hot-swapped.
+
     def __init__(self, *, graphics=True, state_registry=None, calibration=True, input=ImGuiInput,
                  texture_bytes=None):
         # Lever: bytes of node textures the GPU cache may hold (None: the native default).
@@ -378,6 +380,68 @@ class RetainedGui:
         self.wake_next(node)
         return True
 
+    def with_callers(self, enabled: bool = True) -> None:
+        """Keep live Python callers on the stack when this view or a child wakes.
+
+        Call from the drawing that needs inspection, before the interaction.
+        Later wakes run through the enclosing views in the same desktop
+        window, including melty_window=True. Pass False to stop. A request
+        after the call site has passed waits for the next frame.
+        """
+        if self._inspected is None:
+            if not enabled:
+                return
+            self._inspected, self._callers = set(), set()
+        # An immediate host has no retained node. Its children have parent 0.
+        node = self.current if self.stack else 0
+        if enabled and node not in self._inspected:
+            self._inspected.add(node)
+            self._add_callers(node)
+        elif not enabled and node in self._inspected:
+            self._remove_callers((node,))
+
+    def _add_callers(self, node):
+        while node and node not in self._callers:
+            self._callers.add(node)
+            node = self.graph.parent(node)
+
+    def _remove_callers(self, nodes):
+        self._inspected.difference_update(nodes)
+        self._callers.clear()
+        for node in self._inspected:
+            self._add_callers(node)
+
+    def _needs_callers(self, node):
+        # A control inside the inspector can wake without the inspector itself.
+        if node in self._callers or 0 in self._inspected:
+            return True
+        while node:
+            if node in self._inspected:
+                return True
+            node = self.graph.parent(node)
+        return False
+
+    def _prepare_callers(self):
+        # Input, worker wakes and wake_next meet here, before any root declaration.
+        graph = self.graph
+        for node in self.due:
+            if node in self.records and self._needs_callers(node):
+                graph.invalidate_node(node)
+        for node in graph.dirty_nodes():
+            if node in self.geometry.frozen or not self._needs_callers(node):
+                continue
+            while (node := graph.parent(node)):
+                graph.invalidate_node(node)
+
+    def _hold_call(self, node):
+        if not self._needs_callers(node):
+            return False
+        # The last flush found work after the call site passed. Keep the event
+        # for the next tree, even if another root flushed in the meantime.
+        if self.before_input is None and self.frame_roots is None:
+            self.wake_next(node)
+        return True
+
     def _schedule(self, node):
         """Mark a view at its earliest opportunity. Layout can keep it frozen during a drag."""
         if self._defer(node):
@@ -486,6 +550,8 @@ class RetainedGui:
         # A view follows its caller within a few frames of an edit the caller did not take (retained.rs, `SETTLE`).
         if self.graph.settle() and self.request_frame:
             self.request_frame()
+        if self._inspected:
+            self._prepare_callers()
         previous = self.root_ids.copy()
         self.frame_roots = set()
         # The font an immediate root's `@style` gives, for the text its body draws.
@@ -1395,7 +1461,8 @@ class RetainedGui:
             # During input the caller can still reverse a pending resize.
             dirty = [node for node in self.graph.dirty_nodes()
                      if node not in self.geometry.frozen and not self.later.get(node)
-                     and not (self.before_input is not None and self.due.get(node))]
+                     and not (self.before_input is not None and self.due.get(node))
+                     and not (self._inspected and self.hosted and self._hold_call(node))]
             if not dirty:
                 if self.watches and self.frame_roots is None and self.before_input is None and self._follow():
                     continue
@@ -1416,7 +1483,10 @@ class RetainedGui:
             self.since = None
 
     def _retire(self):
-        for node in self.graph.take_retired():
+        retired = self.graph.take_retired()
+        if self._inspected and not self._inspected.isdisjoint(retired):
+            self._remove_callers(retired)
+        for node in retired:
             self.calibration.retire(node)
             self.geometry.retire(node)
             self._last_pointer = None

@@ -29,9 +29,9 @@ want to adjust without leaving the result? Keep the
   the drawing requests the menu. Can you see the corresponding call
   in `mixer` and the live locals in `bar` each time? This isolates the
   opening gesture from input discovery, differentiation and editing.
-- **Drag inside the live call.** Once opening works, put the breakpoint
-  in the inspector's drag handler. Can you still see the lower bar's
-  callers inline and through `melty_window=True`? Look for the new width
+- **Drag inside the live call.** Use [Live callers](../examples/live_callers.py)
+  to compare [`cache.with_callers()`](GUI_VIEW_GUIDE.md#live-python-callers)
+  with independent execution through `melty_window=True`. Look for the new width
   on the next frame, even if the pointer has stopped. Compare a visible
   change with an edit that rounds to the same pixel. Which bodies ran,
   and which drawings could be reused?

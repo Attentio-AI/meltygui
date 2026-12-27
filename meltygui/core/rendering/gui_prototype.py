@@ -174,6 +174,9 @@ def gui(func=None, *, glfw_window=False, **decoration):
     close requests with ``on_close(surface)``.
     ``use_cache=False`` draws an immediate host/toolbar body. Other views retain
     their output and execute only when invalidated. No application runtime setup.
+    For live inspection, accept ``cache`` and call ``cache.with_callers()``
+    in the drawing. Later input to its controls runs through the Python
+    callers, including across ``melty_window=True``. Pass False to opt out.
     With ``Toggles.Rust.auto_cache`` enabled, retained commands share a pass until
     measured work and reuse justify optional raster storage. ``use_cache=True``
     is normal policy eligibility; disabling the global toggle forces a

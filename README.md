@@ -47,6 +47,7 @@ the property pane and choose an **ACCENT** brighter than white.
 | Write or reuse a view | [View guide](docs/GUI_VIEW_GUIDE.md) |
 | Understand Melty's design | [Design principles](docs/DESIGN.md) and [decisions](docs/GUI_REQUIREMENTS.md) |
 | Edit code and inspect values | [Source and the editor](docs/NATIVE_EDITOR.md) |
+| Keep the Python call stack live while dragging a control | [`cache.with_callers()`](docs/GUI_VIEW_GUIDE.md#live-python-callers) and the [interactive example](examples/live_callers.py) |
 | Change the look of an existing view | [Relative styles](docs/GUI_STYLING.md) and [HDR](docs/HDR_PORTABILITY.md) |
 | Add glass, shadow or blur to a view | [Style effects](docs/GUI_STYLING.md#effects) |
 | Split a view into resizable panes | [Columns and rows](docs/GUI_VIEW_GUIDE.md#columns-and-rows) |

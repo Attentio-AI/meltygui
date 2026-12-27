@@ -404,6 +404,31 @@ drawn this frame runs next frame. Repeated requests share one run.
 readers. Avoid blanket invalidation and cache overrides. Show failures
 locally in a `melty_window=True` error view, leaving the rest usable.
 
+### Live Python callers
+
+A cached control can handle input after its caller has returned. If you
+need the caller’s live arguments or locals in an inspector, ask for
+`cache` in the drawing and call `cache.with_callers()` before the first
+interaction. The controls inside it need no changes.
+
+```python
+@gui(height=None)
+def gain(input_value: float, cache):
+    cache.with_callers()
+    return draw_float(input_value)
+```
+
+Future wakes of this view or its children run through their callers
+within the same desktop window, including nested `melty_window=True`
+views. Those callers do work again. Unchanged siblings stay cached.
+Pass `False` to stop, or pass a flag each run, as in
+`cache.with_callers(inspecting)`. Removing the view clears its request.
+
+Run [`examples/live_callers.py`](../examples/live_callers.py).
+Right-click a bar and drag its gain. Compare **Through callers** with
+**Independent**. On Python 3.12 or newer, break in `edited` to see the
+stack as `draw_float` returns. See [how the runtime schedules the call](GUI_PROTOTYPE.md#live-python-callers).
+
 ## Threads and slow work
 
 Record `node = cache.current` on the render thread. A worker can put its

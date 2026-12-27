@@ -26,6 +26,21 @@ contract and the [code map](repo-map.md) to locate an implementation.
 5. Present and dispatch requested work. With no input, animation or new
    data, let the host sleep. A wake requests a frame for a reason.
 
+### Live Python callers
+
+[`cache.with_callers()`](GUI_VIEW_GUIDE.md#live-python-callers) registers
+the current drawing for later wakes. In [RetainedGui](../meltygui/core/rendering/retained_gui_prototype.py),
+`flush` holds independent runs on that path. Before declaring roots,
+`frame` calls `_prepare_callers` to mark the ancestors of each affected
+view. Ordinary Python calls then put the drawing and its helpers on the
+stack. Window composition stays independent of call order.
+
+If the call site has passed, the final flush requests the next frame.
+Registering during a solo run cannot bring back frames that have already
+returned. An immediate view shares its nearest retained caller’s scope,
+or the whole surface at an immediate root. A separate `os_window=True`
+has its own stack. See [drag and wake tests](../tests/test_live_callers.py).
+
 ## State lifetime
 
 The [native host](../native/gui_prototype/README.md) keeps one state

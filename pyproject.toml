@@ -52,6 +52,11 @@ module = "examples/gui_editor_tree.py"
 
 [tool.melty.tasks."Run examples/gui_editor_tree.py".env]
 
+[tool.melty.tasks."Run examples/live_callers.py"]
+cmd = "python live_callers.py"
+cwd = "examples"
+module = "examples/live_callers.py"
+
 [tool.melty.tasks."Run examples/rust_example.py"]
 cmd = "python rust_example.py"
 cwd = "examples"

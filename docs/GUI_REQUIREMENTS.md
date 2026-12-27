@@ -225,6 +225,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Runtime
 
+- **2026-12-27** — Support [live Python callers](GUI_VIEW_GUIDE.md#live-python-callers)
+  for inspection through cached views and nested Melty windows.
+  This extends the 26 December inspector decision and supersedes
+  independent redraw for the requested path only. Keep unrelated
+  siblings cached. A wake after the call site waits for the next frame.
+
 - **2026-12-24** — Use `cache.invalidate_node(node)` on the render thread
   to request one view. Run it this frame if it has yet to run, otherwise
   next frame. This extends the 17 December once-per-frame decision and

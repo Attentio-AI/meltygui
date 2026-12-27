@@ -106,6 +106,11 @@ can choose either visual order without rewriting the view.
 
 ### Inspect a drawing while it runs
 
+Try [Live callers](../examples/live_callers.py). Right-click either bar,
+drag its gain, then switch to **Independent** and drag again. The
+[drawing opts in](GUI_VIEW_GUIDE.md#live-python-callers) for the controls
+it contains.
+
 Imagine right-clicking the lower of two identical bars. The author wrote
 ordinary Python. Both gains are 0.5, so both widths are 100.
 
