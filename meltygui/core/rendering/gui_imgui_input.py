@@ -51,6 +51,7 @@ Touch = namedtuple('Touch', 'kind contact x y')
 # within CLICK_PIXELS of its press is a click (`Event.left_mouse_clicked`).
 CLICK_SECONDS = 0.4
 CLICK_PIXELS = 4.0
+WHEEL_PIXELS = 80.0              # logical pixels per wheel unit on either axis
 BUTTONS = 3                      # left, right, middle: the buttons a view is told about
 
 
@@ -374,7 +375,8 @@ class ImGuiInput:
         self.pressed_keys = frozenset(i for i, down in enumerate(keys) if down) if any(keys) else _NO_KEYS
         modifiers = tuple(getattr(io, 'key_' + name) for name in ('ctrl', 'shift', 'alt', 'super'))
         wheel = (io.mouse_wheel, io.mouse_wheel_horizontal)
-        scrolled = any(wheel) and not any(buttons) and self.cache.scroll_at(position, (-wheel[1]*40., -wheel[0]*40.))
+        scrolled = any(wheel) and not any(buttons) and self.cache.scroll_at(
+            position, (-wheel[1] * WHEEL_PIXELS, -wheel[0] * WHEEL_PIXELS))
         if scrolled:
             wheel = (0., 0.)
         old = self.sample

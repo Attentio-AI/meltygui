@@ -233,7 +233,7 @@ def test_call_scrolls_a_plain_view_without_passing_the_handler_to_its_body(stage
     args['on_scroll'] = lambda dy: calls.append(dy) or True
     stage.mount(root)
     stage.step((4, 5), wheel=-0.25)
-    assert calls == [10] and received == [False]
+    assert calls == [20] and received == [False]
     stage.step((120, 5), wheel=-2)
     stage.step((8, 10), sideways=1)
     stage.step(down=LEFT, wheel=2)
@@ -244,7 +244,7 @@ def test_call_scrolls_a_plain_view_without_passing_the_handler_to_its_body(stage
     args.clear()
     stage.step()
     stage.step(wheel=3)
-    assert calls == [10, -80] and received == [False]
+    assert calls == [20, -160] and received == [False]
 
 
 def test_call_scroll_controls_the_viewport_inside_an_unchanged_view(stage):
@@ -269,15 +269,15 @@ def test_call_scroll_controls_the_viewport_inside_an_unchanged_view(stage):
     args = {'on_scroll': turn}
     stage.mount(lambda: document(left=0, top=0, **args))
     stage.step((12, 9), wheel=-2)
-    assert calls == [80] and seen['page'].scroll_offset == (0, 0)
+    assert calls == [160] and seen['page'].scroll_offset == (0, 0)
     args['on_scroll'] = None
     stage.step()
-    stage.step(wheel=-3)
-    assert seen['page'].scroll_offset == (0, 120)
+    stage.step(wheel=-2)
+    assert seen['page'].scroll_offset == (0, 160)
     args['on_scroll'] = turn
     stage.step()
     stage.step(wheel=1)
-    assert calls == [80, -40] and seen['page'].scroll_offset == (0, 80)
+    assert calls == [160, -80] and seen['page'].scroll_offset == (0, 80)
 
 
 def test_call_scroll_prefers_the_front_control_and_retires_with_it(stage):
@@ -336,7 +336,7 @@ def test_call_scroll_leaves_a_child_wheel_control_alone(stage):
     stage.mount(lambda: group(left=0, top=0, on_scroll=move))
     stage.step((50, 20), wheel=-1)
     stage.step((110, 60), wheel=1)
-    assert calls == ['dial', -40]
+    assert calls == ['dial', -80]
 
 
 def test_scroll_handler_gets_pixels_after_nested_viewport_and_can_be_removed(stage):
@@ -368,15 +368,15 @@ def test_scroll_handler_gets_pixels_after_nested_viewport_and_can_be_removed(sta
     stage.step((10, 10), wheel=-1)
     assert states['inner'].scroll_offset == (0, 40) and not calls
     stage.step(wheel=-2)
-    assert calls == [80] and states['outer'].scroll_offset == (0, 0)
+    assert calls == [160] and states['outer'].scroll_offset == (0, 0)
     active[0] = False
     stage.step()
     stage.step(wheel=-1)
-    assert calls == [80] and states['outer'].scroll_offset == (0, 40)
+    assert calls == [160] and states['outer'].scroll_offset == (0, 80)
     active[0] = True
     stage.step()
     stage.step((10, 90), wheel=1)
-    assert calls == [80, -40] and states['outer'].scroll_offset == (0, 0)
+    assert calls == [160, -80] and states['outer'].scroll_offset == (0, 0)
 
 
 def test_keys_and_text_go_to_the_view_with_the_keyboard(stage):

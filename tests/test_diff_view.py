@@ -6,6 +6,7 @@ from runpy import run_path
 from editor_host import Host
 
 from meltygui import Source, gui
+from meltygui.core.rendering.gui_imgui_input import WHEEL_PIXELS
 from meltygui.core.rendering.retained_gui_prototype import RetainedGui
 from meltygui.core.runtime.background import Background
 from meltygui.rust import draw_button, draw_diff
@@ -73,18 +74,18 @@ def test_ribbons_follow_editor_input_between_seams_and_reverse():
         line = a.line_height
         left, right = (120, 100), (600, 100)
         marks.clear()
-        host.frame(left, wheel=-50 * line / 40)
+        host.frame(left, wheel=-50 * line / WHEEL_PIXELS)
         host.frame()
         assert a.scroll[1] == 32 * line and b.scroll[1] == 50 * line
         assert marks[-1][0] == 'insert' and marks[-1][1].top == marks[-1][1].bottom
-        host.frame(right, wheel=-100 * line / 40)
+        host.frame(right, wheel=-100 * line / WHEEL_PIXELS)
         host.frame()
         assert b.scroll[1] == 140 * line and a.scroll[1] == 77 * line
         assert marks[-1][0] == 'delete'
-        host.frame(left, wheel=100 * line / 40)
+        host.frame(left, wheel=100 * line / WHEEL_PIXELS)
         host.frame()
         assert a.scroll[1] == 32 * line and b.scroll[1] == 50 * line
-        host.frame(right, wheel=50 * line / 40)
+        host.frame(right, wheel=50 * line / WHEEL_PIXELS)
         host.frame()
         assert a.scroll[1] == b.scroll[1] == 0
         host.click(*left)
@@ -116,7 +117,7 @@ def test_file_sources_follow_edits_and_scroll(tmp_path):
         assert marks and marks[-1][0] == 'replace'
         assert [(s.source, s.first, s.stop) for s in marks[-1][1:]] == [(s.file, 1, 2) for s in (old, new)]
         host.frame((600, 120), wheel=-2)
-        assert [next(iter(s.file.sessions)).handle.scroll[1] for s in (old, new)] == [80, 80]
+        assert [next(iter(s.file.sessions)).handle.scroll[1] for s in (old, new)] == [160, 160]
     finally:
         host.close()
         flush()
@@ -191,7 +192,7 @@ def test_empty_side_keeps_wheel_motion_and_mapping():
         host.frame()
         host.frame((120, 100), wheel=-4)
         host.frame()
-        assert next(iter(other.sessions)).handle.scroll[1] == 160.
+        assert next(iter(other.sessions)).handle.scroll[1] == 320.
         host.frame((600, 100), wheel=4)
         host.frame()
         assert next(iter(other.sessions)).handle.scroll[1] == 0.
@@ -237,11 +238,11 @@ def test_two_pairs_on_the_same_sources_scroll_independently():
     try:
         host.frame()
         line = next(iter(old.sessions)).handle.line_height
-        host.frame((120, 100), wheel=-2 * line / 40)
+        host.frame((120, 100), wheel=-2 * line / WHEEL_PIXELS)
         host.frame()
         for source in (old, new):
             assert sorted(s.handle.scroll[1] for s in source.sessions) == [0., 2 * line]
-        host.frame((600, 380), wheel=-4 * line / 40)
+        host.frame((600, 380), wheel=-4 * line / WHEEL_PIXELS)
         host.frame()
         for source in (old, new):
             assert sorted(s.handle.scroll[1] for s in source.sessions) == [2 * line, 4 * line]
@@ -261,7 +262,7 @@ def test_overview_drives_both_editors_and_follows_the_paused_side_at_idle():
         track = next(n for n, record in host.cache.records.items() if record[2].__name__ == 'overview')
         count = host.cache.graph.info(track)['executions']
         first = b.scroll[1]
-        host.frame((50, 120), wheel=2.)
+        host.frame((50, 120), wheel=1.)
         assert b.scroll[1] == first - 80 and a.scroll[1] == 11 * a.line_height
         assert host.cache.graph.info(track)['executions'] == count + 1
         host.frame()

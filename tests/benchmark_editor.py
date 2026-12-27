@@ -41,6 +41,7 @@ import conftest  # noqa: F401  (creates the ImGui context)
 import meltygui.core.windowing.window_constants as glfw
 import meltygui.view.common.editor_view as view
 from editor_host import Host
+from meltygui.core.rendering.gui_imgui_input import WHEEL_PIXELS
 from meltygui.editor import syntax
 from meltygui.model.source_model import Source
 from meltygui.state.editor_state import EditorState
@@ -137,7 +138,7 @@ def bench(path, frames, profile='', folded=False, plain=False):
     middle = ed.doc.lines // 2
     line = next((line for line in range(middle, min(middle + 200, ed.doc.lines)) if ed.doc.line(line) == HOME), middle)
     y = (ed.rows.row(line) + .5) * ed.lh
-    host.frame((300, 400), wheel=-(y - 400) / 40)
+    host.frame((300, 400), wheel=-(y - 400) / WHEEL_PIXELS)
     host.frame((300, 400))
     host.click(ed.gutter + 200, 400)
     for _ in range(3):
@@ -153,7 +154,7 @@ def bench(path, frames, profile='', folded=False, plain=False):
         'enter': lambda i: host.frame(keys=[(glfw.KEY_ENTER if i % 2 == 0 else glfw.KEY_BACKSPACE, 0)]),
         'scroll': lambda i: host.frame((300, 400), wheel=-1 if i % 40 < 20 else 1),
         # Half a viewport a frame, downwards, over rows that were never shown.
-        'fresh': lambda i: host.frame((300, 400), wheel=-10),
+        'fresh': lambda i: host.frame((300, 400), wheel=-400 / WHEEL_PIXELS),
         'busy': lambda i: (host.frame(keys=[(glfw.KEY_ENTER if i % 2 == 0 else glfw.KEY_BACKSPACE, 0)]), ed.ask()),
         'find': lambda i: (host.frame(keys=[(glfw.KEY_ENTER if i % 2 == 0 else glfw.KEY_BACKSPACE, 0)], search='shape'), ed.ask()),
         'word': lambda i: host.frame(keys=[(glfw.KEY_SPACE, 0), (glfw.KEY_A, 0)], text=' a'),

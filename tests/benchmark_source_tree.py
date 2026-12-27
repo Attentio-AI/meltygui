@@ -38,6 +38,7 @@ import meltygui.core.windowing.window_constants as glfw  # noqa: E402
 from benchmark_editor import HOME, generate, measure  # noqa: E402
 from editor_host import Host  # noqa: E402
 from meltygui.core.rendering.gui_any import draw_any  # noqa: E402
+from meltygui.core.rendering.gui_imgui_input import WHEEL_PIXELS  # noqa: E402
 from meltygui.editor import syntax  # noqa: E402
 from meltygui.model import _source_native  # noqa: E402
 from meltygui.model.source_model import Source  # noqa: E402
@@ -81,7 +82,7 @@ def caret(host, ed):
     middle = ed.doc.lines // 2
     line = next((line for line in range(middle, min(middle + 200, ed.doc.lines)) if ed.doc.line(line) == HOME), middle)
     y = (ed.rows.row(line) + .5) * ed.lh
-    host.frame((300, 300), wheel=-(y - 300) / 40)
+    host.frame((300, 300), wheel=-(y - 300) / WHEEL_PIXELS)
     host.frame((300, 300))
     host.click(ed.gutter + 200, 300)
     for _ in range(3):

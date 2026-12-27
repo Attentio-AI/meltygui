@@ -33,6 +33,7 @@ from collections import namedtuple
 import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
+from meltygui.core.rendering.gui_imgui_input import WHEEL_PIXELS
 from meltygui.core.rendering.gui_prototype import _window, gui
 from meltygui.editor import edit, keys, suggest, syntax
 from meltygui.editor.marks import problems, values, pause, given
@@ -1213,7 +1214,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         wrote = typed(ed, pressed, text, desk, complete, path, completion_source, ghost, wake, roster)
     across = event.mouse_wheel_horizontal()
     if across:
-        slide(ed, ed.scroll_x - across * 40.0, width)
+        slide(ed, ed.scroll_x - across * WHEEL_PIXELS, width)
     # Asked for the run it brings: after the pane scrolled, this view declares the blocks now in sight.
     event.scrolled()
     # A new search term's first hit, once its hits are in (landed above, or read at once for a small text).

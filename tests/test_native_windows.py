@@ -119,6 +119,18 @@ def test_pointer_coordinates_buttons_and_framebuffer_scale(backend):
     assert backend.get_framebuffer_size(window) == (1400, 1000)
 
 
+def test_wheel_accumulates_both_axes_between_frames(backend):
+    window = backend.pointer_window = NativeWindow(backend, 700, 500, 'editor', {})
+    renderer = object.__new__(WindowRenderer)
+    renderer.io = SimpleNamespace(mouse_wheel=0., mouse_wheel_horizontal=0.)
+    backend.set_scroll_callback(window, renderer.scroll_callback)
+    backend.pointer_axis(0, 0, 15 * 256)
+    backend.pointer_axis(1, 0, 15 * 256)
+    backend.pointer_axis(2, 1, -5 * 256)
+    backend.pointer_axis(3, 0, -5 * 256)
+    assert (renderer.io.mouse_wheel, renderer.io.mouse_wheel_horizontal) == (-2.5, .5)
+
+
 def test_wakeup_interrupts_wait(backend):
     # A compositor FD with no pending events; only the wake socket is readable.
     backend.native = SimpleNamespace(pending=lambda display: 0, flush=lambda display: 0,

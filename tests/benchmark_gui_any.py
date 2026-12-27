@@ -20,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import meltygui.core.windowing.window_constants as glfw  # noqa: E402
 from editor_host import Host  # noqa: E402
 from meltygui.core.rendering.gui_any import draw_any  # noqa: E402
-from meltygui.view.common.dict_view import ROW, Tree  # noqa: E402
+from meltygui.core.rendering.gui_imgui_input import WHEEL_PIXELS  # noqa: E402
+from meltygui.view.common.dict_view import Tree, pitch  # noqa: E402
 
 WIDE, TALL = 600., 560.
 FIELD = 300.            # an x inside the value column
@@ -54,11 +55,14 @@ def measure(size):
     # The frame the dict is first shown in: its keys are listed, the rows in view are mounted.
     rows = {'mount': timed(host, [lambda: host.frame(input_value=found)])}
     state = host.cache.states[next(iter(host.cache.root_ids))]
-    y = lambda row: row * ROW + ROW * .5 - state.scroll_offset[1]
+    height = pitch()
+
+    def y(row):
+        return (row + .5) * height - state.scroll_offset[1]
 
     def wheel(pixels):
         """Scroll by the wheel, as a user does: the view runs for it and shows the rows there."""
-        host.frame((FIELD, 200.), wheel=-pixels / 40.)
+        host.frame((FIELD, 200.), wheel=-pixels / WHEEL_PIXELS)
         host.frame()
 
     rows['idle'] = timed(host, [host.frame] * 60)
@@ -80,7 +84,7 @@ def measure(size):
     # A branch, when the dict has one: open, then shut.
     branch = next((at for at, key in enumerate(found) if key.startswith('group')), None)
     if branch is not None:
-        wheel(max(branch - 3, 0) * ROW)
+        wheel(max(branch - 3, 0) * height)
         where, count = (60., y(branch)), tree.rows.count
         rows['open'] = timed(host, [lambda: host.frame(where, True)])
         host.frame(where, False)

@@ -6,6 +6,7 @@ import pytest
 import meltygui.core.windowing.window_constants as glfw
 import meltygui.view.common.editor_view as view
 from editor_host import Host
+from meltygui.core.rendering.gui_imgui_input import WHEEL_PIXELS
 from meltygui.editor import inline, syntax
 from meltygui.editor.marks import Marks, Mark
 from meltygui.editor.editor import BLOCK
@@ -200,7 +201,7 @@ def test_scrolling_runs_no_block_and_the_caret_scrolls_back_into_view(editor):
     editor.frame((300, 200), wheel=-3)
     editor.frame((300, 200))
     offset = editor.ed.pane.scroll_offset[1]
-    assert offset == 120 and editor.painted == [], 'already painted rows only move'
+    assert offset == 240 and editor.painted == [], 'already painted rows only move'
     editor.frame((300, 200), wheel=-30)
     editor.frame((300, 200))
     assert editor.ed.pane.scroll_offset[1] > 600
@@ -707,7 +708,7 @@ def test_only_blocks_near_the_viewport_are_declared_and_a_new_line_only_moves_th
     try:
         ed = host.ed = state.editor
         assert len(ed.doc.blocks(0, ed.doc.lines)) == 60 and len(declared(host)) == len(ed.shown) <= 6
-        host.frame((300, 200), wheel=-BLOCK * 30 * ed.lh / 40)
+        host.frame((300, 200), wheel=-BLOCK * 30 * ed.lh / WHEEL_PIXELS)
         host.frame((300, 200))
         assert ed.pane.scroll_offset[1] == BLOCK * 30 * ed.lh and len(declared(host)) == len(ed.shown) <= 9
         assert ed.shown[0][1] >= BLOCK * 26 and len(ed.blocks) <= 12, 'only the blocks near the viewport were ever asked for'
