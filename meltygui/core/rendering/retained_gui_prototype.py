@@ -87,6 +87,13 @@ DOUBLE_SCALE = 0.8
 DOUBLE_PAD = 3.0
 
 
+def _pane_position(start, cursor, offset):
+    if offset is not None:
+        return start + offset
+    # The cursor is float32. Keep the solver's exact edge on untouched axes.
+    return start if abs(cursor - start) < .001 else cursor
+
+
 def _sized(func, state, width, height, automatic):
     """The size a declaration asks for. An automatic height is the one measured last; a size with
     no room left is floored and one that is no size is refused (`_fit_size`)."""
@@ -704,7 +711,7 @@ class RetainedGui:
             if kind is list and len(outcome) == 2 and (_fills(kwargs.get('width')) or _fills(kwargs.get('height'))):
                 # A number replaced by FILL is no placement: the size is resolved from the parent.
                 outcome, kind = outcome[0], int
-            portal = popup = False
+            portal = popup = pane_flow = False
             if kind is list and len(outcome) == 4:
                 # Declared from the remembered resolution; continue below with
                 # change detection, execution and placement.
@@ -800,15 +807,28 @@ class RetainedGui:
                 if reads_cursor and not parent:
                     # The host's cursor is in surface coordinates, a root level view's in the root's space.
                     x, y = x - self.origin[0], y - self.origin[1]
-                if allocation is not None:
-                    ax, ay, w, h = allocation
-                    px, py = self._position(parent)
-                    x, y = ax-px, ay-py
                 automatic_width = automatic_height = None
                 # The room a wrapping view is laid out in: its body's `width` / `height`.
                 wrap_width, wrap_height = None, UNBOUNDED
-                hosted = not portal and (parent or graphics)
-                if not hosted:
+                hosted = allocation is None and not portal and (parent or graphics)
+                if allocation is not None:
+                    ax, ay, aw, ah = allocation
+                    x = _pane_position(ax, x if reads_cursor else ax, kwargs.get('left', left))
+                    y = _pane_position(ay, y if reads_cursor else ay, kwargs.get('top', top))
+                    # Tile bodies and views that fill a pane from its origin follow
+                    # the solver directly. Everything else uses the remaining room.
+                    pane_flow = parent not in geometry.tiles and not (
+                        x == ax and y == ay and _fills(w) and _fills(h) and minimum == 0 and maximum == 8192)
+                    if pane_flow:
+                        wide = max(MIN_WIDTH, aw - (x - ax))
+                        tall = max(0., ah - (y - ay))
+                        if w is None: wrap_width = wide
+                        elif _fills(w): w = wide
+                        if h is None: wrap_height = tall
+                        elif _fills(h): h = tall
+                    else:
+                        x, y, w, h = allocation
+                elif not hosted:
                     # Nothing to fill: a window, or a root without a host. One that wraps is laid
                     # out in what its parent has.
                     if _fills(w): w = UNSIZED[0]
@@ -986,7 +1006,7 @@ class RetainedGui:
                 self.focus.push(identity_handle, node, parent)
             visible = flags & 8
             if portal or geometry.cell_scope is not None or geometry.bindings or node in geometry.windows:
-                geometry.bind(node, parent, portal=portal)
+                geometry.bind(node, parent, portal=portal, flow=pane_flow)
                 # Rebinding a layout cell can invalidate this view.
                 dirty = graph.dirty(node)
                 if flags & 4:

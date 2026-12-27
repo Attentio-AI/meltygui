@@ -2197,9 +2197,10 @@ def raster(cache, node):
 
 
 @pytest.mark.parametrize("axis", ["columns", "rows"])
-def test_pane_margin_keeps_the_same_origin_on_resize_and_replay(axis, monkeypatch):
+@pytest.mark.parametrize("placement, origin", [({"left": 0, "top": 0}, (4, 4)), ({"height": None}, (14, 14))])
+def test_pane_margin_keeps_the_same_origin_on_resize_and_replay(axis, placement, origin, monkeypatch):
     from editor_host import Host
-    from meltygui import columns, gui, rows
+    from meltygui import columns, gui, imgui, rows
     from meltygui.core.runtime.toggles import Toggles
     monkeypatch.setattr(Toggles.Rust, "auto_cache", False)
     # The first style block can open after the parent has begun drawing.
@@ -2210,13 +2211,16 @@ def test_pane_margin_keeps_the_same_origin_on_resize_and_replay(axis, monkeypatc
     @gui(scroll=True, tint=(1., 1., 1.))
     def panel(cache=None):
         nodes["panel"] = cache.current
+        imgui.dummy(32, 16)  # A wrapped panel needs content to paint.
 
     @gui
     def root(cache=None):
         nodes["root"] = cache.current
         with split(2) as (first, second):
             with first, style(margin=10):
-                panel(height=None)
+                # Explicit placement starts at the pane padding. Flow follows
+                # the cursor inset by the style block opened inside the pane.
+                panel(**placement)
 
     host = Host(root, width=400, height=200, left=0, top=0)
     try:
@@ -2226,8 +2230,8 @@ def test_pane_margin_keeps_the_same_origin_on_resize_and_replay(axis, monkeypatc
             host.frame(width=width, height=height, resizing=True)
             image = raster(host.cache, nodes["root"])
             y, x = numpy.where(image[:, :, 0] > .9)
-            assert (x.min(), y.min()) == (4, 4)
-            assert host.cache.graph.rect(nodes["panel"])[:2] == (4, 4)
+            assert (x.min(), y.min()) == origin
+            assert host.cache.graph.rect(nodes["panel"])[:2] == origin
         numpy.testing.assert_array_equal(image, initial)
     finally:
         host.close()

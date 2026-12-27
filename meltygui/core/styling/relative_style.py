@@ -1783,7 +1783,8 @@ class Styles:
         ran = running()
         if ran is None or ran[0] is not self:
             return
-        # A pane places its direct children at the cell bounds. Only descendants use the cursor.
+        # Pane padding sets the origin. A style opened inside the pane
+        # already moved its cursor, so don't spend the leading margin again.
         scope = self.owner.geometry.cell_scope
         if scope is not None and scope[0].owner == ran[2]:
             return

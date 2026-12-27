@@ -295,6 +295,88 @@ def test_last_layout_retired_releases_automatic_attachment(cache):
     assert owners[0] not in cache.geometry.anchored
 
 
+@pytest.mark.parametrize('make', [columns, rows])
+def test_pane_cursor_places_tabs_above_editor_and_reflows_on_drag(make):
+    from editor_host import Host
+    from meltygui import gui, imgui
+    from meltygui.rust import draw_tabs, draw_editor
+
+    cursors = []
+
+    @gui
+    def root():
+        panes = make(3)
+        outside = imgui.get_cursor_screen_pos()
+        with panes[1]:
+            start = imgui.get_cursor_screen_pos()
+            imgui.new_line()
+            tabs = imgui.get_cursor_screen_pos()
+            draw_tabs(options=('Code', 'GUI'))
+            imgui.new_line()
+            editor = imgui.get_cursor_screen_pos()
+            draw_editor('import sys')
+            cursors.append((start, tabs, editor))
+        assert imgui.get_cursor_screen_pos() == outside
+
+    host = Host(root, width=600, height=390, left=0, top=0)
+    cache = host.cache
+    try:
+        layout, = cache.geometry.layouts.values()
+        strip, body = (next(n for n, r in cache.records.items() if r[2] is view.__gui_definition__[0])
+                       for view in (draw_tabs, draw_editor))
+        step = 132 if make is columns else 24
+        for delta in (0, step, -step):
+            if delta:
+                layout.move(1, delta)
+                host.frame()
+            x, y, w, h = cache.geometry.cell_rect(layout, 1)
+            start, tabs, editor = cursors[-1]
+            assert start == (x, y)
+            assert tabs.x == editor.x == x
+            assert tabs.y > y
+            left, top, width, height = cache.graph.rect(strip)
+            assert (left, top, width) == (x, tabs.y, w)
+            assert 0 < height < h and editor.y > top + height
+            assert cache.graph.rect(body) == (x, editor.y, w, y + h - editor.y)
+        layout.finish()
+        host.frame()
+        before = cache.executor.runs
+        host.frame()
+        assert cache.executor.runs == before
+    finally:
+        host.close()
+
+
+def test_pane_same_line_fills_to_the_inner_divider(gl_context):
+    from meltygui import imgui
+
+    cache = RetainedGui()
+    token = _window.set(SimpleNamespace(cache=cache))
+    ids = {}
+
+    @cache.gui(height=24)
+    def item(input_value):
+        ids[input_value] = cache.current
+
+    @cache.gui(width=600, height=300)
+    def root():
+        with columns(3, padding=8)[1]:
+            imgui.text('Name')
+            item('fixed', width=60)
+            imgui.same_line(spacing=6)
+            item('fill')
+
+    try:
+        root()
+        x, y, w, h = cache.graph.rect(ids['fixed'])
+        assert (x, w, h) == (208, 60, 24)
+        assert y > 8
+        assert cache.graph.rect(ids['fill']) == (274, y, 118, 24)
+    finally:
+        _window.reset(token)
+        cache.close()
+
+
 def test_wrapped_empty_and_raw_panes_measure_once_in_any_order(monkeypatch):
     from test_retained_gui_gpu import pixels
     from meltygui.core.runtime.toggles import Toggles

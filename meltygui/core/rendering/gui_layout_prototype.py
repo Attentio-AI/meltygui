@@ -2,7 +2,7 @@
 
 The bridge declares relationships and translates their solved bounds into view
 allocations. Cached owners keep declarations; only successful executions retire
-missing layouts. A cell can contain ordinary ImGui or a cached @gui child.
+missing layouts. A cell can mix ordinary ImGui and cached @gui children.
 """
 from dataclasses import dataclass, field
 import math
@@ -94,6 +94,7 @@ class _Slot:
             ox, oy = manager.position(layout.owner)
             imgui.set_cursor_screen_pos((x-ox, y-oy))
             dl = imgui.get_window_draw_list()
+            imgui.begin_group()  # New lines return to the pane's left edge.
             right, bottom = x-ox+w, y-oy+h
             # Nested splits can still grow the owner's wrapping span. Leave
             # clipping at that outer edge to its final capture.
@@ -117,6 +118,7 @@ class _Slot:
         if manager.cache.graphics:
             import meltygui_imgui as imgui
             dl = imgui.get_window_draw_list()
+            imgui.end_group()
             dl.pop_clip_rect()
             if layout._cursor == self.cursor and layout.owner in manager.anchored and any(layout.wraps):
                 # Restoring the post-item cursor directly would measure the
@@ -124,9 +126,8 @@ class _Slot:
                 layout._reserve()
             else:
                 imgui.set_cursor_screen_pos(self.cursor)
-            # Child images use four vertices each, nested layouts included.
-            # Other geometry must be recaptured on reflow.
-            if dl.vtx_buffer_size - self.vertices > 4 * (manager.binds - self.binds):
+            # Only images bound to the edges can move without recapturing the pane.
+            if not layout.raw and dl.vtx_buffer_size - self.vertices > 4 * (manager.binds - self.binds):
                 layout.raw = True
                 manager.changes[0] += 1
 
@@ -861,12 +862,20 @@ class GuiGeometry:
         scope = self.cell_scope
         if scope and scope[0].owner==parent:
             x,y,w,h=self.cell_rect(*scope)
-            return x-self.offset[0],y-self.offset[1],w,h
+            ox,oy=self.position(parent)
+            return x-ox,y-oy,w,h
         return None
 
-    def bind(self, node, parent, *, portal=False):
+    def bind(self, node, parent, *, portal=False, flow=False):
         scope=self.cell_scope
-        if scope and scope[0].owner==parent and not portal:
+        if flow:
+            # The owner's cursor placed this child. Reflow on divider motion
+            # just like ImGui items, leaving the measured rectangle intact.
+            layout = scope[0]
+            if not layout.raw:
+                layout.raw = True
+                self.changes[0] += 1
+        if scope and scope[0].owner==parent and not portal and not flow:
             self._open_transactions()
             previous=self.bindings.get(node)
             rebound=previous is None or previous[0] is not scope[0] or previous[1]!=scope[1]
