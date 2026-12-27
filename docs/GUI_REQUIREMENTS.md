@@ -322,6 +322,9 @@ contains open questions. A promising prototype alone does not settle them.
   charging the inherited margin again inside each view and inferring
   ordinary widget spacing from painted rectangles.
 
+- **2026-12-27** — Exclude closed outlines from `decoration`. Their color
+  follows the underlying fill. This supersedes treating all strokes as
+  decoration in the earlier December 27 decision below.
 - **2026-12-27** — Give marks their own `decoration` color rule, with the
   same offsets, functions and stops as `background`. It covers disclosure
   triangles, pane dividers and tile grips. This supersedes always keeping
