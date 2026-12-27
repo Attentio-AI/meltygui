@@ -93,6 +93,7 @@ expressions within an app.
 | Edit a scalar | `draw_bool(on)`, `draw_int(count)`, `draw_float(gain)`, `draw_str(title)` |
 | Choose one | `draw_dropdown(value, choices=items)`, `draw_enum(mode)` |
 | Choose a preset | `draw_tabs(preset, options=presets)` |
+| Pick a file | `changed, path = draw_file_browser(path)` |
 | Inspect values | `draw_any(value)`, `draw_collection(mapping)` |
 | Inspect and edit code | `draw_any(source)`, `draw_editor(source)` on the same [Source](NATIVE_EDITOR.md) |
 | Compare editable revisions | [`draw_diff(before, after)`](DIFF_PAIR.md) with two Source objects |
@@ -157,6 +158,15 @@ printable text. Its `frames` are the last 32 calls in caller order.
 Each `Frame` has a name, path, line, and read-only view of its locals.
 Snapshots bound container size and depth, show tensor metadata and
 describe other objects by type. Copy traceback excludes locals.
+### File browser
+
+`changed, path = draw_file_browser()` lets the view keep the selection.
+Pass a folder to start there or a file to show it in its folder. With an
+empty path the browser starts in the working directory. Use the folder
+name to jump to an ancestor and the circular arrow to read the folder again.
+Browsing leaves the selected file alone. Picking another file returns its
+absolute path, preserving a string or `pathlib.Path` input.
+
 ### Tabs
 
 `_, state.tab = draw_tabs(state.tab, options=tabs)` returns the selected
@@ -338,6 +348,11 @@ Keep unclaimed left drags for window movement and right drags for resizing.
 drawn by the viewport itself stays fixed. The saved offset adjusts when
 content shrinks. An explicit `scroll_offset=` stays under caller control.
 
+Use `on_scroll=move` on a view call to handle vertical wheel movement.
+`move(dy)` receives pixels, positive down. Return True to consume it or
+False to allow ordinary scrolling. A nested scroller takes its turn first.
+See [linked editors](DIFF_PAIR.md#linked-scrolling).
+
 **Mixing in ImGui.** An app can use [ImGui items](../examples/gui_imgui_widgets.py)
 such as buttons, checkboxes, sliders and text inputs in a cached view.
 For scrolling, use `@gui(scroll=True)` with child views. Avoid
@@ -404,6 +419,15 @@ drawn this frame runs next frame. Repeated requests share one run.
 `Source` and [LiveDict](APPS.md#share-a-computed-result) wake their own
 readers. Avoid blanket invalidation and cache overrides. Show failures
 locally in a `melty_window=True` error view, leaving the rest usable.
+
+### Follow another view
+
+Keep the third result of `_, _, a = draw_cloud(data, return_extras=True)`.
+In another cached view in the same native window, read `a.points` or
+other fields the first view keeps. Melty follows those reads automatically.
+For an overlay, `a.here` gives the first view’s box in the overlay’s
+coordinates. If available, `a.here(x, y)` translates a local point.
+See [connecting two views](DIFF_PAIR.md#use-another-producer).
 
 ### Live Python callers
 

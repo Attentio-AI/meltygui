@@ -7,6 +7,9 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
+- **2026-12-27** — Build the file browser as a plain `@gui` view.
+  This applies the 15 December decision to start with the caller and
+  the 17 December decision to use the existing view engine.
 - **2026-12-27** — Draw controls directly in a column or row in call order.
   New lines return to the pane's left edge. Wrapped controls take their
   measured size and filling views take the space left in the pane.
@@ -126,12 +129,12 @@ contains open questions. A promising prototype alone does not settle them.
   after looking up the enclosing view. See the [two bars and the
   breakpoint](DESIGN.md#inspect-a-drawing-while-it-runs).
 
-- **2026-12-22** — Use [Pair](DIFF_PAIR.md) for view comparisons.
-  Follow the exact call returned by `return_extras=True` with
-  `cache.watch(handle)`. A view can expose positions through its
-  ordinary typed state. For two Sources use `draw_diff(before, after)`.
-  A marker can replace the ribbons without reimplementing the comparison.
-  This selects Pair over the experimental publication and lookup APIs.
+- **2026-12-27** — Follow another view by reading the fields of its
+  `return_extras=True` handle. Use `handle.here` for its box in the
+  reader’s coordinates. Supply `on_scroll=` on the call to coordinate
+  vertical scrolling. This supersedes the explicit `cache.watch` step
+  of the 22 December [Pair](DIFF_PAIR.md) decision. Keep
+  `draw_diff(before, after)` and its replaceable marker.
 
 - **2026-11-06 to 2026-11-17** — Identity comes from the parent, view and
   stable key, name or ordinal. Avoid deriving it from the input or source
@@ -278,6 +281,18 @@ contains open questions. A promising prototype alone does not settle them.
   2026-12-09.
 
 ## Color and styling
+
+- **2026-12-27** — Apply a relative margin once around a run of content
+  and on both facing sides of a sibling gap. A view, ImGui group or
+  ID scope inherits the space already placed by its caller. Wrapping a
+  button in all three leaves its position unchanged. This supersedes
+  charging the inherited margin again inside each view and inferring
+  ordinary widget spacing from painted rectangles.
+
+- **2026-12-27** — Draw dividers and tile overlays in the foreground of
+  the view that declared them. They follow the same rules as ordinary
+  drawing in that view. This supersedes drawing them outside the view’s
+  style and keeps the December 22 rule for reusing panes during a drag.
 
 - **2026-12-24** — Inherit effects through nested views like other style
   properties. An inner effect replaces the inherited one. `effect=[]`

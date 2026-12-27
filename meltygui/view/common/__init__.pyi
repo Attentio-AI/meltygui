@@ -9,6 +9,7 @@ from . import diff_view as diff_view
 from . import editor_view as editor_view
 from . import enum_view as enum_view
 from . import error_view as error_view
+from . import file_browser_view as file_browser_view
 from . import frame_view as frame_view
 from . import function_locals_view as function_locals_view
 from . import function_view as function_view
