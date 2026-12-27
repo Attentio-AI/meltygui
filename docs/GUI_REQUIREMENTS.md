@@ -76,6 +76,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-26** — In the proposed `width.set(200)` interface, a
+  successful edit changes the input that produces `width`. If `width`
+  is 300 and `right = width + 12`, those numbers remain 300 and 312.
+  The next frame evaluates the same expressions and gets 200 and 212.
+  This extends the next-frame rule to inverse edits and supersedes
+  the idea of updating existing numeric objects in place.
 - **2026-12-26** — [Edit a result through a chosen input](DESIGN.md#edit-a-result-through-a-chosen-input).
   Return the original expression as `Source` with access to this call's
   values and derivatives. Let the inspector evaluate both at candidate
