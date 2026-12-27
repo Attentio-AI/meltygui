@@ -149,6 +149,52 @@ def test_two_documents_and_unattainable_target():
     assert source.result == pytest.approx(18)
 
 
+def test_tuple_reference_batches_channels_and_shares_individual_sites():
+    doc = Source('palette = {"ink": (-0.2, 0.5, 0.5, 1.0)}\n')
+    ink = Source(doc, ('palette', 'ink'))
+    green = Source(doc, ('palette', 'ink', 1))
+    alpha = Source(doc, ('palette', 'ink', -1))
+    assert ink.value == (-.2, .5, .5, 1.) and type(ink.value) is tuple
+    assert green is not Source(doc, ('palette', 'ink', 2))
+    assert alpha is Source(doc, ('palette', 'ink', 3))
+    start = doc.head
+    ink.value = (-.2, 2.25, .5, .8)
+    assert doc.head == start + 1 and green.value == 2.25 and alpha.value == .8
+    assert doc.text == 'palette = {"ink": (-0.2, 2.25, 0.5, 0.8)}\n'
+    green.value = -1.0
+    assert ink.value == (-.2, -1., .5, .8)
+    assert type(doc['palette']['ink']) is tuple
+    for invalid in [(1, 2), (1, 2, 3, float('nan')), (1, 2, 3, True)]:
+        with pytest.raises(ValueError):
+            ink.value = invalid
+    assert doc.head == start + 2
+
+
+def test_nested_tuple_keeps_shape_and_refuses_stale_indices():
+    doc = Source('bounds = ((1,), (2, 3), ())\n')
+    bounds = Source(doc, 'bounds')
+    lower = Source(doc, ('bounds', 1, 0))
+    bounds.value = ((1,), (4, 3), ())
+    assert lower.value == 4
+    doc.text = 'bounds = ((1,), (4, 4, 3), ())\n'
+    with pytest.raises(ValueError):
+        lower.value = 8
+    with pytest.raises(ValueError):
+        bounds.value = ((2,), (8, 3), ())
+    assert doc.text == 'bounds = ((1,), (4, 4, 3), ())\n'
+
+
+def test_bare_tuple_source_paths_and_equal_indices():
+    doc = Source('point = 5, 5\nsingle = 7,\n')
+    point = Source(doc, 'point')
+    single = Source(doc, 'single')
+    assert point.value == (5, 5) and single.value == (7,)
+    Source(doc, ('point', 1)).value = 8
+    single.value = (1,)
+    assert point.code == '5, 8'
+    assert doc.text == 'point = 5, 8\nsingle = 1,\n'
+
+
 def test_external_edits_and_empty_mapping():
     assert dict(Source({})) == {}
     document = Source('gain = 1.0')

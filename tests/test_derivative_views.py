@@ -212,6 +212,58 @@ def test_dict_parameter_in_both_panes_and_next_frame(tmp_path):
         flush()
 
 
+@pytest.mark.parametrize('floating', [False, True])
+def test_tuple_picker_and_point_use_normal_controls(tmp_path, floating):
+    path = tmp_path / 'colors.py'
+    frames = []
+    app = scene(path, """
+        from meltygui import gui
+        from meltygui.rust import draw_any
+
+        @gui
+        def palette():
+            color = (0.2, 0.7, 1.5, 0.8)
+            point = (20, 30)
+            fields = derivatives()
+            draw_any(fields, expand=2)
+            frames.append(dict(fields))
+
+        @gui
+        def app():
+            palette(melty_window=floating, initial=dict(left=4, top=4, width=450, height=260))
+    """, frames=frames, floating=floating)['app']
+    file = Source(path).file
+    _ = file.tree
+    host = Host(app, width=640., height=540.)
+    try:
+        cache = host.cache
+
+        def positions(name):
+            return [cache.position(n) for n, r in cache.records.items() if r[2].__name__ == name]
+
+        assert frames[-1]['color'] == (.2, .7, 1.5, .8)
+        (x, y), _ = sorted(positions('draw_int'), key=lambda p: p[1])
+        for dx, down in [(0, True), (24, True), (24, False)]:
+            host.frame((x + 30 + dx, y + 8), down)
+        host.frame()
+        assert frames[-1]['point'][0] > 20 and frames[-1]['point'][1] == 30
+        (x, y), = positions('draw_color')
+        host.click(x + 12, y + 9)
+        host.frame()
+        (x, y), = positions('draw_color_picker')
+        host.click(x + 60, y + 85)
+        host.frame()
+        color = frames[-1]['color']
+        assert color[:3] != (.2, .7, 1.5) and color[3] == .8
+        assert f'color = {color}' in file.text
+        count = len(frames)
+        host.frame()
+        assert len(frames) == count
+    finally:
+        host.close()
+        flush()
+
+
 @pytest.mark.parametrize('arguments', [{'gain': 1.0}, {'initial': {'gain': 1.0}}])
 def test_supplied_or_saved_input_does_not_bind_an_equal_default(tmp_path, arguments):
     frames = []

@@ -26,6 +26,24 @@ An omitted numeric argument can be edited at its literal default in the function
 
 The nearest scope keeps the short name. If both the inspected function and its caller `editor_window` use `some_input`, use `source.some_input` for the local and `source["editor_window.some_input"]` for the caller. Only caller names used by the calculation appear.
 
+### Tuples and colors
+
+```python
+def design():
+    color = (0.2, 0.7, 1.5, 0.8)
+    point = (100, 200)
+    x, y = point
+    gain = 0.5
+    gray = (gain, gain, gain)
+    return derivatives()
+```
+
+`fields = design()` returns the same editable mapping. `fields.point = (120, 210)` edits both coordinates in one splice, and `fields.x = 150` edits the first. `draw_any(fields)` uses the normal tuple rows and the HDR picker for numeric RGB and RGBA tuples containing a float.
+
+Tuples can nest, pass through calls and dictionary entries, and contain scalar calculations. Use constant integer indices, including negative ones, or unpack a tuple into names. A replacement needs the same shape and finite numeric leaves. A live dictionary receives a replacement tuple at its original key.
+
+Each component has its own inputs. An edit of several components sharing inputs fits the requested values together, including any channels left unchanged. For example, `fields.gray = (1., 0., 0.)` writes a gain of one third and leaves the three uses of `gain` intact. Read the tuple back to see the achieved result. Nonlinear fits use a bounded search and may find only a local approximation.
+
 ### Dictionary entries
 
 ```python
@@ -47,7 +65,7 @@ With `left, right = app()`, setting `right.gain = 0.6` edits the literal under `
 
 A plain dictionary supplied as runtime state, such as `mixer(Mixer.levels)` with an `@save` class, receives the change in place. Its usual persistence policy applies. Discovery follows constant string and integer keys through nested dictionaries and aliases. It skips custom lookups and dynamic keys. A missing input can leave other arguments editable.
 
-Discovery follows straight-line scalar arithmetic and direct calls in Python bytecode. It skips calculations it cannot trace, including ambiguous branches and results from opaque calls. While a file loads, some or all rows can be absent.
+Discovery follows straight-line scalar arithmetic, tuple construction and direct calls in Python bytecode. It skips calculations it cannot trace, including ambiguous branches and results from opaque calls. While a file loads, some or all rows can be absent.
 
 ## Explicit bindings
 
@@ -75,11 +93,11 @@ print(dict(joint))
 
 The solver evaluates only the arithmetic in each `Expression`. Keep drawing and I/O outside that calculation.
 
-- `Source(document, "some_value")` binds a numeric field through Source's native tree. A tuple follows nested keys, as in `Source(document, ("app", "locals", "some_value"))`. A reference exposes `.value` and `.code`.
+- `Source(document, "color")` binds a numeric field or tuple through the native tree. A tuple of keys follows a path. For example, `Source(document, ("color", 0))` binds red and `Source(document, ("app", "locals", "point", -1))` binds the final coordinate. References expose `.value` and `.code`.
 - `Source(code, start, end, value)` binds an inline literal in a code object or document. Each endpoint is a pair of one-based line and zero-based UTF-8 byte column. The end is exclusive. For `gain = 0.5` on line 1, use `Source(document, (1, 7), (1, 10), 0.5)`. Include the sign when binding a negative number.
 - `Expression(function, **inputs)` binds named references or nested expressions. The calculation must be pure. The small scalar evaluator supports addition, subtraction, multiplication, division and fixed powers. `width(gain=1.0)` tries an input without writing. `width.gradient` gives the partials by immediate argument. `width.evaluate({scale: 200.0, gain: 0.5})` returns the value and gradient by distinct origin.
 - `Source(fields)` exposes values by key and attribute. Use item access for keys such as `items` that name mapping methods. Aliases share the original literal. A direct edit changes only that literal.
-- Result assignment first tries one input at a time, deepest nested expression first. Ties follow keyword insertion order, so the example tries gain first. The default uses Newton steps. `optimizer=Adam` lets all inputs move together. Adam’s step size scales with each starting magnitude, using a minimum scale of one. The moments last for one assignment.
+- Scalar result assignment first tries one input at a time, deepest nested expression first. Ties follow keyword insertion order, so the example tries gain first. The default uses Newton steps. `optimizer=Adam` lets all inputs move together. Adam’s step size scales with each starting magnitude, using a minimum scale of one. The moments last for one assignment.
 
 ## Boundaries
 

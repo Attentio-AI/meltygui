@@ -70,7 +70,7 @@ class Expression:
         self._order = sorted(depths, key=depths.get, reverse=True)
 
     def __call__(self, **overrides):
-        return self.function(**{k: overrides[k] if k in overrides else v.value
+        return self.function(**{k: overrides[k] if k in overrides else v.value  # noqa: SIM401
                                 for k, v in self.inputs.items()})
 
     @property
@@ -143,6 +143,98 @@ class Expression:
             else:
                 right = middle
         return None
+
+
+def _solve_components(rows, optimizer):
+    """Solve only connected outputs together. Distinct inputs keep the scalar edit policy."""
+    groups = {}
+    for field, target in rows:
+        refs = field._order if isinstance(field, Expression) else (field,)
+        if not refs:
+            raise ValueError('No editable input')
+        group = []
+        for ref in refs:
+            old = groups.get(ref)
+            if old is not None and old is not group:
+                if not group:
+                    group = old
+                else:
+                    for inputs, _, _ in old:
+                        for item in inputs:
+                            groups[item] = group
+                    group.extend(old)
+        group.append((refs, field, target))
+        for ref in refs:
+            groups[ref] = group
+
+    values = {}
+    for group in groups.values():
+        if not group:
+            continue
+        if any((old := field.value) != target or type(old) is not type(target) for _, field, target in group):
+            _, field, target = group[0]
+            if all(other is field for _, other, _ in group):
+                if any(t != target for _, _, t in group):
+                    target = sum(t for _, _, t in group) / len(group)
+                if isinstance(field, Expression):
+                    try:
+                        values.update(field.solve(target, optimizer))
+                    except (ArithmeticError, ValueError):
+                        values.update(_fit(group))
+                else:
+                    values[field] = target
+            else:
+                values.update(_fit(group))
+        group.clear()
+    return values
+
+
+def _fit(group):
+    """Backtrack least-squares steps in input space. Only the best candidate is written."""
+    import numpy as np
+
+    values = {ref: ref.value for refs, _, _ in group for ref in refs}
+
+    def residual(trial):
+        return [(field._run(trial) if isinstance(field, Expression) else trial[field]) - target
+                for _, field, target in group]
+
+    errors = residual(values)
+    loss = sum(e * e for e in errors)
+    for _ in range(32):
+        if loss <= 1e-22:
+            break
+        slopes = [field.evaluate(values)[1] if isinstance(field, Expression) else {field: 1.}
+                  for _, field, _ in group]
+        matrix = [[row.get(ref, 0.) for ref in values] for row in slopes]
+        if not np.isfinite(matrix).all():
+            break
+        step = np.linalg.lstsq(matrix, errors, rcond=None)[0]
+        if not any(step):
+            # At a stationary point, try leaving the flat tangent.
+            step.fill(1.)
+        best = loss
+        for attempt in range(12):
+            scale = 0.5 ** attempt
+            trial = {k: v - float(delta) * scale if delta else v
+                     for (k, v), delta in zip(values.items(), step)}
+            candidates = [trial]
+            if attempt == 0 and any(v * trial[k] < 0 for k, v in values.items()):
+                candidates.append({k: 0. if v * trial[k] < 0 else trial[k] for k, v in values.items()})
+            for point in candidates:
+                try:
+                    candidate = residual(point)
+                    score = sum(e * e for e in candidate)
+                except ArithmeticError:
+                    continue
+                if isinstance(score, (int, float)) and score < best:
+                    best, chosen, errors = score, point, candidate
+            if best < loss:
+                break
+        if best >= loss:
+            break
+        values, loss = chosen, best
+    return values
 
 
 class Deepest:

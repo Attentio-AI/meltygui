@@ -6,7 +6,11 @@ from functools import lru_cache
 from types import CodeType
 from weakref import WeakSet, WeakValueDictionary
 
-from meltygui.model.source_expression_model import Deepest, Expression
+from meltygui.model.source_expression_model import (
+    Deepest,
+    Expression,
+    _solve_components,
+)
 from meltygui.model.source_file_model import File, opened
 from meltygui.model.source_model import Source
 from meltygui.model.tree_model import spell
@@ -25,9 +29,41 @@ def field(document, path):
     sites = _sites(branch.tree.source)
     sites.refresh()
     for name in parents:
-        branch = branch[name]
+        branch = _branch(branch, name)
+    return _field(sites, branch, key)
+
+
+def _key(branch, key):
+    if type(key) is int and key < 0 and branch.kind == 'tuple':
+        key += len(branch)
+    return key
+
+
+def _branch(branch, key):
+    """Keep the tree's per-element spans without changing its public tuple values."""
+    key = _key(branch, key)
+    value = branch[key]
+    if type(value) is tuple:
+        return branch.kids[key]
+    return value
+
+
+def _shape(branch):
+    lengths = []
+    while branch is not None:
+        if branch.kind == 'tuple':
+            lengths.append(len(branch))
+        branch = branch.parent
+    return tuple(lengths)
+
+
+def _field(sites, branch, key):
+    key = _key(branch, key)
+    if type(branch[key]) is tuple:
+        inner = branch.kids[key]
+        return _Tuple((_field(sites, inner, i) for i in range(len(inner))), (branch, key))
     low, high, value = _location(branch, key)
-    return sites.bind(low, high, value, (branch, key, branch.kind))
+    return sites.bind(low, high, value, (branch, key, branch.kind, _shape(branch)))
 
 
 def _location(branch, key):
@@ -47,18 +83,29 @@ def _unique(branch, key):
     return True
 
 
+def _scope(document, line):
+    if line is None:
+        return 0, document.native.lines - 1, -1
+    defs = document.defs
+    index = bisect_left(defs, line, key=lambda row: row[2])
+    if index == len(defs) or defs[index][2] != line:
+        raise ValueError('The caller moved')
+    return line, defs[index][3], index
+
+
+@lru_cache(maxsize=128)
+def _unpack_line(document, version, line, name):
+    first, last, index = _scope(document, line)
+    row, = (at for at, _, key, kind, scope in document.bindings(first, last)
+            if scope == index and key == name and kind == 'assign')
+    return row
+
+
 @lru_cache(maxsize=128)
 def _arguments(document, version, line, name):
     """Argument offsets in the current text, including calls inside return statements."""
     native = document.native
-    if line is None:
-        first, last = 0, native.lines - 1
-    else:
-        defs = document.defs
-        index = bisect_left(defs, line, key=lambda row: row[2])
-        if index == len(defs) or defs[index][2] != line:
-            raise ValueError('The caller moved')
-        first, last = line, defs[index][3]
+    first, last, _ = _scope(document, line)
 
     # Only numeric splices can be newer than the tree. They keep line
     # numbers but can change every subsequent column and character offset.
@@ -159,8 +206,8 @@ class _Sites:
         if self.pending is None:
             return
         for ref in self.pending:
-            branch, key, kind = ref.field
-            if branch.kind != kind or not _unique(branch, key):
+            branch, key, kind, shape = ref.field
+            if branch.kind != kind or _shape(branch) != shape or not _unique(branch, key):
                 continue
             try:
                 low, high, value = _location(branch, key)
@@ -291,11 +338,77 @@ class _Literal:
         return self.sites.file.native.slice(self.low, self.high)
 
 
+class _Tuple:
+    """A tree of scalar bindings. The mapping exposes only ordinary Python tuples."""
+
+    def __init__(self, parts, site=None):
+        self.parts = tuple(parts)
+        self.site = site
+
+    @property
+    def value(self):
+        return tuple(part.value for part in self.parts)
+
+    @value.setter
+    def value(self, target):
+        _write(self.solve(target, Deepest))
+
+    def _rows(self, target):
+        if type(target) is not tuple or len(target) != len(self.parts):
+            raise ValueError('Expected the same tuple shape')
+        for part, item in zip(self.parts, target):
+            if isinstance(part, _Tuple):
+                yield from part._rows(item)
+            else:
+                yield part, _number(item)
+
+    def solve(self, target, optimizer):
+        return _solve_components(self._rows(target), optimizer)
+
+    @property
+    def code(self):
+        if self.site is None:
+            return spell(self.value)
+        _ = self.value
+        branch, key = self.site
+        _, low, high = branch.tree.spot(branch, key)
+        return branch.tree.source.native.slice(low, high)
+
+
+class _Member:
+    """One component of a tuple stored at a mutable dictionary entry."""
+
+    def __init__(self, entry, indices):
+        self.entry, self.indices = entry, indices
+
+    @property
+    def value(self):
+        value = self.entry.value
+        for index in self.indices:
+            value = value[index]
+        return value
+
+
+def _runtime(entry, value, indices=()):
+    if type(value) is tuple:
+        return _Tuple(_runtime(entry, part, (*indices, i)) for i, part in enumerate(value))
+    _number(value)
+    return _Member(entry, indices) if indices else entry
+
+
+def _replace(value, indices, new):
+    if not indices:
+        return new
+    key = indices[0]
+    return (*value[:key], _replace(value[key], indices[1:], new), *value[key + 1:])
+
+
 class _ItemRef:
     """A number owned by a live dictionary, including normal @save state."""
 
     def __init__(self, root, keys, owner):
         self.root, self.keys, self.owner = root, keys, owner
+        self.original = owner[keys[-1]]
 
     @property
     def value(self):
@@ -306,10 +419,15 @@ class _ItemRef:
             owner = owner.get(key)
         if owner is not self.owner:
             raise ValueError('The dictionary changed')
-        return _number(owner.get(self.keys[-1]))
+        value = owner.get(self.keys[-1])
+        if type(self.original) is tuple:
+            if value is not self.original:
+                raise ValueError('The dictionary tuple changed')
+            return value
+        return _number(value)
 
     def write(self, value):
-        self.owner[self.keys[-1]] = value
+        self.owner[self.keys[-1]] = self.original = value
         from meltygui.core.rendering.gui_prototype import _window
         window = _window.get()
         if window is not None:
@@ -319,18 +437,21 @@ class _ItemRef:
 
 
 def _write(values):
-    grouped, runtime = {}, []
+    grouped, runtime = {}, {}
     for ref, value in values.items():
         old = ref.value
         if _number(value) != old or type(value) is not type(old):
-            if isinstance(ref, _ItemRef):
-                runtime.append((ref, value))
+            if isinstance(ref, _Member):
+                entry = ref.entry
+                runtime[entry] = _replace(runtime.get(entry, entry.value), ref.indices, value)
+            elif isinstance(ref, _ItemRef):
+                runtime[ref] = value
             else:
                 grouped.setdefault(ref.sites, []).append((ref, value))
     plans = [(sites, sites.prepare(items)) for sites, items in grouped.items()]
     for sites, plan in plans:
         sites.apply(*plan)
-    for ref, value in runtime:
+    for ref, value in runtime.items():
         ref.write(value)
 
 
@@ -339,8 +460,8 @@ class Bindings(Mapping):
     __slots__ = ('_fields', '_optimizer', '_revisions')
 
     def __init__(self, fields, *, optimizer=Deepest):
-        if not all(isinstance(v, (_Literal, _ItemRef, Expression)) for v in fields.values()):
-            raise TypeError('Each field must be a Source literal or an Expression')
+        if not all(isinstance(v, (_Literal, _ItemRef, _Member, _Tuple, Expression)) for v in fields.values()):
+            raise TypeError('Each field must be a Source number, tuple or Expression')
         object.__setattr__(self, '_fields', fields.copy())
         object.__setattr__(self, '_optimizer', optimizer)
         object.__setattr__(self, '_revisions', {})
@@ -358,12 +479,15 @@ class Bindings(Mapping):
         field = self._fields[key]
         # A direct name follows its Source path. Other rows rely on the
         # calculation or call that discovery matched in this revision.
-        if not (isinstance(field, _Literal) and field.field and field.field[1] == key):
+        site = field.field if isinstance(field, _Literal) else field.site if isinstance(field, _Tuple) else None
+        if not site or site[1] != key:
             for sites, revision in self._revisions.items():
                 sites.note()
                 if sites.external != revision:
                     raise ValueError('The inspected calculation changed. Inspect it again.')
-        if isinstance(field, (_Literal, _ItemRef)):
+        if isinstance(field, _Tuple):
+            _write(field.solve(target, self._optimizer))
+        elif isinstance(field, (_Literal, _ItemRef, _Member)):
             _write({field: target})
         else:
             _write(field.solve(_number(target), self._optimizer))

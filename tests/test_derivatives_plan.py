@@ -465,6 +465,191 @@ def test_repeated_call_cannot_adopt_an_inserted_equal_argument(tmp_path):
     flush()
 
 
+def test_tuple_fields_callers_and_negative_indices(tmp_path):
+    path = tmp_path / 'colors.py'
+    scene_data = scene(path, """
+        def paint(color):
+            alpha = color[-1]
+            intensity = color[1] * 2
+            return derivatives()
+
+        def app():
+            palette = {"a": (0.5, 0.5, 1.5, 0.8), "b": (0.5, 0.5, 1.5, 0.8)}
+            return paint(palette["b"])
+    """)
+    before = path.read_text()
+    fields = scene_data['app']()
+    assert fields.color == fields['palette["b"]'] == (.5, .5, 1.5, .8)
+    assert fields.alpha == .8 and fields.intensity == 1
+    fields.intensity = 4.
+    assert fields.color == (.5, 2., 1.5, .8)
+    fields.color = (-.1, .75, 2., .4)
+    assert fields.alpha == .4 and fields.intensity == 1.5
+    flush()
+    assert path.read_text() == before.replace('"b": (0.5, 0.5, 1.5, 0.8)', '"b": (-0.1, 0.75, 2.0, 0.4)')
+
+
+def test_calculated_tuple_and_unpacking_keep_their_origins(tmp_path):
+    path = tmp_path / 'shade.py'
+    app = scene(path, """
+        def app():
+            gain = 0.5
+            color = (gain, gain * 0.5, 1.0)
+            brightness = color[0] * 2
+            point = (10, 20)
+            x, y = point
+            bounds = (point, (y, x))
+            return derivatives()
+    """)['app']
+    before = path.read_text()
+    fields = app()
+    fields.gain = .8
+    assert fields.color == (.8, .4, 1.) and fields.brightness == 1.6
+    fields.brightness = 1.2
+    assert fields.gain == .6 and fields.color == (.6, .3, 1.)
+    fields.y = 35
+    assert fields.point == (10, 35) and fields.bounds == ((10, 35), (35, 10))
+    fields.bounds = ((12, 40), (40, 12))
+    assert fields.x == 12 and fields.y == 40
+    flush()
+    assert path.read_text() == before.replace('gain = 0.5', 'gain = 0.6').replace('(10, 20)', '(12, 40)')
+
+
+def test_tuple_projection_shared_channels_and_coupled_outputs(tmp_path):
+    path = tmp_path / 'shared.py'
+    app = scene(path, """
+        def app():
+            gain = 0.5
+            gray = (gain, gain, gain)
+            a = 1.0
+            b = 2.0
+            pair = (a + b, a - b)
+            return derivatives()
+    """)['app']
+    fields = app()
+    fields.gray = (1., 0., 0.)
+    assert fields.gray == pytest.approx((1 / 3,) * 3) and fields.gain == pytest.approx(1 / 3)
+    fields.pair = (7., 3.)
+    assert (fields.a, fields.b) == pytest.approx((5., 2.))
+    fields.pair = (3., -1.)
+    assert (fields.a, fields.b) == pytest.approx((1., 2.))
+    flush()
+    assert 'gray = (gain, gain, gain)' in path.read_text()
+
+
+def test_tuples_in_signatures_inline_arguments_and_aliases(tmp_path):
+    path = tmp_path / 'position.py'
+    data = scene(path, """
+        def point(position=(2, 3)):
+            x = position[0]
+            return derivatives()
+
+        def app():
+            start = 4.0
+            return point(), point((2, 3)), point(position=(start, start * 2))
+    """)
+    default, explicit, computed = data['app']()
+    assert computed.position == (4., 8.)
+    explicit.position = (8, 9)
+    default.x = -1
+    computed.x = 6.
+    assert computed.position == (6., 12.)
+    flush()
+    assert 'position=(-1, 3)' in path.read_text()
+    assert 'point((8, 9))' in path.read_text()
+
+
+def test_live_dictionary_tuple_replaced_once_without_editing_code(tmp_path):
+    path = tmp_path / 'runtime_palette.py'
+    mixer = scene(path, """
+        def mixer(palette):
+            ink = palette["ink"]
+            alpha = palette["ink"][-1]
+            return derivatives()
+    """)['mixer']
+    before = path.read_text()
+    state = SimpleNamespace(colors={'ink': (0.2, 0.7, 1.5, 0.8)})
+    fields = mixer(state.colors)
+    fields.ink = (.4, .3, 2., 1.)
+    assert state.colors['ink'] == fields.ink == (.4, .3, 2., 1.)
+    fields.alpha = .25
+    assert state.colors['ink'] == fields.ink == (.4, .3, 2., .25)
+    state.colors['ink'] = (1., 0., 0.)
+    with pytest.raises(ValueError):
+        fields.alpha = .3
+    flush()
+    assert path.read_text() == before
+
+
+def test_nested_unpacking_and_unparenthesized_tuples(tmp_path):
+    path = tmp_path / 'unpack.py'
+    app = scene(path, """
+        def app():
+            bounds = ((1, 2), (3, 4))
+            (x, y), (a, b) = bounds
+            corner = x, b
+            return derivatives()
+    """)['app']
+    before = path.read_text()
+    fields = app()
+    assert fields.corner == (1, 4)
+    fields.corner = (5, 8)
+    assert fields.bounds == ((5, 2), (3, 8))
+    flush()
+    assert path.read_text() == before.replace('((1, 2), (3, 4))', '((5, 2), (3, 8))')
+
+
+def test_held_tuple_follows_its_name_and_skips_unsupported_siblings(tmp_path):
+    path = tmp_path / 'moving_colors.py'
+    app = scene(path, """
+        def app():
+            ink = (.5, .5, .5)
+            label = ("green", 0.5)
+            empty = ()
+            return derivatives()
+    """)['app']
+    fields = app()
+    assert dict(fields) == {'ink': (.5, .5, .5), 'empty': ()}
+    doc = Source(path).file
+    moved = doc.text.replace('ink =', 'sky = (.5, .5, .5)\n    ink =')
+    doc.text = moved
+    fields.ink = (.5, .6, .5)
+    flush()
+    assert path.read_text() == moved.replace('ink = (.5, .5, .5)', 'ink = (.5, 0.6, .5)')
+
+
+def test_tuple_best_fit_handles_an_unreachable_component(tmp_path):
+    path = tmp_path / 'nonlinear.py'
+    app = scene(path, """
+        def app():
+            radius = 2.0
+            height = 2.0
+            shape = (radius ** 2, height)
+            return derivatives()
+    """)['app']
+    source = app()
+    source.shape = (-1., 4.)
+    assert source.shape == pytest.approx((0., 4.), abs=1e-10)
+    flush()
+    assert 'radius ** 2' in path.read_text()
+
+
+def test_moved_unpacking_still_tracks_the_named_tuple(tmp_path):
+    path = tmp_path / 'moved.py'
+    app = scene(path, """
+        def app():
+            point = (2, 2)
+            x, y = point
+            return derivatives()
+    """)['app']
+    changed = path.read_text().replace('point =', 'extra = (2, 2)\n    point =')
+    path.write_text(changed)
+    fields = app()
+    fields.y = 4
+    flush()
+    assert path.read_text() == changed.replace('point = (2, 2)', 'point = (2, 4)')
+
+
 def test_no_replay_or_guessing(tmp_path):
     scene_data = scene(tmp_path / 'opaque.py', """
         calls = []

@@ -92,6 +92,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-27** — Inspect exposes numeric tuples as Python tuples.
+  Each component follows its own inputs through indexing, unpacking
+  and calls. Use the existing color picker for RGB and RGBA. When
+  several components share an input, fit them together and preserve
+  the calculation. This extends the Source path decision below and
+  supersedes limiting discovery to scalar fields.
 - **2026-12-27** — Inspect follows a named number through its Source
   path, including a dictionary key used by a caller. Equal numbers
   stay independent. A dictionary supplied as live state keeps its

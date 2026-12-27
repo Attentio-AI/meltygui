@@ -17,9 +17,13 @@ from meltygui.core.rendering.gui_prototype import ABSENT, FILLED, _window
 from meltygui.core.runtime import dispatch
 from meltygui.model.source_binding_model import (
     _arguments,
+    _branch,
     _ItemRef,
     _numeric_text,
+    _runtime,
     _sites,
+    _Tuple,
+    _unpack_line,
 )
 from meltygui.model.source_file_model import opened
 from meltygui.model.tree_model import keys_of
@@ -45,6 +49,82 @@ class _Item(NamedTuple):
 
 class _Keys(NamedTuple):
     value: str | tuple
+    site: tuple
+
+
+class _Unpack(NamedTuple):
+    base: object
+    indices: tuple
+
+
+def _packed(term):
+    return type(term) is tuple or (isinstance(term, _Keys) and type(term.value) is tuple)
+
+
+def _parts(term):
+    if type(term) is tuple:
+        return term
+    # CPython folds a constant tuple into one instruction. Keep each
+    # component distinct even when several use the same numeric constant.
+    return tuple(_Literal((*term.site, i), (), value) if type(value) in (int, float)
+                 else _Keys(value, (*term.site, i)) if type(value) is tuple else None
+                 for i, value in enumerate(term.value))
+
+
+def _same(a, b):
+    if type(a) is not type(b):
+        return False
+    if type(a) is tuple:
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+@lru_cache(maxsize=128)
+def _elements(text):
+    """Character spans of tuple elements in an inline argument or unpacking."""
+    offsets = [0]
+    for line in text.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
+    tokens = [t for t in generate_tokens(StringIO(text).readline)
+              if t.type not in (COMMENT, ENDMARKER, NEWLINE, NL)]
+    depth, start, end, spans = 0, None, None, []
+    while tokens and tokens[0].string == '(':
+        for i, token in enumerate(tokens):
+            depth += int(token.string == '(') - int(token.string == ')')
+            if not depth:
+                break
+        if i != len(tokens) - 1:
+            break
+        tokens = tokens[1:-1]
+        if not tokens:
+            return []
+    for token in tokens:
+        word = token.string
+        if word == ',' and depth == 0:
+            if start is None:
+                raise ValueError('Empty tuple component')
+            spans.append((start, end))
+            start = None
+            continue
+        if start is None:
+            start = offsets[token.start[0] - 1] + token.start[1]
+        end = offsets[token.end[0] - 1] + token.end[1]
+        depth += int(word in ('(', '[', '{')) - int(word in (')', ']', '}'))
+    if start is not None:
+        if not spans:
+            raise ValueError('Expected a tuple')
+        spans.append((start, end))
+    if depth or not tokens:
+        raise ValueError('Incomplete tuple')
+    return spans
+
+
+def _component(field, value, indices):
+    for index in indices:
+        if type(index) is not int or not isinstance(field, _Tuple) or type(value) is not tuple:
+            return None, None
+        field, value = field.parts[index], value[index]
+    return field, value
 
 
 class _Argument(NamedTuple):
@@ -161,11 +241,24 @@ def _plan(code, here):
             if type(arg) in (float, int) and p.lineno == p.end_lineno and p.col_offset is not None:
                 stack.append(_Literal((p.lineno, p.col_offset), (p.end_lineno, p.end_col_offset), arg))
             elif type(arg) in (str, tuple):
-                stack.append(_Keys(arg))
+                stack.append(_Keys(arg, (p.lineno, p.col_offset)))
             else:
                 stack.append(None)
         elif op in ('STORE_FAST', 'STORE_DEREF', 'STORE_NAME'):
             store(arg)
+        elif op == 'BUILD_TUPLE':
+            if len(stack) >= arg:
+                start = len(stack) - arg
+                stack[start:] = [tuple(stack[start:])]
+            else:
+                stack.clear()
+        elif op == 'UNPACK_SEQUENCE' and stack:
+            term = stack.pop()
+            if isinstance(term, _Unpack):
+                base, indices = term
+            else:
+                base, indices = term, ()
+            stack.extend(_Unpack(base, (*indices, i)) for i in reversed(range(arg)))
         elif op in ('BUILD_MAP', 'BUILD_CONST_KEY_MAP'):
             stack.append(_mapping(stack, arg, op == 'BUILD_CONST_KEY_MAP'))
         elif op == 'BINARY_SUBSCR' and len(stack) >= 2:
@@ -223,13 +316,18 @@ def _operands(syntax, text):
         if not parts:
             return False
         if isinstance(term, _Item):
-            if len(parts) != 1 + 3 * len(term.keys) or parts[0].string != term.name:
+            if parts[0].string != term.name:
                 return False
-            for i, key in enumerate(term.keys):
-                a, b, c = parts[1 + i * 3:4 + i * 3]
-                if a.string != '[' or c.string != ']' or b.string not in (repr(key), dumps(key, ensure_ascii=False)):
+            at = 1
+            for key in term.keys:
+                size = 4 if type(key) is int and key < 0 else 3
+                if at + size > len(parts) or parts[at].string != '[' or parts[at + size - 1].string != ']':
                     return False
-            return True
+                found = ''.join(t.string for t in parts[at+1:at+size-1])
+                if found not in (repr(key), dumps(key, ensure_ascii=False)):
+                    return False
+                at += size
+            return at == len(parts)
         if isinstance(term, str):
             return len(parts) == 1 and parts[0].string == term
         if isinstance(term, _Literal):
@@ -425,6 +523,10 @@ class _Scope:
                 raise LookupError('Ambiguous assignment')
             _, offset, high = tree.spot(branch, owner)
             text = doc.native.slice(offset, high)
+        return self.match(term, offset, text)
+
+    @staticmethod
+    def match(term, offset, text):
         syntax = term.syntax if isinstance(term, _Calculation) else term
         spans = _operands(syntax, text)
         if isinstance(term, _Calculation):
@@ -448,7 +550,7 @@ class _Scope:
                 offset, spans = location
                 low, high, written = spans[term]
                 field = sites.bind(offset + low, offset + high, written)
-            if type(written) is not type(value) or written != value:
+            if not _same(written, value):
                 raise ValueError('The literal changed')
             if window is not None:
                 _view_sites[key] = field
@@ -456,19 +558,95 @@ class _Scope:
             _ = field.value
         return field
 
+    def pack(self, term, owner, path=None, written=None):
+        """Bind a component through the tree when possible, or its verified argument span."""
+        doc, scope = self.source()
+        if path is None and written is None:
+            if isinstance(owner, _Argument):
+                written = self.argument(doc, scope, owner)
+            else:
+                branch = doc.tree.down(scope)
+                if branch is None or f'{owner}#1' in branch:
+                    raise LookupError('Ambiguous tuple assignment')
+                path = (*scope, owner)
+
+        parts = _parts(term)
+        if path is not None:
+            branch = doc.tree
+            for key in path:
+                branch = _branch(branch, key)
+            if getattr(branch, 'kind', None) != 'tuple' or len(branch) != len(parts):
+                raise ValueError('The tuple changed shape')
+            if isinstance(term, _Keys):
+                return self.literal(term, path), term.value
+        if written is not None:
+            start, text = written
+            spans = _elements(text)
+            if len(spans) != len(parts):
+                raise ValueError('The tuple changed shape')
+
+        bindings, originals = [], []
+        for index, part in enumerate(parts):
+            if path is not None:
+                member = (*path, index)
+                _, low, high = branch.tree.spot(branch, index)
+                source = low, doc.native.slice(low, high)
+            else:
+                member = None
+                low, high = spans[index]
+                source = start + low, text[low:high]
+            if _packed(part):
+                field, value = self.pack(part, None, member, None if member else source)
+            elif isinstance(part, _Literal) and member is not None:
+                field, value = self.literal(part, member), part.value
+            else:
+                field, value = self.bind(part, written=source)
+            if field is None:
+                return None, None
+            bindings.append(field)
+            originals.append(value)
+        return _Tuple(bindings), tuple(originals)
+
+    def unpack(self, name, term):
+        doc, path = self.source()
+        first = doc.tree.down(path[:-1]).span[0] if path else None
+        line = _unpack_line(doc, doc.version, first, name)
+        text, = doc.native.texts(line, 1)
+        targets, _, rhs = text.partition('=')
+        target = targets.strip()
+        for index in term.indices:
+            low, high = _elements(target)[index]
+            target = target[low:high]
+        if target != name:
+            return None, None
+        offset = doc.native.start(line) + len(text) - len(rhs.lstrip())
+        written = offset, rhs.strip()
+        if _packed(term.base):
+            field, value = self.pack(term.base, None, written=written)
+        else:
+            field, value = self.bind(term.base, written=written)
+        return _component(field, value, term.indices)
+
     def item(self, item):
         """Follow a subscript through aliases and parameters to a literal or live dictionary."""
         name, keys = item
         root = self.locals.get(name, self.frame.f_globals.get(name))
         owner = root
-        for key in keys[:-1]:
+        for i, key in enumerate(keys):
+            if type(owner) is tuple:
+                if not i:
+                    return _component(self.named(name), owner, keys)
+                parent = _Item(name, keys[:i])
+                field, value = self.item(parent)
+                if field is not None:
+                    self.fields[parent.label] = field
+                return _component(field, value, keys[i:])
             if type(owner) is not dict:
                 return None, None
-            owner = owner.get(key)
-        if type(owner) is not dict:
-            return None, None
-        value = owner.get(keys[-1])
-        if type(value) not in (int, float):
+            value = owner.get(key)
+            if i < len(keys) - 1:
+                owner = value
+        if type(value) not in (int, float, tuple):
             return None, None
         if name in self.stores:
             term = self.stores[name]
@@ -489,6 +667,8 @@ class _Scope:
                 if getattr(branch, 'kind', None) != 'dict':
                     return None, None
                 branch = branch[key]
+            if _packed(term):
+                return self.pack(term, None, (*path, name, *keys))
             if isinstance(term, str) and branch == term:
                 return self.bind(term)
             if not isinstance(term, _Literal):
@@ -505,20 +685,22 @@ class _Scope:
                 return self.caller.item(_Item(base, prefix + keys))
         identity = id(owner), keys[-1]
         if identity not in self.items:
-            self.items[identity] = _ItemRef(root, keys, owner)
+            self.items[identity] = _runtime(_ItemRef(root, keys, owner), value)
         return self.items[identity], value
 
     def named(self, name):
         if name in self.fields:
             return self.fields[name]
         value = self.locals.get(name)
-        if type(value) not in (int, float):
+        if type(value) not in (int, float, tuple):
             return None
         self.fields[name] = None
         try:
             if name in self.stores:
                 term = self.stores[name]
-                if isinstance(term, _Literal):
+                if isinstance(term, _Unpack):
+                    field, original = self.unpack(name, term)
+                elif isinstance(term, _Literal):
                     doc, path = self.source()
                     if f'{name}#1' in doc.tree.down(path):
                         return None
@@ -536,22 +718,27 @@ class _Scope:
                     original = value
                 else:
                     return None
-            if type(original) is type(value) and original == value:
+            if _same(original, value):
                 self.fields[name] = field
         except (LookupError, TypeError, ValueError, TokenError, IndentationError):
             pass  # Missing, still loading or no longer the calculation Python ran.
         return self.fields[name]
 
-    def bind(self, term, owner=None):
+    def bind(self, term, owner=None, written=None):
         """Match the running calculation to its original operands. The editor sees the live ones."""
-        if term is None:
+        if _packed(term):
+            return self.pack(term, owner, written=written)
+        if not isinstance(term, (str, _Item, _Literal, _Calculation)):
             return None, None
-        location = self.expression(owner, term) if owner is not None else None
+        if written is not None:
+            location = self.match(term, *written)
+        else:
+            location = self.expression(owner, term) if owner is not None else None
         if isinstance(term, str):
             return self.named(term), self.locals.get(term)
         if isinstance(term, _Item):
             field, value = self.item(term)
-            if field is not None:
+            if field is not None and type(self.locals.get(term.name)) is not tuple:
                 self.fields[term.label] = field
             return field, value
         if isinstance(term, _Literal):
@@ -563,7 +750,7 @@ class _Scope:
                     inputs[key], values[key] = self.literal(item, location=location), item.value
                 else:
                     inputs[key], values[key] = self.bind(item)
-                if inputs[key] is None:
+                if inputs[key] is None or isinstance(inputs[key], _Tuple):
                     return None, None
             return Expression(term, **inputs), term.run(values)
         return None, None

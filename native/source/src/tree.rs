@@ -637,7 +637,19 @@ impl Grower {
     fn value(&mut self, parent: u32, key: Key, words: &[Word], depth: u8) -> u32 {
         let (first, last) = (words[0], words[words.len() - 1]);
         let id = self.add(parent, key, CODE, (first.0, first.1, last.0, last.2));
-        self.tree.entries[id as usize].kind = self.fill(id, words, depth);
+        let mut kind = self.fill(id, words, depth);
+        // A top-level comma also makes a tuple without surrounding parentheses.
+        if kind == CODE && depth == 0 && words.iter().any(|w| op(w, ",")) {
+            if let Some(parts) = items(words) {
+                if (parts.len() > 1 || op(&last, ",")) && parts.iter().all(|part| !op(&part[0], "*")) {
+                    kind = TUPLE;
+                    for (at, part) in parts.iter().enumerate() {
+                        self.value(id, Key::Index(at as i64), part, depth + 1);
+                    }
+                }
+            }
+        }
+        self.tree.entries[id as usize].kind = kind;
         id
     }
 
