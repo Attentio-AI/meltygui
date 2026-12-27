@@ -54,9 +54,9 @@ rim = meltygui.effect("""
 @save(to_code=True)
 class StylePresets:
     class Ours:
-        margin = 7
-        outline = 2
-        radius = 10
+        margin = 1
+        outline = 0
+        radius = 9
 
         @staticmethod
         def background(parent, delta):
@@ -67,7 +67,7 @@ class StylePresets:
         background = tone((0.016, 0.008, 0.094), brightness=0., saturation=0.)
         font_color = (0.3859592013888889, 0.3859592013888889, 0.3859592013888889)
         weight = lambda parent, delta: parent + delta + 1
-        radius = (22, 13, 19, 36)
+        radius = (33, 13, 19, 36)
         margin = (11, 0, 3, 0)
         level = 0.42
         font_size: ClassVar[list] = [0, -1]

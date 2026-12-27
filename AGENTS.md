@@ -10,20 +10,6 @@ question.**
 
 **Let me see how this tensor changes with respect to _____.**
 
-Lukas enjoys building the framework for its own sake, like hand carving a
-fine piece of furniture. He expects brisk progress and values the time it
-takes to get small details right. Make ideas quick to try and stay curious
-about where a discovery leads. Judge refinements by how they feel to use
-and how clearly the code expresses them. Don’t suggest moving on just
-because a detail has taken time. Let Lukas set the urgency.
-
-**Migration in progress.** Essential is the new desktop base. The legacy
-`draw_voxels` view has not been migrated from `@render_func` to `@gui`.
-There is no public `draw_voxels` in this checkout. `draw_editor` and
-`draw_any` are available, but `draw_any` has no built-in voxel view.
-The [OpenGL and CUDA renderers](docs/TENSOR_RENDERING_REQUIREMENTS.md#implementation-status)
-remain available internally.
-
 ## Start here
 
 Use `~/Desktop/meltygui` for new work on `@gui`. Keep legacy apps out
@@ -46,6 +32,9 @@ The editor refactor is deferred.
 - Before drawing or moving a tensor read the [tensor contract](docs/TENSOR_RENDERING_REQUIREMENTS.md).
   Raymarch CUDA tensors in place on their own GPU. Only the image crosses.
   On failure show an error. Never fall back to copying the volume.
+  
+## Design dicussions
+- When exploring possible interfaces don't take messages from Lukas as hard requirements. The exercise is a learning experience for everyone. Try to roll with it.
 
 ## Design for the hundredth use
 
@@ -123,6 +112,8 @@ Use canonical imports. Hotswap definitions in place, preserving identities,
 callbacks and runtime state. Translate old saved identifiers at load.
 Never fork the running app. Follow the [subprocess and resource rules](CONTRIBUTING.md#lifetime).
 Fix framework gaps at their source. Keep speculative work in experimental worktrees.
+
+AST is banned from this project. *Do not add it as a dependency*
 
 ## Verify and report
 
