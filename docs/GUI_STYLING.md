@@ -160,10 +160,18 @@ advances on its own participants. Background and radius follow opaque
 fills. Outlines need an outline. Text follows font scopes and nested fills.
 A font pushed by a hosted app can retain its own offset.
 
-Margins can also follow widgets and inferred groups. Use
-`style(hierarchy=True)` to inspect them. Coincident sides can share a
-stop. A group inferred from text alone need not have a background to tint.
-A four-number **list** is four stops. A four-number **tuple** is four sides.
+Margins follow layout. With `style(margin=4)`, two buttons with a
+4 px gap start 4 px inside the block and have 12 px between them.
+Wrapping each button in a view, an ImGui group or a `push_id` / `pop_id`
+pair keeps those distances. The outer margin stays outside. Adding a
+second control inside a wrapper creates a new sibling gap.
+
+A **list** supplies successive stops. For example, `margin=[4, 1]`
+adds 4 px around a group and 1 px on each facing side of the items
+inside. A four-number **tuple** gives left, top, right and bottom.
+Custom canvases can still target painted boxes with a `kind` rule
+or successive stops. A plain margin moves a custom widget with its
+layout position. Its drawing should use the cursor as its origin.
 
 With a 4 px gap, adjusting both facing sides by −1 leaves 2 px. At −2
 they touch. At −4 the items overlap by 4 px. Compare with the style

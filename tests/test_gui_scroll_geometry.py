@@ -514,7 +514,7 @@ def test_a_box_in_a_view_that_scrolls_keeps_its_child_when_scrolled(gl_context, 
 
     viewport = cache.gui(width=200, height=100, scroll=True)(viewport)
     try:
-        with cache.frame(), style(margin=4):
+        with cache.frame(), style(margin=lambda kind: 4 if kind == 'box' else None):
             viewport(None)
         viewport_id = ids['viewport']
         child = cache.graph.visible_children(viewport_id)[0][0]

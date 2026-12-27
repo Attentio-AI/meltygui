@@ -22,7 +22,7 @@ ABSENT = inspect.Parameter.empty
 FILLED = frozenset((
     'width', 'height', 'left', 'top', 'scroll_offset', 'content_offset', 'min_width', 'max_width',
     'min_height', 'max_height', 'draw_state', 'cache', 'event', 'view_events', 'unique', 'depth',
-    'key', 'name', 'initial', 'popup', 'melty_window', 'glfw_window', 'scroll', 'tint', 'movable',
+    'key', 'name', 'initial', 'popup', 'melty_window', 'glfw_window', 'scroll', 'on_scroll', 'tint', 'movable',
     'os_window', 'open_requested', 'on_close', 'resizable', 'return_extras', 'window_pos', 'canvas'))
 
 
@@ -191,6 +191,8 @@ def gui(func=None, *, glfw_window=False, **decoration):
     excludes transient fields. Relative placement, size and scroll are ordinary
     state parameters; framework context and derived measurements are transient.
 
+    ``on_scroll=move`` offers vertical wheel movement in pixels to this call
+    before layout. Return True to take it or False for ordinary scrolling.
     ``scroll=True`` makes a cached viewport over child @gui views. Child
     ``left`` and ``top`` are unscrolled content coordinates. Each axis resolves
     independently; an omitted axis follows the existing flow/default placement.
@@ -250,7 +252,7 @@ def _view_call(func, decoration, local=None):
                     # Match the original function, even when the renderer runs an after hook
                     # or a constructor prompt. The binding handles a new signature or extra values.
                     code = getattr(bound, '__gui_code__', None)
-                    if not more and code is not None and code[0] is func.__code__:
+                    if not more and code is not None and code[0] is func.__code__ and 'on_scroll' not in kwargs:
                         return bound.__gui_native__(input_value, **kwargs)
                     return bound(input_value, *more, **kwargs)
 
@@ -274,8 +276,6 @@ def _view_call(func, decoration, local=None):
                 keyed, key = True, kwargs['key']
             else:
                 keyed, key = decoration_keyed, decoration_key
-            if call.now[0].spaces:
-                cache.levels.lead(kwargs)
             # A changed font, style context or position default invalidates the remembered call.
             around = cache.atlas + call.font_here()
             stamp = (around + call.generation) ^ call.context_stamp[0]
@@ -330,6 +330,7 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
         return lambda function: _bind_native(native, function, inject=inject, events=events,
                                             state_id=state_id, no_save=no_save, **decoration)
     from meltygui.core.rendering._gui_native import Renderer
+    on_scroll = decoration.pop('on_scroll', None)
     factories = dict(inject or {})
     identity = native.identities.renderer(_renderer_name(func, state_id))
 
@@ -405,10 +406,17 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
             refresh()
         if more:
             bind_positional(func, names, first, more, kwargs)
-        return renderer(input_value, **kwargs)
+        move = kwargs.pop('on_scroll', on_scroll)
+        if move is None or _window.get() is None:
+            return renderer(input_value, **kwargs)
+        extras = kwargs.get('return_extras')
+        kwargs['return_extras'] = True
+        result = renderer(input_value, **kwargs)
+        _window.get().cache._scroll_region(move, result[2])
+        return result if extras else result[:2]
 
     wrapper.__gui_call__ = None
-    wrapper.__gui_code__ = code
+    wrapper.__gui_code__ = code if on_scroll is None else None
     wrapper.__gui_native__ = renderer
     # Retained captures call the native renderer directly and refresh through this.
     wrapper.__gui_refresh__ = refresh

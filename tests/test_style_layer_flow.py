@@ -383,6 +383,226 @@ def test_a_number_and_a_list_reach_what_they_name():
 
 
 
+@pytest.mark.parametrize("mode", ["plain", "id", "group", "view", "nested"])
+@pytest.mark.parametrize("horizontal", [False, True])
+def test_margin_survives_wrappers_and_reversal(mode, horizontal):
+    """An inherited margin belongs to the outside and between the buttons, once each."""
+    from editor_host import Host
+    from test_layout_styles import fills
+
+    nodes, picked = {}, []
+
+    def button(i):
+        imgui.push_style_color(imgui.COLOR_BUTTON, .2, 1 / 3, .4, 1.)
+        if imgui.button(str(i), 50, 20):
+            picked.append(i)
+        imgui.pop_style_color()
+
+    @gui(width=None, height=None)
+    def item(input_value: int, cache=None):
+        nodes[input_value] = cache.current
+        button(input_value)
+
+    @gui(width=None, height=None)
+    def wrapped(input_value: int):
+        with imgui.begin_group():
+            imgui.push_id(str(input_value))
+            item(input_value)
+            imgui.pop_id()
+
+    @gui(width=None, height=None)
+    def pair(input_value, cache=None):
+        nodes['pair'] = cache.current
+        imgui.push_style_var(imgui.STYLE_ITEM_SPACING, (4., 4.))
+        with style(margin=input_value):
+            for i in range(2):
+                if i and horizontal:
+                    imgui.same_line()
+                if mode == 'nested':
+                    wrapped(i, key=i)
+                elif mode == 'view':
+                    item(i, key=i)
+                elif mode == 'group':
+                    with imgui.begin_group():
+                        button(i)
+                elif mode == 'id':
+                    imgui.push_id(str(i))
+                    button(i)
+                    imgui.pop_id()
+                else:
+                    button(i)
+        imgui.pop_style_var()
+
+    host = Host(lambda margin: pair(margin, left=0, top=0), margin=0)
+    try:
+        graph = host.cache.graph
+        for margin, m in ((0, 0), (4, 4), ([4], 4), (-2, -2), (-5, -5), (0, 0), (4, 4)):
+            host.frame(margin=margin)
+            host.frame()
+            edge, gap = max(m, 0), 4 + 2 * m
+            expected = [(edge, edge), (edge + 50 + gap, edge) if horizontal else (edge, edge + 20 + gap)]
+            boxes = []
+            for node in set(nodes.values()):
+                x, y = graph.origin(node)
+                boxes.extend((x + l, y + t) for l, t, _, _ in fills(host.cache.captures[node], 0xff665533))
+            assert sorted(boxes) == expected, margin
+            assert graph.rect(nodes['pair'])[2:] == (expected[1][0] + 50 + edge, expected[1][1] + 20 + edge)
+            count = host.cache.executor.runs
+            host.frame()
+            assert host.cache.executor.runs == count
+        x, y = expected[1]
+        host.click(x + 2, y + 2)
+        assert picked == [1]
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize("mode", ["id", "group", "view"])
+def test_margin_scope_changes_inner_spacing_only(mode):
+    from editor_host import Host
+    positions = []
+
+    def contents():
+        for i in range(2):
+            imgui.button(str(i), 50, 20)
+            positions.append(tuple(imgui.get_item_rect_min()))
+
+    @gui(width=None, height=None)
+    def card():
+        contents()
+
+    @gui(width=None, height=None)
+    def row():
+        imgui.push_style_var(imgui.STYLE_ITEM_SPACING, (0., 0.))
+        with style(margin=[4, 1]):
+            if mode == 'view':
+                card()
+            elif mode == 'group':
+                with imgui.begin_group():
+                    contents()
+            else:
+                imgui.push_id("card")
+                contents()
+                imgui.pop_id()
+        imgui.pop_style_var()
+
+    host = Host(lambda: row(left=0, top=0))
+    try:
+        first = 0 if mode == 'view' else 4
+        assert positions == [(first, first), (first, first + 22)]
+        root, = host.cache.root_ids
+        assert host.cache.graph.rect(root)[2:] == (58, 50)
+    finally:
+        host.close()
+
+
+def test_solo_redraw_keeps_caller_spacing_under_a_margin():
+    from editor_host import Host
+    seen, nodes = [], []
+
+    @gui(width=None, height=None)
+    def pair(cache=None):
+        nodes.append(cache.current)
+        with style(margin=4):
+            imgui.button("one", 50, 20)
+            imgui.button("two", 50, 20)
+            seen.append(tuple(imgui.get_item_rect_min()))
+
+    @gui
+    def parent():
+        imgui.push_style_var(imgui.STYLE_ITEM_SPACING, (7., 13.))
+        pair()
+        imgui.pop_style_var()
+
+    host = Host(lambda: parent(width=250, height=180))
+    try:
+        assert seen[0] == (4, 45)
+        host.cache.graph.invalidate_node(nodes[0])
+        host.frame()
+        assert seen[-1] == seen[0]
+    finally:
+        host.close()
+
+
+def test_explicit_spacing_has_two_facing_sides():
+    from editor_host import Host
+    seen = []
+
+    @gui
+    def pair():
+        with style(margin=(2, 3, 5, 7)):
+            imgui.button("first", 50, 20)
+            imgui.same_line(spacing=0)
+            imgui.button("second", 50, 20)
+            seen.append(tuple(imgui.get_item_rect_min()))
+
+    host = Host(lambda: pair(width=240, height=120))
+    try:
+        assert seen == [(59, 3)]
+    finally:
+        host.close()
+
+
+def test_capture_without_native_margin_hooks(monkeypatch):
+    """A running application may reload the Python code before the native extension."""
+    from editor_host import Host
+    from meltygui.core.styling import relative_style
+
+    class OlderCapture(imgui.DrawCapture):
+        def __getattribute__(self, name):
+            if name in ('_scope_margins', '_body_margins', '_caller_spacing'):
+                raise AttributeError(name)
+            return super().__getattribute__(name)
+
+    monkeypatch.setattr(imgui, "DrawCapture", OlderCapture)
+    monkeypatch.delattr(imgui.core, "_margin_depth", raising=False)
+    monkeypatch.setattr(relative_style, 'SEEN', [False])
+    seen = []
+
+    @gui(height=None)
+    def child():
+        imgui.button("Test", 50, 20)
+        seen.append(imgui.get_item_rect_size())
+
+    @gui
+    def parent():
+        with style(margin=[4]):
+            child()
+
+    host = Host(lambda: parent(width=200, height=160))
+    try:
+        host.frame()
+        assert seen and all(size == (50, 20) for size in seen)
+        assert not host.cache.graph.windows()
+    finally:
+        host.close()
+
+
+def test_nested_fill_keeps_one_trailing_margin():
+    from editor_host import Host
+    rooms = []
+
+    @gui
+    def fill(input_value: int, cache=None):
+        rooms.append((cache.current, tuple(imgui.get_content_region_available())))
+        if input_value:
+            fill(input_value - 1)
+
+    @gui
+    def parent():
+        with style(margin=4):
+            fill(2)
+
+    host = Host(lambda: parent(width=200, height=120, left=0, top=0))
+    try:
+        assert [room for _, room in rooms] == [(192, 112)] * 3
+        host.cache.graph.invalidate_node(rooms[-1][0])
+        host.frame()
+        assert rooms[-1][1] == (192, 112)
+    finally:
+        host.close()
+
+
 def test_following_view_moves_when_input_already_drew_wrapping_rows():
     """The click has already run the rows when their caller removes the fourth one."""
     from editor_host import Host

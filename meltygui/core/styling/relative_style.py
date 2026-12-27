@@ -32,9 +32,8 @@ What is where:
   the binding's capture that is told a context.
 - Margins: `spaced` reads a margin, `fold` resolves it for a view and for the items of its
   body. A margin as written is half the spacing to each neighbour (`halves`), so two halves
-  make one gap and the binding is told only the difference (zero: nothing at all). The boxes a
-  body paints are folded one stop further in each, by the rule `boxed` hands the binding, whose
-  cascade moves them (`space` says who takes part).
+  make one gap. The binding applies the change during layout. Groups and ID scopes
+  advance the rule for their contents without adding another perimeter.
 - Fonts: sizes and weights are layers like fills (`Context.fonts`), folded per font in the
   binding (relative_style.h: `FontRun::fold`): a view's own font, each font its code pushes,
   the text on each fill. A family and a level stay the nearest style's (`letters`). Outside any
@@ -529,19 +528,11 @@ def spaced(margin, level=None):
 MARKS = ('rect', 'line')    # painted things that hold no item: only a rule that names `kind` gives them a margin
 
 
-def space(entry, parent, delta, own, depth, kind='view', item=False):
-    """One layer's answer for a margin of a `kind` of thing ('view', 'box', or a mark): four
-    sides, or None to take none. Who takes part:
-    - a number or a rule is for everything: the view, the boxes painted in it (a fill that holds
-      an item), and the plain items of its body (`item`, asked as a 'view');
-    - a list of stops places framed things, one stop each: the view, then the boxes in it. Plain
-      items keep their spacing under a list (`[gap, 0]` and `[0, gap]` both leave the lines of a
-      body alone), since an item in a box moves with its box and a spacer is no thing at all."""
+def space(entry, parent, delta, own, depth, kind='view'):
+    """One layer's answer for a view, widget, group or explicitly selected drawing."""
     how = entry[0]
     if how == 'add':
         return None if kind in MARKS else own + entry[1]
-    if how == 'stops' and item:
-        return None
     if how == 'stops':
         stops, level = entry[1], entry[2]
         at = depth
@@ -647,46 +638,42 @@ def halves(imgui):
 
 
 def boxed(spaces, trail, spacing, forget):
-    """What the binding asks for the margin of all a view's body lays out, when a layer answers
-    by rule or by stops: its items (`kind` 'view'), each box its code painted (a fill that holds
-    an item) with `depth` boxes around it, and its marks. A box is an element one stop further
-    in than what holds it, so the fold goes on from the view's `trail` box by box. The binding
-    moves a box, what is in it, the rows after it and their hits (retained_capture.h: cascade)."""
-    chain = []      # the Trail of the box at each depth
+    """Resolve sibling spacing at the active group/ID depth. A painted
+    hierarchy is only needed for rules targeting marks or custom box levels."""
+    chain = []
 
     def rule(depth, kind, _written):
         depth = int(depth)
-        item = kind == 'view'       # (the view itself is told its margin by `told`: here it is its items)
+        item = kind == 'view'
         while len(chain) < depth:
             chain.append(fold(spaces, chain[-1] if chain else trail, spacing, space))
         below = chain[depth - 1] if depth else trail
         took = []
 
         def ask(entry, parent, delta, own, taken):
-            got = space(entry, parent, delta, own, taken, kind, item)
+            got = space(entry, parent, delta, own, taken, kind)
             if got is not None:
                 took.append(True)
             return got
         # A local ImGui spacing override starts its own pair of shares.
         # Inherited spacing keeps the view's resolved parent at each layer.
         written = Sides(_written)
-        made = fold(spaces, NO_TRAIL if item and written != spacing else below, written, ask)
+        made = fold(spaces, NO_TRAIL if item and written != spacing and not depth else below, written, ask)
         if not took:
             return None             # every layer skipped it: no margin, and no stop taken
         if kind == 'box' and len(chain) == depth:
             chain.append(made)
         return tuple(made.styled - made.written)
-    rule._margin_stops = True       # (the binding counts `depth` by the boxes this rule gave a margin)
+    rule._margin_stops = True
+    rule._painted = any((entry[0] == 'stops' and len(entry[1]) > 1)
+                        or any('kind' in (named(fn) or ()) for fn in ruled(entry)) for _, entry in spaces)
     forget(id(rule))                # no answer kept for another rule that had this address
     return rule
 
 
-def told(trail, placed=0):
-    """What the binding is told of a margin: its change from the written one, or None for no change.
-    `placed` marks the sides already spent by Styles.lead at the call, x=1 and y=2."""
+def told(trail):
+    """Signed change from the written gap, once per side."""
     change = trail.styled if trail.written is NO_SIDES else trail.styled - trail.written
-    if placed:
-        change = (0.0 if placed & 1 else change[0], 0.0 if placed & 2 else change[1], *change[2:])
     return tuple(change) if any(abs(side) > 1e-6 for side in change) else None
 
 
@@ -1019,8 +1006,8 @@ def block(context, entered, other, opens):
     capture = styles.owner.captures.get(node)
     if capture is not None and entered is not None and entered.margin is not None:
         imgui = styles.owner.imgui
-        capture.margins(boxed(context.spaces, NO_TRAIL, halves(imgui), imgui.forget_style)
-                        if context.spaces else None)
+        capture.margins(context.fixed_items if context.fixed_margin is not None or not context.spaces
+                        else boxed(context.spaces, NO_TRAIL, halves(imgui), imgui.forget_style))
     if opens:
         # Its capture was made before the process had a style: it gets one that takes a style, a frame on.
         styles.late.add(node)
@@ -1471,22 +1458,26 @@ def recorder(base):
                     self.trail = context.fixed_margin if around is NO_TRAIL else fold(spaces, around, NO_SIDES, space)
                     self.spacing = NO_SIDES
                 else:
-                    self.trail = fold(spaces, around, styles.gaps.get(node, NO_SIDES), space)
+                    saved = styles.gaps.get(node, (NO_SIDES, 0))
+                    gap, depth = (saved, 0) if len(saved) == 4 else saved
+                    for _ in range(depth):
+                        around = fold(spaces, around, gap, space)
+                    self.trail = fold(spaces, around, gap, space)
                     self.spacing = halves(owner.imgui)
-                led = styles.led.get(node, 0)
                 items = self.inner(context)
-                margin = items if context.fixed_margin is not None and not led else told(self.trail, led)
+                margin = items if context.fixed_margin is not None else told(self.trail)
             elif self.trail is not NO_TRAIL:
                 self.trail = NO_TRAIL
-            if margin != self.edged or (margin is not None and self.scrolling != owner.graph.is_scrollable(node)):
-                self.scrolling = margin is not None and owner.graph.is_scrollable(node)
-                self.remargin(margin, self.scrolling)
+            # A rule can skip the view and still target a row in its scrolled content.
+            scrolling = bool(spaces) and owner.graph.is_scrollable(node)
+            if margin != self.edged or self.scrolling != scrolling:
+                self.scrolling = scrolling
+                self.remargin(margin, scrolling)
                 self.edged = margin
-            if margin is not None:
-                if self.scrolling:
-                    self.rescroll(*owner.graph.state(node).scroll_offset)
-                if above is not None:
-                    self.surround(above)
+            if scrolling:
+                self.rescroll(*owner.graph.state(node).scroll_offset)
+            if spaces and above is not None:
+                self.surround(above)
             if lettered or self.fonted:
                 face, level, at, _ = letters(context, start)
                 if lettered:
@@ -1512,16 +1503,13 @@ def recorder(base):
             self.items = margin
             if items != margin:
                 # The items of its body are one level further in than the view: told as the run has begun.
-                self.margins(items)
+                getattr(self, '_body_margins', self.margins)(items)
                 self.items = items
             if context.hierarchy:
                 owner.imgui.core._show_hierarchy(self, True)
 
         def inner(self, context):
-            """What the binding is told for the margin of what the body lays out: the change of
-            its items, which every box in it shares while the layers only add; else the rule
-            that folds each box by its depth (`boxed`), made anew for the run so that a rule
-            which reads a live value answers with it."""
+            """Resolve sibling spacing once for offsets, or by depth for live rules."""
             if context.fixed_margin is not None:
                 return context.fixed_items
             return boxed(context.spaces, self.trail, self.spacing, self.styles().owner.imgui.forget_style)
@@ -1615,10 +1603,8 @@ class Styles:
         self.owner = owner
         self.kind = None            # the capture class of this surface's binding (`recorder`)
         self.contexts = {}          # view -> the Context it was last called under
-        self.gaps = {}              # view -> its margin as written where it was called, under a margin rule
-        self.led = {}               # leading sides spent at each call, x=1 and y=2
+        self.gaps = {}              # view -> written sides and group depth for a solo redraw
         self.painted = set()        # views whose body opens a block that gives fills or effects: styled runs
-        self.leading = None         # what `lead` did for the call being made: read by `call`
         self.readers = {}           # view -> [(style, the layer it gave)] its body read from a live class
         self.lettered = {}          # view -> the font and epoch around its last call (`letter`)
         self.late = set()           # views whose body opened a block under a capture that takes no style
@@ -1746,7 +1732,7 @@ class Styles:
         """Whether a view's tint is asked of its capture (RetainedGui._background)."""
         return SEEN[0]
 
-    def capture(self, node):
+    def capture(self, node, spacing=None):
         """The recorder of one view: the binding's own until the process has made a style, so an
         app without one runs the code it always did."""
         owner = self.owner
@@ -1764,57 +1750,23 @@ class Styles:
             scope.node = node
             scope.name = _renderer_name(owner.records[node][2])
             scope.portal = bool(owner.graph.is_portal(node))
+        # Python can be hot-reloaded while an earlier native binding stays mapped.
+        if hasattr(scope, '_scope_margins'):
+            if spacing is None:
+                scope._scope_margins()
+            else:
+                scope._scope_margins(spacing)
         around = self.lettered.get(node, 0) & FONT
         if around:
             baked(owner.imgui)
             scope.around(around)
         return scope
 
-    def lead(self, kwargs):
-        """A view is about to be called under a margin (RetainedGui's wrapper, before the call is
-        placed): the cursor moves by what its leading sides (left, top) change, so the whole view
-        is placed there, with all it paints and its hit boxes. An axis the call fixes (`left=`,
-        `top=`), a popup and a floating window are in no flow: the binding insets those instead."""
-        self.leading = None
-        axes = (kwargs.get('left') is None) | ((kwargs.get('top') is None) << 1)
-        if not axes or 'popup' in kwargs or kwargs.get('melty_window'):
-            return
-        context = NOW[0]
-        ran = running()
-        if ran is None or ran[0] is not self:
-            return
-        # Pane padding sets the origin. A style opened inside the pane
-        # already moved its cursor, so don't spend the leading margin again.
-        scope = self.owner.geometry.cell_scope
-        if scope is not None and scope[0].owner == ran[2]:
-            return
-        imgui = self.owner.imgui
-        around = ran[1].trail if ran[1] is not None else NO_TRAIL
-        if context.fixed_margin is not None:
-            change = context.fixed_margin.styled
-        else:
-            trail = fold(context.spaces, around, halves(imgui), space)
-            change = trail.styled - trail.written
-        across = change[0] if axes & 1 else 0.0
-        down = change[1] if axes & 2 else 0.0
-        if across or down:
-            x, y = imgui.get_cursor_screen_pos()
-            imgui.set_cursor_screen_pos((x + across, y + down))
-        self.leading = context, axes
-
     def call(self, node, around):
         """A view is called (RetainedGui's wrapper): the context in force is its own from here on.
         Return whether it was drawn under another context or font. The caller schedules the redraw."""
         context, owner = NOW[0], self.owner
         again = False
-        if self.leading and self.leading[0] is context:
-            axes = self.leading[1]
-            again = self.led.get(node) != axes
-            self.led[node] = axes
-        elif node in self.led:
-            del self.led[node]
-            again = True
-        self.leading = None
         if self.contexts.get(node, ROOT) is not context:
             if context is ROOT:
                 del self.contexts[node]
@@ -1825,7 +1777,8 @@ class Styles:
                 self.retake(node)
             again = True
         if context.spaces and context.fixed_margin is None:
-            gap = halves(owner.imgui)
+            depth = getattr(owner.imgui.core, '_margin_depth', None)
+            gap = halves(owner.imgui), depth() if depth else 0
             if self.gaps.get(node) != gap:
                 self.gaps[node] = gap
                 again = True
@@ -1837,7 +1790,10 @@ class Styles:
         """A view whose capture was made before the process had a style gets one that takes a style."""
         owner = self.owner
         owner.executor.forget_capture(node)
-        owner.captures.pop(node).close()
+        old = owner.captures.pop(node)
+        spacing = old._caller_spacing() if hasattr(old, '_caller_spacing') else None
+        old.close()
+        owner.captures[node] = self.capture(node, spacing)
 
     def letter(self, node, around):
         """A view is called under another `around` than at its last call: another font (the low
@@ -1968,7 +1924,7 @@ class Styles:
         call = owner.invocations.get(node)
         tint = call[1].get('tint') if call is not None else None
         if state is not None:
-            tint = state.get('tint', tint)
+            tint = state._peek('tint', tint)
         if tint is not None and (len(tint) == 3 or tint[3] >= 1.0):
             return tint
         return None
@@ -2032,12 +1988,11 @@ class Styles:
         self.lettered.pop(node, None)
         self.contexts.pop(node, None)
         self.gaps.pop(node, None)
-        self.led.pop(node, None)
 
     def release(self):
         """The surface is closed: nothing of it is kept."""
         SURFACES.discard(self)
-        for kept_ in (self.contexts, self.gaps, self.led, self.readers, self.lettered, self.late, self.programs, self.moving,
+        for kept_ in (self.contexts, self.gaps, self.readers, self.lettered, self.late, self.programs, self.moving,
                       self.glass, self.backdrops, self.demote):
             kept_.clear()
         self.owner = None

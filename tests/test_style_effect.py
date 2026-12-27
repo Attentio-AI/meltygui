@@ -311,14 +311,13 @@ def test_the_busy_layout_as_written_is_the_same_picture_each_time_it_is_drawn(st
     numpy.testing.assert_allclose(stage.again(), first, atol=0.004)
 
 
-def test_the_busy_layout_under_a_margin_is_moved(stage):
-    """A margin moves and sizes the fills after the body painted them: the outer one begins 3 px
-    further in."""
-    look, paint = busy(stage, margin=3.0)
+@pytest.mark.parametrize('margin, top', [(3.0, 8), (lambda kind: 3 if kind == 'box' else None, 11)])
+def test_only_a_box_rule_moves_a_fill_painted_at_fixed_coordinates(stage, margin, top):
+    look, paint = busy(stage, margin=margin)
     stage.show(paint)
     first = stage.again('chip')
-    close(first[9, 60], light(0.1))                     # where the fill is painted: the root's tint
-    close(first[12, 60], light(0.25))                   # the fill, styled
+    close(first[top - 1, 60], light(0.1))
+    close(first[top + 1, 60], light(0.25))
 
 
 def test_the_busy_layout_under_a_margin_is_the_same_each_time_its_bodies_run(stage):

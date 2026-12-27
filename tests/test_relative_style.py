@@ -229,8 +229,9 @@ def test_class_style_assignment_wakes_only_its_cached_users(mode, rules, typefac
     runs = []
 
     @gui(height=None)
-    def field(input_value: str):
-        runs.append((input_value, imgui.get_cursor_screen_pos().x))
+    def field(input_value: str, cache=None):
+        # The caller can supply the entire margin. Measure the placed control.
+        runs.append((input_value, cache.graph.rect(cache.current)[0] + imgui.get_cursor_screen_pos().x))
         imgui.dummy(20, 10)
 
     @gui(height=None)
@@ -270,7 +271,7 @@ def test_class_style_assignment_wakes_only_its_cached_users(mode, rules, typefac
     if sys.version_info >= (3, 12):
         assert wakes
     host.step()
-    assert len(runs) == 1 and runs[0][0] == 'styled' and runs[0][1] >= 8
+    assert runs == [('styled', 8)]
     runs.clear()
     host.step()
     assert not runs
@@ -280,7 +281,7 @@ def test_class_style_assignment_wakes_only_its_cached_users(mode, rules, typefac
     runs.clear()
     del Look.margin
     host.step()
-    assert len(runs) == 1 and runs[0][1] >= 8
+    assert runs == [('styled', 8)]
 
 
 def test_dragging_a_static_method_local_repaints_the_cached_preview(typeface, monkeypatch):
@@ -881,7 +882,7 @@ def test_margin_stops_restart_inside_another_margin_and_continue_on_replay(rules
     def inner(input_value: str, cache=None):
         RAN.append(input_value)
         NODES[input_value] = cache.current
-        SEEN[input_value] = tuple(imgui.get_cursor_screen_pos())
+        SEEN[input_value] = cache.graph.origin(cache.current), tuple(imgui.get_cursor_screen_pos())
         imgui.dummy(20, 20)
 
     @gui(width=200, height=None)
@@ -903,7 +904,9 @@ def test_margin_stops_restart_inside_another_margin_and_continue_on_replay(rules
     nested = SEEN['inner']
     host.cache.graph.invalidate_node(NODES['inner'])
     assert host.step() == ['inner']                     # the child alone, from its cache
-    assert SEEN['inner'] == nested != written
+    assert SEEN['inner'] == nested
+    assert nested[0] != written[0]
+    assert nested[1] == written[1] == (0, 0)
     assert host.step() == []
 
 
@@ -1076,6 +1079,48 @@ def test_styled_views_reach_the_raster(rules, monkeypatch):
         numpy.testing.assert_allclose(pixels(cache, nodes['chip'], 20, 20)[10, 10, :3], light(0.5), atol=0.02)
     finally:
         cache.close()
+
+
+@pytest.mark.parametrize('split', ['columns', 'rows'])
+def test_foreground_marks_follow_the_fill_under_a_moving_divider(split):
+    import ctypes
+    from editor_host import Host
+    from meltygui import columns, gui, imgui, rows
+
+    def last(draw):
+        address = draw.vtx_buffer_data + (draw.vtx_buffer_size - 1) * imgui.VERTEX_SIZE
+        return ctypes.c_uint32.from_address(address + imgui.VERTEX_BUFFER_COL_OFFSET).value
+
+    layouts, colours = [], []
+
+    @gui(width=240, height=240)
+    def panel():
+        draw = imgui.get_window_draw_list()
+        for start, lift in [(0, .1), (150, .3)]:
+            with style(background=lift):
+                x, y = (start, 0) if split == 'columns' else (0, start)
+                draw.add_rect_filled(x, y, 240, 240, (.2, .2, .2))
+                draw.add_rect_filled(x, y, x+2, 240, 0xFF777777)
+                colours.append(last(draw))
+        layouts.append((columns if split == 'columns' else rows)(2))
+
+    host = Host(lambda: panel(left=70, top=70))
+    try:
+        cache = host.cache
+        assert colours[0] != colours[1]
+        for delta, expected in [(0, colours[0]), (50, colours[1]), (-50, colours[0])]:
+            if delta:
+                layouts[0].move(1, delta)
+                cache.flush()
+            with cache.capture_frame():
+                draw = imgui.get_window_draw_list()
+                cache.geometry.paint(draw, (0, 0))
+                assert last(draw) == expected
+                draw.add_rect_filled(10, 10, 12, 30, 0xFF777777)
+                assert last(draw) == 0xFF777777
+        assert len(layouts) == 1
+    finally:
+        host.close()
 
 
 def test_a_view_mounted_after_its_parent_ran_sits_on_the_parent_fill(rules, monkeypatch):
