@@ -1,5 +1,4 @@
 """Try the Source side of derivatives on a disposable copy of app and bar."""
-import ast
 from pathlib import Path
 
 from meltygui import Adam, Expression, Source, columns, gui, imgui, os_window, rows, save
@@ -19,9 +18,8 @@ def bar(scale, gain):
 
 def bindings(document):
     """In place of automatic discovery, supply the two sites and the pure calculation."""
-    first, second, _ = ast.parse(document.text).body[0].body
-    scale = Source(document, first.value)
-    gain = Source(document, second.value)
+    scale = Source(document, ('app', 'locals', 'some_value'))
+    gain = Source(document, ('app', 'locals', 'some_value_two'))
     width = Expression(bar, gain=gain, scale=scale)
     fields = dict(width=width, scale=scale, gain=gain, some_value=scale, some_value_two=gain)
     return {'Deepest': Source(fields), 'Adam': Source(fields, optimizer=Adam)}

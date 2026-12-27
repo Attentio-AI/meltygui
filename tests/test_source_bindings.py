@@ -1,5 +1,4 @@
 """Source writeback with explicit origins. Discovery belongs to derivatives()."""
-import ast
 
 import pytest
 
@@ -9,7 +8,28 @@ from meltygui.model.source_file_model import flush
 
 def literal(text, doc=None):
     document = Source(text) if doc is None else doc
-    return Source(document, ast.parse(text).body[0].value)
+    return Source(document, text.partition(' = ')[0])
+
+
+def test_binding_and_writeback_need_no_python_compiler(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail('Binding a value or writing it back compiled Python')
+
+    document = Source('scale = 200.0\ngain = 0.5\n')
+    # Import lazy modules first, including on a clean interpreter with no bytecode cache.
+    Source({})
+    assert document['scale'] == 200.
+    with monkeypatch.context() as patch:
+        patch.setattr('builtins.compile', forbidden)
+        scale = Source(document, 'scale')
+        gain = Source(document, (2, 7), (2, 10), .5)
+        width = Expression(lambda scale, gain: scale * gain ** 2, scale=scale, gain=gain)
+        source = Source(dict(width=width, gain=gain), optimizer=Adam)
+        source.gain = .75
+        source.width = 225
+    assert source.width == pytest.approx(225)
+    assert gain.value == float(gain.code)
+    assert scale.value == float(scale.code)
 
 
 @pytest.mark.parametrize('optimizer', [None, Adam])
@@ -29,7 +49,17 @@ def test_move_away_from_zero(optimizer):
 def test_never_bind_a_prefix_of_a_changed_number():
     document = Source('gain = 0.58')
     with pytest.raises(ValueError):
-        literal('gain = 0.5', document)
+        Source(document, (1, 7), (1, 10), .5)
+
+
+def test_rebinding_with_a_pending_tree_read_never_replaces_a_formula():
+    document = Source('gain = 0.5\n')
+    gain = Source(document, 'gain')
+    gain.value = 123.0
+    document.text = 'gain = 1+1\n'
+    with pytest.raises(ValueError):
+        Source(document, 'gain')
+    assert document.text == 'gain = 1+1\n'
 
 
 def test_existing_binding_cannot_overwrite_a_number_extended_in_the_editor():
@@ -56,11 +86,10 @@ def test_two_aliases_one_variable_and_one_gradient(tmp_path):
             '    some_value_two = 0.5\n'
             '    return some_value * some_value_two ** 2\n')
     path.write_text(code)
-    tree = ast.parse(code).body[0]
     scope = compile(code, str(path), 'exec').co_consts[0]
-    scale = Source(scope, tree.body[0].value)
-    gain = Source(scope, tree.body[1].value)
-    again = Source(scope, tree.body[1].value)
+    scale = Source(scope, (2, 17), (2, 22), 200.)
+    gain = Source(scope, (3, 21), (3, 24), .5)
+    again = Source(Source(path), ('app', 'locals', 'some_value_two'))
     width = Expression(lambda a, b, c: a * b * c, a=scale, b=gain, c=again)
     view = Source(dict(some_value=scale, some_value_two=gain, gain=again, width=width))
     assert dict(view) == dict(some_value=200., some_value_two=.5, gain=.5, width=50.)
@@ -77,9 +106,8 @@ def test_two_aliases_one_variable_and_one_gradient(tmp_path):
 
 def test_deepest_nested_input_wins_over_inline_coefficient():
     document = Source('some_value = 1.0\nfactor = 100 * scaler\n')
-    first, second = ast.parse(document.text).body
-    coefficient = Source(document, second.value.left)
-    caller = Source(document, first.value)
+    coefficient = Source(document, (2, 9), (2, 12), 100)
+    caller = Source(document, 'some_value')
     scaler = Expression(lambda x: x, x=caller)
     factor = Expression(lambda k, scaler: k * scaler, k=coefficient, scaler=scaler)
     source = Source({'factor': factor, 'some_value': caller, 'scaler': scaler, 'constant': coefficient})
@@ -92,7 +120,7 @@ def test_deepest_nested_input_wins_over_inline_coefficient():
 
 def test_adam_edits_once_and_rebases_held_fields():
     document = Source("levels = {'é': 0.5, 'spare': 0.5, 'right': 0.5}\n")
-    left, spare, right = [Source(document, node) for node in ast.parse(document.text).body[0].value.values]
+    left, spare, right = [Source(document, ('levels', key)) for key in ('é', 'spare', 'right')]
     product = Expression(lambda a, b: a * b, a=left, b=right)
     source = Source({'product': product}, optimizer=Adam)
     before = document.head
@@ -101,8 +129,7 @@ def test_adam_edits_once_and_rebases_held_fields():
     assert document.head == before + 1
     spare.value = -12.0
     right.value = 123.0
-    assert ast.literal_eval(ast.parse(document.text).body[0].value) == {
-        'é': pytest.approx(.7), 'spare': -12., 'right': 123.}
+    assert document.text == f"levels = {{'é': {left.value}, 'spare': -12.0, 'right': 123.0}}\n"
     assert left.code == str(left.value)
     assert spare.code == '-12.0'
     assert right.code == '123.0'
@@ -143,15 +170,13 @@ def test_external_edits_and_empty_mapping():
 
 def test_rebind_after_crossing_zero():
     document = Source('base = 2.0\nwidth = 3.0 ** 2\n')
-    base, power = ast.parse(document.text).body
-    a = Source(document, base.value)
-    b = Source(document, power.value.left)
+    a = Source(document, 'base')
+    b = Source(document, (2, 8), (2, 11), 3.)
     a.value = -1.0
     b.value = -4.0
-    base, power = ast.parse(document.text).body
-    assert isinstance(power.value, ast.BinOp)
-    assert a is Source(document, base.value)
-    assert b is Source(document, power.value.left)
+    assert document.text == 'base = -1.0\nwidth = (-4.0) ** 2\n'
+    assert a is Source(document, (1, 7), (1, 11), -1.)
+    assert b is Source(document, (2, 9), (2, 13), -4.)
     assert a.code == '-1.0'
     assert b.code == '-4.0'
     for value in (5.0, -4.0, 5.0, -4.0):
@@ -159,14 +184,25 @@ def test_rebind_after_crossing_zero():
     assert document.text.count('(') == 1
 
 
-def test_code_node_lives_in_its_own_function(tmp_path):
+def test_code_location_lives_in_its_own_function(tmp_path):
     text = 'def first():\n    return 0.5\n\ndef second():\n    return 0.5\n'
     path = tmp_path / 'twins.py'
     path.write_text(text)
     first = compile(text, str(path), 'exec').co_consts[0]
-    node = ast.parse(text).body[1].body[0].value
     with pytest.raises(ValueError):
-        Source(first, node)
+        Source(first, (5, 11), (5, 14), .5)
+
+
+def test_utf8_column_and_numeric_spelling():
+    document = Source('π = 0x1f\nweight = -1.5e+2\n')
+    ref = Source(document, (1, 5), (1, 9), 31)
+    assert ref is Source(document, 'π')
+    with pytest.raises(ValueError):
+        Source(document, (1, 5), (1, 9), 32)
+    weight = Source(document, (2, 9), (2, 16), -150.)
+    weight.value = 1.25
+    ref.value = 7
+    assert document.text == 'π = 7\nweight = 1.25\n'
 
 
 def test_stale_operand_cannot_partially_write_other_file():

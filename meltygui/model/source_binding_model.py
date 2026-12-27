@@ -1,5 +1,4 @@
 """Numeric Source references and editable selections. See docs/SOURCE_BINDINGS.md."""
-import ast
 import math
 from collections.abc import Mapping
 from types import CodeType
@@ -16,13 +15,43 @@ def _number(value):
     return value
 
 
-def literal(owner, node):
-    """Bind an AST numeric literal in the coordinate system of the whole module."""
+def field(document, path):
+    """Reuse the native tree's value and the range that a tree edit would replace."""
+    *parents, key = path if isinstance(path, tuple) else (path,)
+    branch = document.tree
+    for name in parents:
+        branch = branch[name]
+    tree = branch.tree
+    _, low, high = tree.spot(branch, key)
+    value = _number(branch[key])
+    if tree.version != tree.source.head:
+        # While the next reading is pending, the old number may have become a formula.
+        value = _numeric_text(tree.source.native.slice(low, high))
+    return _bind(tree.source, low, high, value)
+
+
+def _numeric_text(token):
+    if token.startswith(('+', '-')):
+        token = token[0] + token[1:].lstrip()
+    try:
+        value = int(token, 0)
+    except ValueError:
+        value = float(token)
+    return _number(value)
+
+
+def literal(owner, start, end, value):
+    """Positions use the one-based lines and UTF-8 byte columns of co_positions()."""
+    _number(value)
+    line, low = start
+    last, high = end
+    if line < 1 or line != last or not 0 <= low < high:
+        raise ValueError('Expected a single-line numeric range')
     if isinstance(owner, CodeType):
         if owner.co_filename.startswith('<'):
             raise ValueError('A code object needs a source file')
-        if not any(first is not None and first <= node.lineno <= (last or first)
-                   for first, last, _, _ in owner.co_positions()):
+        if not any(first is not None and first <= line <= (final or first)
+                   for first, final, _, _ in owner.co_positions()):
             raise ValueError('The literal is outside the executing code')
         file = opened(owner.co_filename)
     else:
@@ -31,31 +60,26 @@ def literal(owner, node):
         file.ready()
         if not file.loaded:
             raise LookupError('Source is still loading')
-    value = _number(ast.literal_eval(node))
-    if not isinstance(node, (ast.Constant, ast.UnaryOp)) or node.lineno != node.end_lineno:
-        raise ValueError('Bind a single numeric literal')
-    # Python's AST counts UTF-8 bytes. Source splices count characters.
-    row = node.lineno - 1
-    lines = file.native.texts(row, 1)
-    if not lines:
+    rows = file.native.texts(line - 1, 1)
+    if not rows or high > len(row := rows[0].encode()):
         raise ValueError('The literal is outside the document')
-    line = lines[0].encode()
-    low, high = node.col_offset, node.end_col_offset
-    if not 0 <= low < high <= len(line):
-        raise ValueError('The literal is outside the line')
-    if (low and line[low-1:low] in b'0123456789_.') or (
-            high < len(line) and line[high:high+1] in b'0123456789_.eEjJ'):
+    if (low and row[low-1:low] in b'0123456789_.') or (
+            high < len(row) and row[high:high+1] in b'0123456789_.eEjJ'):
         raise ValueError('The source location covers only part of a number')
-    token = line[low:high].decode()
-    current = ast.literal_eval(token)
+    token = row[low:high].decode()
+    current = _numeric_text(token)
     if type(current) is not type(value) or current != value:
         raise ValueError('The literal has changed since the calculation')
-    start = file.native.start(row) + len(line[:low].decode())
+    offset = file.native.start(line - 1) + len(row[:low].decode())
+    return _bind(file, offset, offset + len(token), value)
+
+
+def _bind(file, low, high, value):
     sites = getattr(file, '_numeric_sites', None)
     if sites is None:
         sites = file._numeric_sites = _Sites(file)
         file.models.add(sites)
-    return sites.bind(start, token, value)
+    return sites.bind(low, high, value)
 
 
 class _Sites:
@@ -68,8 +92,8 @@ class _Sites:
         self.edits = None
         self.readers = None
 
-    def bind(self, start, token, value):
-        key = start, start + len(token)
+    def bind(self, low, high, value):
+        key = low, high
         ref = self.live.get(key)
         if ref is None:
             ref = self.live[key] = _Literal(self, *key, value)
@@ -128,7 +152,10 @@ class _Sites:
                     raise ValueError('Overlapping literal edits')
                 parts.append(self.file.native.slice(edits[-1][1], low))
             text = spell(value)
-            # Parentheses protect a negative base of a power. The AST excludes them.
+            # Match the tree's 15-digit float spelling before adding parentheses.
+            if type(value) is float:
+                value = float(text)
+            # Keep the reference inside parentheses protecting a negative power base.
             pad = 0
             if text.startswith('-'):
                 native = self.file.native
@@ -136,7 +163,7 @@ class _Sites:
                 following = native.slice(high, native.start(line + 1)).lstrip()
                 if following.startswith(('**', '.', '\\')):
                     text, pad = '(' + text + ')', 1
-            edits.append((low, high, len(text), ref, ast.literal_eval(text), pad))
+            edits.append((low, high, len(text), ref, value, pad))
             parts.append(text)
         return edits, ''.join(parts)
 

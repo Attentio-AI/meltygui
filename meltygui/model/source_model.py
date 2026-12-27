@@ -125,8 +125,9 @@ class Source(_SourceMapping):
     Source(text, path) keeps a private buffer. Source(path), Source(cls) and
     Source(function) give a Scope on disk. Both support source['gain'] = 0.75
     and expose the same editable keys through source.tree.
-    Source(code, node) binds a numeric literal. Source({name: field, ...})
-    exposes literals and computed expressions through one editable mapping.
+    Source(document, key) binds a numeric field in the native tree.
+    Source(code, start, end, value) binds a literal at an execution site.
+    Source({name: field, ...}) exposes one editable mapping.
     """
     # A text nobody may change: a version of the code that is not the file (model/source_version_model.py).
     fixed = False
@@ -137,7 +138,7 @@ class Source(_SourceMapping):
         """Byte spans for a single layout definition, without opening an editor session."""
         return Native._layout(text, True) if partial else Native._layout(text)
 
-    def __new__(cls, text='', path=None, version=0, **how):
+    def __new__(cls, text='', path=None, version=0, value=None, **how):
         """`Source(text, path)` is a text of its own. Anything else passed first (a class, a
         function, a module, a `Path`) gives the code of that thing: a `Scope` on the file it is
         written in (model/source_scope_model.py), which takes `how`. A str passed alone that
@@ -156,8 +157,10 @@ class Source(_SourceMapping):
             from meltygui.model.source_binding_model import Bindings
             return Bindings(text, **how)
         if isinstance(text, (CodeType, _SourceMapping)) and path is not None:
-            from meltygui.model.source_binding_model import literal
-            return literal(text, path)
+            from meltygui.model.source_binding_model import field, literal
+            if value is None and isinstance(text, _SourceMapping):
+                return field(text, path)
+            return literal(text, path, version, value)
         from meltygui.model.source_scope_model import Scope
         return Scope(text, **how)
 
