@@ -1,4 +1,4 @@
-"""Desktop bookmarks are navigation targets. Only a chosen file is an edit."""
+"""Desktop bookmarks navigate without changing the selected file or folder."""
 
 from pathlib import Path
 

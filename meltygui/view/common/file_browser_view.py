@@ -1,4 +1,4 @@
-"""Pick a file without changing the caller's selection while browsing."""
+"""Select files and folders separately from navigating the directory tree."""
 
 from contextlib import nullcontext
 from pathlib import Path
@@ -56,21 +56,21 @@ def _files(input_value: tuple, listing, height, event, canvas, draw_state, scrol
         entry = entries[i]
         name, is_folder = entry
         label = f'  {name}' if is_folder else f'  {name}'
-        pressed, _, tab = draw_tab(label, key=name, selected=entry == input_value,
+        pressed, _, tab = draw_tab(label, key=name, selected=name == input_value[0],
                                    width=None, height=pitch, top=i * pitch, return_extras=True)
         if pressed:
+            enter = is_folder and tab.event.clicks == 2 and last_press == entry
             draw_state.last_press = entry
-            if not is_folder or (tab.event.clicks == 2 and last_press == entry):
-                picked = entry
+            picked = name, enter
     return picked != input_value, picked
 
 
 @gui(no_save=('directory',))
 def draw_file_browser(input_value: str | Path = '', *, directory: Directory, location=('', ''),
                       draw_state, cache, canvas):
-    """Pick a file. Start in the given folder, a file's parent or the working directory.
-    Favorites follow the desktop's GTK bookmarks. Browsing keeps the current selection.
-    A new file returns an absolute str or Path matching the input.
+    """Click a file or folder to select its absolute path. Double-click a folder to enter it.
+    Start in the given folder, a file's parent or the working directory.
+    Selections preserve str or Path. Favorites follow the desktop's GTK bookmarks.
     """
     selected = str(input_value or '')
     previous, folder = location
@@ -100,12 +100,11 @@ def draw_file_browser(input_value: str | Path = '', *, directory: Directory, loc
         if moved:
             destination = folder
         path = Path(selected).absolute()
-        selection = (path.name, False) if path.parent == listing.folder else ()
-        changed, entry = _files(selection, listing=listing, key=current, width=width, height=height)
+        selection = (path.name, False) if selected and path.parent == listing.folder else ('', False)
+        changed, (name, enter) = _files(selection, listing=listing, key=current, width=width, height=height)
         if changed:
-            name, is_folder = entry
             path = listing.folder / name
-            if not is_folder:
+            if not enter:
                 draw_state.location = str(path), active
                 return True, path if isinstance(input_value, Path) else str(path)
             destination = str(path)

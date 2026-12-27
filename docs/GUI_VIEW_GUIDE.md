@@ -93,7 +93,7 @@ expressions within an app.
 | Edit a scalar | `draw_bool(on)`, `draw_int(count)`, `draw_float(gain)`, `draw_str(title)` |
 | Choose one | `draw_dropdown(value, choices=items)`, `draw_enum(mode)` |
 | Choose a preset | `draw_tabs(preset, options=presets)` |
-| Pick a file | `changed, path = draw_file_browser(path)` |
+| Pick a file or folder | `changed, path = draw_file_browser(path)` |
 | Inspect values | `draw_any(value)`, `draw_collection(mapping)` |
 | Inspect and edit code | `draw_any(source)`, `draw_editor(source)` on the same [Source](NATIVE_EDITOR.md) |
 | Compare editable revisions | [`draw_diff(before, after)`](DIFF_PAIR.md) with two Source objects |
@@ -163,11 +163,12 @@ describe other objects by type. Copy traceback excludes locals.
 
 `changed, path = draw_file_browser()` lets the view keep the selection.
 Pass a folder to start there or a file to show it in its folder. With an
-empty path the browser starts in the working directory. Double-click a folder
-in the list to enter it. Click once to pick a file or visit a favorite.
-Use the folder name to jump to an ancestor and the circular arrow to refresh.
-Browsing leaves the selected file alone. Picking another file returns its
-absolute path, preserving a string or `pathlib.Path` input.
+empty path the browser starts in the working directory. Click a file or
+folder once to select it and return its absolute path as a string or
+`pathlib.Path`, matching the input. Double-click a folder to enter it.
+Only the first click reports a new selection. Click a favorite or choose
+an ancestor from the folder menu to navigate without changing the selection.
+The circular arrow refreshes the listing.
 
 The Favorites sidebar shows the GTK bookmarks shared by Nautilus and
 Nemo, in their saved order. Drag the divider to resize it. Refresh or
