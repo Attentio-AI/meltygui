@@ -103,10 +103,28 @@ For a fill, `parent` is the fill beneath it after the current layer.
 0.20 has a delta of 0.05. If the parent becomes 0.30, `parent + delta`
 gives 0.35. Returning a constant discards that relationship.
 
+Use Python comparisons to work on one component at a time.
+
+```python
+style(decoration=lambda parent, delta: min(0.2, parent + delta))
+style(radius=lambda parent, delta: max(0, parent + delta))
+style(background=lambda parent, delta: parent if delta < 0 else parent + delta)
+```
+
+An ordering comparison (`<`, `<=`, `>`, `>=`, including `min` and `max`)
+on the whole value runs the rule again with floats for each RGB channel,
+corner or margin side. RGB comparisons preserve opacity. Keep rules free
+of side effects since the part before the comparison also runs on the
+whole value. Each stop in a list chooses independently.
+
+For one decision about the entire color, compare a channel such as
+`parent.r`. Indexing, `.clip(high=0.2)`, equality and explicit RGBA
+returns still work on whole values.
+
 | Property | Meaning in this engine |
 | --- | --- |
 | `background` | Adjust opaque fills. A grey or RGB offset preserves alpha. Rules use extended Rec. 2020 channels with an sRGB transfer curve. Keep the [HDR range](HDR_PORTABILITY.md). |
-| `decoration` | Adjust lines, triangles and other marks. Numbers and tuples offset their own color. |
+| `decoration` | Adjust open strokes, filled triangles and other marks. Numbers and tuples offset their own color. |
 | `font_color` | Pin text to a signed offset from its styled background. A number offsets RGB equally. A tuple supplies individual channels. |
 | `radius` | One adjustment or a tuple of four corners clockwise from top left |
 | `outline` | Width of an existing rectangular outline. `lambda: 0` hides it. |
@@ -169,8 +187,10 @@ This makes the divider, disclosure triangles and tile grips pink. Put
 the style around the split itself to include its divider. An inner
 block can give a nested split its own color.
 
-Thin rectangles (under 4 px on either axis), strokes, triangles and
-translucent fills are marks. Text and glyph icons use `font_color`.
+Thin rectangles (under 4 px on either axis), open strokes, filled
+triangles and translucent fills are marks. Closed outlines keep their
+color difference from the fill beneath them. `outline` controls the width
+of rectangular borders. Text and glyph icons use `font_color`.
 A number or tuple adds to the incoming mark color. RGB offsets and
 rules returning RGB keep opacity, including the difference between idle
 and hovered grips. Supply RGBA to change opacity too.

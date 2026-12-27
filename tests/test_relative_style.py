@@ -905,6 +905,19 @@ def test_grey_background_offsets_rgb_and_preserves_alpha_internal():
         assert style(background=grey).background is style(background=(grey, grey, grey)).background
 
 
+def test_scalar_rule_blends_with_vector_stops():
+    limit = lambda parent, delta: min(.2, parent + delta)
+    look = style(background=[limit, lambda parent: (parent.r, .6, .4, .5)], level=.5)
+    under = style(background=lambda: (.1, .4, .7, .5))
+    colour, = resolved(under, look, colours=[(.4,) * 3], seen='background')
+    assert colour[1:] == pytest.approx((.4, .3, .5), abs=.005)
+
+
+def test_scalar_rule_limits_individual_corners():
+    look = style(radius=lambda parent, delta: max(3, parent + delta))
+    assert resolved(style(radius=lambda: (0, 2, 4, 6)), look, radii=(4,)) == [(3, 3, 4, 6)]
+
+
 def test_radius_constants_and_stops(rules):
     assert resolved(style(radius=8), radii=(8, 4)) == corners(16, 12)
     assert resolved(style(radius=(8, 8, 8, 8)), radii=(8, 4)) == corners(16, 12)
@@ -941,6 +954,20 @@ def test_margin_stops_mix_sides_and_rules():
 def margin_at(look, parent, delta, depth, kind='view'):
     return relative_style.space(look.margin, relative_style.Sides(parent), relative_style.Sides(delta),
                                 relative_style.NO_SIDES, depth, kind)
+
+
+@pytest.mark.style_internal
+def test_scalar_rule_rechecks_each_margin_side():
+    limit = [3]
+
+    def cap(delta, depth, parent, kind):
+        return min(limit[0] + depth, parent + delta) if kind == 'view' else None
+
+    look = style(margin=cap)
+    assert margin_at(look, (0, 2, 4, 6), (1, 1, 1, 1), 1) == (1, 3, 4, 4)
+    assert margin_at(look, (0, 2, 4, 6), (1, 1, 1, 1), 1, 'line') is None
+    limit[0] = 6
+    assert relative_style.answers_anew(cap)
 
 
 @pytest.mark.style_internal

@@ -221,7 +221,11 @@ def _palette(stops, level, convert, keep_alpha=False):
 
         def answer(i):
             stop = stops[i]
-            return stop(parent, delta) if callable(stop) else _written + stop
+            if not callable(stop):
+                return _written + stop
+            # Each stop can use a different kind of rule, even in the same blend.
+            call = getattr(sys.modules.get('meltygui_imgui.core'), '_style_call', None)
+            return call(stop, (parent, delta)) if call else stop(parent, delta)
 
         low = answer(index)
         if at == index:
@@ -433,6 +437,10 @@ def _view(view):
     return view
 
 
+class _SideComparison(TypeError):
+    """The rule needs a number for each side."""
+
+
 class Sides(tuple):
     """Four margins (left, top, right, bottom) with arithmetic side by side, as the binding's
     StyleValue has: with a number, four numbers or another one."""
@@ -441,6 +449,13 @@ class Sides(tuple):
     top = property(lambda self: self[1])
     right = property(lambda self: self[2])
     bottom = property(lambda self: self[3])
+
+    def _compare(self, other):
+        if isinstance(other, (Sides, int, float)):
+            raise _SideComparison('Compare individual margin sides inside a style rule')
+        return NotImplemented
+
+    __lt__ = __le__ = __gt__ = __ge__ = _compare
 
     def _with(self, other, how):
         if number(other):
@@ -523,6 +538,18 @@ def spaced(margin, level=None):
 MARKS = ('rect', 'line')    # painted things that hold no item: only a rule that names `kind` gives them a margin
 
 
+def _margin_answer(rule, asked):
+    try:
+        return rule(*asked)
+    except _SideComparison:
+        pass
+    sides = []
+    for i in range(4):
+        parts = [float(arg[i]) if isinstance(arg, Sides) else arg for arg in asked]
+        sides.append(rule(*parts))
+    return None if sides == [None] * 4 else tuple(sides)
+
+
 def space(entry, parent, delta, own, depth, kind='view'):
     """One layer's answer for a view, widget, group or explicitly selected drawing."""
     how = entry[0]
@@ -551,7 +578,7 @@ def space(entry, parent, delta, own, depth, kind='view'):
         return None
     given = {'parent': parent, 'delta': delta, 'depth': depth, 'kind': kind, '_written': own}
     asked = tuple([given[name] for name in entry[2]])
-    got = entry[1](*asked)
+    got = _margin_answer(entry[1], asked)
     remember(entry[1], asked, got)
     if got is None:
         return None
@@ -602,7 +629,7 @@ def answers_anew(rule):
     if not anew:
         for asked, got in tuple(kept_.items()):
             try:
-                anew = bool(rule(*asked) != got)
+                anew = bool(_margin_answer(rule, asked) != got)
             except Exception:
                 continue        # a rule that raises leaves its answer
             if anew:
