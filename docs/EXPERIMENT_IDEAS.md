@@ -15,10 +15,10 @@ want to adjust without leaving the result? Keep the
 ## Edit a running design
 
 - **Explore the [result slider](DESIGN.md#edit-a-result-through-a-chosen-input).**
-  Start with the calculation alone. Can the same `Source` show the
-  expression and answer questions about its value and slope at several
-  gains while the drawing stays untouched? Then try the 100, 120, 140
-  pixel drag and reverse it through each input in turn.
+  Start with the calculation alone. Which inputs affect the width?
+  Where would an edit to each one go? Try several gains and check the
+  width and slope without changing the drawing. Then drag from 100 to
+  120 to 140 pixels and back through each input in turn.
 - **Find the way back.** With `width = 400 * gain ** 2`, start at
   `gain = -0.5`, drag to zero width and reverse. Both signs can give
   the requested width, and the slope at zero vanishes. What keeps the

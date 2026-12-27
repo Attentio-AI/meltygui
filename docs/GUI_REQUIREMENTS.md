@@ -76,20 +76,22 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
-- **2026-12-26** — In the proposed `width.set(200)` interface, a
-  successful edit changes the input that produces `width`. If `width`
-  is 300 and `right = width + 12`, those numbers remain 300 and 312.
-  The next frame evaluates the same expressions and gets 200 and 212.
+- **2026-12-27** — Automatic differentiation determines which values
+  appear in the dictionary-like result of inspecting a calculation.
+  Each entry writes back through `Source`. A named input in the caller
+  can be edited by that name. This supersedes the 26 December proposal
+  to return the original expression as the result of inspection.
+- **2026-12-26** — Asking for a width of 200 changes the input that
+  produces `width`. If `width` is 300 and `right = width + 12`, those
+  numbers remain 300 and 312 for this call. The next frame evaluates
+  the same expressions and gets 200 and 212.
   This extends the next-frame rule to inverse edits and supersedes
   the idea of updating existing numeric objects in place.
 - **2026-12-26** — [Edit a result through a chosen input](DESIGN.md#edit-a-result-through-a-chosen-input).
-  Return the original expression as `Source` with access to this call's
-  values and derivatives. Let the inspector evaluate both at candidate
-  inputs without rerunning the drawing or applying trial edits. The
-  person chooses which input changes and drags in units of the result.
-  This supersedes the scope prototype's dictionary of numbers as the
-  final interface. The Python API is open. Generating symbolic derivative
-  code can wait.
+  Let the inspector evaluate this call's values and derivatives at
+  candidate inputs without rerunning the drawing or applying trial
+  edits. The person chooses which input changes and drags in units
+  of the result. Generating symbolic derivative code can wait.
 - **2026-12-26** — The first use for differentiation in the inspector
   is a slider that moves the result linearly. For `width = 400 * gain ** 2`,
   equal slider steps should take the bar from 100 to 120 to 140 pixels

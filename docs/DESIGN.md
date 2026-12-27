@@ -160,19 +160,22 @@ stays at 100 throughout.
 
 ### Edit a result through a chosen input
 
-**Current direction, 26 December 2026.** Right-click the lower bar and
-ask for 120 pixels. You choose whether to change its gain or the scale
-shared by both bars. In either case the slider measures pixels. Equal
-movements of the slider should move the bar's edge equal distances.
+Right-click the lower bar and ask for 120 pixels. Choose whether to
+change its gain or the scale shared by both bars. In either case the
+slider measures pixels. Equal movements of the slider should move
+the bar's edge equal distances.
 
 #### What the inspector receives
 
-The scope experiment returned a dictionary of inputs, values and
-derivatives. The next step is to return the original calculation as
-[`Source`](NATIVE_EDITOR.md#read-and-edit-properties), with the values
-and derivatives of this particular call available alongside it. The
-inspector can use the same expression you see in the editor. The two
-calls to `bar` share a definition and have their own arguments.
+The two calls to `bar` share a definition. How can you change just the
+lower bar? Follow its `gain` argument back to `levels["right"]` in
+`mixer`. The upper bar reads `levels["left"]`, even when both are 0.5.
+
+In the [intended interface](GUI_REQUIREMENTS.md#inputs-identity-and-edits),
+automatic differentiation determines which values appear in a
+dictionary-like result. Each entry writes back through
+[`Source`](NATIVE_EDITOR.md#read-and-edit-properties). A value defined
+in the caller can be edited by its name there.
 
 Give the same two bars a nonlinear width and calculate the right edge.
 
@@ -187,15 +190,8 @@ to the next. Include arguments, named constants and individual numeric
 literals where practical. Two occurrences of `400` can be edited
 separately. Two uses of the same `scale` definition share that edit.
 
-This is the intended use of the scope query, with provisional names.
-
-```python
-draw_inspector(derivatives())
-```
-
-The query belongs in the scope being inspected. It should also work in
-ordinary Python without a window. Keep click handling and instrumentation
-separate from this part of the implementation.
+The same query should work in ordinary Python without a window.
+Click handling is independent of how the calculation is inspected.
 
 #### How the slider uses the calculation
 
