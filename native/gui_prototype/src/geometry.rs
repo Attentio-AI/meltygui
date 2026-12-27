@@ -146,6 +146,25 @@ impl Geometry {
         }
         self.reindex(py, id);
     }
+    // A runtime reset may replace the state without replacing the node.
+    // Preserve its layout, children and the two offsets supplied by the host.
+    pub fn replace_state(&mut self, py: Python<'_>, id: u64, state: Py<NativeState>) {
+        let previous = std::mem::replace(&mut self.entries.get_mut(&id).unwrap().state, state);
+        let mut old = previous.borrow_mut(py);
+        let mut new = self.state_ref(id).borrow_mut(py);
+        for slot in [crate::SLOT_SCROLL_OFFSET, crate::SLOT_CONTENT_OFFSET] {
+            if new.at(slot).is_none() {
+                if let Some((x, y)) = old.at(slot).and_then(Value::point) {
+                    new.put_slot(slot, Value::Point(x, y));
+                }
+            }
+        }
+        new.observer = old.observer.take();
+        new.rendering = std::mem::take(&mut old.rendering);
+        old.caller = crate::Caller::Immediate(None);
+        old.arguments.clear();
+        self.changes.borrow_mut().insert(id, POSITION | SCROLL);
+    }
     pub fn state(&self, py: Python<'_>, id: u64) -> Py<NativeState> {
         self.entries[&id].state.clone_ref(py)
     }

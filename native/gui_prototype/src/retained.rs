@@ -11,6 +11,9 @@ use crate::hash::{Map as HashMap, Set as HashSet};
 use crate::geometry::{intersects, Geometry, Rect, POSITION, SIZE, SCROLL, CONTENT};
 use crate::{absent, NativeState, Value};
 
+#[path = "reads.rs"]
+pub(crate) mod reads;
+
 /// Lever: host frames a returned edit stays a view's live input while its
 /// caller still passes the value from before it. Then the caller is run
 /// again and what it passes is shown: a view follows its caller, as an
@@ -117,6 +120,7 @@ impl Cascade {
 
 #[pyclass(unsendable)]
 pub struct RetainedGraph {
+    reads: reads::Reads,
     identities: Py<PyDict>,
     nodes: HashMap<u64, Node>,
     serial: u64,
@@ -197,6 +201,7 @@ impl RetainedGraph {
             None => { self.geometry.outsets.remove(&id); }
         }
         self.geometry.refresh(py, id);
+        self.reads.moved(id);
         self.visibility_revision += 1;
         let parent = self.nodes[&id].parent;
         if self.nodes.get(&parent).is_some_and(|p| p.declared.is_none()) {
@@ -234,6 +239,8 @@ impl RetainedGraph {
     }
     fn remove_node(&mut self, py: Python<'_>, id: u64) -> PyResult<()> {
         if let Some(n) = self.nodes.remove(&id) {
+            self.reads.forget(id);
+            self.reads.changed(id);
             self.visibility_revision += 1;
             self.delivered.remove(&id);
             self.placements.remove(&id);
@@ -257,6 +264,7 @@ impl RetainedGraph {
         for (id, flags) in self.geometry.sync(py) {
             if !self.nodes.contains_key(&id) {continue;}
             if flags != 0 {self.visibility_revision += 1;}
+            if flags & (POSITION | SIZE | SCROLL) != 0 { self.reads.moved(id); }
             let parent=self.nodes[&id].parent;
             if parent!=0 && !self.nodes[&id].portal && flags & (POSITION|SIZE)!=0 {
                 self.placements.entry(parent).or_default().insert(id);
@@ -371,6 +379,7 @@ impl RetainedGraph {
     #[new]
     fn new(py: Python<'_>) -> Self {
         Self {
+            reads: reads::Reads::default(),
             identities: PyDict::new(py).unbind(),
             nodes: HashMap::default(),
             serial: 0,
@@ -431,6 +440,9 @@ impl RetainedGraph {
                 }
                 if state.lookup("scroll_offset").is_none() {state.put("scroll_offset",Value::Point(0.,0.));}
                 if state.lookup("content_offset").is_none() {state.put("content_offset",Value::Point(0.,if portal {28.}else{0.}));}
+            }
+            if let Some(readers) = self.reads.absent.remove(&(state.as_ptr() as u64)) {
+                for reader in readers { self.mark(reader); }
             }
             self.geometry.attach(py,id,parent,state);
             self.dirty_set.insert(id);
@@ -752,6 +764,7 @@ impl RetainedGraph {
             }
         }
         n.executions += 1;
+        self.reads.changed(id);
         n.value = result.get_item(1)?.unbind();
         // Keep a scalar edit live through a late caller's echo. In particular,
         // never substitute a menu command for the dictionary that produced it.
@@ -863,8 +876,11 @@ impl RetainedGraph {
     fn in_scroll(&self, id:u64)->bool {self.nodes.get(&id).is_some_and(|n|n.in_scroll)}
     pub(crate) fn invalidate_node(&mut self, id: u64) { self.mark(id); }
     /// A culled view can be inspected before its first execution.
-    fn lend(&self, py: Python<'_>, id: u64, state: Py<NativeState>, renderer: &crate::Renderer) -> PyResult<()> {
+    fn lend(&mut self, py: Python<'_>, id: u64, state: Py<NativeState>, renderer: &crate::Renderer) -> PyResult<()> {
         let node = self.nodes.get(&id).ok_or_else(|| PyRuntimeError::new_err("retired view"))?;
+        if !self.geometry.state_ref(id).is(&state) {
+            self.geometry.replace_state(py, id, state.clone_ref(py));
+        }
         let mut state = state.borrow_mut(py);
         renderer.bind(py, &mut state);
         state.caller = crate::Caller::Retained(Rc::downgrade(&node.inputs), renderer.primary);
@@ -921,6 +937,9 @@ impl RetainedGraph {
         }
         count
     }
+    fn take_readers(&mut self, py: Python<'_>) -> Vec<u64> {
+        self.reads.drain(py, &self.nodes, &mut self.geometry)
+    }
     fn dirty_nodes(&mut self,py:Python<'_>) -> Vec<u64> {
         self.sync(py);
         if self.dirty_set.is_empty() {return vec![];}
@@ -957,7 +976,7 @@ impl RetainedGraph {
                 (id,r.0,r.1,r.2,r.3)
             }).collect()
     }
-    fn state(&self,py:Python<'_>,id:u64) -> Py<NativeState> {self.geometry.state(py,id)}
+    pub(crate) fn state(&self,py:Python<'_>,id:u64) -> Py<NativeState> {self.geometry.state(py,id)}
     #[pyo3(signature = (id, **parameters))]
     fn set_parameters(&mut self,py:Python<'_>,id:u64,parameters:Option<&Bound<'_,PyDict>>)->PyResult<()> {
         if !self.nodes.contains_key(&id) {return Err(PyRuntimeError::new_err("retired view"));}
@@ -1017,20 +1036,18 @@ impl RetainedGraph {
         let clip = self.clip_rect(py, id);
         clip.2 > clip.0 && clip.3 > clip.1
     }
-    fn scroll_at(&mut self,py:Python<'_>,x:f64,y:f64,dx:f64,dy:f64)->bool {
-        let (_,hits)=self.hits(py,x,y);
-        for (id,_,_) in hits {
-            if !self.nodes[&id].scrollable {continue;}
-            let old = self.geometry.scroll(py, id);
-            let max = self.geometry.scroll_limit(py, id, self.grown(id));
-            let next=((old.0+dx).clamp(0.,max.0),(old.1+dy).clamp(0.,max.1));
-            if old!=next {
-                self.set_scroll(py, id, next);
-                self.sync(py);
-                return true;
-            }
-        }
-        false
+    fn scroll_at(&mut self, py: Python<'_>, x: f64, y: f64, dx: f64, dy: f64) -> bool {
+        let (_, hits) = self.hits(py, x, y);
+        hits.into_iter().any(|(id, _, _)| self.nodes[&id].scrollable && self.scroll_by(py, id, dx, dy))
+    }
+    fn scroll_by(&mut self, py: Python<'_>, id: u64, dx: f64, dy: f64) -> bool {
+        let old = self.geometry.scroll(py, id);
+        let max = self.geometry.scroll_limit(py, id, self.grown(id));
+        let next = ((old.0 + dx).clamp(0., max.0), (old.1 + dy).clamp(0., max.1));
+        if old == next { return false; }
+        self.set_scroll(py, id, next);
+        self.sync(py);
+        true
     }
     fn geometry_stats(&self)->(u64,u64) {(self.geometry.candidates,self.geometry.transforms)}
     #[pyo3(signature = (point, source=0, target=0, source_content=false, target_content=false))]
@@ -1146,6 +1163,7 @@ impl RetainedGraph {
     }
     fn clear(&mut self, py: Python<'_>) {
         if !self.nodes.is_empty() {self.visibility_revision += 1;}
+        self.reads = reads::Reads::default();
         self.placements.clear();
         self.cascades.clear();
         self.retired.extend(self.nodes.keys().copied());
@@ -1173,6 +1191,7 @@ impl RetainedGraph {
         Ok(())
     }
     fn __clear__(&mut self, py: Python<'_>) {
+        self.reads = reads::Reads::default();
         self.placements.clear();
         self.cascades.clear();
         self.geometry=Geometry::default();self.dirty_set.clear();self.unclipped_dirty.clear();self.compose_set.clear();self.portals.clear();

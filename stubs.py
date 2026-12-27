@@ -39,7 +39,8 @@ FRAMEWORK = {
     'min_width': 'float', 'max_width': 'float', 'min_height': 'float', 'max_height': 'float',
     'initial': 'dict', 'popup': 'bool', 'melty_window': 'bool', 'os_window': 'bool',
     'open_requested': 'bool', 'on_close': 'Callable | None', 'movable': 'bool', 'resizable': 'bool',
-    'scroll': 'bool', 'scroll_offset': 'tuple[float, float]', 'content_offset': 'tuple[float, float]',
+    'scroll': 'bool', 'on_scroll': 'Callable[[float], bool] | None',
+    'scroll_offset': 'tuple[float, float]', 'content_offset': 'tuple[float, float]',
     'tint': 'tuple', 'return_extras': 'bool',
 }
 INJECTED = ('draw_state', 'cache', 'event', 'view_events', 'unique', 'depth', 'canvas')
@@ -114,7 +115,9 @@ def signature(module, name, needs):
     defaults = [None] * (len(arguments) - len(node.args.defaults)) + node.args.defaults
     positional, named = [], []
     target = positional
-    for parameter, default in zip(arguments, defaults):
+    for parameter, default in zip(arguments + node.args.kwonlyargs, defaults + node.args.kw_defaults):
+        if parameter in node.args.kwonlyargs:
+            target = named
         if parameter.arg in FRAMEWORK or parameter.arg in INJECTED:
             target = named          # a value by position cannot skip it: the rest go by name
             continue

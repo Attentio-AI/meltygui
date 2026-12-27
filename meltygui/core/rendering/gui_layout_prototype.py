@@ -4,6 +4,7 @@ The bridge declares relationships and translates their solved bounds into view
 allocations. Cached owners keep declarations; only successful executions retire
 missing layouts. A cell can mix ordinary ImGui and cached @gui children.
 """
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 import math
 
@@ -289,10 +290,10 @@ class GuiGeometry:
         parent=graph.parent(node)
         x,y=self.projected_position(parent)
         if parent:
-            sx,sy=graph.state(parent).scroll_offset
+            sx,sy=graph.state(parent)._peek('scroll_offset')
             x,y=x-sx,y-sy
         state=graph.state(node)
-        px,py=state.left,state.top;ox,oy=state.content_offset
+        px,py=state._peek('left'),state._peek('top');ox,oy=state._peek('content_offset')
         return x+px+ox,y+py+oy
 
     def carry_origin(self,node):
@@ -918,7 +919,7 @@ class GuiGeometry:
         `seen` keeps the answer for the other cells of this `apply`."""
         answer = seen.get(owner)
         if answer is None:
-            now = (self.projected_position(owner), self.cache.graph.state(owner).scroll_offset)
+            now = (self.projected_position(owner), self.cache.graph.state(owner)._peek('scroll_offset'))
             answer = seen[owner] = self.placed_owners.get(owner) != now
             self.placed_owners[owner] = now
         return answer
@@ -947,8 +948,8 @@ class GuiGeometry:
                 x,y,w,h=self.frame_rect(node)
                 parent=cache.graph.parent(node)
                 ox,oy=self.position(parent) if parent else self.offset
-                sx,sy=cache.graph.state(parent).scroll_offset if parent else (0.,0.)
-                cx,cy=cache.graph.state(node).content_offset
+                sx,sy=cache.graph.state(parent)._peek('scroll_offset') if parent else (0.,0.)
+                cx,cy=cache.graph.state(node)._peek('content_offset')
                 rect=(x-ox+sx-cx,y-oy+sy-cy,max(1.,w),max(1.,h))
                 cache.graph.allocate(node,rect)
         loose = self.loose
@@ -962,8 +963,8 @@ class GuiGeometry:
             x,y,w,h=self.frame_rect(node)
             parent=graph.parent(node)
             ox,oy=self.position(parent)
-            sx,sy=graph.state(parent).scroll_offset
-            cx,cy=graph.state(node).content_offset
+            sx,sy=graph.state(parent)._peek('scroll_offset')
+            cx,cy=graph.state(node)._peek('content_offset')
             self.put(node,(x-ox+sx-cx,y-oy+sy-cy,max(1.,w),max(0.,h)))
         stale, bindings = self.stale, self.bindings
         if owner is not None:
@@ -994,8 +995,8 @@ class GuiGeometry:
             if not graph.contains(node) or not graph.contains(layout.owner):
                 waiting.add(node)       # placed once both exist
                 continue
-            sx,sy=graph.state(layout.owner).scroll_offset
-            cx,cy=graph.state(node).content_offset
+            sx,sy=graph.state(layout.owner)._peek('scroll_offset')
+            cx,cy=graph.state(node)._peek('content_offset')
             # A view that ran is placed again for its new image (`place_child`): with no edge
             # moved since, the rectangle is the one worked out last time.
             key=(stamps[0],stamps[1],sx,sy,cx,cy,layout.serial,index)
@@ -1234,29 +1235,34 @@ class GuiGeometry:
                 at=position[axis]+origin[axis]
                 shift[axis]+=math.floor(at+.5)-at
         if not self.layouts:return
+        from meltygui_imgui import core
+        foreground = getattr(core, '_foreground', None)
         for node in self.cache.graph.visible_nodes():
             keys=self.owner_layouts.get(node)
             if not keys or self.portal(node)!=portal:continue
             clip=self.cache.graph.clip_rect(node)
             if clip[2]<=clip[0] or clip[3]<=clip[1]:continue
-            dx,dy=self.projection_delta(node)
-            draw_list.push_clip_rect(clip[0]+origin[0],clip[1]+origin[1],clip[2]+origin[0],clip[3]+origin[1],True)
-            try:
-                for key in keys:
-                    layout=self.layouts[key]
-                    if layout._header:continue
-                    rx,ry,w,h=self.layout_rect(layout)
-                    rx+=shift[0]+dx;ry+=shift[1]+dy
-                    left,top,right,bottom=(math.floor(v+.5) for v in (rx,ry,rx+w,ry+h))
-                    for edge in layout.edges[1:-1]:
-                        at=math.floor(self.axes[layout.axis].position(edge)+shift[layout.axis]+(dx,dy)[layout.axis]+.5)
-                        if layout.axis==0:draw_list.add_rect_filled(at-1,top,at+1,bottom,0xFF777777)
-                        else:draw_list.add_rect_filled(left,at-1,right,at+1,0xFF777777)
-                tiles = self.tiles.get(node)
-                if tiles is not None:
-                    x, y = self.position(node)
-                    tiles.paint(draw_list, x+shift[0], y+shift[1])
-            finally:draw_list.pop_clip_rect()
+            x, y = self.position(node)
+            x, y = x + shift[0], y + shift[1]
+            px, py = self.projected_position(node)
+            delta = x - px, y - py
+            with foreground(self.cache.captures.get(node), x, y) if foreground else nullcontext():
+                draw_list.push_clip_rect(clip[0]+origin[0],clip[1]+origin[1],clip[2]+origin[0],clip[3]+origin[1],True)
+                try:
+                    for key in keys:
+                        layout=self.layouts[key]
+                        if layout._header:continue
+                        rx,ry,w,h=self.layout_rect(layout)
+                        rx, ry = rx + delta[0], ry + delta[1]
+                        left,top,right,bottom=(math.floor(v+.5) for v in (rx,ry,rx+w,ry+h))
+                        for edge in layout.edges[1:-1]:
+                            at = math.floor(self.axes[layout.axis].position(edge) + delta[layout.axis] + .5)
+                            if layout.axis==0:draw_list.add_rect_filled(at-1,top,at+1,bottom,0xFF777777)
+                            else:draw_list.add_rect_filled(left,at-1,right,at+1,0xFF777777)
+                    tiles = self.tiles.get(node)
+                    if tiles is not None:
+                        tiles.paint(draw_list, x, y)
+                finally:draw_list.pop_clip_rect()
 
     def remove_layout(self, identity):
         layout=self.layouts.pop(identity,None)

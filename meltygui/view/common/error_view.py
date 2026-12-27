@@ -111,7 +111,6 @@ def _render(input_value: Failure, large=None, compact=(420., 48.), detail=DETAIL
     renderer = _renderer if _renderer is not None else draw_error
     if renderer is draw_error:
         _, _, state = draw_error(input_value, return_extras=True)
-        cache.watch(state)
         expand = state.expanded
     else:
         expand = True

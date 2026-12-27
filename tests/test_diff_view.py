@@ -1,4 +1,4 @@
-"""Watching a call by its own returned state, through movement, replacement and retirement."""
+"""Reading a call's returned state, through movement, replacement and retirement."""
 from concurrent.futures import Future
 from pathlib import Path
 from runpy import run_path
@@ -18,7 +18,7 @@ def sample():
     return run_path(str(EXAMPLES / 'diff_pair.py'))['sample']()
 
 
-def test_watch_exact_copy_and_replay():
+def test_read_exact_copy_and_replay():
     cache = RetainedGui(graphics=False)
     seen = []
     nodes = {}
@@ -29,7 +29,7 @@ def test_watch_exact_copy_and_replay():
 
     @cache.gui(width=200, height=100, listen=(), through=True)
     def reader(first, other):
-        seen.append((first.input_value, cache.watch(first), cache.watch(other)))
+        seen.append((first.input_value, first.here, other.here))
 
     @cache.gui(width=200, height=100)
     def scene(show=True):
@@ -48,15 +48,15 @@ def test_watch_exact_copy_and_replay():
         assert len(seen) == 1
         cache.invalidate_id(nodes[1])
         cache.flush()
-        assert len(seen) == 2
+        assert len(seen) == 1  # Neither the scalar nor its box changed.
         cache.states[nodes[2]].top = 20
         cache.flush()
         assert seen[-1][-1] == (56, 20, 30, 20)
         cache.flush()
-        assert len(seen) == 3
+        assert len(seen) == 2
         scene(False)
         cache.flush()
-        assert not cache.watches and not cache.through
+        assert not cache.through
     finally:
         cache.close()
 
@@ -97,6 +97,31 @@ def test_ribbons_follow_editor_input_between_seams_and_reverse():
         host.close()
 
 
+def test_file_sources_follow_edits_and_scroll(tmp_path):
+    from meltygui.model.source_file_model import flush
+
+    text = ''.join(f'gain_{i} = {i}\n' for i in range(80))
+    paths = tmp_path / 'before.py', tmp_path / 'after.py'
+    for path in paths:
+        path.write_text(text)
+    old, new = map(Source, paths)
+    assert old.text == new.text == text
+    marks = []
+    host = Host(draw_diff, before=old, after=new, mark=lambda *args: marks.append(args),
+                left=0., top=0., width=780., height=390.)
+    try:
+        new['gain_1'] = 12
+        host.frame()
+        host.frame()
+        assert marks and marks[-1][0] == 'replace'
+        assert [(s.source, s.first, s.stop) for s in marks[-1][1:]] == [(s.file, 1, 2) for s in (old, new)]
+        host.frame((600, 120), wheel=-2)
+        assert [next(iter(s.file.sessions)).handle.scroll[1] for s in (old, new)] == [80, 80]
+    finally:
+        host.close()
+        flush()
+
+
 def test_ordered_edits_include_both_edges_and_replacements():
     assert list(edits('abcde', 'XabYd')) == [
         ('insert', 0, 0, 0, 1), ('equal', 0, 2, 1, 3), ('replace', 2, 3, 3, 4),
@@ -119,10 +144,12 @@ def test_deep_jump_has_visible_blocks_on_first_frame_both_directions():
     host = Host(draw_diff, before=old, after=new, left=0., top=0., width=780., height=390.)
     try:
         host.frame()
-        left, right = (120, 100), (620, 100)
-        for side in (left, right):
+        graph = host.cache.graph
+        for side in ((120, 100), (620, 100)):
             for wheel in (-183, 183):
+                before = {n: graph.info(n)['executions'] for n in graph.nodes()}
                 host.frame(side, wheel=wheel)
+                assert all(graph.info(n)['executions'] <= before.get(n, 0) + 1 for n in graph.nodes())
                 for source in (old, new):
                     ed = next(iter(source.sessions))
                     top = ed.handle.scroll[1]
@@ -172,6 +199,32 @@ def test_empty_side_keeps_wheel_motion_and_mapping():
         host.close()
 
 
+def test_retired_editors_drop_native_handles_and_restore_scroll():
+    old, new = sample()
+
+    @gui
+    def scene(show=True):
+        if show:
+            draw_diff(old, new, left=0., top=0., width=780., height=390.)
+
+    host = Host(scene, show=True, width=780., height=390.)
+    try:
+        host.frame((120, 100), wheel=-5)
+        host.frame()
+        editors = [next(iter(s.sessions)) for s in (old, new)]
+        offsets = [ed.handle.scroll for ed in editors]
+        assert all(y > 0 for x, y in offsets)
+        host.frame(show=False)
+        assert all(ed.pane is ed.caret is ed.band is None for ed in editors)
+        host.frame(show=True)
+        host.frame()
+        assert all(ed.pane is not None for ed in editors)
+        assert [ed.handle.scroll for ed in editors] == offsets
+    finally:
+        host.close()
+    assert all(ed.pane is ed.caret is ed.band is None for ed in editors)
+
+
 def test_two_pairs_on_the_same_sources_scroll_independently():
     old, new = sample()
 
@@ -192,6 +245,29 @@ def test_two_pairs_on_the_same_sources_scroll_independently():
         host.frame()
         for source in (old, new):
             assert sorted(s.handle.scroll[1] for s in source.sessions) == [2 * line, 4 * line]
+    finally:
+        host.close()
+
+
+def test_overview_drives_both_editors_and_follows_the_paused_side_at_idle():
+    demo = run_path(str(EXAMPLES / 'linked_scroll.py'))
+    old, new, _ = demo['sample']()
+    host = Host(demo['revision'], old=old, new=new, left=0., top=0., width=780., height=390.)
+    try:
+        host.frame()
+        a, b = (next(iter(s.sessions)).handle for s in (old, new))
+        host.click(280, 20)
+        assert a.scroll[1] == 11 * a.line_height < b.scroll[1]
+        track = next(n for n, record in host.cache.records.items() if record[2].__name__ == 'overview')
+        count = host.cache.graph.info(track)['executions']
+        first = b.scroll[1]
+        host.frame((50, 120), wheel=2.)
+        assert b.scroll[1] == first - 80 and a.scroll[1] == 11 * a.line_height
+        assert host.cache.graph.info(track)['executions'] == count + 1
+        host.frame()
+        runs = host.cache.executor.runs
+        host.frame()
+        assert host.cache.executor.runs == runs
     finally:
         host.close()
 

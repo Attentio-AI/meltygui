@@ -219,6 +219,166 @@ def test_the_wheel_goes_to_the_view_that_asked_unless_a_scroll_view_took_it(stag
     assert stage.step() == {}
 
 
+def test_call_scrolls_a_plain_view_without_passing_the_handler_to_its_body(stage):
+    calls, received = [], []
+    args = {}
+
+    @stage.gui(width=100, height=80, listen=())
+    def plain(**kwargs):
+        received.append('on_scroll' in kwargs)
+
+    def root():
+        plain(left=0, top=0, **args)
+
+    args['on_scroll'] = lambda dy: calls.append(dy) or True
+    stage.mount(root)
+    stage.step((4, 5), wheel=-0.25)
+    assert calls == [10] and received == [False]
+    stage.step((120, 5), wheel=-2)
+    stage.step((8, 10), sideways=1)
+    stage.step(down=LEFT, wheel=2)
+    stage.step(down=UP)
+    args['on_scroll'] = lambda dy: calls.append(2 * dy) or True
+    stage.step()
+    stage.step(wheel=1)
+    args.clear()
+    stage.step()
+    stage.step(wheel=3)
+    assert calls == [10, -80] and received == [False]
+
+
+def test_call_scroll_controls_the_viewport_inside_an_unchanged_view(stage):
+    calls, seen = [], {}
+
+    @stage.gui(width=80, height=300, listen=())
+    def long_text():
+        pass
+
+    @stage.gui(width=80, height=80, scroll=True, listen=())
+    def viewport():
+        long_text(left=0, top=0)
+
+    @stage.gui(width=80, height=80)
+    def document():
+        seen['page'] = viewport(left=0, top=0, return_extras=True)[2]
+
+    def turn(dy):
+        calls.append(dy)
+        return dy > 0
+
+    args = {'on_scroll': turn}
+    stage.mount(lambda: document(left=0, top=0, **args))
+    stage.step((12, 9), wheel=-2)
+    assert calls == [80] and seen['page'].scroll_offset == (0, 0)
+    args['on_scroll'] = None
+    stage.step()
+    stage.step(wheel=-3)
+    assert seen['page'].scroll_offset == (0, 120)
+    args['on_scroll'] = turn
+    stage.step()
+    stage.step(wheel=1)
+    assert calls == [80, -40] and seen['page'].scroll_offset == (0, 80)
+
+
+def test_call_scroll_prefers_the_front_control_and_retires_with_it(stage):
+    order = []
+    show = [True]
+
+    def first(dy):
+        order.append('first')
+        return True
+
+    def second(dy):
+        order.append('second')
+        return True
+
+    @stage.gui(width=120, height=90, listen=())
+    def item():
+        pass
+
+    @stage.gui(width=120, height=90)
+    def dial(event=None):
+        if event.mouse_wheel():
+            order.append('dial')
+
+    def root():
+        item(left=0, top=0, key=1, on_scroll=first)
+        if show[0]:
+            item(left=70, top=0, key=2, on_scroll=second)
+        dial(left=0, top=50)
+
+    stage.mount(root)
+    stage.step((85, 25), wheel=-1)
+    stage.step((85, 60), wheel=-1)
+    show[0] = False
+    stage.step()
+    stage.step(wheel=-1)
+    stage.step((85, 25), wheel=-1)
+    assert order == ['second', 'dial', 'dial', 'first']
+
+
+def test_call_scroll_leaves_a_child_wheel_control_alone(stage):
+    calls = []
+
+    @stage.gui(width=90, height=50)
+    def dial(event=None):
+        if event.mouse_wheel():
+            calls.append('dial')
+
+    @stage.gui(width=150, height=100)
+    def group():
+        dial(left=10, top=10)
+
+    def move(dy):
+        calls.append(dy)
+        return True
+
+    stage.mount(lambda: group(left=0, top=0, on_scroll=move))
+    stage.step((50, 20), wheel=-1)
+    stage.step((110, 60), wheel=1)
+    assert calls == ['dial', -40]
+
+
+def test_scroll_handler_gets_pixels_after_nested_viewport_and_can_be_removed(stage):
+    calls = []
+    active = [True]
+    states = {}
+
+    def move(dy):
+        calls.append(dy)
+        return dy > 0
+
+    @stage.gui(width=100, height=140, listen=())
+    def content():
+        pass
+
+    @stage.gui(width=100, height=100, scroll=True)
+    def inner():
+        content(left=0, top=0)
+
+    @stage.gui(width=100, height=100, scroll=True)
+    def outer():
+        states['inner'] = inner(left=0, top=0, return_extras=True)[2]
+        content(left=0, top=100)
+
+    def root():
+        states['outer'] = outer(left=0, top=0, on_scroll=move if active[0] else None, return_extras=True)[2]
+
+    stage.mount(root)
+    stage.step((10, 10), wheel=-1)
+    assert states['inner'].scroll_offset == (0, 40) and not calls
+    stage.step(wheel=-2)
+    assert calls == [80] and states['outer'].scroll_offset == (0, 0)
+    active[0] = False
+    stage.step()
+    stage.step(wheel=-1)
+    assert calls == [80] and states['outer'].scroll_offset == (0, 40)
+    active[0] = True
+    stage.step()
+    stage.step((10, 90), wheel=1)
+    assert calls == [80, -40] and states['outer'].scroll_offset == (0, 0)
+
+
 def test_keys_and_text_go_to_the_view_with_the_keyboard(stage):
     @stage.gui(width=100, height=30)
     def field(event=None):

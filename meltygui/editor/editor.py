@@ -124,7 +124,7 @@ class Pane:
     @property
     def scroll(self):
         """(x, y) scrolled, in pixels."""
-        return self.ed.scroll_x, self.ed.pane.scroll_offset[1] if self.ed.pane is not None else 0.
+        return self.ed.scroll_x, self.ed.pane.scroll_offset[1] if self.ed.pane is not None else self.ed.scroll_y
 
     @property
     def origin(self):
@@ -214,7 +214,7 @@ class Editor:
         self.shape = None          # (line, structure) of the caret's line, as `rest` left it
         self.inside = None         # (line, column) of the widget token the caret is in
         self.selection = (0, 0)    # as last painted
-        self.scroll_x = 0.
+        self.scroll_x = self.scroll_y = 0.
         self.focused = False
         # Geometry in pixels, measured by the view under the code font.
         self.grid_font = None      # family, size and weight, valid across atlas rebuilds
@@ -243,9 +243,16 @@ class Editor:
         self.ask(now=self.doc.size <= INLINE)
         self.land()
 
+    def _detach(self):
+        # Keep the viewport, release the native handles on their owning thread.
+        if self.pane is not None:
+            self.scroll_y = self.pane.scroll_offset[1]
+        self.pane = self.caret = self.band = None
+
     def close(self):
         """The session ends. Its undo steps stay: they are the text's."""
         self.closed = True
+        self._detach()
         self.source.sessions.discard(self)
 
     # --- stamps ----------------------------------------------------------

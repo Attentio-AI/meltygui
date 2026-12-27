@@ -7,6 +7,7 @@
 //! transactions, live input, tints, retirement, resizes, hit regions, errors.
 use crate::hash::Map as HashMap;
 use crate::retained::RetainedGraph;
+use crate::retained::reads;
 use crate::texture::{DrawBuffers, TextureCache};
 use crate::{Capture, NativeState, Renderer, Value, SLOT_CONTENT_HEIGHT, SLOT_HEIGHT, SLOT_MEASURED_WIDTH};
 use pyo3::class::gc::{PyTraverseError, PyVisit};
@@ -181,11 +182,13 @@ impl Executor {
             }
             progress.began = Some(scope);
         }
+        reads::start(shared.graph.clone_ref(py), node);
         let body = record.renderer.borrow(py).invoke(py, Some(input.clone_ref(py)), Some(&arguments), Some(Capture {
             placement: placement.as_ref(),
             unique: record.unique, explicit: record.caller_keys.bind(py), rect: room, auto_height, scroll,
             cache: owner, events: events.as_any(), event, node, fused: shared.graphics,
         }));
+        let reads = reads::finish();
         let result = match body {
             Ok(result) => result.into_bound(py).downcast_into::<PyTuple>()?,
             Err(error) => {
@@ -291,6 +294,7 @@ impl Executor {
         }
         let (resized, retired, parent, residency) =
             graph.borrow_mut().finish_execution(py, node, &result, independent, w, measured_h)?;
+        graph.borrow_mut().commit_reads(node, reads);
         if scroll.1 > 0. && !record.caller_keys.bind(py).contains(intern!(py, "scroll_offset"))?
             && graph.borrow().clamp_scroll(py, node)
         {
@@ -361,6 +365,7 @@ impl Executor {
         self.records.get(&node).is_some_and(|record| record.captured)
     }
     pub(crate) fn run_node(slf: &Bound<'_, Self>, py: Python<'_>, node: u64, independent: bool) -> PyResult<()> {
+        let _parent = reads::Scope::suspend();
         let (shared, mut record, origin, auto_cache) = {
             let this = slf.borrow();
             let shared = this.shared.clone().ok_or_else(|| PyRuntimeError::new_err("retained runtime is closed"))?;

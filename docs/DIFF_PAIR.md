@@ -12,7 +12,8 @@ draw_diff(before, after)
 ```
 
 Edits write through to the underlying Source, including edits to files.
-Historical revisions stay read-only. The returned pair describes the first
+Use `Source(path)` for a file. Both editors compare whole files when given
+scopes such as `Source(f)`. Historical revisions stay read-only. The returned pair describes the first
 Source. Both documents can change in place.
 
 Pass `mark=your_function` to choose how changes appear. The overlay calls it once
@@ -47,7 +48,7 @@ coordinates it already computed in a typed `points: dict` with
 `no_save=('points',)`. The overlay joins them by sample ID.
 
 ```python
-from meltygui import columns, gui
+from meltygui import columns, gui, imgui
 
 
 @gui
@@ -60,18 +61,59 @@ def draw_pair(before: dict, after: dict):
     draw_motion(a, b, left=0., top=0.)
 ```
 
-In a retained @gui body, `cache.watch(a)` returns that exact call's
-`(x, y, width, height)` in the reader's coordinates or None if unavailable.
-Read ordinary parameters on `a`, including `a.input_value` and `a.points`.
-The reader follows reruns, relative movement, size and scroll changes
-until its next run. Keep reads acyclic within one native window. Use
-`@gui(listen=(), through=True)` to let input reach views beneath the
-overlay. Its child controls still receive events.
+Run `.venv/bin/python examples/follow_points.py` for the same pattern with
+ordinary reads. Hover a sample, click to pin its link, then drag a cloud or
+the divider. Click the sample again to unpin it.
 
-For linked scrolling use `cache.watch(a, scroll=move)`. The nearest wheel or
-scroll listener gets first chance. Its callback receives the vertical delta
-in pixels before the editors choose visible blocks. Set both offsets with
-`Pane.scroll_to(y)` and return True to consume the movement.
+```python
+@gui(listen=(), through=True)
+def draw_links(a, b):
+    left, right = a.here, b.here
+    key = a.nearest
+    if left is None or right is None or key is None:
+        return
+    if key in a.points and key in b.points:
+        start = left(*a.points[key])
+        end = right(*b.points[key])
+        imgui.get_window_draw_list().add_line(*start, *end, (.35, 1.25, .95, 1.), 2.)
+```
+
+`return_extras=True` returns the call's state itself. In another retained
+body in the same native window, `a.here` gives its box in the reader's
+coordinates or `None` when unavailable. Unpack it as `x, y, width, height`,
+read those attributes, or call `a.here(x, y)` to translate a local point.
+The box follows relative movement, ancestor scrolling and size on replay.
+`a.left` and `a.top` keep their original meaning. If a view already has a
+field named `here`, that field wins.
+
+The reader follows just the fields it reads on each run, including
+`a.get('nearest')`. Numbers, booleans, strings, None and short flat tuples
+of those values compare by value. For other objects a producer rerun wakes
+the reader, so a dict like `points` can change in place. Keep dependencies
+acyclic. A through overlay passes input to the views beneath it and its
+child controls still receive events.
+
+## Linked scrolling
+
+Run `.venv/bin/python examples/linked_scroll.py` to try linked scrolling.
+The caller supplies a handler to each view that shares the comparison's
+position. The editor and the overview need no wheel handling of their own.
+
+```python
+# Inside the two layout cells
+_, _, a = draw_editor(before, on_scroll=alignment, return_extras=True)
+_, _, b = draw_editor(after, on_scroll=alignment, return_extras=True)
+```
+
+The handler receives vertical pixels, positive down. The diff's `Alignment`
+advances the shared row and calls `Pane.scroll_to(y)` on both sides before
+the editors choose visible blocks. Returning True takes the gesture. False
+leaves normal scrolling available, including the parent at a boundary.
+
+The handler belongs to this call only. Omit it to use the decorator default.
+Pass None to remove it. A nested viewport gets a turn before an enclosing viewport.
+`examples/scroll_call.py` uses the same option on a graph and on ordinary
+buttons. Click a button to reset it. Choose **Off** to detach the graph.
 
 A change of source version or displayed row count triggers matching.
 Large comparisons run on the shared worker pool. During a new comparison,

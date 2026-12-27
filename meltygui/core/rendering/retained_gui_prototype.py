@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from collections import deque, OrderedDict, defaultdict
 from pathlib import Path
 from types import FunctionType
+from typing import Callable, NamedTuple
 import math
 import inspect
 import time
@@ -17,10 +18,25 @@ from meltygui.core.rendering.gui_size import FILL, FILL_FROM, UNBOUNDED, canvas 
 from meltygui.core.rendering.gui_prototype import (
     _bind_native, _new_native, _renderer_name, _check_position_arguments, _view_call, ABSENT, FILLED, VIEWS, positional)
 from meltygui.core.rendering.gui_imgui_input import ImGuiInput
-from meltygui.core.input.event import Event, QUIET
+from meltygui.core.input.event import Event, QUIET, WHEEL
 from meltygui.core.styling import relative_style
 from meltygui.core.rendering.keyed import KeyPath
 
+
+
+class _ScrollRegion(NamedTuple):
+    move: Callable[[float], bool]
+    rect: tuple
+
+
+class _Here(NamedTuple):
+    x: float
+    y: float
+    width: float
+    height: float
+
+    def __call__(self, x, y):
+        return self.x + x, self.y + y
 
 
 _SCALARS = (str, int, float, bool, type(None))
@@ -98,7 +114,7 @@ def _sized(func, state, width, height, automatic):
     """The size a declaration asks for. An automatic height is the one measured last; a size with
     no room left is floored and one that is no size is refused (`_fit_size`)."""
     if automatic:
-        height = state.get('height', 0.) or 0.
+        height = state._peek('height', 0.) or 0.
     if not (MIN_WIDTH <= width <= 8192. and 0. <= height < INFINITE):
         width, height = _fit_size(func, width, height)
     return width, height
@@ -112,10 +128,10 @@ def _settle(func, state, caller, initial, left, top, width, height, minimum, max
     `bar` the height of a window's title strip."""
     state.configure({'width': width, 'height': height, 'left': left, 'top': top,
                      'scroll_offset': (0., 0.), 'content_offset': (0., bar)}, caller, initial)
-    width, height = state.width, state.height
+    width, height = state._peek('width'), state._peek('height')
     if not (MIN_WIDTH <= width <= 8192. and 0. <= height < INFINITE):
         width, height = _fit_size(func, width, height)
-    return float(state.left), float(state.top), float(width), min(maximum, max(minimum, float(height)))
+    return float(state._peek('left')), float(state._peek('top')), float(width), min(maximum, max(minimum, float(height)))
 
 
 def _fit_size(func, width, height):
@@ -262,8 +278,7 @@ class RetainedGui:
         self.doubled = {}
         # Node to the callback its view registered with on_retire().
         self.retiring = {}
-        self.watches = {}
-        self.watched = None
+        self.scroll_handlers = {}
         self.through = set()
         self.root_ids = set()
         self.origin = (0, 0)
@@ -561,6 +576,7 @@ class RetainedGui:
             self._prepare_callers()
         previous = self.root_ids.copy()
         self.frame_roots = set()
+        self.regions.pop(0, None)
         # The font an immediate root's `@style` gives, for the text its body draws.
         self.levels.readers.pop(0, None)
         styled = (context is not relative_style.ROOT or bool(relative_style.STYLES)) and self.levels.enter(context)
@@ -626,6 +642,7 @@ class RetainedGui:
                                        max_height=max_height, inject=inject, events=events,
                                        state_id=state_id, no_save=no_save, scroll=scroll,
                                        listen=listen, cursor=cursor, through=through, **decoration)
+        on_scroll = decoration.pop('on_scroll', None)
         decorated_left, decorated_top = left, top
         parameters = inspect.signature(func).parameters
 
@@ -781,6 +798,7 @@ class RetainedGui:
                         if parameter is not None and parameter.default is not inspect.Parameter.empty:
                             setattr(state, name, parameter.default)
                 scrollable = kwargs.pop('scroll', scroll)
+                move = kwargs.pop('on_scroll', on_scroll)
                 caller = dict(kwargs)
                 if kwargs.pop('glfw_window', False):
                     raise NotImplementedError('This experiment implements internal windows; native child surfaces are not connected yet')
@@ -867,7 +885,7 @@ class RetainedGui:
                 auto_height = h is None
                 if wrap_width is not None:
                     # Until it is measured (and where it is not: no host), the width measured last.
-                    w = min(state.get('width', 0.) or wrap_width, wrap_width)
+                    w = min(state._peek('width', 0.) or wrap_width, wrap_width)
                 w, h = _sized(func, state, w, h, auto_height)
                 caller = {k: v for k, v in caller.items() if not (k in SIZED and v is None)}
                 # The flow cursor as a caller's position: it outranks the held one.
@@ -929,6 +947,10 @@ class RetainedGui:
                                       (arguments, x, y, w, h, auto_height, scrollable, extras, caller_keys), state)
                 node, flags = graph.declare_view(parent, 0, identity_handle, input_value, arguments,
                                                  (x, y, w, -1. if auto_height else h), portal, state, scrollable)
+                if move is not None:
+                    self.scroll_handlers[node] = move
+                elif self.scroll_handlers:
+                    self.scroll_handlers.pop(node, None)
             pending, dirty = flags & 1, flags & 2
             if ((now[0] is not root_context or node in levels.contexts or levels.lettered.get(node) != around)
                     and levels.call(node, around) and self._schedule(node)):
@@ -1089,7 +1111,7 @@ class RetainedGui:
         if parent:
             # The declaring view's corner on the surface, as its content sees it, and its own size.
             x, y = self.graph.convert_point((0., 0.), source=parent, source_content=True)
-            scroll_x, scroll_y = self.graph.state(parent).scroll_offset
+            scroll_x, scroll_y = self.graph.state(parent)._peek('scroll_offset')
             _, _, across, down = self.graph.rect(parent)
             above, before = 2 * scroll_y + down - top - height, 2 * scroll_x + across - left - width
             if top - scroll_y >= down and y + top + height > tall and y + above >= 0:
@@ -1484,7 +1506,10 @@ class RetainedGui:
                      and not (self.before_input is not None and self.due.get(node))
                      and not (self._inspected and self.hosted and self._hold_call(node))]
             if not dirty:
-                if self.watches and self.frame_roots is None and self.before_input is None and self._follow():
+                if self.frame_roots is None and self.before_input is None and self._follow():
+                    if self.graphics and not self.imgui.is_frame_active():
+                        with self.capture_frame():
+                            return self.flush()
                     continue
                 break
             for node in dirty:
@@ -1521,50 +1546,20 @@ class RetainedGui:
             if leave is not None:
                 leave()
             for mapping in (self.invocations, self.events, self.regions, self.states, self.uniques, self.caller_keys,
+                            self.scroll_handlers,
                             self.backgrounds, self.texture_refs, self.inputs, self.cursors):
                 mapping.pop(node, None)
             self.fresh.discard(node)
-            self.watches.pop(node, None)
             self.through.discard(node)
             self.root_ids.discard(node)
             self.levels.retire(node)
 
-    def watch(self, state, *, scroll=None):
-        """Follow a returned state and get its local box. Optional scroll(dy) can consume vertical pixels."""
-        reader = self.current
-        node = next((n for n in self.graph.peers(_alias(state)) if self.states.get(n) is state), None)
-        if node is None:
-            return None
-        if node == reader:
-            raise ValueError('A view cannot watch itself')
-        run = self.graph.info(reader)['executions'] + 1
-        if reader not in self.watches or self.watches[reader][0] != run:
-            self.watches[reader] = run, {}
-        box = self._box(node, reader)
-        self.watches[reader][1][node] = self.executor.runs, box, state.scroll_offset, scroll
-        return box
-
-    def _box(self, node, reader):
-        return (*self.graph.origin(node, reader), *self.graph.rect(node)[2:])
-
     def _follow(self):
         # Compare only after layout settles. A move may replay the producer without running it.
-        gate = self.executor.runs, self.graph.visibility_revision()
-        if self.watched == gate:
-            return False
-        self.watched = gate
         again = False
-        for reader, (run, reads) in tuple(self.watches.items()):
-            if self.graph.info(reader)['executions'] != run:
-                del self.watches[reader]
-                continue
-            for node, (since, box, scroll, _) in reads.items():
-                if (node in self.states and not self.executor.ran_since(node, since)
-                        and self.states[node].scroll_offset == scroll and self._box(node, reader) == box):
-                    continue
-                if self._schedule(reader):
-                    again = True
-                break
+        for reader in self.graph.take_readers():
+            if self._schedule(reader):
+                again = True
         return again
 
     def region(self, key, rect):
@@ -1582,19 +1577,60 @@ class RetainedGui:
         """Convert viewport origins without executing any view bodies."""
         return self.graph.origin(node, relative_to, content)
 
+    def _scroll_region(self, move, state):
+        # Immediate calls have no node. Their hit regions live with the body that drew them.
+        regions, node = (self.staged_regions, self.current) if self.stack else (self.regions, 0)
+        rect = state.left, state.top, state.width, state.height
+        regions.setdefault(node, []).append(_ScrollRegion(move, rect))
+
+    def _offer_scroll(self, x, y, dx, dy):
+        """Give a call first refusal over its own viewport, including one drawn inside it."""
+        graph = self.graph
+        portal, hits = graph.hits(x, y)
+        node = next((n for n, _, _ in hits if n not in self.through), 0)
+        viewport = 0
+        while True:
+            if node in self.regions:
+                px, py = graph.local(node, x, y) if node else (x + self.origin[0], y + self.origin[1])
+                for region in reversed(self.regions[node]):
+                    if isinstance(region, _ScrollRegion):
+                        left, top, w, h = region.rect
+                        if left <= px < left + w and top <= py < top + h and region.move(dy):
+                            return True
+            if not node:
+                break
+            if graph.is_scrollable(node):
+                # A nested viewport gets its usual turn before the enclosing scroller.
+                if viewport and graph.scroll_by(viewport, dx, dy):
+                    return True
+                viewport = node
+            move = self.scroll_handlers.get(node)
+            if move is not None:
+                if move(dy) or (viewport and graph.scroll_by(viewport, dx, dy)):
+                    return True
+                viewport = 0
+            elif not viewport and self.inputs.get(node, QUIET).asked & WHEEL:
+                return False
+            if node == portal:
+                break
+            node = graph.parent(node)
+        return False
+
     def scroll_at(self, position, delta):
         """Scroll the innermost viewport able to consume this content-space delta."""
         self.calibration.input()
-        changed = self.graph.scroll_at(position[0]-self.origin[0], position[1]-self.origin[1], *delta)
-        if changed:
-            self._last_pointer = None
-            if self.request_frame: self.request_frame()
-        return changed
+        x, y = position[0] - self.origin[0], position[1] - self.origin[1]
+        handled = delta[1] and (self.scroll_handlers or self.regions) and self._offer_scroll(x, y, *delta)
+        if not handled and not self.graph.scroll_at(x, y, *delta):
+            return False
+        self._last_pointer = None
+        if self.request_frame: self.request_frame()
+        return True
 
     def title_height(self, node):
         """A floating window's title strip: its content offset. A popover
         declared with `content_offset=(0, 0)` has no title, shadow or drag."""
-        return self.graph.state(node).content_offset[1]
+        return self.graph.state(node)._peek('content_offset')[1]
 
     def window_rect(self, node):
         x,y=self._position(node)
@@ -1645,7 +1681,10 @@ class RetainedGui:
                 if self.focus.inside(popup.parent, portal_hit):
                     self.graph.raise_window(popup.node)
         for node, px, py in hits:
-            for key, (rx, ry, rw, rh) in self.regions.get(node, []):
+            for region in self.regions.get(node, ()):
+                if isinstance(region, _ScrollRegion):
+                    continue
+                key, (rx, ry, rw, rh) = region
                 if px + rx <= x < px + rx + rw and py + ry <= y < py + ry + rh:
                     target = node, key
                     break
@@ -1878,6 +1917,8 @@ class RetainedGui:
             for binding in self.bindings.values(): binding.native.clear()
             self.bindings.clear()
             self.declarations.clear()
+            self.regions.clear()
+            self.scroll_handlers.clear()
             for shared in self.shared_natives: shared.clear()
             self.shared_natives.clear()
             self.identities.clear()

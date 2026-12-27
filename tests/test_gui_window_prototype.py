@@ -490,6 +490,63 @@ def test_native_child_lifetime_and_edits(desktop_frames, cached):
     assert b.closed
 
 
+@pytest.mark.parametrize('cached', [True, False])
+def test_native_child_forwards_scroll_to_the_call(desktop_frames, cached):
+    moves = []
+
+    @gui(listen=())
+    def page():
+        pass
+
+    def move(dy):
+        moves.append(dy)
+        return True
+
+    @gui(use_cache=cached)
+    def root():
+        page(name='book', os_window=True, on_scroll=move)
+
+    frame = desktop_frames(root)
+    child = frame('book')
+    assert child.scroll_at((40, 90), (0, 61))
+    assert not frame().scroll_at((40, 90), (0, 61))
+    assert moves == [61]
+
+
+@pytest.mark.parametrize('cached_parent', [False, True])
+def test_immediate_call_scroll_uses_its_own_box_and_lifetime(monkeypatch, cached_parent):
+    moves = []
+    window, surface = host(monkeypatch)
+
+    def move(dy):
+        moves.append(dy)
+        return True
+
+    @gui(use_cache=False)
+    def patch(value, **arguments):
+        assert 'on_scroll' not in arguments
+        return False, value
+
+    @gui(use_cache=cached_parent)
+    def root(enabled=True, frame=0):
+        assert patch(3, left=120, top=50, width=70, height=80,
+                     on_scroll=move if enabled else None) == (False, 3)
+
+    try:
+        window.draw(surface, root, {})
+        cache = window.cache
+        assert not cache.scroll_at((115, 95), (0, 50))
+        assert cache.scroll_at((150, 95), (0, 50))
+        assert not cache.scroll_at((193, 95), (0, 50))
+        window.draw(surface, root, {'frame': 1})
+        assert cache.scroll_at((150, 95), (0, 25))
+        window.draw(surface, root, {'enabled': False})
+        assert not cache.scroll_at((150, 95), (0, 50))
+        assert moves == [50, 25]
+    finally:
+        window.close()
+
+
 def test_native_child_receives_name(desktop_frames):
     seen = []
 

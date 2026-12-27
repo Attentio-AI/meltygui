@@ -261,6 +261,10 @@ impl NativeState {
         }
         Ok(local())
     }
+    fn field_value(&self, py: Python<'_>, name: &str) -> Result<Option<Py<PyAny>>, ()> {
+        let slot = self.shape.borrow().slots.get(name).copied();
+        slot.map_or(Ok(None), |slot| self.read(py, name, slot))
+    }
     fn number(&self, name: &str, default: f64) -> f64 {
         self.lookup(name).and_then(Value::number).unwrap_or(default)
     }
@@ -344,10 +348,12 @@ impl NativeState {
         Ok(())
     }
     fn __getattr__(slf: PyRef<'_, Self>, name: &str) -> PyResult<Py<PyAny>> {
-        let slot = slf.shape.borrow().slots.get(name).copied();
-        match slot.map(|slot| slf.read(slf.py(), name, slot)) {
-            Some(Ok(Some(value))) => Ok(value),
-            Some(Err(())) => Err(PyAttributeError::new_err(format!(
+        let value = slf.field_value(slf.py(), name);
+        if name == "here" && matches!(value, Ok(None)) { return retained::reads::here(&slf); }
+        retained::reads::field(&slf, name, value.as_ref().ok().and_then(Option::as_ref));
+        match value {
+            Ok(Some(value)) => Ok(value),
+            Err(()) => Err(PyAttributeError::new_err(format!(
                 "{name} is passed by the caller of this immediate view, which keeps nothing of it between runs: read it while the view runs"))),
             _ => Err(PyAttributeError::new_err(name.to_owned())),
         }
@@ -371,8 +377,14 @@ impl NativeState {
     }
     #[pyo3(signature = (name, default=None))]
     fn get(slf: PyRef<'_, Self>, name: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
-        let slot = slf.shape.borrow().slots.get(name).copied();
-        slot.and_then(|slot| slf.read(slf.py(), name, slot).ok().flatten())
+        let value = slf.field_value(slf.py(), name).ok().flatten();
+        retained::reads::field(&slf, name, value.as_ref());
+        value.unwrap_or_else(|| default.unwrap_or_else(|| slf.py().None()))
+    }
+    /// Framework lookups for declaration and layout are not body reads.
+    #[pyo3(signature = (name, default=None))]
+    fn _peek(slf: PyRef<'_, Self>, name: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
+        slf.field_value(slf.py(), name).ok().flatten()
             .unwrap_or_else(|| default.unwrap_or_else(|| slf.py().None()))
     }
     fn as_dict(slf: PyRef<'_, Self>) -> PyResult<Py<PyDict>> {

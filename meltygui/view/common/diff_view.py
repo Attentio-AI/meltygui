@@ -7,6 +7,7 @@ from weakref import ref
 from meltygui import columns, gui, imgui
 from meltygui.core.runtime.background import Background
 from meltygui.model.source_model import Source
+from meltygui.model.source_scope_model import Scope
 from meltygui.rust import draw_editor
 
 COLORS = {'insert': (.12, 1., .56), 'delete': (1.25, .25, .12), 'replace': (.24, .56, 1.4)}
@@ -130,10 +131,10 @@ class Alignment:
         self.panes = panes
         self.limits = [max(0, int(p.rows * h - box[3])) for p, h, box in zip(panes, heights, boxes)]
         self.end = max(self.locate(i, self.limits[i] / heights[i]) for i in (0, 1))
-        self.scroll(0.)
+        self(0.)
         return True
 
-    def scroll(self, dy):
+    def __call__(self, dy):
         if dy and self.targets is None:
             return False
         previous = self.place
@@ -148,7 +149,7 @@ class Alignment:
 @gui(listen=(), through=True, no_save=('alignment',))
 def compare(before, after, mark, alignment: Alignment, cache=None):
     sides = before, after
-    boxes = [cache.watch(side, scroll=alignment.scroll) for side in sides]
+    boxes = [side.here for side in sides]
     if not all(boxes):
         return
     panes = [side.state.pane if side.state is not None else None for side in sides]
@@ -194,24 +195,26 @@ def draw_ribbon(kind, old, new):
         x, top, bottom = u, high, low
 
 
-@gui
-def draw_diff(before: Source, after: Source, mark=draw_ribbon, split=None, draw_state=None):
+@gui(no_save=('alignment',))
+def draw_diff(before: Source | Scope, after: Source | Scope, mark=draw_ribbon, split=None, draw_state=None, *, alignment: Alignment):
     """Edit two Sources side by side. Call mark(kind, old, new) for each visible change.
     The old and new spans carry source, first, stop, box, top and bottom.
     Line ranges are zero-based and exclude stop. Edits update each Source
     directly. The returned change flag refers to the first Source.
     """
+    old = before.file if isinstance(before, Scope) else before
+    new = after.file if isinstance(after, Scope) else after
     with columns(('before', 'gap', 'after'), sizes=split, fixed=(None, 72, None), padding=0) as panes:
         with panes.cell('before'):
-            changed, value, a = draw_editor(before if before is not None else '',
-                                            editable=not getattr(before, 'fixed', False),
-                                            fold_defaults=False, return_extras=True)
+            changed, value, a = draw_editor(old if old is not None else '',
+                                            editable=not getattr(old, 'fixed', False),
+                                            fold_defaults=False, on_scroll=alignment, return_extras=True)
         with panes.cell('after'):
-            _, _, b = draw_editor(after if after is not None else '',
-                                  editable=not getattr(after, 'fixed', False),
-                                  fold_defaults=False, return_extras=True)
+            _, _, b = draw_editor(new if new is not None else '',
+                                  editable=not getattr(new, 'fixed', False),
+                                  fold_defaults=False, on_scroll=alignment, return_extras=True)
         sizes = panes.sizes()
         if sizes != split:
             draw_state.split = sizes
-    compare(a, b, mark, left=0., top=0.)
-    return changed, value
+    compare(a, b, mark, alignment, left=0., top=0.)
+    return changed, before if isinstance(before, Scope) else value

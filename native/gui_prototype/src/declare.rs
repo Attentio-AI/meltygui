@@ -199,7 +199,7 @@ impl Declarations {
                     kwargs: Bound<'py, PyDict>, bindings: Option<Bound<'py, PyDict>>) -> PyResult<Bound<'py, PyAny>> {
         // Phase one, under this table's borrow: identity, the remembered call
         // and the declaration itself. No view body runs here.
-        let (graph, api, gpu, executor, node, flags, execute, position, extras, state) = {
+        let (graph, api, gpu, executor, node, flags, execute, position, extras) = {
             let mut guard = slf.borrow_mut();
             let this = &mut *guard;
             let (Some(graph), Some(identities)) = (&this.graph, &this.identities) else {
@@ -296,7 +296,7 @@ impl Declarations {
                 .is_some_and(|executor| executor.borrow(py).captured(node))));
             (graph.clone_ref(py), this.api.clone(), this.gpu.as_ref().map(|gpu| gpu.clone_ref(py)),
              this.executor.as_ref().map(|executor| executor.clone_ref(py)), node, flags, execute,
-             slot.position, slot.extras, slot.state.clone_ref(py))
+             slot.position, slot.extras)
         };
         // Phase two, with no borrow held: the body may declare its own children.
         if execute {
@@ -304,6 +304,8 @@ impl Declarations {
         }
         let mut nodes = graph.borrow_mut(py);
         let (changed, value, w, h, pull) = nodes.conclude(py, node)?;
+        // A dirty child can replace its state during execution.
+        let state = extras.then(|| nodes.state(py, node));
         drop(nodes);
         let (x, y) = pull.map_or(position, |p| (p.0, p.1));
         if let Some(api) = &api {
@@ -328,7 +330,7 @@ impl Declarations {
                 api.dummy.bind(py).call1((w, h))?;
             }
         }
-        Ok(if extras { (changed, value, state).into_pyobject(py)?.into_any() }
+        Ok(if let Some(state) = state { (changed, value, state).into_pyobject(py)?.into_any() }
            else { (changed, value).into_pyobject(py)?.into_any() })
     }
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {

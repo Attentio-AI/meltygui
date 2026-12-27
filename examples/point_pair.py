@@ -34,9 +34,9 @@ def draw_cloud(input_value: dict, points: dict, yaw=.32, pitch=.15, nearest=None
 
 
 @gui(listen=(), through=True)
-def draw_motion(before, after, cache=None):
+def draw_motion(before, after):
     """Ghost each starting position in the other panel and trace the hovered correspondence."""
-    a, b = cache.watch(before), cache.watch(after)
+    a, b = before.here, after.here
     if not a or not b or min(a[2:]) <= 0:
         return
     ink = imgui.get_window_draw_list()

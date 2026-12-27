@@ -23,25 +23,18 @@ class Inspection:
         self.source = Source(Path(frame.path)).file if os.path.isfile(frame.path) else None
         self.start = self.caret = None
 
-    def open(self, frame):
-        from meltygui.view.common.editor_view import session
-
-        source = self.source
-        source.ready()
-        if not source.loaded or self.start is not None:
-            return
-        ed = session(self.editor, source, 'python', False, None, source.path)
-        line = min(frame.line, ed.doc.lines) - 1
-        text = ed.doc.line(line).encode()
-        self.start = len(text[:frame.column].decode(errors='ignore'))
-        ed.handle.jump(frame.line, column=self.start, flash=False)
-
-    def symbol(self, frame):
-        ed = self.editor.editor
+    def symbol(self, frame, ed):
         if ed is None or ed.standin or self.caret == ed.doc.caret:
             return
         self.caret = ed.doc.caret
-        line, column = ed.doc.place(self.caret)
+        if self.start is None:
+            # The editor applies the jump on its next run. Select the local now.
+            line = min(frame.line, ed.doc.lines) - 1
+            text = ed.doc.line(line).encode()
+            self.start = column = len(text[:frame.column].decode(errors='ignore'))
+            ed.handle.jump(frame.line, column=column, flash=False)
+        else:
+            line, column = ed.doc.place(self.caret)
         for word in re.finditer(r'\w+', ed.doc.line(line)):
             if word.start() <= column <= word.end() and word.group() in frame.locals:
                 return word.group()
@@ -62,8 +55,6 @@ def draw_frame(input_value: Frame | None, inspection: Inspection, variable='', d
         return
     frame = input_value
     inspection.visit(frame)
-    if inspection.source is not None:
-        inspection.open(frame)
     location = f'{os.path.basename(frame.path)}:{frame.line}'
     pressed, _ = draw_button(location, width=min(width * .46, imgui.calc_text_size(location).x + 24))
     if pressed and inspection.start is not None:
@@ -93,23 +84,23 @@ def draw_frame(input_value: Frame | None, inspection: Inspection, variable='', d
 
 
 @gui
-def _contents(input_value: str, frame=None, inspection=None, cache=None):
+def _contents(input_value: str, frame=None, inspection=None):
     variable = input_value
     code, variables = rows(1, 1, mins=(48, 44))
+    symbol = None
     with code:
         if inspection.source is None:
             imgui.text('Source unavailable')
         else:
             _, _, handle = draw_editor(inspection.source, state=inspection.editor,
                                        fold_defaults=False, return_extras=True)
-            cache.watch(handle)
+            symbol = inspection.symbol(frame, handle.state.editor)
     with variables:
         if frame.locals:
             draw_any({variable: frame.locals[variable]} if variable else frame.locals, expand=2 if variable else 1,
                      editable=False)
         else:
             imgui.text('No local variables')
-    symbol = inspection.symbol(frame)
     if symbol and symbol != variable:
         return True, symbol
 

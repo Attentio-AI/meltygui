@@ -26,6 +26,16 @@ contract and the [code map](repo-map.md) to locate an implementation.
 5. Present and dispatch requested work. With no input, animation or new
    data, let the host sleep. A wake requests a frame for a reason.
 
+### Reads between views
+
+During each retained body, [reads.rs](../native/gui_prototype/src/reads.rs)
+records the other view states it reads. Each successful run replaces
+the prior dependencies. A relative box depends on movement along both
+paths to their common ancestor. After layout, `RetainedGui._follow`
+schedules the readers whose values or boxes changed through the same
+scheduler as other wakes. Use `_peek` for internal placement reads
+that should stay out of a body’s dependencies.
+
 ### Live Python callers
 
 [`cache.with_callers()`](GUI_VIEW_GUIDE.md#live-python-callers) registers

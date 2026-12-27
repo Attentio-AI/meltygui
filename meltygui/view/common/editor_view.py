@@ -1108,6 +1108,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
         if any(source is earlier for earlier in state.editor.echoes):
             source = state.editor.gave
     ed = session(state, source, language if not single_line else None, fold_defaults, wake, path, cache.waker(node))
+    cache.on_retire(node, ed._detach)
     # A command asked in a frame (`state.pane` from a view's body, such as an `on_open` that jumps the editor on another
     # file) runs this view in the next: it may have run in this one, and the keyboard it takes would run the view that
     # had it again (the double render mark).
@@ -1147,7 +1148,7 @@ def draw_editor(input_value: Source | Scope | str = '', state: EditorState = Non
             tints = own.analysis.tints
         if marks is None:
             marks = {'spelling': own.spelling.marks}
-    scroll_y = ed.pane.scroll_offset[1] if ed.pane is not None else 0.
+    scroll_y = ed.handle.scroll[1]
     ed.scroll_to = None
     if canvas.height is None:
         # Wrapped (`height=None`): as high as the text, up to the room there is; past that it scrolls.
