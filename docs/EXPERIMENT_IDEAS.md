@@ -14,6 +14,10 @@ want to adjust without leaving the result? Keep the
 
 ## Edit a running design
 
+[Inspect path discovery](INSPECT_PATH_DISCOVERY.md) compares eight ways to
+follow a drawing through branches and loops. It includes an independent
+check of a projected point's derivative and the cost of inspecting a waveform.
+
 - **Explore the [result slider](DESIGN.md#edit-a-result-through-a-chosen-input).**
   Start with the calculation alone. Which inputs affect the width?
   Where would an edit to each one go? Try several gains and check the
