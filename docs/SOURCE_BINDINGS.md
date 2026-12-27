@@ -1,17 +1,34 @@
 # Editing a result through Source
 
-This experiment starts where a future `derivatives()` has already found the inputs. The application gets one mapping. An edit to a result gives the optimizer a target.
+Call `derivatives()` after the calculation you want to inspect. It returns an editable Source mapping. Assigning a result gives the optimizer a target and writes the chosen input back to its Python file.
 
 ```python
-source.width = 100
-source["width"] = 225
+from meltygui.model.derivatives_model import derivatives
+
+
+def bar(scale, gain):
+    width = scale * gain * gain
+    right = width + 12
+    return derivatives()
+
+
+def app():
+    some_value = 200.0
+    some_value_two = 0.5
+    return bar(some_value, some_value_two)
 ```
+
+Run `.venv/bin/python examples/derivatives_plan.py` to try this on a disposable copy. In that example, `source = app()` gives a width of 50. Setting `source.width = 100` changes `some_value` to 400. The next run computes a right edge of 112.
+
+Inside a view, use `draw_any(derivatives())` from `meltygui.rust`. The rows for `scale` and `some_value` edit the same literal. The view keeps those bindings during a drag. Existing Python locals keep their values until the edited code runs.
+
+Discovery follows straight-line scalar arithmetic and direct calls in Python bytecode. It skips calculations it cannot trace, including ambiguous branches and results from opaque calls. While a file loads, some or all rows can be absent.
+
+## Explicit bindings
 
 Run `.venv/bin/python examples/source_bindings.py`. Click **100 px** and watch the assignment to `some_value_two` change. Click **Reset**, select **Adam**, and try **100 px** again. Both numbers should change. Drag `width` or either caller input. The right pane shows the Python saved to this worktree’s `.venv/width_example.py`. The example never edits itself.
 
-## The handoff from discovery
-
-This is a complete example using an in-memory document.
+To choose the inputs or optimizer yourself, build the same kind of mapping explicitly. This example uses an in-memory document.
 
 ```python
 from meltygui import Adam, Expression, Source
@@ -31,7 +48,7 @@ joint.width = 225
 print(dict(joint))
 ```
 
-Discovery supplies the field names, source locations and pure calculation. The demo binds `bar` directly. A tracked drawing would supply only its arithmetic. This prototype has no automatic discovery, instrumentation or GUI dependency in the solver.
+The solver evaluates only the arithmetic in each `Expression`. Keep drawing and I/O outside that calculation.
 
 - `Source(document, "some_value")` binds a numeric field through Source's native tree. A tuple follows nested keys, as in `Source(document, ("app", "locals", "some_value"))`. A reference exposes `.value` and `.code`.
 - `Source(code, start, end, value)` binds an inline literal in a code object or document. Each endpoint is a pair of one-based line and zero-based UTF-8 byte column. The end is exclusive. For `gain = 0.5` on line 1, use `Source(document, (1, 7), (1, 10), 0.5)`. Include the sign when binding a negative number.
