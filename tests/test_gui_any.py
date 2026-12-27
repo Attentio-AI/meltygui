@@ -245,6 +245,25 @@ def test_rows_restore_the_flipped_paths():
     assert rows.flip(4) is None                                # a leaf does not flip
 
 
+@pytest.mark.parametrize('clip', [(0, 0, 0, 0), [0, 0, 0, 0]])
+def test_rows_drop_incompatible_paths_under_an_open_branch(clip):
+    saved = [('clip',), ('clip', 'parameters'), ('clip', 'parameters', 'parent'), ('clip', 'locals'),
+             ('effect',), ('effect', 0)]
+    data = {'clip': clip, 'effect': [{'strength': 1}]}
+    rows = Rows(data, 1, saved)
+    assert rows.flipped == {('clip',), ('effect',), ('effect', 0)}
+    assert [node.keys[i] for _, node, i in rows.window(0, 10)] == ['clip', 0, 1, 2, 3, 'effect', 0, 'strength']
+
+
+def test_rows_drop_incompatible_paths_when_a_value_changes_in_place():
+    data = {'clip': {'locals': {'x': 1}}}
+    rows = Rows(data, 1, [('clip',), ('clip', 'locals')])
+    data['clip'] = (0, 0, 0, 0)
+    rows.top = rows.check(rows.top)
+    assert rows.flipped == {('clip',)}
+    assert rows.count == 5
+
+
 def test_rows_follow_a_dict_changed_outside():
     data = {'a': {'x': 1}, 'b': 2}
     rows = Rows(data, 2, ())

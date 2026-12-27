@@ -155,6 +155,15 @@ class Node:
             key, node = node.path[-1], node.parent
         node.keyed.put(node.value, key, value)
 
+    def saved_index(self, key):
+        # range.index scans the whole sequence for a non-integer.
+        if isinstance(self.keys, range) and type(key) is not int:
+            return None
+        try:
+            return self.keys.index(key)
+        except ValueError:
+            return None
+
     def item(self, key):
         """The value under `key`, or MISSING when the key is gone."""
         try:
@@ -211,13 +220,22 @@ class Rows:
                 item = node.item(key)
                 if item is not MISSING and nests(item, key) and path + (key,) not in self.flipped:
                     node.open[index] = self.grow(item, path + (key,), named(name, key), node)
-        else:
+        elif self.flipped:
+            depth, missing = len(path) + 1, set()
             for found in self.flipped:
-                if len(found) == len(path) + 1 and found[:-1] == path:
-                    key = found[-1]
-                    item = node.item(key)
-                    if item is not MISSING and nests(item, key):
-                        node.open[node.keys.index(key)] = self.grow(item, found, named(name, key), node)
+                if len(found) != depth or found[:-1] != path:
+                    continue
+                index = node.saved_index(found[-1])
+                if index is None:
+                    missing.add(found)
+                    continue
+                key = node.keys[index]
+                item = node.item(key)
+                if item is not MISSING and nests(item, key):
+                    node.open[index] = self.grow(item, found, named(name, key), node)
+            # Live keys may still be loading. Otherwise forget the obsolete subtrees.
+            if missing and not isinstance(node.keys, LiveKeys):
+                self.flipped = {p for p in self.flipped if p[:depth] not in missing}
         node.measure()
         return node
 
@@ -377,6 +395,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         rows.top = rows.grow(rows.value, (), '')
         shown = rows.window(first, count)
         items = [node.item(node.keys[index]) for _, node, index in shown]
+    save_flips = len(rows.flipped) != len(tree.flipped)
     # The dicts that began above the first row in view; one whose row is in view is boxed at that row.
     for row, node in rows.above(first):
         box(draw_list, (node.depth - 1) * INDENT, row * line - top, width, (row + 1 + node.rows) * line - top)
@@ -403,7 +422,7 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
                 rows.flip(row)
                 if _pitch(rows.top.deepest) != line:
                     cache.wake_next(cache.current)
-                tree.flipped = sorted(rows.flipped, key=repr)
+                save_flips = True
                 shown = rows.window(first, count)
                 items = [node.item(node.keys[index]) for _, node, index in shown]
             # Its box, around its own row and its open rows, which are painted after it. To inset
@@ -427,6 +446,8 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         if edited and editable and node.writable:
             node.put(key, value)
             changed = True
+    if save_flips:
+        tree.flipped = sorted(rows.flipped, key=repr)
     end(None, name='end', left=0., top=max(rows.count - 1, 0) * line, width=1., height=line)
     reach = rows.count * line - height
     if reach > 0:

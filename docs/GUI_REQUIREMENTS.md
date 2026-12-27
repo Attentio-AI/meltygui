@@ -131,6 +131,10 @@ contains open questions. A promising prototype alone does not settle them.
   line. Read caller values through the framework. Preserve live values
   across hotswaps and saved state through renames. Keep each view's state
   independent even when several views render the same model.
+- **2026-12-27** — When a collection changes shape, keep compatible
+  expansion state and drop incompatible paths. For example, replacing a
+  function with a tuple keeps the field open and forgets its former
+  `parameters` and `locals`. This clarifies the November state decision.
 - **2026-12-15** — Have `@gui` inject typed local state. Initialize objects
   once and give their methods the latest inputs. Let empty inputs work.
 - **2026-12-16 to 2026-12-17** — Return edits directly and let the framework
