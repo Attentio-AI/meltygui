@@ -34,7 +34,7 @@ def draw_tab(input_value: str, selected=False, width=0.0, height=0.0, canvas=Non
         fill = colors.select
     ink.push_clip_rect(0.0, 0.0, width, height, True)
     ink.add_rect_filled(0.0, 0.0, width, height, fill, ROUND, imgui.DRAW_ROUND_CORNERS_TOP)
-    ink.add_text(max(PAD, (width - text.x) * 0.5), (height - text.y) * 0.5, colors.caret, input_value)
+    ink.add_text(max(INSET, (width - text.x) * 0.5), (height - text.y) * 0.5, colors.caret, input_value)
     ink.pop_clip_rect()
     return pressed, input_value
 

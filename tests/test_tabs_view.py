@@ -112,6 +112,25 @@ def test_wrap_and_narrow_row(show):
     assert press(host, 0) == (True, FILES[0])
 
 
+@pytest.mark.parametrize('height', [None, 32])
+def test_caption_stays_put_when_a_tab_is_clipped(show, monkeypatch, height):
+    from test_relative_style import raster
+
+    from meltygui.core.runtime.toggles import Toggles
+
+    monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
+    host = show(options=('a-long-filename.png',), width=240, height=height)
+    root, = host.cache.root_ids
+
+    def prefix():
+        return raster(host.cache, root)[:, :48]
+
+    initial = prefix()
+    for width in (100, 64, 240):
+        host.frame(width=width, resizing=True)
+        assert (prefix() == initial).all()
+
+
 def test_no_idle_runs(show):
     host = show(input_value='A', options=('A', 'B'))
     press(host, 1)
