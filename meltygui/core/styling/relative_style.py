@@ -82,6 +82,8 @@ RULES = weakref.WeakValueDictionary()
 WATCHED = {}
 # The rules that take no weak reference: held for good, so that no other rule gets their address.
 PINNED = {}
+# A literal edited in a lambda can be constructed again from its original enclosing code.
+_RULE_EDITS = {}
 
 
 def written(parent, delta):
@@ -374,6 +376,10 @@ def kept(rule):
     and it is the same rule when its code, its defaults and what it captured are the same (`alike`),
     and a method when it is bound to the same thing as well. One that holds a value with no hash,
     or is no plain function or method, is itself."""
+    if _RULE_EDITS and type(rule) is types.FunctionType:
+        edit = _RULE_EDITS.get(id(rule.__code__))
+        if edit is not None:
+            edit.preview(rule)
     try:
         bound, keywords, closure = getattr(rule, '__self__', None), rule.__kwdefaults__, rule.__closure__
         key = (rule.__code__, id(rule.__globals__), alike(rule.__defaults__) if rule.__defaults__ else None,

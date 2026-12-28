@@ -134,6 +134,43 @@ Runtime dictionary entries and instance overrides stay with their
 owners. A computed value without a literal definition can still be
 edited in memory.
 
+### Pick a styled background
+
+Right-click the smaller rectangle in this view. The picker shows its fill
+after the background layers, before shader effects or compositing.
+
+```python
+from meltygui import gui, imgui, style
+
+
+@gui(tint=(0., 0., 0., 1.))
+def swatches():
+    draw = imgui.get_window_draw_list()
+    with style(background=lambda parent, delta: parent + delta * 0.5):
+        draw.add_rect_filled(0, 0, 180, 100, (.2, .2, .2))
+        draw.add_rect_filled(20, 20, 140, 80, (.4, .4, .4))
+```
+
+Picking gray 0.3 changes the multiplier to about 0.75. Both rectangles
+use the same literal, so the parent changes too. A single gain cannot
+make this example red. Read the picker again to see the fitted color.
+
+A custom Inspect view can read and assign `fields.background` as an
+ordinary Melty color tuple. If the drawing already has a field with
+that name, the new row is `styled background`. The original drawing
+argument stays separate. The picker converts between extended sRGB and
+the style's Rec. 2020 channels. When several inputs contribute, choose
+one in the dropdown or let **All inputs** fit them together. The initial
+selection favors the innermost editable style.
+
+This needs Python instruction recording and a binding that provides the
+fill path. It follows a single opaque fill from a drawing call, including
+nested and cached views. Simple arithmetic, tuple components, offsets,
+limits, and reads of numeric settings can participate. An unknown rule,
+an ambiguous source range or a missing owner can leave a read-only
+result. Thin and translucent marks use decoration instead. The solver
+does not rerun the drawing or call a user function to try candidates.
+
 ### Style blocks
 
 Right-click empty space in a view with `with style(effect=effects.glass()):`.

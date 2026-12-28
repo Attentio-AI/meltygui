@@ -106,6 +106,14 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-28** — Right-click a styled rectangle to pick its resolved
+  background color. Drag in the colors of the result and edit the inputs
+  of the style definition, including literals in a lambda. Follow shared
+  inputs through the supporting fills and show the color reached. This
+  extends the chosen-input decision of December 26 and supersedes
+  treating the drawing's original color and style arguments as the only
+  color controls. Ordinary styling still runs without differentiation.
+
 - **2026-12-28** — Keep the source of a parsed value when it travels
   through analysis, stored results and drawing helpers. Inspect can edit
   the [original tuple](SOURCE_BINDINGS.md#inspecting-a-drawing) from a

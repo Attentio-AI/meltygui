@@ -459,21 +459,24 @@ def usage_label(fields, key):
     return '' if usage == 'used' else usage.capitalize()
 
 
-def presentation(fields):
+def presentation(fields, omit=None):
     """Keep the selected inputs together and put long tails of intermediate values behind a branch."""
-    if not isinstance(fields, Bindings) or fields._host is None or len(fields) < 16:
+    compact = isinstance(fields, Bindings) and fields._host is not None and len(fields) >= 16
+    if not compact and omit is None:
         return fields
-    direct = fields._dependencies.direct.copy() if fields._dependencies else set()
+    direct = fields._dependencies.direct.copy() if compact and fields._dependencies else set()
     first, main, more = {}, {}, {}
     for key, field in fields._fields.items():
+        if key == omit:
+            continue
         if field in direct:
             first[key] = field
             direct.remove(field)  # Leave aliases in the full list.
-        elif key.startswith(('@', 'input.')) and key not in fields._actions:
+        elif compact and key.startswith(('@', 'input.')) and key not in fields._actions:
             more[key] = field
         else:
             main[key] = field
-    if not first and not more:
+    if not first and not more and omit is None:
         return fields
     first.update(main)
     nested = _group(first, 'operands', more)

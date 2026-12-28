@@ -48,6 +48,8 @@ class Drawing:
     """
     def __init__(self, ui, point, popup, active=None):
         self.ui, self.point, self.popup = ui, point, popup
+        self.count_fills = getattr(getattr(ui, 'core', None), '_fill_count', None)
+        self.fill = 0
         self.active = active
         self.target = None
         self.opening = False
@@ -55,7 +57,7 @@ class Drawing:
     def _before(self, code, offset, fn, first):
         if self.site is not None and (offset != self.site or self.visible):
             return sys.monitoring.DISABLE
-        if get_ident() != self.thread:
+        if get_ident() != self.thread or self.start is not None:
             return
         if type(fn) is MethodDescriptorType:
             receiver = first
@@ -63,6 +65,9 @@ class Drawing:
             receiver = fn.__self__
         else:
             return
+        self.called = fn
+        if self.site is not None and self.count_fills is not None:
+            self.fill = self.count_fills()
         if type(receiver) is self.ui.core._DrawList:
             # A repeated draw on the same list in this invocation already has its path.
             if self.site is not None and receiver is self.receiver and self.checked is sys._getframe(1):
@@ -106,7 +111,8 @@ class Drawing:
         self.opening = False
 
     def _after(self, code, offset, fn, first, caller=None):
-        if self.start is None or get_ident() != self.thread:
+        # A style callback can call a builtin while the binding is still emitting the shape.
+        if self.start is None or get_ident() != self.thread or fn is not self.called:
             return
         start, self.start = self.start, None
         draw = self.draw if self.site is not None else self.ui.get_window_draw_list()
@@ -155,7 +161,7 @@ class Drawing:
                 self.target = None
             return result
         finally:
-            self.checked = self.receiver = self.draw = self.spans = self.counts = None
+            self.checked = self.receiver = self.called = self.draw = self.spans = self.counts = None
 
     def _return(self, code, offset, value, frame=None):
         # The view has finished painting, but its arguments, locals and callers are still live.

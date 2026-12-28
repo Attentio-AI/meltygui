@@ -6,10 +6,11 @@ import meltygui_imgui as imgui
 
 from meltygui.core.rendering.drawing import Drawing
 from meltygui.core.runtime import dispatch
+from meltygui.core.styling import relative_style as styles
 from meltygui.model.derivatives_model import _callers, _derivatives
 from meltygui.model.inspect_state_model import annotate, usage_label
 from meltygui.model.origin_model import Recording
-from meltygui.view.common.inspect_view import _expanded, _popup
+from meltygui.view.common.inspect_view import _background, _expanded, _popup
 
 
 def _parameters(name):
@@ -54,9 +55,15 @@ class Inspection:
     def show(self, name, caller, opening):
         fields = self.held
         if fields is None:
-            fields = _derivatives(caller)
-            self.recording.pause()
+            start = self.drawing.fill
+            self.recording.fill = imgui.core._fill_path(start) if start and isinstance(self.drawing.target, tuple) else None
+            try:
+                fields = _derivatives(caller)
+            finally:
+                self.recording.fill = None
+                self.recording.pause()
             annotate(fields)
+        background = _background(fields) is not None
         wide, tall = imgui.get_io().display_size
         w, h = min(408, wide), min(144, tall)
         if opening and fields:
@@ -69,14 +76,25 @@ class Inspection:
             w = min(wide, max(w, (label + ARROW + 2 * PAD) / SPLIT))
             rows = len(fields) + sum(count for _, count in _expanded(fields))
             h = min(tall, max(h, (rows + 1) * pitch(1)))
+            if background:
+                w = min(wide, w + 240.)
+                h = min(tall, 404. if w >= 520. else 580.)
         x, y = self.drawing.point
         if not self.node:
             # Immediate roots emit in surface coordinates, including the title bar.
             x, y = x - self.cache.origin[0], y - self.cache.origin[1]
         x, y = self.cache._fit(self.node, x, y, w, h)
-        _, _, state = _popup(fields, key=(name, self.drawing.ordinal), popup=opening, return_extras=True,
-                             movable=True, resizable=True,
-                             initial={'left': x, 'top': y, 'width': w, 'height': h})
+        before = styles.NOW[0]
+        if background:
+            # A constant background must not recolor the controls used to edit it.
+            styles.switch(styles.ROOT)
+        try:
+            _, _, state = _popup(fields, key=(name, self.drawing.ordinal), popup=opening, return_extras=True,
+                                 movable=True, resizable=True,
+                                 initial={'left': x, 'top': y, 'width': w, 'height': h})
+        finally:
+            if background:
+                styles.switch(before)
         return state is not None
 
     def run(self, draw, *args, **kwargs):

@@ -1045,6 +1045,7 @@ class Recording:
     def __init__(self):
         self.codes, self.frames = (), []
         self.styles = []
+        self.fill = None
         self.watching, self.helpers = {}, set()
         self.parameters = ()
         self.objects = {}  # Hold fresh objects until the next outermost call.
