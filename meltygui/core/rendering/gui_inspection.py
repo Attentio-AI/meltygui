@@ -35,6 +35,7 @@ class Inspection:
 
     def show(self, name, caller, opening):
         fields = _derivatives(caller)
+        self.recording.pause(caller)
         annotate(fields)
         wide, tall = imgui.get_io().display_size
         w, h = min(408, wide), min(144, tall)
@@ -55,7 +56,6 @@ class Inspection:
         _, _, state = _popup(fields, key=(name, self.drawing.ordinal), popup=opening, return_extras=True,
                              movable=True, resizable=True,
                              initial={'left': x, 'top': y, 'width': w, 'height': h})
-        self.recording.pause(caller)
         return state is not None
 
     def run(self, draw, *args, **kwargs):
@@ -88,5 +88,5 @@ class Inspection:
             elif cache.request_frame:
                 cache.request_frame()
         elif self.drawing.target is None:
-            cache.inspect_drawing(None)
+            cache.inspect_drawing(self.node)
         return result

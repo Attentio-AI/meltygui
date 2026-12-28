@@ -138,9 +138,9 @@ class _GuiWindow:
                 arguments['width'],arguments['height']=max(1.,width),max(1.,height-top)
             with self.cache.frame(child.context if child else relative_style.ROOT):
                 # Style selectors already ran at the child call site.
-                inspection = self.cache.inspection
-                if inspection and not inspection.node:
-                    result = inspection.run(view, value, **arguments)
+                inspections = self.cache._inspections
+                if inspections and 0 in inspections:
+                    result = inspections[0].run(view, value, **arguments)
                 else:
                     result = self.call(view, value, arguments) if child else view(value, **arguments)
                 if not self.hosted and result[0] and result[1] is value and type(value) not in _SCALARS:

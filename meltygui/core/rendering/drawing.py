@@ -1,5 +1,6 @@
 """Pick the geometry emitted by a Python ImGui call inside one window."""
 import sys
+from contextlib import ExitStack
 from ctypes import c_float, c_uint16, c_uint32
 from threading import get_ident
 from types import BuiltinFunctionType, CodeType, MethodDescriptorType
@@ -96,8 +97,13 @@ class Drawing:
             self.checked = caller
         self.remaining -= 1
         if self.remaining == -1:
-            self.visible = self.popup(name, caller, self.opening)
-            self.opening = False
+            self._show(name, caller)
+
+    def _show(self, name, caller):
+        # The match is final. Give the popup its own drawing events, even inside this callback.
+        self.watch.close()
+        self.visible = sys.call_tracing(self.popup, (name, caller, self.opening))
+        self.opening = False
 
     def _after(self, code, offset, fn, first, caller=None):
         if self.start is None or get_ident() != self.thread:
@@ -154,8 +160,7 @@ class Drawing:
     def _return(self, code, offset, value, frame=None):
         # The view has finished painting, but its arguments, locals and callers are still live.
         if get_ident() == self.thread and self.active():
-            self.visible = self.popup(code.co_name, frame or sys._getframe(1), self.opening)
-            self.opening = False
+            self._show(code.co_name, frame or sys._getframe(1))
 
     def _profile(self, frame, event, fn):
         if isinstance(self.target, CodeType):
@@ -169,39 +174,32 @@ class Drawing:
     def _observe(self, body, *args, **kwargs):
         monitor = getattr(sys, 'monitoring', None)
         slot = next((i for i in (4, 3) if monitor and monitor.get_tool(i) is None), None)
-        if slot is None:
-            # Python 3.11 or both monitoring slots in use. Leave existing profilers alone.
-            if sys.getprofile() is not None:
-                return body(*args, **kwargs)
-            sys.setprofile(self._profile)
-            try:
-                return body(*args, **kwargs)
-            finally:
-                sys.setprofile(None)
-        monitor.use_tool_id(slot, 'ImGui drawing')
-        view = self.target if isinstance(self.target, CodeType) else None
-        try:
-            if view is not None:
-                monitor.register_callback(slot, monitor.events.PY_RETURN, self._return)
-                monitor.set_local_events(slot, view, monitor.events.PY_RETURN)
+        with ExitStack() as self.watch:
+            if slot is None:
+                # Python 3.11 or both monitoring slots in use. Leave existing profilers alone.
+                if sys.getprofile() is None:
+                    self.watch.callback(sys.setprofile, None)
+                    sys.setprofile(self._profile)
             else:
-                monitor.register_callback(slot, monitor.events.CALL, self._before)
-                monitor.register_callback(slot, monitor.events.C_RETURN, self._after)
-                if self.target is None:
-                    monitor.set_events(slot, monitor.events.CALL)
+                monitor.use_tool_id(slot, 'ImGui drawing')
+                self.watch.callback(monitor.free_tool_id, slot)
+
+                def listen(event, callback):
+                    monitor.register_callback(slot, event, callback)
+                    self.watch.callback(monitor.register_callback, slot, event, None)
+
+                if isinstance(self.target, CodeType):
+                    listen(monitor.events.PY_RETURN, self._return)
+                    monitor.set_local_events(slot, self.target, monitor.events.PY_RETURN)
+                    self.watch.callback(monitor.set_local_events, slot, self.target, 0)
                 else:
-                    leaf, self.site = self.target[0][1][0]
-                    monitor.set_local_events(slot, leaf, monitor.events.CALL)
+                    listen(monitor.events.CALL, self._before)
+                    listen(monitor.events.C_RETURN, self._after)
+                    if self.target is None:
+                        monitor.set_events(slot, monitor.events.CALL)
+                        self.watch.callback(monitor.set_events, slot, 0)
+                    else:
+                        leaf, self.site = self.target[0][1][0]
+                        monitor.set_local_events(slot, leaf, monitor.events.CALL)
+                        self.watch.callback(monitor.set_local_events, slot, leaf, 0)
             return body(*args, **kwargs)
-        finally:
-            if view is not None:
-                monitor.set_local_events(slot, view, 0)
-                monitor.register_callback(slot, monitor.events.PY_RETURN, None)
-            else:
-                if self.site is None:
-                    monitor.set_events(slot, 0)
-                else:
-                    monitor.set_local_events(slot, leaf, 0)
-                monitor.register_callback(slot, monitor.events.CALL, None)
-                monitor.register_callback(slot, monitor.events.C_RETURN, None)
-            monitor.free_tool_id(slot)

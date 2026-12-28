@@ -63,6 +63,10 @@ class Host:
             self.arguments['input_value'] = self.result[1]
         return self.result
 
+    @property
+    def top_inspection(self):
+        return self.cache._inspections[self.cache.focus.stack[-1].parent]
+
     def click(self, x, y, count=1):
         for _ in range(count):
             self.frame((x, y), True)

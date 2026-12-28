@@ -924,7 +924,7 @@ def _dispatch(code, offset):
         try:
             t = recording.frames[-1] if recording.frames else None
             if t is None or t.frame is not frame:
-                if get_ident() != recording.thread:
+                if recording.suspended or get_ident() != recording.thread:
                     continue
                 if id(code) in recording.helpers and not any(c.frame is frame.f_back for c in recording.frames):
                     continue
@@ -960,6 +960,7 @@ class Recording:
         self.parameters = ()
         self.objects = {}  # Hold fresh objects until the next outermost call.
         self.thread = self.site = self.view = self.paused = None
+        self.suspended = False
         self.events = 0
 
     def arm(self, codes):
@@ -988,7 +989,8 @@ class Recording:
         return True
 
     def pause(self, frame):
-        """After the pick, the rest of a long painter no longer contributes to this inspection."""
+        """Ignore new calls inside the popup, even when it draws with the same helpers."""
+        self.suspended = True
         code = frame.f_code
         if (self.site and self.site[0] is code and self.frames and self.frames[-1].frame is frame
                 and not self.frames[-1].loop and _active.get(id(code)) == [self]):
@@ -997,6 +999,7 @@ class Recording:
             sys.monitoring.set_local_events(_slot, code, 0)
 
     def resume(self):
+        self.suspended = False
         if self.paused is not None:
             sys.monitoring.set_local_events(_slot, self.paused, sys.monitoring.events.INSTRUCTION)
             self.paused = None

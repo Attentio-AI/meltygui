@@ -37,7 +37,7 @@ def test_right_click_reaches_live_plain_helper(floating):
         right_click(host, at)
         assert cache.focus.stack
         assert cache.focus.stack[-1].parent == panel
-        assert cache.inspection.drawing.target[0][0] == 'add_rect_filled'
+        assert host.top_inspection.drawing.target[0][0] == 'add_rect_filled'
         host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
         assert not cache.focus.stack
         host.frame()
@@ -51,6 +51,97 @@ def test_right_click_reaches_live_plain_helper(floating):
         assert cache.executor.runs == runs
     finally:
         host.close()
+
+
+@pytest.mark.parametrize('floating', [False, True])
+def test_inspector_inside_inspector(floating):
+    from meltygui.model import origin_model
+
+    @gui
+    def meter(levels):
+        gain = levels['gain']
+        imgui.get_window_draw_list().add_rect_filled(10, 10, 150 * gain, 40, 0xffffffff)
+
+    @gui(width=740, height=540)
+    def app(levels):
+        meter(levels, melty_window=floating, initial={'left': 8, 'top': 8, 'width': 180, 'height': 110})
+
+    levels = {'gain': .5}
+    host = Host(app, levels=levels)
+    try:
+        cache = host.cache
+        panel, = (n for n, r in cache.records.items() if r[2].__name__ == 'meter')
+        x, y = cache.position(panel)
+        right_click(host, (x + 25, y + 25))
+        outer = cache.focus.stack[-1]
+        assert outer.parent == panel
+        assert cache.invocations[outer.node][0].gain == .5
+        field = next(n for n, r in cache.records.items()
+                     if r[2].__name__ == 'draw_float' and cache.invocations[n][0] == .5)
+        x, y = cache.position(field)
+        right_click(host, (x + 12, y + 9))
+        assert len(cache.focus.stack) == 2
+        parent, child = cache.focus.stack
+        assert parent is outer and child.parent == field
+        assert cache.invocations[child.node][0].value == .5
+        host.frame()
+        runs = cache.executor.runs
+        host.frame()
+        assert cache.executor.runs == runs
+        host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        assert cache.focus.stack == [outer]
+        host.frame((x + 12, y + 9), True)
+        host.frame((x + 36, y + 9), True)
+        host.frame(down=False)
+        host.frame()
+        assert cache.invocations[outer.node][0].gain == levels['gain'] > .5
+        host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        host.frame()
+        assert not cache.focus.stack and not origin_model._active
+    finally:
+        host.close()
+
+
+def test_custom_inspector_can_inspect_its_own_drawing():
+    import meltygui
+    from meltygui.model import origin_model
+
+    def swatch(upper, lower):
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(5, 5, upper, 32, 0xffffffff)
+        draw.add_rect_filled(5, 42, lower, 70, 0xffffffff)
+
+    @gui
+    def inspector(input_value):
+        swatch(90., 90.)
+
+    @gui(width=740, height=540)
+    def empty():
+        pass
+
+    meltygui.inspect_gui(inspector)
+    host = Host(empty)
+    try:
+        cache = host.cache
+        node, = cache.root_ids
+        for depth, dy in enumerate((15, 15, 55), 1):
+            x, y = cache.position(node)
+            right_click(host, (x + 20, y + dy))
+            assert len(cache.focus.stack) == depth
+            popup = cache.focus.stack[-1]
+            assert popup.parent == node
+            node, = (n for n, r in cache.records.items()
+                     if r[2].__name__ == 'inspector' and cache.graph.parent(n) == popup.node)
+        for popup, used in zip(cache.focus.stack[1:], ('upper', 'lower'), strict=True):
+            fields = cache.invocations[popup.node][0]
+            assert fields.upper == fields.lower == 90.
+            assert fields.metadata(used).affects == ('lower_right_x',)
+        host.click(2, 2)
+        host.frame()
+        assert not cache.focus.stack and not origin_model._active
+    finally:
+        host.close()
+        meltygui.inspect_gui(None)
 
 
 @pytest.mark.parametrize('widget', ['text', 'button', 'retained'])
@@ -69,7 +160,7 @@ def test_normal_imports_open_inspector(widget):
         x, y = host.cache.position(next(iter(host.cache.root_ids)))
         right_click(host, (x + 5, y + 7))
         assert host.cache.focus.stack
-        target = host.cache.inspection.drawing.target
+        target = host.top_inspection.drawing.target
         assert target is not None
         if widget != 'retained':
             assert target[0][0] == widget
@@ -114,7 +205,7 @@ def test_text_between_glyphs():
         x, y = host.cache.position(next(iter(host.cache.root_ids)))
         right_click(host, (x + 21, y + 7))
         assert host.cache.focus.stack
-        assert host.cache.inspection.drawing.target[0][0] == 'text'
+        assert host.top_inspection.drawing.target[0][0] == 'text'
     finally:
         host.close()
 
@@ -172,9 +263,9 @@ def test_default_and_custom_inspector_edit_drawing_scope(tmp_path, floating):
         panel, = nodes('mixer')
         x, y = cache.position(panel)
         right_click(host, (x + 38, y + 78))
-        assert nodes('draw_inspect')
-        default, = nodes('draw_inspect')
-        fields = cache.invocations[default][0]
+        popup = cache.focus.stack[-1].node
+        assert any(cache.graph.parent(n) == popup for n in nodes('draw_inspect'))
+        fields = cache.invocations[popup][0]
         assert fields['levels["right"]'] == fields.gain == .5
         assert fields.width == 100 and 'levels["left"]' not in fields
         floats = nodes('draw_float')
@@ -190,7 +281,6 @@ def test_default_and_custom_inspector_edit_drawing_scope(tmp_path, floating):
             assert widths[-2:] == pytest.approx([100., 200 * levels['right']])
         host.frame(down=False)
         # After a number took the keyboard, the popup can still move by its background.
-        popup = cache.focus.stack[-1].node
         left, top = cache.position(popup)
         for dx, down in [(0, True), (28, True), (28, False)]:
             host.frame((left + 60 + dx, top + 123), down)
@@ -265,7 +355,7 @@ def test_view_background_inspects_the_live_wrapped_view(tmp_path, floating):
         assert fields['some_constant'] == 5 and 'app' in fields['callers']
         host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
         right_click(host, (x + 72, y + 80))
-        assert cache.inspection.drawing.target[0][0] == 'add_rect_filled'
+        assert host.top_inspection.drawing.target[0][0] == 'add_rect_filled'
     finally:
         host.close()
         meltygui.inspect_gui(None)
@@ -290,6 +380,6 @@ def test_empty_view_inspects_only_its_own_bounds():
         assert not cache.invocations[cache.focus.stack[-1].node][0]
         host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
         host.frame()
-        assert not cache.focus.stack and not cache.inspection
+        assert not cache.focus.stack and not cache._inspections
     finally:
         host.close()

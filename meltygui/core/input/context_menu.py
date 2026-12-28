@@ -133,11 +133,8 @@ def click(cache, hit, position):
             return
         if hit is None and (not router.root or position[1] < cache.origin[1]):
             return
-        from meltygui.core.rendering.gui_inspection import Inspection
-        if cache.inspection and cache.focus.stack and cache.focus.inside(hit, cache.focus.stack[-1].node):
-            return
         point = router.local(hit, position) if hit else position
-        cache.inspect_drawing(Inspection(cache, hit or 0, point))
+        cache.inspect_drawing(hit or 0, point)
         if hit:
             cache.invalidate_node(hit)
         return

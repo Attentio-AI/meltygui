@@ -27,8 +27,12 @@ def inspect(host, view, dx, dy, index=0):
     x, y = cache.position(nodes(cache, view)[index])
     right_click(host, (x + dx, y + dy))
     host.frame()
-    popup, = nodes(cache, 'draw_inspect')
-    return cache.invocations[popup][0]
+    return popup_fields(host)
+
+
+def popup_fields(host):
+    cache = host.cache
+    return cache.invocations[cache.focus.stack[-1].node][0]
 
 
 def changed(path, before):
@@ -57,7 +61,7 @@ def test_scope_guide_in_a_warm_editor(tint):
         ed = state.editor
         cached = ed.look
         fields = inspect(host, 'draw_editor', ed.gutter + 4 * ed.cw + 1, ed.lh * 2.5)
-        assert host.cache.inspection.drawing.target[0][0] == 'add_line'
+        assert host.top_inspection.drawing.target[0][0] == 'add_line'
         assert ed.look is cached
         for name in ('scope_guide_alpha', 'scope_guide_thickness'):
             assert fields[name] == getattr(Toggles.TextEditor, name)
@@ -97,7 +101,7 @@ def test_inspect_editor_tint(kind, expected):
         ed = state.editor
         x, y = (ed.gutter + 5., 3 * ed.lh + 1.) if kind == 'use' else (310., ed.lh * 1.5)
         fields = inspect(host, 'draw_editor', x, y)
-        assert host.cache.inspection.drawing.target[0][0] == 'add_rect_filled'
+        assert host.top_inspection.drawing.target[0][0] == 'add_rect_filled'
         assert set(fields) & {'def_block_alpha', 'def_symbol_alpha'} == ({expected} if expected else set())
         if expected:
             assert fields[expected] == getattr(Toggles.TextEditor, expected)
@@ -317,12 +321,12 @@ def test_stock_float_label_edits_the_callers_literal(tmp_path):
     try:
         fields = inspect(host, 'draw_float', 12, 9)
         cache = host.cache
-        target = cache.inspection.drawing.target
+        target = host.top_inspection.drawing.target
         assert target[0][0] == 'add_text' and [code.co_name for code, _ in target[0][1]] == ['number', 'draw_float']
         # number(value) <- draw_float(input_value) <- app's else arm, through the @gui call.
         assert fields.value == fields.input_value == fields.size == 2.5
         assert fields.PAD == 6.
-        recording = cache.inspection.recording
+        recording = host.top_inspection.recording
         assert {'number', 'draw_float', 'app', 'high'} <= {code.co_name for code in recording.codes}
         runs, events = cache.executor.runs, recording.events
         host.frame()
@@ -356,7 +360,7 @@ def test_cover_guard_keeps_h_and_paper(tmp_path, guard):
     host = Host(app, albums={'a': album, 'b': album.copy()})
     try:
         fields = inspect(host, 'cover', 300, 100, index=1)
-        assert host.cache.inspection.drawing.target[0][0] == 'add_rect_filled'
+        assert host.top_inspection.drawing.target[0][0] == 'add_rect_filled'
         assert fields.h == 128 and fields.paper == (0.115, 0.14, 0.2)
         fields.h = 96
         fields.paper = (0.5, 0.14, 0.25)
@@ -379,7 +383,7 @@ def test_helix_circle_keeps_its_point_through_both_loops(tmp_path):
         left = nodes(cache, 'draw_cloud')[0]
         px, py, depth = max(cache.states[left].points.values(), key=lambda point: point[2])
         fields = inspect(host, 'draw_cloud', px, py)
-        assert cache.inspection.drawing.target[0][0] == 'add_circle_filled'
+        assert host.top_inspection.drawing.target[0][0] == 'add_circle_filled'
         # The circle's locals come out of sorted(points.values()). They are the objects the first loop stored.
         assert (fields.x, fields.y, fields.depth) == (px, py, depth)
         assert {'yaw', 'pitch', 'scale', 'x', 'y', 'u', 'v', 'h', 'depth', 'radius', 'col'} <= fields.keys()
@@ -421,8 +425,8 @@ def test_equal_arms_and_loop_reassignment_at_the_selected_draw(tmp_path, tall):
     host = Host(app, tall=tall)
     try:
         fields = inspect(host, 'app', 60, 80)
-        target = host.cache.inspection.drawing.target
-        assert target[0][0] == 'add_rect_filled' and host.cache.inspection.drawing.ordinal == 2
+        target = host.top_inspection.drawing.target
+        assert target[0][0] == 'add_rect_filled' and host.top_inspection.drawing.ordinal == 2
         # The third bar: y was reassigned twice before this exact call.
         assert (fields.rows, fields.h, fields.y) == (3, 24, 70.)
         assert fields._fields['y'].gradient == {'y': 1., 'h': 1., '@13:20': 1.}
@@ -459,8 +463,7 @@ def test_inspect_reads_the_current_and_preceding_row(tmp_path, row):
         first = inspect(host, 'bars', 24, 35 + row * 30)
         assert first.point == (30 + row * 30, 40 + row * 30)
         host.frame(values=(12., 33., 48., 65.))
-        popup, = nodes(host.cache, 'draw_inspect')
-        fields = host.cache.invocations[popup][0]
+        fields = popup_fields(host)
         assert fields.point == ((96., 106.) if row else (24., 34.))
         assert fields.get('previous') == ((66., 76.) if row else None)
         fields.gain = 3.
@@ -497,8 +500,7 @@ def test_changed_math_binding_does_not_replay_user_code(tmp_path):
             app.__gui_definition__[0].__globals__['sin'] = fn
             host.cache.invalidate_node(node)
             host.frame()
-            popup, = nodes(host.cache, 'draw_inspect')
-            fields = host.cache.invocations[popup][0]
+            fields = popup_fields(host)
             assert fields.end == (sin(.5) * 200. if fn is sin else .5 * 200.)
         assert calls == [.5, .5, .5]
     finally:
@@ -862,7 +864,7 @@ def test_switch_and_text_on_control_background(tmp_path, view, argument, floatin
     host = Host(app)
     try:
         fields = inspect(host, view, 4, 8)
-        assert host.cache.inspection.drawing.target[0][0] == 'add_rect_filled'
+        assert host.top_inspection.drawing.target[0][0] == 'add_rect_filled'
         assert fields.input_value == (False if view == 'draw_bool' else 'Apply')
         fields.input_value = True if view == 'draw_bool' else 'Save'
         flush()
@@ -984,12 +986,11 @@ def test_recording_stops_after_the_selected_drawing(tmp_path):
     host = Host(names['bars'])
     try:
         assert inspect(host, 'bars', 50, 30).width == 2.
-        recording = host.cache.inspection.recording
+        recording = host.top_inspection.recording
         before = recording.events
         host.frame(rows=1000, alternate=True)
         assert names['totals'][-1] == sum(range(1000))
-        popup, = nodes(host.cache, 'draw_inspect')
-        fields = host.cache.invocations[popup][0]
+        fields = popup_fields(host)
         fields.width = 4.
         assert names['Theme'].other == 4. and names['Theme'].width == 2.
         assert recording.events - before < 1000
@@ -1017,9 +1018,9 @@ def test_class_field_in_draw_loop(tmp_path):
         fields = inspect(host, 'bars', 30, 80)
         assert fields['edge'] == 100.
         if sys.version_info[:2] == (3, 12):
-            recording = host.cache.inspection.recording
+            recording = host.top_inspection.recording
             before = recording.events
-            host.cache.invalidate_node(host.cache.inspection.node)
+            host.cache.invalidate_node(host.top_inspection.node)
             host.frame()
             assert recording.events - before < 2 * 160  # One checkpoint per row, plus the chosen arguments.
         fields['edge'] = 90.
