@@ -57,7 +57,7 @@ On an unclaimed right-button release, [context_menu.click](../meltygui/core/inpu
 
 [Recording](../meltygui/model/origin_model.py) tracks the selected code and its callers using local Python monitoring events. On CPython 3.12, independent loops can retain inputs at the end of each iteration. The same opcode handlers expand the requested rows, including tuples recognized by object identity. Other loops use ordinary instruction recording. Replacing or dismissing an inspection, retiring its view or closing its window releases the recorder. See [the design comparison](INSPECT_RECORDER_DESIGN.md).
 
-The recorder follows class attributes into drawing arguments and recognizes namedtuple fields kept by a guarded cache update. A skipped assignment links the new inputs only to the compared attribute. After reaching the selected call, an unshared painter outside a checkpointed loop can stop recording until the next pass. See [editor settings](INSPECT_EDITOR.md) for the experiments and [Source bindings](SOURCE_BINDINGS.md#inspecting-a-drawing) for editing behavior.
+The recorder follows direct Python helper calls and keeps the selected drawing’s positional and keyword operands. It traces both sides of a limit, follows numeric module and class attributes, and recognizes namedtuple fields kept by a guarded cache update. A skipped assignment links the new inputs only to the compared attribute. After reaching the selected call, an unshared painter outside a checkpointed loop can stop recording until the next pass. See [editor settings](INSPECT_EDITOR.md) for the experiments and [Source bindings](SOURCE_BINDINGS.md#inspecting-a-drawing) for editing behavior.
 
 ## State lifetime
 

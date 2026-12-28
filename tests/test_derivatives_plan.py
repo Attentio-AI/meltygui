@@ -34,10 +34,11 @@ def test_plan_reuse_across_files_and_after_write(tmp_path, monkeypatch):
         second = other()
         assert _plan.cache_info().misses == 2
         assert _plan.cache_info().hits == 2
-        assert dict(first) == {
+        assert {k: v for k, v in first.items() if not k.startswith('@')} == {
             'scale': 200., 'gain': .5, 'some_value': 200., 'some_value_two': .5,
             'width': 50., 'right': 62.,
         }
+        assert [v for k, v in first.items() if k.startswith('@')] == [12]
         assert isinstance(first._fields['width'], Expression)
         assert first._fields['width'].gradient == {'scale': .25, 'gain': 200.}
         first.width = 100
@@ -107,7 +108,9 @@ def test_chain_across_files_and_keyword_order(tmp_path):
             return relay(côté, 0.5)
     """, bar=bar)['app']
     source = app()
-    assert dict(source) == {'côté': 20., 'value': 20., 'fraction': .5, 'scale': 10., 'gain': .5, 'width': -2.5}
+    assert {k: v for k, v in source.items() if not k.startswith('@')} == {
+        'côté': 20., 'value': 20., 'fraction': .5, 'scale': 10., 'gain': .5, 'width': -2.5}
+    assert [v for k, v in source.items() if k.startswith('@')] == [2, 2]
     source.width = -5.
     assert source.côté == 40 and source.scale == 20
     flush()
@@ -189,7 +192,7 @@ def test_caller_collisions_use_function_names(tmp_path):
             return graph(factor_one)
     """)['editor_window']
     values = app()
-    assert dict(values) == {
+    assert {k: v for k, v in values.items() if not k.startswith('@')} == {
         'some_input': 2., 'factor_one': 6.,
         'editor_window.some_input': 2., 'editor_window.factor_one': 2.,
     }
@@ -618,6 +621,32 @@ def test_held_tuple_follows_its_name_and_skips_unsupported_siblings(tmp_path):
     assert path.read_text() == moved.replace('ink = (.5, .5, .5)', 'ink = (.5, 0.6, .5)')
 
 
+def test_live_limits_and_powers_without_a_window(tmp_path):
+    from math import log
+
+    path = tmp_path / 'limits.py'
+    app = scene(path, """
+        SCALE = 2.
+        def app():
+            radius = 3.
+            power = 2.
+            capped = min(32., max(12., SCALE * radius ** power))
+            return derivatives()
+    """)['app']
+    _ = Source(path).tree
+    fields = app()
+    assert fields.capped == 18.
+    assert fields.SCALE == 2. and 12. in fields.values() and 32. in fields.values()
+    slopes = fields._fields['capped'].gradient
+    assert slopes['power'] == pytest.approx(18. * log(3.))
+    assert slopes['radius'] == 12.
+    fields.power = 1.
+    assert fields.capped == 12.
+    fields.capped = 8.
+    assert fields.capped == pytest.approx(8.)
+    flush()
+
+
 def test_tuple_best_fit_handles_an_unreachable_component(tmp_path):
     path = tmp_path / 'nonlinear.py'
     app = scene(path, """
@@ -830,8 +859,10 @@ def test_no_replay_or_guessing(tmp_path):
             return derivatives()
     """)
     first, last = scene_data['app']()
-    assert dict(first) == {'x': 2}
-    assert dict(last) == {'x': 2, 'known': 6}
+    assert dict(first) == {'x': 2, 'size': 2, 'unknown': 4}
+    assert not first._editable('size') and first._fields['unknown'].gradient == {'size': 2, 'x': 2}
+    assert {k: v for k, v in last.items() if not k.startswith('@')} == {**first, 'known': 6}
+    assert [v for k, v in last.items() if k.startswith('@')] == [2, 2]
     assert scene_data['calls'] == [1]
     assert not scene_data['choose'](False)
     assert not scene_data['rebind']()

@@ -59,11 +59,10 @@ def test_scope_guide_in_a_warm_editor(tint):
         fields = inspect(host, 'draw_editor', ed.gutter + 4 * ed.cw + 1, ed.lh * 2.5)
         assert host.cache.inspection.drawing.target[0][0] == 'add_line'
         assert ed.look is cached
-        assert dict(fields) == {
-            'scope_guide_alpha': Toggles.TextEditor.scope_guide_alpha,
-            'scope_guide_thickness': Toggles.TextEditor.scope_guide_thickness,
-        }
-        assert all(ref.owner is Toggles.TextEditor for ref in fields._fields.values())
+        for name in ('scope_guide_alpha', 'scope_guide_thickness'):
+            assert fields[name] == getattr(Toggles.TextEditor, name)
+            assert fields._fields[name].owner is Toggles.TextEditor
+        assert 'def_block_alpha' not in fields and 'def_symbol_alpha' not in fields
     finally:
         host.close()
 
@@ -95,7 +94,7 @@ def test_inspect_editor_tint(kind, expected):
         x, y = (ed.gutter + 5., 3 * ed.lh + 1.) if kind == 'use' else (310., ed.lh * 1.5)
         fields = inspect(host, 'draw_editor', x, y)
         assert host.cache.inspection.drawing.target[0][0] == 'add_rect_filled'
-        assert set(fields) == ({expected} if expected else set())
+        assert set(fields) & {'def_block_alpha', 'def_symbol_alpha'} == ({expected} if expected else set())
         if expected:
             assert fields[expected] == getattr(Toggles.TextEditor, expected)
             assert fields._fields[expected].owner is Toggles.TextEditor
@@ -139,11 +138,12 @@ def test_cached_namedtuple_only_edits_the_selected_owner(tmp_path, shared):
 
     host = Host(names['app'])
     try:
-        assert not inspect(host, 'app', 60, 70), 'an equal record outside the assignment has no binding'
+        unrelated = inspect(host, 'app', 60, 70)
+        assert 'width' not in unrelated and 'other' not in unrelated
         host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
         host.frame()
         fields = inspect(host, 'app', 60, 30)
-        assert dict(fields) == {'width': 2.}
+        assert fields.width == 2. and 'other' not in fields
         fields.width = 4.
         assert names['Style'].width == 4. and names['Style'].other == 2.
         host.frame()
@@ -151,6 +151,145 @@ def test_cached_namedtuple_only_edits_the_selected_owner(tmp_path, shared):
     finally:
         host.close()
     assert not origin_model._active and origin_model._slot is None
+
+
+def test_all_drawing_operands(tmp_path):
+    path = tmp_path / 'shape.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+        @gui(width=480, height=320)
+        def app():
+            imgui.get_window_draw_list().add_rect_filled(12., 14., 130., 45., (.2, .5, .8), 6.)
+    """)['app']
+    before = path.read_text()
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 30, 32)
+        assert dict(fields) == {'upper_left_x': 12., 'upper_left_y': 14., 'lower_right_x': 130.,
+                                'lower_right_y': 45., 'col': (.2, .5, .8), 'rounding': 6.}
+        fields.lower_right_y = 55.
+        fields.col = (2., -.5, .8)
+        fields.rounding = 4.
+        assert changed(path, before)[0][1].endswith('55.0, (2.0, -0.5, .8), 4.0)')
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('floating', [False, True])
+def test_integer_geometry_through_helper(tmp_path, floating):
+    path = tmp_path / 'control.py'
+    app = scene(path, """
+        from meltygui import gui
+        from meltygui.rust import draw_float
+
+        @gui(width=520, height=320)
+        def app():
+            draw_float(.5, width=150, height=36, melty_window=floating)
+    """, floating=floating)['app']
+    before = path.read_text()
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'draw_float', 4, 8)
+        assert (fields.width, fields.height) == (150, 36)
+        assert fields.ROUND == 4.
+        fields.height = 40
+        assert changed(path, before)[0][1].endswith('height=40, melty_window=floating)')
+    finally:
+        host.close()
+
+
+def test_helper_default_tuple_and_direct_dictionary(tmp_path):
+    path = tmp_path / 'helper.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        def length(x, factor=2.):
+            calls.append(x)
+            return x * factor
+
+        @gui(width=520, height=320)
+        def app(settings, point=(40., 60.)):
+            x, y = point
+            end = length(x)
+            imgui.get_window_draw_list().add_rect_filled(0., 0., end, y, (.1, .4, .8), settings['radius'])
+    """, calls=[])['app']
+    _ = Source(path).tree
+    settings = {'radius': 3.}
+    host = Host(app, settings=settings)
+    try:
+        fields = inspect(host, 'app', 20, 30)
+        assert (fields.x, fields.y, fields.factor) == (40., 60., 2.)
+        assert fields._fields['end'].gradient == {'x': 2., 'factor': 40.}
+        fields['settings["radius"]'] = 5.
+        assert settings['radius'] == 5.
+        fields.factor = 3.
+        assert fields.end == 120.
+        fields.x = 32.
+        assert fields.end == 96. and fields.point == (32., 60.)
+        flush()
+        assert 'factor=3.0' in path.read_text()
+        assert 'point=(32.0, 60.)' in path.read_text()
+    finally:
+        host.close()
+
+
+def test_limits_exponents_and_observed_inputs(tmp_path):
+    path = tmp_path / 'curve.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        @gui(width=520, height=320)
+        def app(power=2., gain=.5):
+            measured = imgui.get_cursor_screen_pos()[0]
+            edge = measured + 400. * gain ** power
+            end = max(64., edge)
+            imgui.get_window_draw_list().add_rect_filled(0., 0., end, 60., (.2, .5, .8), 6.)
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        from math import log
+        fields = inspect(host, 'app', 20, 30)
+        slopes = fields._fields['edge'].gradient
+        assert slopes['measured'] == 1.
+        assert slopes['power'] == pytest.approx(100. * log(.5))
+        assert 400. in fields.values() and 64. in fields.values()
+        fields.power = 3.
+        assert fields.edge == 50. and fields.end == 64.
+        fields.power = 2.
+        fields.end = 40.
+        assert fields.end == 40. and fields.edge <= 40.
+    finally:
+        host.close()
+        flush()
+
+
+def test_omitted_view_value_and_helper_kwargs(tmp_path):
+    path = tmp_path / 'defaults.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        def bar(gain=.5, scale=160.):
+            end = scale * gain
+            imgui.get_window_draw_list().add_rect_filled(0., 0., end, 60., (.2, .5, .8), 6.)
+
+        @gui(width=520, height=320)
+        def app(amount: float):
+            bar(**{'gain': amount + .5})
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 20, 30)
+        assert fields.amount == 0. and fields.gain == .5 and fields.scale == 160.
+        fields.amount = .25
+        assert fields.end == 120.
+        host.frame()
+        assert host.cache.states[nodes(host.cache, 'app')[0]].amount == .25
+    finally:
+        host.close()
 
 
 def test_stock_float_label_edits_the_callers_literal(tmp_path):
@@ -176,9 +315,10 @@ def test_stock_float_label_edits_the_callers_literal(tmp_path):
         target = cache.inspection.drawing.target
         assert target[0][0] == 'add_text' and [code.co_name for code, _ in target[0][1]] == ['number', 'draw_float']
         # number(value) <- draw_float(input_value) <- app's else arm, through the @gui call.
-        assert dict(fields) == {'value': 2.5, 'input_value': 2.5, 'size': 2.5}
+        assert fields.value == fields.input_value == fields.size == 2.5
+        assert fields.PAD == 6.
         recording = cache.inspection.recording
-        assert {code.co_name for code in recording.codes} == {'number', 'draw_float', 'app'}
+        assert {'number', 'draw_float', 'app', 'high'} <= {code.co_name for code in recording.codes}
         runs, events = cache.executor.runs, recording.events
         host.frame()
         assert cache.executor.runs == runs and recording.events == events
@@ -212,7 +352,7 @@ def test_cover_guard_keeps_h_and_paper(tmp_path, guard):
     try:
         fields = inspect(host, 'cover', 300, 100, index=1)
         assert host.cache.inspection.drawing.target[0][0] == 'add_rect_filled'
-        assert dict(fields) == {'h': 128, 'paper': (0.115, 0.14, 0.2)}
+        assert fields.h == 128 and fields.paper == (0.115, 0.14, 0.2)
         fields.h = 96
         fields.paper = (0.5, 0.14, 0.25)
         assert changed(path, before) == [('h = 128', 'h = 96'),
@@ -237,10 +377,13 @@ def test_helix_circle_keeps_its_point_through_both_loops(tmp_path):
         assert cache.inspection.drawing.target[0][0] == 'add_circle_filled'
         # The circle's locals come out of sorted(points.values()). They are the objects the first loop stored.
         assert (fields.x, fields.y, fields.depth) == (px, py, depth)
-        assert list(fields) == ['yaw', 'pitch', 'scale', 'x', 'y', 'u', 'v', 'h', 'depth']
-        inputs = {name: list(field.inputs) for name, field in fields._fields.items() if hasattr(field, 'inputs')}
-        assert inputs == {'scale': ['@18:33'], 'x': ['@22:30', 'u', 'scale'], 'y': ['@22:54', 'h', 'scale'],
-                          'v': ['yaw'], 'u': ['yaw'], 'depth': ['pitch', 'v'], 'h': ['pitch', 'v']}
+        assert {'yaw', 'pitch', 'scale', 'x', 'y', 'u', 'v', 'h', 'depth', 'radius', 'col'} <= fields.keys()
+        inputs = {name: set(field.inputs) for name, field in fields._fields.items() if hasattr(field, 'inputs')}
+        assert {'width', 'height', '@18:33'} <= inputs['scale']
+        assert {'@22:30', 'u', 'scale'} <= inputs['x']
+        assert {'@22:54', 'h', 'scale'} <= inputs['y']
+        assert 'yaw' in inputs['v'] and 'yaw' in inputs['u']
+        assert {'pitch', 'v'} <= inputs['depth'] and {'pitch', 'v'} <= inputs['h']
         fields.scale = 195.
         assert changed(path, before) == [('scale = min(width, height) * .36', 'scale = min(width, height) * 0.5')]
     finally:
@@ -276,7 +419,7 @@ def test_equal_arms_and_loop_reassignment_at_the_selected_draw(tmp_path, tall):
         target = host.cache.inspection.drawing.target
         assert target[0][0] == 'add_rect_filled' and host.cache.inspection.drawing.ordinal == 2
         # The third bar: y was reassigned twice before this exact call.
-        assert dict(fields) == {'rows': 3, 'h': 24, 'y': 70.}
+        assert (fields.rows, fields.h, fields.y) == (3, 24, 70.)
         assert fields._fields['y'].gradient == {'y': 1., 'h': 1., '@13:20': 1.}
         fields.h = 30
         arm = ['h = 24', 'h = 24']
@@ -351,7 +494,7 @@ def test_changed_math_binding_does_not_replay_user_code(tmp_path):
             host.frame()
             popup, = nodes(host.cache, 'draw_inspect')
             fields = host.cache.invocations[popup][0]
-            assert fields.get('end') == (sin(.5) * 200. if fn is sin else None)
+            assert fields.end == (sin(.5) * 200. if fn is sin else .5 * 200.)
         assert calls == [.5, .5, .5]
     finally:
         host.close()
@@ -520,8 +663,9 @@ def test_class_field_draw(tmp_path):
     host = Host(names['bar'])
     try:
         fields = inspect(host, 'bar', 30, 30)
-        assert dict(fields) == {'edge': 80.,
-                                'scope_guide_thickness': Toggles.TextEditor.scope_guide_thickness}
+        assert fields.edge == 80. and 'other' not in fields
+        assert fields.scope_guide_thickness == Toggles.TextEditor.scope_guide_thickness
+        assert fields.lower_right_x == 160. and fields.lower_right_y == 60.
         fields['edge'] = 90.
         assert names['Look'].Editor.edge == 90. and names['Look'].Editor.other == 80.
         assert not changed(path, before)
@@ -627,10 +771,12 @@ def test_recording_follows_values_without_a_window(tmp_path):
     try:
         names['app']()
         fields = asked['fields']
-        assert dict(fields) == {
+        expected = {
             'scale': 200., 'gain': .5, 'width': 50., 'lead': 25., 'wave': 10. * 0.8775825618903728, 'total': 6.,
             'x': 53.5, 'y': 26., 'some_value': 200., 'some_value_two': .5,
         }
+        assert {key: fields[key] for key in expected} == expected
+        assert 400. in fields.values()
         assert fields._fields['width'].gradient == {'scale': .25, 'gain': 200.}
         assert fields._fields['wave'].gradient['gain'] == pytest.approx(-4.79425538604203)
         # x is the last tuple appended: 1 * 3.5 + width, back to the caller's literal.

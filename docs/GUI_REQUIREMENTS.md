@@ -92,6 +92,15 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-27** — [Keep the inputs available](DESIGN.md#keep-the-inputs-available).
+  Inspect includes the selected call’s numeric arguments, inline constants,
+  helper inputs, omitted defaults, limits and exponents. Keep a dependency
+  when a layout converts an integer to a float or a clamp changes which
+  input wins. A known value can be inspected while its derivative or
+  edit destination is unknown. This supersedes the 27 December rule
+  that differentiation alone determines membership and the restriction
+  to class settings for inputs written directly in a drawing.
+
 - **2026-12-27** — Inspect follows numeric settings on ordinary classes,
   including a setting passed directly to a drawing or through a cached
   editor color table. Edit the live class under its existing save policy.

@@ -11,6 +11,14 @@ from meltygui.model.origin_model import Recording
 from meltygui.view.common.inspect_view import _popup
 
 
+def _parameters(name):
+    """The Cython binding publishes parameter names in the first line of its docstring."""
+    function = getattr(imgui.core._DrawList, name, None) or getattr(imgui.core, name, None)
+    signature = (getattr(function, '__doc__', '') or '').partition('\n')[0]
+    names = signature.partition('(')[2].partition(')')[0].removeprefix('self, ')
+    return tuple(part.partition('=')[0].split()[-1] for part in names.split(',') if part.strip())
+
+
 class Inspection:
     def __init__(self, cache, node, point):
         self.cache, self.node = cache, node
@@ -27,12 +35,12 @@ class Inspection:
     def show(self, name, caller, opening):
         fields = _derivatives(caller)
         wide, tall = imgui.get_io().display_size
-        w = min(408, wide)
+        w, h = min(408, wide), min(144, tall)
         if opening and fields:
-            from meltygui.view.common.dict_view import ARROW, PAD, SPLIT
+            from meltygui.view.common.dict_view import ARROW, PAD, SPLIT, pitch
             label = max(imgui.core._box_text(key).x for key in fields)
             w = min(wide, max(w, (label + ARROW + 2 * PAD) / SPLIT))
-        h = min(tall, max(144, (len(fields) + 1) * imgui.get_frame_height_with_spacing()))
+            h = min(tall, max(h, (len(fields) + 1) * pitch(1)))
         x, y = self.drawing.point
         if not self.node:
             # Immediate roots emit in surface coordinates, including the title bar.
@@ -63,6 +71,7 @@ class Inspection:
             codes = [target] if isinstance(target, CodeType) else [code for code, _ in target[0][1]]
             if not isinstance(target, CodeType):
                 self.recording.site = target[0][1][0]
+                self.recording.parameters = _parameters(target[0][0])
             # The straight-line caller plan can stop at a branch. Retained ancestors are known.
             parents = (dispatch.code(cache.records[node][2]) for node in cache.stack if node)
             self.recording.arm([*codes, *_callers(sys._getframe(1), codes[-1]), *parents])

@@ -1,5 +1,12 @@
 """Replay just the scalar calculation while looking for an edit to its inputs."""
-from math import isclose, isfinite, sqrt
+from math import isclose, isfinite, log, sqrt
+
+
+class _Observed:
+    """A measured operand contributes a derivative even without a writable owner."""
+
+    def __init__(self, value):
+        self.value = value
 
 
 class _Dual:
@@ -41,14 +48,36 @@ class _Dual:
         return other * (self ** -1)
 
     def __pow__(self, power):
-        if not isinstance(power, (int, float)):
-            raise TypeError('Expected a fixed exponent')
-        slope = power * self.value ** (power - 1) if power else 0
-        return self._combine(power, self.value ** power, slope, 0)
+        x, p = self.value, _value(power)
+        value = x ** p
+        if x == 0 and 0 < p < 1:
+            slope = float('nan')
+        else:
+            slope = p * x ** (p - 1) if p else 0
+        exponent = 0.
+        if isinstance(power, _Dual):
+            if x > 0:
+                exponent = value * log(x)
+            elif x < 0 or p <= 0:
+                exponent = float('nan')
+        return self._combine(power, value, slope, exponent)
+
+    def __rpow__(self, base):
+        return _Dual(base, {}) ** self
 
 
 def _value(number):
     return number.value if isinstance(number, _Dual) else number
+
+
+def _extreme(function, *values):
+    chosen = function(values, key=_value)
+    if not any(isinstance(v, _Dual) for v in values):
+        return chosen
+    gradient = {k: 0. for v in values if isinstance(v, _Dual) for k in v.gradient}
+    if isinstance(chosen, _Dual):
+        gradient.update(chosen.gradient)
+    return _Dual(_value(chosen), gradient)
 
 
 class Expression:
@@ -64,7 +93,7 @@ class Expression:
             if isinstance(item, Expression):
                 for ref, depth in item._depths.items():
                     depths[ref] = max(depths.get(ref, 0), depth + 1)
-            else:
+            elif not isinstance(item, _Observed):
                 depths.setdefault(item, 0)
         self._depths = depths
         self._order = sorted(depths, key=depths.get, reverse=True)
@@ -78,13 +107,14 @@ class Expression:
         return self()
 
     def _run(self, values):
-        return self.function(**{k: v._run(values) if isinstance(v, Expression) else values[v]
+        return self.function(**{k: v._run(values) if isinstance(v, Expression) else
+                                v.value if isinstance(v, _Observed) else values[v]
                                 for k, v in self.inputs.items()})
 
     def evaluate(self, values):
         """Return the candidate result and derivatives by distinct source occurrence."""
         result = self._run({s: _Dual(v, {s: 1.}) for s, v in values.items()})
-        return result.value, result.gradient
+        return (_value(result), result.gradient if isinstance(result, _Dual) else {})
 
     @property
     def gradient(self):
@@ -94,9 +124,15 @@ class Expression:
 
     def solve(self, target, optimizer):
         start = {ref: ref.value for ref in self._order}
-        groups = ((s,) for s in start) if optimizer is Deepest else (tuple(start),)
+        groups = [(s,) for s in start] if optimizer is Deepest else []
+        if len(start) > 1 or not groups:
+            # Across a clamp the active input can switch mid-edit.
+            groups.append(tuple(start))
         for active in groups:
-            values = self._attempt(target, start.copy(), active, optimizer())
+            try:
+                values = self._attempt(target, start.copy(), active, optimizer())
+            except (ArithmeticError, ValueError):
+                continue
             if values is not None:
                 return values
         raise ValueError(f'Could not reach {target:g} with these inputs')
@@ -106,6 +142,8 @@ class Expression:
         limit = 96
         for iteration in range(limit + 1):
             value, gradient = self.evaluate(values)
+            if isinstance(value, complex):
+                return None
             error = value - target
             if not isfinite(error):
                 return None
@@ -117,7 +155,7 @@ class Expression:
             if iteration == limit:
                 return None
             previous, last_error = values.copy(), error
-            slopes = {s: gradient[s] for s in active if s in gradient}
+            slopes = {s: gradient[s] for s in active if s in gradient and isfinite(gradient[s])}
             if not any(slopes.values()) and not iteration:
                 # Try a nearby point when starting at a stationary point such as x² at zero.
                 for ref in slopes:
@@ -149,9 +187,11 @@ def _solve_components(rows, optimizer):
     """Solve only connected outputs together. Distinct inputs keep the scalar edit policy."""
     groups = {}
     for field, target in rows:
+        if isinstance(field, _Observed):
+            continue
         refs = field._order if isinstance(field, Expression) else (field,)
         if not refs:
-            raise ValueError('No editable input')
+            continue
         group = []
         for ref in refs:
             old = groups.get(ref)
@@ -234,6 +274,17 @@ def _fit(group):
         if best >= loss:
             break
         values, loss = chosen, best
+    # A fit can make an earlier move redundant, e.g. changing the exponent at radius zero.
+    if len(values) > 1:
+        for ref in reversed(values):
+            if values[ref] == ref.value:
+                continue
+            trial = {**values, ref: ref.value}
+            try:
+                if residual(trial) == errors:
+                    values = trial
+            except ArithmeticError:
+                continue
     return values
 
 

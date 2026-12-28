@@ -10,6 +10,7 @@ from weakref import WeakSet, WeakValueDictionary
 from meltygui.model.source_expression_model import (
     Deepest,
     Expression,
+    _Observed,
     _solve_components,
 )
 from meltygui.model.source_file_model import File, opened
@@ -441,6 +442,21 @@ class _ItemRef:
                 window.cache.invalidate(self.owner)
 
 
+class _AttributeRef(_ItemRef):
+    """The state of an omitted view argument or a numeric instance field."""
+
+    def __init__(self, owner, name, value):
+        self.owner = self.root = owner
+        self.keys, self.original = (name,), value
+
+    @property
+    def value(self):
+        return self.original
+
+    def put(self, value):
+        setattr(self.owner, self.keys[0], value)
+
+
 class _ClassRef(_ItemRef):
     """An ordinary class assignment. Like draw_class, edit the class used for lookup, even for inherited fields."""
 
@@ -506,7 +522,7 @@ class Bindings(Mapping):
     __slots__ = ('_fields', '_optimizer', '_revisions')
 
     def __init__(self, fields, *, optimizer=Deepest):
-        if not all(isinstance(v, (_Literal, _ItemRef, _Member, _Tuple, Expression)) for v in fields.values()):
+        if not all(isinstance(v, (_Literal, _ItemRef, _Member, _Tuple, Expression, _Observed)) for v in fields.values()):
             raise TypeError('Each field must be a Source number, tuple or Expression')
         object.__setattr__(self, '_fields', fields.copy())
         object.__setattr__(self, '_optimizer', optimizer)
@@ -521,7 +537,19 @@ class Bindings(Mapping):
     def __getitem__(self, key):
         return self._fields[key].value
 
+    def _editable(self, key, indices=()):
+        field = self._fields[key]
+        for index in indices:
+            field = field.parts[index]
+        if isinstance(field, _Tuple):
+            return any(self._editable(key, (*indices, i)) for i in range(len(field.parts)))
+        if isinstance(field, Expression):
+            return bool(field._order)
+        return not isinstance(field, _Observed)
+
     def __setitem__(self, key, target):
+        if not self._editable(key):
+            raise ValueError(f'{key} has no writable input')
         field = self._fields[key]
         # A direct name follows its Source path. Other rows rely on the
         # calculation or call that discovery matched in this revision.

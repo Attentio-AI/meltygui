@@ -62,6 +62,16 @@ class Calc(Origin):
         self.symbol, self.operands, self.labels = symbol, operands, labels
 
 
+class _Partial(Origin):
+    """Keep the known inputs of an operation that also depends on a native measurement."""
+    __slots__ = ('operands',)
+
+    def __init__(self, operands):
+        super().__init__(MISSING)
+        self.operands = tuple(arg for arg in operands if arg is not None and
+                              (type(arg.value) in _NUMBER or type(arg) is _Partial))
+
+
 class Pack(Origin):
     """A tuple of origins. Only one built at run time is a fresh object to follow by identity."""
     __slots__ = ('fresh', 'parts')
@@ -126,11 +136,12 @@ class Live(Origin):
 
 class Arg(Live):
     """A parameter as it arrived. Its scope finds the caller's argument or the written default."""
-    __slots__ = ('key', 'trace')
+    __slots__ = ('key', 'omitted', 'trace')
 
     def __init__(self, trace, key, value):
         Live.__init__(self, value)
         self.trace, self.key, self.name = trace, key, key
+        self.omitted = False
 
 
 class Trace:
@@ -174,7 +185,7 @@ class Trace:
 
 def _same(a, b):
     if type(a) is not type(b):
-        return False
+        return type(a) in _NUMBER and type(b) in _NUMBER and a == b
     if type(a) is tuple:
         return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
     return a == b
@@ -244,7 +255,12 @@ def _load_global(self, t, inst):
     if value is MISSING:
         builtins = t.frame.f_builtins
         value = builtins.get(inst.argval, MISSING)
-    t.stack.append(None if value is MISSING else Live(value))
+    origin = None if value is MISSING else Live(value)
+    if type(value) in (int, float, tuple) and inst.argval in t.frame.f_globals:
+        owner = t.frame.f_globals
+        origin.root, origin.keys, origin.owner = Live(owner), (inst.argval,), owner
+        origin.name = inst.argval
+    t.stack.append(origin)
 
 
 def _attribute(obj, name):
@@ -293,6 +309,14 @@ def _load_attr(self, t, inst):
         else:
             origin.root, origin.keys = base, (inst.argval,)
         origin.owner, origin.original = base.value, found
+    elif type(found) in (int, float, tuple) and type(base.value) is ModuleType:
+        namespace = vars(base.value)
+        origin.root, origin.keys, origin.owner = Live(namespace), (inst.argval,), namespace
+        origin.name = inst.argval
+    elif (type(found) in (int, float, tuple) and type(base.value).__getattribute__ is object.__getattribute__
+          and type(base.value).__setattr__ is object.__setattr__):
+        origin.root, origin.keys, origin.owner = base, (inst.argval,), base.value
+        origin.name, origin.original = inst.argval, found
     elif inst.argval == 'append' and isinstance(base, Live) and type(base.value) is list:
         origin = Live(base.value)   # list.append: the stored object is read back after the call
         origin.bound = None
@@ -306,7 +330,7 @@ def _binary_op(self, t, inst):
     symbol = inst.argrepr.rstrip('=')
     if (a is None or b is None or symbol not in _SYMBOLS
             or type(a.value) not in _NUMBER or type(b.value) not in _NUMBER):
-        t.stack.append(None)
+        t.stack.append(_Partial((a, b)))
         return
     try:
         x, y = a.value, b.value
@@ -368,14 +392,25 @@ def _starred(self, t, inst):
     t.stack.append(_Tail((last,), False))
 
 
+def _merge(self, t, inst):
+    source = t.pop()
+    dest = t.stack[-inst.arg]
+    if type(dest) is Map and type(source) is Map:
+        dest.parts.update(source.parts)
+    elif type(dest) is Map and isinstance(source, Live) and type(source.value) is dict:
+        dest.parts.update((key, self.entry(source, key)) for key in source.value)
+    else:
+        t.stack[-inst.arg] = None
+
+
 def _call_ex(self, t, inst):
-    # Python emits a keyword dictionary for calls with many arguments.
-    kw = t.pop() if inst.arg & 1 else None
+    kw = t.pop() if inst.arg & 1 else Map({})
     args, callee = t.pop(), t.pop()
     t.pop()
-    if (isinstance(callee, Live) and _namedtuple(callee.value) and type(args) is Pack
-            and type(kw) is Map):
-        t.stack.append(_Record(callee.value, args.parts, kw.parts))
+    if isinstance(args, Live) and type(args.value) is tuple:
+        args = Pack([self.entry(args, i) for i in range(len(args.value))], False)
+    if type(args) is Pack and type(kw) is Map:
+        _invoke(self, t, inst, callee, args.parts, kw.parts)
     else:
         t.stack.append(None)
 
@@ -429,18 +464,25 @@ def _call(self, t, inst, kw=None):
     b, a = t.pop(), t.pop()
     callee = b if b is not None else a
     split = len(args) - len(kw)
-    t.call = inst.offset, callee, args[:split], dict(zip(kw, args[split:]))
+    _invoke(self, t, inst, callee, args[:split], dict(zip(kw, args[split:])))
+
+
+def _invoke(self, t, inst, callee, args, kw):
+    t.call = inst.offset, callee, args, kw
     if isinstance(callee, Live) and callee.bound is None and len(args) == 1 and type(args[0]) in (Calc, Pack):
         t.pending.append(('item', callee.value, -1, args[0]))
     function = callee.value if isinstance(callee, Live) else None
     if _namedtuple(function):
-        t.stack.append(_Record(function, *t.call[2:]))
+        t.stack.append(_Record(function, args, kw))
         return
-    if type(function) is FunctionType:
+    if type(function) is MethodType:
+        function = function.__func__
+    if type(function) is FunctionType and not hasattr(function, '__gui_definition__'):
+        # Follow the real call once, including helpers with no arguments or only defaults.
         code = function.__code__
-        factory = code.co_names and _namedtuple(function.__globals__.get(code.co_names[0]))
-        if factory or (not code.co_names and any(type(arg) is Calc for arg in args)):
+        if id(code) not in self.watching and function.__module__ not in (__name__, 'meltygui.model.derivatives_model'):
             self.arm((code,))
+            self.helpers.add(id(code))
     t.stack.append(None if kw else self.pure(t, callee, args))
 
 
@@ -472,7 +514,7 @@ _OPS = {
     'BINARY_SUBSCR': _subscript, 'STORE_SUBSCR': _store_subscript, 'UNPACK_SEQUENCE': _unpack,
     'COPY': _copy, 'SWAP': _swap, 'KW_NAMES': _kw_names, 'CALL': _call, 'CALL_KW': _call_kw,
     'FOR_ITER': _for_iter, 'RETURN_VALUE': _return_value, 'RETURN_CONST': _return_const,
-    'MAP_ADD': _map_add, 'CALL_FUNCTION_EX': _call_ex,
+    'MAP_ADD': _map_add, 'CALL_FUNCTION_EX': _call_ex, 'DICT_MERGE': _merge, 'DICT_UPDATE': _merge,
 }
 # Exact (pops, pushes) of opcodes that carry no origin. A callable takes the argument.
 _EFFECTS = {
@@ -483,7 +525,7 @@ _EFFECTS = {
     'CONTAINS_OP': (2, 1), 'POP_JUMP_IF_TRUE': (1, 0), 'POP_JUMP_IF_FALSE': (1, 0), 'POP_JUMP_IF_NONE': (1, 0),
     'POP_JUMP_IF_NOT_NONE': (1, 0), 'BINARY_SLICE': (3, 1), 'STORE_SLICE': (4, 0), 'DELETE_SUBSCR': (2, 0),
     'STORE_ATTR': (2, 0), 'DELETE_ATTR': (1, 0), 'STORE_GLOBAL': (1, 0), 'LIST_APPEND': (1, 0), 'SET_ADD': (1, 0),
-    'LIST_EXTEND': (1, 0), 'SET_UPDATE': (1, 0), 'DICT_UPDATE': (1, 0), 'DICT_MERGE': (1, 0),
+    'LIST_EXTEND': (1, 0), 'SET_UPDATE': (1, 0),
     'LIST_TO_TUPLE': (1, 1), 'CALL_INTRINSIC_1': (1, 1), 'CALL_INTRINSIC_2': (2, 1), 'BEFORE_WITH': (1, 2),
     'LOAD_BUILD_CLASS': (0, 1), 'FORMAT_SIMPLE': (1, 1), 'CONVERT_VALUE': (1, 1), 'FORMAT_WITH_SPEC': (2, 1),
     'BUILD_LIST': lambda n: (n, 1), 'BUILD_SET': lambda n: (n, 1), 'BUILD_STRING': lambda n: (n, 1),
@@ -727,6 +769,8 @@ def _dispatch(code, offset):
             if t is None or t.frame is not frame:
                 if get_ident() != recording.thread:
                     continue
+                if id(code) in recording.helpers and not any(c.frame is frame.f_back for c in recording.frames):
+                    continue
                 t = recording.switch(frame, code)
             recording.events += 1
             if t.loop and offset == t.loop.end:
@@ -755,6 +799,8 @@ def recorded(frame):
 class Recording:
     def __init__(self):
         self.codes, self.frames = [], []
+        self.watching, self.helpers = set(), set()
+        self.parameters = ()
         self.objects = {}  # Hold fresh objects until the next outermost call.
         self.thread = self.site = self.paused = None
         self.events = 0
@@ -780,6 +826,7 @@ class Recording:
                     monitor.set_local_events(_slot, code, 0)
                 owners.append(self)
                 self.codes.append(code)
+                self.watching.add(id(code))
                 monitor.set_local_events(_slot, code, monitor.events.INSTRUCTION)
         return True
 
@@ -809,6 +856,8 @@ class Recording:
                 monitor.set_local_events(_slot, code, 0)
                 del _active[id(code)]
         self.codes.clear()
+        self.watching.clear()
+        self.helpers.clear()
         self.paused = None
         self.frames.clear()
         self.objects.clear()
@@ -866,7 +915,7 @@ class Recording:
         while back is not None and back.f_globals.get('__package__') == 'meltygui.core.rendering':
             back = back.f_back
         given = {}
-        only, positional_names, keywords_only, _, rest = dispatch.layout(code)
+        only, positional_names, keywords_only, extra, rest = dispatch.layout(code)
         names = only + positional_names
         caller = next((c for c in reversed(self.frames) if c.frame is back), None)
         # While a call runs, f_lasti rests on the CALL instruction or its inline cache.
@@ -882,19 +931,28 @@ class Recording:
                 t.caller, t.direct = caller, frame.f_back is back
                 given.update(zip(names[shift:], positional))
                 given.update((k, keywords[k]) for k in positional_names + keywords_only if k in keywords)
+                if extra:
+                    t.names[extra] = Pack(positional[len(names) - shift:], False)
+                if rest:
+                    t.names[rest] = Map({k: v for k, v in keywords.items() if k not in positional_names + keywords_only})
         values = frame.f_locals
         for name in names + keywords_only:
             value = values.get(name, MISSING)
             origin = given.get(name)
+            if type(origin) is _Partial and origin.value is MISSING:
+                origin.value = value
             if origin is not None and origin.value is MISSING and type(origin) in (Pack, Map):
                 self.note(value, origin)
             if origin is None or not (origin.value is value or _same(origin.value, value)):
                 origin = self.live(value)
                 if type(origin) is Live:
                     origin = Arg(t, name, value)
+                    origin.omitted = t.direct and name not in given
+            if type(origin) is Live and origin.name is None:
+                origin.name = name
             t.names[name] = origin
             t.labels[id(origin)] = name
-        if rest:
+        if rest and rest not in t.names:
             packed = t.names[rest] = Live(values.get(rest, MISSING))
             packed.name, packed.scratch = rest, True
 
@@ -966,6 +1024,8 @@ class Recording:
             origin = t.names[name] = self.live(value)
             if origin.name is None:
                 origin.name = name
+        if type(origin) is _Partial and origin.value is MISSING:
+            origin.value = t.local(name)
         t.labels[id(origin)] = name
         return origin
 
@@ -1006,6 +1066,11 @@ class Recording:
                 found.root, found.keys, found.owner = base.root or base, (*base.keys, key), owner
         elif type(owner) in (tuple, list) and type(key) is int and -len(owner) <= key < len(owner):
             found = self.live(owner[key])
+            if type(base) is Arg and type(owner) is tuple:
+                found = Arg(base.trace, base.key, owner[key])
+                found.root, found.omitted = base.root or base, base.omitted
+                found.indices = (*base.indices, key % len(owner))
+                return found
             if type(found) is Live and type(owner) is tuple and base.owner is not None:
                 found.root, found.keys, found.owner = base.root, base.keys, base.owner
                 found.original = base.original
@@ -1015,14 +1080,19 @@ class Recording:
         return found
 
     def pure(self, t, callee, args):
-        """min and max pass the chosen operand through. A listed math function joins the calculation."""
+        """Keep every operand, including limits that only become active during an edit."""
         function = callee.value if isinstance(callee, Live) else None
+        if any(arg is None or type(arg.value) not in _NUMBER for arg in args):
+            return _Partial(args) if function is min or function is max else None
+        if function is float and len(args) == 1:
+            return args[0]
+        if function is int or function is round:
+            return _Partial(args)
         if type(function) is not BuiltinFunctionType:
             return None
-        if any(arg is None or type(arg.value) not in _NUMBER for arg in args):
-            return None
-        if function is min or function is max:
-            return function(args, key=lambda arg: arg.value) if len(args) > 1 else None
+        if (function is min or function is max) and len(args) > 1:
+            return Calc(function.__name__, tuple(args), tuple(t.labels.get(id(arg)) for arg in args),
+                        function(arg.value for arg in args))
         if function in MATH and len(args) == 1:
             try:
                 value = function(args[0].value)

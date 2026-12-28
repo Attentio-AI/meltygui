@@ -104,6 +104,26 @@ as written, even if it mixes manual positions, conditional calls and a
 field that takes all the space before its button runs. The style author
 can choose either visual order without rewriting the view.
 
+### Keep the inputs available
+
+In Danger Mode the person dragging a control is designing the program.
+Silently hiding useful inputs because changing them might be risky is
+**behavioral misalignment and a violation of Melty’s design principles**.
+This includes “safety first” choices that discard a constant, a default,
+a helper argument or a limit before the person can use it.
+
+Take `width = max(64, requested)`. At 90 pixels the derivative with
+respect to 64 is zero. Drag through 64 and that same number becomes
+the one you need. Keep both inputs throughout the gesture. The same
+applies to an inline radius, a shared scale and a parameter the caller
+left out. Moving a calculation into a helper should preserve the edit.
+
+Discover what contributed to the drawing first. Then ask what slope
+is known and where a change can go. A missing derivative, a zero slope
+and a measurement with no writable owner are three different answers.
+Keep the value visible when only part of that information is available.
+Let the person steer the edit through the inputs Melty can reach.
+
 ### Inspect a drawing while it runs
 
 Try [Live callers](../examples/live_callers.py). Right-click either bar,

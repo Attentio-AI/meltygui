@@ -51,11 +51,14 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.core.rendering.keyed import KeyPath, Keyed, LiveKeys, keyed
+from meltygui.core.rendering.keyed import Keyed, KeyPath, LiveKeys, keyed
 from meltygui.core.styling.relative_style import perimeter
+from meltygui.model.source_binding_model import Bindings
 from meltygui.view.common.class_view import draw_class, fields
 from meltygui.view.common.function_locals_view import coded, draw_function_locals
-from meltygui.view.common.value_view import PAD, ROW as FIELD, SLATE, box_row, look, row as field
+from meltygui.view.common.value_view import PAD, SLATE, box_row, look
+from meltygui.view.common.value_view import ROW as FIELD
+from meltygui.view.common.value_view import row as field
 
 GAP = 2.                         # space above and below a row's value
 ROW = FIELD + 2. * GAP           # what `pitch()` is at the UI font (18): a body asks `pitch()`, which follows the font
@@ -114,8 +117,8 @@ class Node:
     and the rows it shows (`rows`, its own row excluded). `order` and `starts` are the open entries
     and the row each one stands at, for `entry`. `path` is its keys from the top, `name` the same as
     the prefix of its rows' view identities. `keyed` is how the dict is read and written."""
-    __slots__ = ('value', 'keyed', 'keys', 'open', 'order', 'starts', 'rows', 'path', 'name', 'depth',
-                 'deepest', 'parent', 'inherited', 'writable', 'live')
+    __slots__ = ('deepest', 'depth', 'inherited', 'keyed', 'keys', 'live', 'name', 'open', 'order',
+                 'parent', 'path', 'rows', 'starts', 'value', 'writable')
 
     def __init__(self, value, path, name, parent):
         self.keyed = fields(value) if isinstance(value, type) else coded(value) or keyed(value.__class__)
@@ -447,9 +450,13 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.add_text(x + left + arrow, y + text_y, table.text, label)
         draw_list.pop_clip_rect()
         # (The identity as it always was, with the keys that lead to the value: keyed.py, KeyPath.)
+        writable = editable and node.writable
+        if writable and isinstance(input_value, Bindings):
+            path = node.path + (key,)
+            writable = input_value._editable(path[0], path[1:])
         edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row * line + GAP, width=wide, height=tall,
-                             **({} if editable and node.writable else LOCKED))
-        if edited and editable and node.writable:
+                             **({} if writable else LOCKED))
+        if edited and writable:
             node.put(key, value)
             changed = True
     if save_flips:

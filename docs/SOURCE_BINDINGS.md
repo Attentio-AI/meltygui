@@ -67,7 +67,7 @@ A plain dictionary supplied as runtime state, such as `mixer(Mixer.levels)` with
 
 A read such as `size = Theme.Editor.width` can expose both `size` and `Theme.Editor.width`. Editing either changes the live class. Its [save policy](APPS.md#where-state-lives) controls persistence. A replacement class with the same value cannot take over an existing edit.
 
-A standalone `derivatives()` call follows straight-line arithmetic, tuples and direct calls in Python bytecode. Without a recording it cannot recover a class owner across a completed helper call or a potentially mutating write. It omits that earlier setting while keeping fresh reads and independent inputs. It can also omit calculations after a branch. While a file loads, some or all rows can be absent.
+A standalone `derivatives()` call follows straight-line arithmetic, numeric module values, tuples and direct calls in Python bytecode, including the built-in `min` and `max`. Without a recording it cannot recover a class owner across a completed helper call or a potentially mutating write. It omits that earlier setting while keeping fresh reads and independent inputs. It can also omit calculations after a branch. While a file loads, some or all rows can be absent.
 
 ## Inspecting a drawing
 
@@ -75,7 +75,21 @@ On Python 3.12 and later, [right-click inspection](GUI_VIEW_GUIDE.md#right-click
 
 Right-click a vertical scope guide in `draw_editor` to edit `scope_guide_alpha` and `scope_guide_thickness` on `Toggles.TextEditor`. Clicking a tinted definition's background or the highlight behind a use can reach `def_block_alpha` or `def_symbol_alpha`. These edits change the editor's appearance for this run and leave the displayed document alone.
 
-Unsupported operations can leave fields unavailable or keep an operand fixed at its observed value. The popup can open with no editable rows. A result edit follows the inputs of the recorded calculation. The next execution can take a different branch.
+Inspect includes numbers passed directly to the drawing. For example, in
+`add_rect_filled(12., 14., 130., 45., (.2, .5, .8), 6.)` you can edit
+`rounding`, either corner and the color tuple `col`. Inside calculations,
+unnamed numbers use their source line and column, such as `@21:19`.
+Named inputs keep their names. Ordinary Python helpers contribute their
+arguments, defaults and calculations during the drawing pass.
+
+The recorded calculation keeps the operands of `min` and `max` and
+the exponent in `gain ** power`. A drag can cross a limit. The solver
+tries individual inputs first, then a combined step if needed. A
+measurement without a writable owner remains visible and contributes
+to the calculation. Unsupported native operations can still leave
+parts of an expression unknown. An omitted view value with local
+state can be edited there. A module number is edited in its live
+namespace. Existing class and dictionary persistence policies apply.
 
 ## Explicit bindings
 
@@ -105,9 +119,9 @@ The solver evaluates only the arithmetic in each `Expression`. Keep drawing and 
 
 - `Source(document, "color")` binds a numeric field or tuple through the native tree. A tuple of keys follows a path. For example, `Source(document, ("color", 0))` binds red and `Source(document, ("app", "locals", "point", -1))` binds the final coordinate. References expose `.value` and `.code`.
 - `Source(code, start, end, value)` binds an inline literal in a code object or document. Each endpoint is a pair of one-based line and zero-based UTF-8 byte column. The end is exclusive. For `gain = 0.5` on line 1, use `Source(document, (1, 7), (1, 10), 0.5)`. Include the sign when binding a negative number.
-- `Expression(function, **inputs)` binds named references or nested expressions. The calculation must be pure. The small scalar evaluator supports addition, subtraction, multiplication, division and fixed powers. `width(gain=1.0)` tries an input without writing. `width.gradient` gives the partials by immediate argument. `width.evaluate({scale: 200.0, gain: 0.5})` returns the value and gradient by distinct origin.
+- `Expression(function, **inputs)` binds named references or nested expressions. The calculation must be pure. The small scalar evaluator supports addition, subtraction, multiplication, division and powers with variable exponents. For a positive base it differentiates both operands. An undefined real slope is reported as NaN. `width(gain=1.0)` tries an input without writing. `width.gradient` gives the partials by immediate argument. `width.evaluate({scale: 200.0, gain: 0.5})` returns the value and gradient by distinct origin.
 - `Source(fields)` exposes values by key and attribute. Use item access for keys such as `items` that name mapping methods. Aliases share the original literal. A direct edit changes only that literal.
-- Scalar result assignment first tries one input at a time, deepest nested expression first. Ties follow keyword insertion order, so the example tries gain first. The default uses Newton steps. `optimizer=Adam` lets all inputs move together. Adam’s step size scales with each starting magnitude, using a minimum scale of one. The moments last for one assignment.
+- Scalar result assignment first tries one input at a time, deepest nested expression first. Ties follow keyword insertion order, so the example tries gain first. If no single input can reach the target, a combined attempt can move through a clamp. The default uses Newton steps. `optimizer=Adam` lets all inputs move together. Adam’s step size scales with each starting magnitude, using a minimum scale of one. The moments last for one assignment.
 
 ## Boundaries
 

@@ -15,9 +15,20 @@ from weakref import WeakValueDictionary
 from meltygui import Expression, Source
 from meltygui.core.rendering.gui_prototype import ABSENT, _window
 from meltygui.core.runtime import dispatch
-from meltygui.model.origin_model import MATH, Arg, Calc, Live, Pack, Site, recorded
+from meltygui.model.origin_model import (
+    MATH,
+    Arg,
+    Calc,
+    Live,
+    Pack,
+    Site,
+    _Partial,
+    _same,
+    recorded,
+)
 from meltygui.model.source_binding_model import (
     _arguments,
+    _AttributeRef,
     _branch,
     _ClassRef,
     _ItemRef,
@@ -28,12 +39,13 @@ from meltygui.model.source_binding_model import (
     _unpack_line,
     literal,
 )
-from meltygui.model.source_expression_model import _Dual
+from meltygui.model.source_expression_model import _Dual, _extreme, _Observed
 from meltygui.model.source_file_model import File, opened
 from meltygui.model.tree_model import keys_of
 
 _document = lru_cache(maxsize=128)(opened)
 _view_sites = WeakValueDictionary()
+_MEASURED = object()  # One assignment with a known result, e.g. native text measurement.
 
 
 class _Literal(NamedTuple):
@@ -73,14 +85,6 @@ def _parts(term):
     return tuple(_Literal((*term.site, i), (), value) if type(value) in (int, float)
                  else _Keys(value, (*term.site, i)) if type(value) is tuple else None
                  for i, value in enumerate(term.value))
-
-
-def _same(a, b):
-    if type(a) is not type(b):
-        return False
-    if type(a) is tuple:
-        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
-    return a == b
 
 
 @lru_cache(maxsize=128)
@@ -141,12 +145,13 @@ class _Calculation(NamedTuple):
     run: Callable
     inputs: dict
     syntax: tuple
+    limits: frozenset
 
     def __call__(self, **values):
         return self.run(values)
 
 
-_BINARY = {'+': operator.add, '-': operator.sub, '*': operator.mul, '/': operator.truediv}
+_BINARY = {'+': operator.add, '-': operator.sub, '*': operator.mul, '/': operator.truediv, '**': operator.pow}
 
 
 def _combine(symbol, *operands):
@@ -167,15 +172,18 @@ def _combine(symbol, *operands):
         inputs[key] = term
         return operator.itemgetter(key)
 
+    limits = frozenset().union(*(o.limits for o in operands if isinstance(o, _Calculation)))
+    if symbol in ('min', 'max'):
+        parts = [read(o) for o in operands]
+        choose = min if symbol == 'min' else max
+        return _Calculation(lambda values: _extreme(choose, *(part(values) for part in parts)),
+                            inputs, syntax, limits | {symbol})
     left = read(operands[0])
     if len(operands) == 1:
-        return _Calculation(lambda values: -left(values), inputs, syntax)
-    if symbol == '**':
-        power = operands[1].value
-        return _Calculation(lambda values: left(values) ** power, inputs, syntax)
+        return _Calculation(lambda values: -left(values), inputs, syntax, limits)
     right = read(operands[1])
     function = _BINARY[symbol]
-    return _Calculation(lambda values: function(left(values), right(values)), inputs, syntax)
+    return _Calculation(lambda values: function(left(values), right(values)), inputs, syntax, limits)
 
 
 def _mapping(stack, count, constant):
@@ -221,7 +229,10 @@ def _plan(code, here):
         assigned.add(name)
         term = stack.pop() if stack else None
         if stores is not None:
-            stores[name] = None if name in stores or name in params else term
+            if name in stores or name in params:
+                stores[name] = None
+            else:
+                stores[name] = _MEASURED if term is None else term
 
     keywords = ()
     call = None
@@ -283,7 +294,7 @@ def _plan(code, here):
         elif op == 'BINARY_OP' and len(stack) >= 2:
             b, a = stack.pop(), stack.pop()
             symbol = inst.argrepr
-            if symbol in _BINARY or (symbol == '**' and isinstance(b, _Literal) and abs(b.value) <= 64):
+            if symbol in _BINARY:
                 stack.append(_combine(symbol, a, b))
             else:
                 stack.append(None)
@@ -302,7 +313,10 @@ def _plan(code, here):
                 del stack[start - 1:]
             else:
                 stack.clear()
-            stack.append(None)  # Never replay a call to discover its result.
+            if call and call[0] in ('min', 'max') and not keywords and arg >= 2:
+                stack.append(_combine(call[0], *call[1]))
+            else:
+                stack.append(None)  # Never replay a call to discover its result.
             keywords = ()
         elif op not in ('PRECALL', 'PUSH_NULL', 'UNARY_POSITIVE', 'EXTENDED_ARG', 'NOP'):
             stack.clear()
@@ -349,6 +363,18 @@ def _operands(syntax, text):
             value = _numeric_text(text[low:high])
             spans[term] = (low, high, value)
             return True
+        if term[0] in ('min', 'max') and parts[0].string == term[0]:
+            if len(parts) < 4 or parts[1].string != '(' or parts[-1].string != ')':
+                return False
+            args, depth, start = [], 0, 2
+            for i, token in enumerate(parts[2:-1], 2):
+                if token.string == ',' and not depth:
+                    args.append(parts[start:i])
+                    start = i + 1
+                depth += int(token.string in ('(', '[')) - int(token.string in (')', ']'))
+            if start < len(parts) - 1:
+                args.append(parts[start:-1])
+            return len(args) == len(term) - 1 and all(match(arg, tokens) for arg, tokens in zip(term[1:], args))
         # Look for the outermost operation, respecting parentheses, signs
         # and right-associative powers. Never evaluate text from the file.
         depth, split, rank, unary = 0, None, 10, True
@@ -530,12 +556,7 @@ class _Scope:
     @staticmethod
     def match(term, offset, text):
         syntax = term.syntax if isinstance(term, _Calculation) else term
-        spans = _operands(syntax, text)
-        if isinstance(term, _Calculation):
-            for operand, (_, _, number) in spans.items():
-                if operand not in term.inputs.values() and number != operand.value:
-                    raise ValueError('The fixed exponent changed')
-        return offset, spans
+        return offset, _operands(syntax, text)
 
     def literal(self, term, path=None, location=None):
         doc, _ = self.source()
@@ -755,6 +776,13 @@ class _Scope:
         if isinstance(term, str):
             if '.' in term:
                 return self.setting(term)
+            if term not in self.locals and term in self.frame.f_globals:
+                namespace = self.frame.f_globals
+                value = namespace[term]
+                if type(value) in (int, float, tuple):
+                    if term not in self.fields:
+                        self.fields[term] = _runtime(_ItemRef(namespace, (term,), namespace), value)
+                    return self.fields[term], value
             return self.named(term), self.locals.get(term)
         if isinstance(term, _Item):
             field, value = self.item(term)
@@ -764,12 +792,18 @@ class _Scope:
         if isinstance(term, _Literal):
             return self.literal(term, location=location), term.value
         if isinstance(term, _Calculation):
+            for name in term.limits:
+                fn = self.locals.get(name, self.frame.f_globals.get(name, self.frame.f_builtins.get(name)))
+                if fn is not (min if name == 'min' else max):
+                    return None, None
             inputs, values = {}, {}
             for key, item in term.inputs.items():
                 if isinstance(item, _Literal):
                     inputs[key], values[key] = self.literal(item, location=location), item.value
                 else:
                     inputs[key], values[key] = self.bind(item)
+                if inputs[key] is None and type(values[key]) in (int, float) and self.stores.get(key) is _MEASURED:
+                    inputs[key] = _Observed(values[key])
                 if inputs[key] is None or isinstance(inputs[key], _Tuple):
                     return None, None
             return Expression(term, **inputs), term.run(values)
@@ -811,12 +845,12 @@ _SLOPES = {function.__name__: (function, slope) for function, slope in MATH.item
 
 
 class _Origins:
-    """Bind recorded origins to Source: one field per literal occurrence, live entry
-    and stored calculation. An operand without a field stays a constant of the calculation."""
+    """Bind the recorded operands and preserve observations without writable owners."""
 
     def __init__(self):
         self.fields, self.rows, self.items = {}, {}, {}
         self.scopes, self.revisions = {}, {}
+        self.extra = {}
 
     @staticmethod
     def key(origin):
@@ -838,15 +872,32 @@ class _Origins:
                 pass  # Missing, still loading or no longer the calculation Python ran.
         return self.fields[key]
 
+    def operand(self, origin, label=None):
+        """Keep measured numbers in the graph even if their owners cannot take edits."""
+        field = self.bind(origin)
+        if field is None and origin is not None and type(origin.value) in (int, float):
+            field = self.fields[self.key(origin)] = _Observed(origin.value)
+        if field is not None and self.extra.get(field) in (None, '@'):
+            self.extra[field] = label or origin.name or self.label(origin)
+        return field
+
     def field(self, origin):
         kind = type(origin)
         if kind is Site:
             return self.site(origin)
         if kind is Calc:
             return self.expression(origin)
+        if kind is _Partial:
+            for part in origin.operands:
+                self.operand(part)
+            return None
         if kind is Pack:
             parts = [self.bind(part) for part in origin.parts]
-            return _Tuple(parts) if parts and None not in parts else None
+            if None in parts:
+                for part in origin.parts:
+                    self.operand(part)
+                return None
+            return _Tuple(parts) if parts else None
         if kind is Arg:
             return self.received(origin)
         if kind is Live and origin.owner is not None:
@@ -896,25 +947,49 @@ class _Origins:
 
     def received(self, origin):
         trace = origin.trace
-        if trace.frame.f_back is None:
-            return None
+        if origin.indices:
+            field = self.bind(origin.root)
+            return _component(field, origin.root.value, origin.indices)[0]
         scope = self.scopes.get(trace)
         if scope is None:
             scope = self.scopes[trace] = _Scope(trace.frame)
-        field, original = scope.received(origin.key, origin.value)
-        return field if _same(original, origin.value) else None
+        name, value = origin.key, origin.value
+        # Returned helpers have lost f_back. The recorder saw which arguments they received.
+        try:
+            if origin.omitted:
+                _, path = scope.source()
+                return scope.literal(_Literal((), (), value), (*path[:-1], 'parameters', name))
+            field, original = scope.received(name, value)
+            if field is not None and _same(original, value):
+                return field
+        except (LookupError, TypeError, ValueError):
+            pass
+        window = _window.get()
+        if window is not None:
+            cache = window.cache
+            for node in reversed(cache.stack):
+                if dispatch.code(cache.records[node][2]) is trace.code:
+                    first, arguments = cache.invocations[node]
+                    if name not in arguments and (name != trace.code.co_varnames[0] or first is ABSENT):
+                        state = cache.states[node]
+                        return _runtime(_AttributeRef(state, name, value), value)
+                    break
+        return None
 
     def item(self, origin):
         owner, key = origin.owner, origin.keys[-1]
         identity = id(owner), key, id(origin.original)
         entry = self.items.get(identity)
         if entry is None:
-            kind = _ClassRef if type(owner) is type else _ItemRef
-            ref = kind(origin.root.value, origin.keys, owner)
+            if type(owner) in (type, dict):
+                kind = _ClassRef if type(owner) is type else _ItemRef
+                ref = kind(origin.root.value, origin.keys, owner)
+            else:
+                ref = _AttributeRef(owner, key, origin.original)
             if origin.original is not None and ref.original is not origin.original:
                 return None
             entry = self.items[identity] = _runtime(ref, ref.original)
-            if type(owner) is type or origin.root.name:
+            if type(owner) is type or origin.root.name or origin.name:
                 self.rows[self.item_label(origin)] = entry
         for index in origin.indices:
             if not isinstance(entry, _Tuple):
@@ -927,25 +1002,29 @@ class _Origins:
         if type(origin.owner) is type:
             name = origin.owner.__qualname__.rpartition('<locals>.')[2]
             return f'{name}.{origin.keys[-1]}'
+        if type(origin.owner) is not dict or not origin.root.name:
+            return str(origin.keys[-1])
         return _Item(origin.root.name, origin.keys).label
 
-    def drawn(self, origin):
-        """A class field can reach the draw call without ever getting a local name."""
-        if type(origin) is Live and type(origin.owner) is type:
-            self.bind(origin)
-        elif type(origin) is Calc and origin.name is None:
-            for operand in origin.operands:
-                self.drawn(operand)
-        elif type(origin) is Pack and origin.name is None:
-            for part in origin.parts:
-                self.drawn(part)
+    def drawn(self, origin, name):
+        if origin is None:
+            return
+        field = self.operand(origin, origin.name or name)
+        if field is None and isinstance(origin, Pack):
+            for i, part in enumerate(origin.parts):
+                self.drawn(part, f'{name}[{i}]')
 
     def label(self, origin):
         if type(origin) is Site:
             return f'@{origin.start[0]}:{origin.start[1]}' + ''.join(f'[{i}]' for i in origin.indices)
         if isinstance(origin, Live) and origin.owner is not None and (type(origin.owner) is type or origin.root.name):
             return self.item_label(origin) + ''.join(f'[{i}]' for i in origin.indices)
-        return origin.name or '@'
+        if origin.name:
+            return origin.name
+        if isinstance(origin, Calc):
+            return {'*': 'product', '/': 'quotient', '+': 'sum', '-': 'difference', '**': 'power'}.get(
+                origin.symbol, origin.symbol)
+        return '@'
 
     def expression(self, origin):
         inputs = {}
@@ -953,10 +1032,10 @@ class _Origins:
         def build(node, label, top=False):
             if type(node) is Calc and (top or node.name is None):
                 symbol = node.symbol
-                if symbol == '**':
-                    base, power = build(node.operands[0], node.labels[0]), node.operands[1].value
-                    return lambda values: base(values) ** power
                 parts = [build(*pair) for pair in zip(node.operands, node.labels)]
+                if symbol in ('min', 'max'):
+                    choose = min if symbol == 'min' else max
+                    return lambda values: _extreme(choose, *(part(values) for part in parts))
                 if symbol in _BINARY:
                     function, (a, b) = _BINARY[symbol], parts
                     return lambda values: function(a(values), b(values))
@@ -971,10 +1050,7 @@ class _Origins:
                         return x._combine(0, function(x.value), slope(x.value), 0)
                     return function(x)
                 return unary
-            field = self.bind(node)
-            if field is None or isinstance(field, _Tuple):
-                value = node.value
-                return lambda values: value
+            field = self.operand(node, label)
             key = name = label or self.label(node)
             index = 1
             while key in inputs and inputs[key] is not field:
@@ -993,7 +1069,7 @@ def _recorded(trace):
     fields, placed = {}, set()
 
     def add(owner, name, field):
-        if field is None or (owner, name) in placed:
+        if field is None or (owner != 'input' and (owner, name) in placed):
             return
         placed.add((owner, name))
         if name in fields:
@@ -1022,8 +1098,11 @@ def _recorded(trace):
                 add(owner, name, origins.fields.get(origins.key(origin)))
         if scope is trace:
             if trace.call and trace.recording.site == (trace.code, trace.call[0]):
-                for arg in (*trace.call[2], *trace.call[3].values()):
-                    origins.drawn(arg)
+                parameters = trace.recording.parameters
+                for i, arg in enumerate(trace.call[2]):
+                    origins.drawn(arg, parameters[i] if i < len(parameters) else f'arg{i + 1}')
+                for name, arg in trace.call[3].items():
+                    origins.drawn(arg, name)
             names = [f.keys[-1] for f in origins.rows.values() if isinstance(f, _ClassRef)]
             for label, field in origins.rows.items():
                 if trace.recording.site and isinstance(field, _ClassRef):
@@ -1043,6 +1122,11 @@ def _recorded(trace):
                 for name, field in scope.fields.items():
                     add(scope.code.co_name, name, field)
             scope = scope.caller
+    shown = set(fields.values())
+    for field, label in origins.extra.items():
+        if field not in shown:
+            add('input', 'component' if label == '@' else label, field)
+            shown.add(field)
     result = Source(fields)
     object.__setattr__(result, '_revisions', revisions)
     return result
@@ -1080,6 +1164,16 @@ def _derivatives(frame):
                     index += 1
             fields[name] = field
         scope = scope.caller
+    for field in tuple(fields.values()):
+        if isinstance(field, Expression):
+            for name, operand in field.inputs.items():
+                if name.startswith('@') or isinstance(operand, _Observed):
+                    key = name
+                    index = 1
+                    while key in fields and fields[key] is not operand:
+                        key = f'{name}#{index}'
+                        index += 1
+                    fields[key] = operand
     result = Source(fields)
     object.__setattr__(result, '_revisions', revisions)
     return result

@@ -40,14 +40,15 @@ def test_draw_any_in_decorated_view_keeps_the_callers_inputs(tmp_path, floating)
             file.land()
             host.frame()
         first = frames[-1]
-        assert first == {
+        assert {k: v for k, v in first.items() if not k.startswith('@')} == {
             'scaler_one': 2.7555, 'scaler_two': 3.1283064288,
             'factor_one': 102.01 * 2.7555, 'factor_two': 198.950103 * 3.1283064288,
             'some_value': 2.7555, 'some_value_two': 3.1283064288,
         }
         cache = host.cache
         rows = [node for node, record in cache.records.items() if record[2].__name__ == 'draw_float']
-        assert len(rows) == 6
+        assert len(rows) == 8
+        assert [v for k, v in first.items() if k.startswith('@')] == [102.01, 198.950103]
         x, y = cache.position(rows[list(first).index('scaler_one')])
         host.frame((x + 40, y + 8), True)
         for dx in (20, 40):
@@ -98,7 +99,7 @@ def test_window_default_and_shadowed_names_stay_editable(tmp_path, cached, float
     host = Host(app, width=640., height=300.)
     try:
         first = frames[-1]
-        assert first == {
+        assert {k: v for k, v in first.items() if not k.startswith('@')} == {
             'some_input': 116.2914,
             'factor_one': 116.2914 * 116.2914,
             'factor_two': 358.582317868431 * 116.2914,
