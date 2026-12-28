@@ -92,6 +92,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-28** — An unresolved step in a drawing makes only its
+  possible inputs uncertain. A confirmed use of the same input takes
+  precedence. On empty space, show which inputs the view read this run.
+  This clarifies the input metadata decision below and supersedes
+  marking all unmatched rows **Unknown** after one missing step.
 - **2026-12-27** — Label unused inputs and uncertain dependencies in
   Inspect without hiding them or changing how they edit. Usage belongs
   to the selected drawing, including the conditions controlling it.

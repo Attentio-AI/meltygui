@@ -711,15 +711,24 @@ class _Dependencies:
 
     def __init__(self, *, complete=True):
         self.outputs = {}
+        self.uncertain = set()
         self.complete = complete
 
     def add(self, key, output):
-        self.outputs.setdefault(key, {})[output] = None
+        if output is None:
+            if key in self.uncertain:
+                return False
+            self.uncertain.add(key)
+        else:
+            targets = self.outputs.setdefault(key, {})
+            if output in targets:
+                return False
+            targets[output] = None
+        return True
 
     def follow(self, field, output):
-        if output in self.outputs.get(field, ()):
+        if not self.add(field, output):
             return
-        self.add(field, output)
         if isinstance(field, Expression):
             for part in field.inputs.values():
                 self.follow(part, output)
@@ -732,10 +741,13 @@ class _Dependencies:
             self.add((id(field.owner), field.keys[-1]), output)
 
     def metadata(self, field, owner):
-        targets = self.outputs.get(field, ()) or self.outputs.get(getattr(field, 'access', None), ())
+        access = getattr(field, 'access', None)
+        targets = self.outputs.get(field, ()) or self.outputs.get(access, ())
+        uncertain = not self.complete or field in self.uncertain or access in self.uncertain
         if not targets and isinstance(field, _Tuple):
             targets = dict.fromkeys(name for part in field.parts for name in self.outputs.get(part, ()))
-        usage = 'used' if targets else 'unused' if self.complete else 'unknown'
+            uncertain |= any(part in self.uncertain for part in field.parts)
+        usage = 'used' if targets else 'unknown' if uncertain else 'unused'
         return Metadata(owner, usage, tuple(targets))
 
 

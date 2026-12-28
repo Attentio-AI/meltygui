@@ -68,17 +68,27 @@ class Calc(Origin):
         self.symbol, self.operands, self.labels = symbol, operands, labels
 
 
+class _Opaque(Origin):
+    """Inputs to an operation we cannot follow. Only a consumer of its result needs them."""
+    __slots__ = ('possible',)
+
+    def __init__(self, *possible):
+        super().__init__(MISSING)
+        self.possible = possible
+
+
 class _Partial(Origin):
     """Keep the known inputs of an operation that also depends on a native measurement."""
     __slots__ = ('operands',)
 
     def __init__(self, operands):
         super().__init__(MISSING)
-        operands = tuple(operands)
-        self.operands = tuple(arg for arg in operands if arg is not None and
-                              (type(arg.value) in _SCALARS or type(arg) is _Partial))
-        if len(self.operands) != len(operands):
-            self.links = (None,)
+        parts, links = [], []
+        for arg in operands:
+            if arg is not None:
+                target = parts if type(arg.value) in _SCALARS or type(arg) is _Partial else links
+                target.append(arg)
+        self.operands, self.links = tuple(parts), tuple(links)
 
 
 class Pack(Origin):
@@ -164,7 +174,8 @@ class _Guard(NamedTuple):
 class Trace:
     """One running frame: its shadow operand stack and the origin of each local."""
     __slots__ = ('call', 'caller', 'code', 'conditions', 'direct', 'done', 'entry', 'frame', 'fresh', 'globals', 'guards',
-                 'handlers', 'kw', 'labels', 'loop', 'names', 'pending', 'recording', 'result', 'stack', 'table', 'values')
+                 'handlers', 'kw', 'labels', 'loop', 'names', 'pending', 'reads', 'recording', 'result', 'stack',
+                 'table', 'values')
 
     def __init__(self, recording, frame, code):
         self.recording, self.frame, self.code = recording, frame, code
@@ -174,9 +185,20 @@ class Trace:
         self.loop = None
         self.stack, self.names, self.labels = [], {}, {}
         self.conditions, self.guards = {}, []
+        self.reads = {} if code is recording.view and recording.site is None else None
         self.entry = {}
         self.call, self.kw, self.pending = None, (), []
         self.result, self.done, self.caller, self.direct = None, False, None, False
+
+    def note_read(self, item, key):
+        """Keep each accessed slot even when a loop reuses its local name."""
+        if isinstance(item, Live):
+            if item.owner is not None:
+                key = id(item.owner), item.keys[-1]
+            elif item.access is not None:
+                key = item.access
+        if key is not None and item is not None and type(item) is not Map:
+            self.reads[key] = item
 
     def controls(self):
         for guard in self.guards:
@@ -196,7 +218,7 @@ class Trace:
 
     def origin(self, name):
         """Where the local `name` holds its value from, now."""
-        return self.recording.load(self, name)
+        return self.recording.load(self, name, reading=False)
 
     def local(self, name):
         # frame.f_locals copies every local on each read. One copy lasts until the next store.
@@ -346,7 +368,7 @@ def _load_attr(self, t, inst):
             origin.links = (base,)
         if inst.arg & 1:
             t.stack.append(None)
-        t.stack.append(origin)
+        t.stack.append(origin if origin is not None else _Opaque(base))
         return
     found = _attribute(base.value, inst.argval) if isinstance(base, Live) and base.value is not MISSING else MISSING
     origin = None if found is MISSING else Live(found)
@@ -385,7 +407,11 @@ def _load_attr(self, t, inst):
     elif inst.argval == 'append' and isinstance(base, Live) and type(base.value) is list:
         origin = Live(base.value)   # list.append: the stored object is read back after the call
         origin.bound = None
-    if type(origin) is Live and isinstance(base, Live) and not isinstance(base.value, (ModuleType, type)):
+    if origin is None:
+        # Attribute access requires the receiver even when the descriptor is opaque.
+        origin = _Opaque()
+        origin.links = (base,)
+    elif type(origin) is Live and isinstance(base, Live) and not isinstance(base.value, (ModuleType, type)):
         origin.links = (base,)
         origin.access = id(base.value), inst.argval
     if inst.arg & 1:
@@ -417,7 +443,7 @@ def _binary_op(self, t, inst):
 def _negative(self, t, inst):
     a = t.pop()
     if a is None or type(a.value) not in _NUMBER:
-        t.stack.append(None)
+        t.stack.append(_Opaque(a))
     else:
         t.stack.append(Calc('neg', (a,), (t.labels.get(id(a)),), -a.value))
 
@@ -480,7 +506,7 @@ def _call_ex(self, t, inst):
     if type(args) is Pack and type(kw) is Map:
         _invoke(self, t, inst, callee, args.parts, kw.parts)
     else:
-        t.stack.append(None)
+        t.stack.append(_Opaque(callee, args, kw))
 
 
 def _subscript(self, t, inst):
@@ -488,9 +514,10 @@ def _subscript(self, t, inst):
     found = self.entry(base, _constant_key(index))
     if found is not None:
         if type(found) is not Live or found.owner is None:
-            found = copy(found)
+            original, found = found, copy(found)
+            found.links = (original,)
         found.links += (index, base) if isinstance(base, Live) else (index,)
-    t.stack.append(found)
+    t.stack.append(found if found is not None else _Opaque(base, index))
 
 
 def _store_subscript(self, t, inst):
@@ -509,7 +536,8 @@ def _store_subscript(self, t, inst):
 def _unpack(self, t, inst):
     base = t.pop()
     for i in reversed(range(inst.arg)):
-        t.stack.append(self.entry(base, i))
+        part = self.entry(base, i)
+        t.stack.append(part if part is not None else _Opaque(base))
 
 
 def _copy(self, t, inst):
@@ -556,7 +584,8 @@ def _invoke(self, t, inst, callee, args, kw):
         if id(code) not in self.watching and function.__module__ not in (__name__, 'meltygui.model.derivatives_model'):
             self.arm((code,))
             self.helpers.add(id(code))
-    t.stack.append(None if kw else self.pure(t, callee, args))
+    result = None if kw else self.pure(t, callee, args)
+    t.stack.append(result if result is not None else _Opaque(callee, *args, *kw.values()))
 
 
 def _call_kw(self, t, inst):
@@ -607,7 +636,12 @@ def _joins(code):
 
 def _condition(self, t, inst):
     condition = t.pop()
-    t.guards.append(_Guard(inst.offset, _joins(t.code)[inst.offset], len(t.stack), condition))
+    depth = len(t.stack)
+    # In "left or right", right replaces the copy of left still on the stack.
+    following = t.table[inst.offset][2]
+    if depth and t.stack[-1] is condition and t.table[following][1].opname == 'POP_TOP':
+        depth -= 1
+    t.guards.append(_Guard(inst.offset, _joins(t.code)[inst.offset], depth, condition))
     parts = condition.operands if type(condition) is _Partial else (condition,)
     choices = tuple(p for p in parts if p is not None and type(p.value) in (bool, str))
     if choices:
@@ -874,7 +908,7 @@ class _Loop:
             if item is None:
                 item = recorder.live(value)
                 if type(item) is Live:
-                    item.links = (None,)
+                    item.links = (_Opaque(self.iterator.source),)
             row.names[key] = item
         for handler, inst, _ in self.steps:
             handler(recorder, row, inst)
@@ -1037,7 +1071,7 @@ class Recording:
             if guard.start < offset < guard.end:
                 break
             # A conditional expression leaves its chosen arm on the stack at the join.
-            if len(stack) > guard.depth:
+            if len(stack) > guard.depth and stack[-1] is not guard.condition:
                 stack[-1] = t.guarded(stack[-1])
             t.guards.pop()
         if offset in t.handlers:
@@ -1048,12 +1082,16 @@ class Recording:
             stack.clear()
         elif type(handler) is tuple:
             pops, pushes = handler
-            if pops:
+            if pops and pushes:
+                stack.extend([_Opaque(*t.take(pops))] * pushes)
+            elif pops:
                 del stack[max(0, len(stack) - pops):]
-            if pushes:
+            elif pushes:
                 stack.extend([None] * pushes)
         else:
             handler(self, t, inst)
+            if t.reads is not None and handler in (_load_attr, _load_global, _subscript):
+                t.note_read(stack[-1], (t.code, inst.offset) if handler is _subscript else None)
 
     def switch(self, frame, code):
         frames = self.frames
@@ -1097,6 +1135,8 @@ class Recording:
             definition = getattr(function, '__gui_definition__', None)
             if type(function) is FunctionType and dispatch.code(definition[0] if definition else function) is code:
                 t.caller, t.direct = caller, frame.f_back is back
+                if t.direct and caller.reads is not None:
+                    t.reads = caller.reads
                 given.update(zip(names[shift:], positional))
                 given.update((k, keywords[k]) for k in positional_names + keywords_only if k in keywords)
                 if extra:
@@ -1111,13 +1151,14 @@ class Recording:
                 origin.value = value
             if origin is not None and origin.value is MISSING and type(origin) in (Pack, Map):
                 self.note(value, origin)
-            if origin is None or not (origin.value is value or _same(origin.value, value)):
+            if origin is None or origin.value is MISSING or not (origin.value is value or _same(origin.value, value)):
                 origin = self.live(value)
                 if type(origin) is Live:
                     origin = Arg(t, name, value)
                     origin.omitted = t.direct and name not in given
                     if name in given:
-                        origin.links = (None,)
+                        source = given[name]
+                        origin.links = (source if type(source) is _Opaque else _Opaque(source),)
             if type(origin) is Live and origin.name is None:
                 origin.name = name
             t.names[name] = origin
@@ -1196,20 +1237,23 @@ class Recording:
                     pass
         t.pending.clear()
 
-    def load(self, t, name):
+    def load(self, t, name, *, reading=True):
         origin = t.names.get(name)
-        if origin is None:
+        if origin is None or type(origin) is _Opaque:
+            lost = origin
             value = t.local(name)
             if value is MISSING:
                 return None
             origin = t.names[name] = self.live(value)
-            if type(origin) is Live:
-                origin.links = (None,)
+            if type(origin) is Live and lost is not None:
+                origin.links = (lost,)
             if origin.name is None:
                 origin.name = name
         if type(origin) is _Partial and origin.value is MISSING:
             origin.value = t.local(name)
         t.labels[id(origin)] = name
+        if reading and t.reads is not None and t.code is self.view:
+            t.note_read(origin, (name, origin is t.entry.get(name)))
         return origin
 
     def store(self, t, name, origin):

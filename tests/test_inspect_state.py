@@ -478,7 +478,160 @@ def test_partial_trace_keeps_known_inputs(tmp_path):
         fields = inspect(host, 'app', 15, 20)
         assert fields.metadata('gain').usage == 'used'
         assert fields.metadata('value').usage == 'unknown'
+        assert fields.metadata('title').usage == 'unused'
         assert fields._editable('value')
+    finally:
+        host.close()
+
+
+def test_unknown_is_local_to_the_opaque_path(tmp_path):
+    path = tmp_path / 'mixed.py'
+    app = scene(path, """
+        import math
+        from meltygui import gui, imgui
+
+        @gui(width=480, height=260)
+        def app(gain=1., alpha=.5, title='other', spare=.5, levels=None):
+            draw = imgui.get_window_draw_list()
+            draw.add_text(10., 100., (.1, .4, .6), title)
+            x, y = imgui.get_cursor_screen_pos()
+            unused = math.floor(spare)
+            shade = math.floor(levels['color'] * 10.) / 10.
+            draw.add_rect_filled(x, y, x + gain * 100., y + 60., (.2, shade, .6, alpha))
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app, levels={'color': .5, 'other': .5})
+    try:
+        fields = inspect(host, 'app', 13, 20)
+        assert fields.metadata('gain').affects == ('lower_right_x',)
+        assert fields.metadata('alpha').usage == 'used'
+        assert fields.metadata('levels', 'color').usage == 'unknown'
+        assert fields.metadata('levels', 'other').usage == 'unused'
+        assert fields.metadata('title').usage == fields.metadata('spare').usage == 'unused'
+    finally:
+        host.close()
+
+
+def test_unsupported_intermediate_keeps_its_inputs(tmp_path):
+    path = tmp_path / 'aggregate.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        @gui(width=420, height=180)
+        def app(a=35., b=45., other=35.):
+            x = sum([a, b])
+            imgui.get_window_draw_list().add_rect_filled(0., 0., x, 60., (.1, .2, .3))
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 10, 15)
+        assert fields.metadata('a').usage == fields.metadata('b').usage == 'unknown'
+        assert fields.metadata('other').usage == 'unused'
+    finally:
+        host.close()
+
+
+def test_used_path_wins_over_uncertain_path(tmp_path):
+    path = tmp_path / 'paths.py'
+    app = scene(path, """
+        from math import floor
+        from meltygui import gui, imgui
+
+        @gui(width=420, height=180)
+        def app(gain=70., spare=70., tie=70.):
+            edge = floor(gain + tie)
+            imgui.get_window_draw_list().add_rect_filled(0., 0., edge, gain, (.1, .2, .3))
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 10, 15)
+        assert fields.metadata('gain').usage == 'used'
+        assert fields.metadata('gain').affects == ('lower_right_y',)
+        assert fields.metadata('tie').usage == 'unknown'
+        assert fields.metadata('spare').usage == 'unused'
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('visible', [True, False])
+def test_view_background_reports_this_runs_reads(tmp_path, visible):
+    path = tmp_path / 'background.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        def paint(draw, settings):
+            draw.add_text(20., 85., (.2, .3, .4), settings['caption'])
+
+        @gui(width=490, height=290)
+        def app(settings, visible=True, gain=.5, spare=.5, empty=None):
+            draw = imgui.get_window_draw_list()
+            if visible:
+                width = 200. * gain
+                draw.add_rect_filled(0., 0., width, 50., (.2, .3, .4))
+                paint(draw, settings)
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app, settings={'caption': 'A', 'other': 'A'}, visible=visible)
+    try:
+        fields = inspect(host, 'app', 310, 130)
+        selected = 'used' if visible else 'unused'
+        assert fields.metadata('visible').usage == 'used'
+        assert fields.metadata('gain').usage == fields.metadata('settings').usage == selected
+        assert fields.metadata('settings', 'caption').usage == selected
+        assert fields.metadata('settings', 'other').usage == 'unused'
+        assert fields.metadata('spare').usage == fields.metadata('empty').usage == 'unused'
+        if visible:
+            assert fields.metadata('width').usage == 'used'
+        fields.spare = .8
+        flush()
+        assert 'spare=0.8' in path.read_text()
+    finally:
+        host.close()
+
+
+def test_background_keeps_earlier_entries_and_live_state(tmp_path):
+    path = tmp_path / 'loop.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        @gui(width=490, height=270)
+        def app(ticks, draw_state=None, **options):
+            draw = imgui.get_window_draw_list()
+            draw_state.dy = 12.
+            for x in ticks:
+                draw.add_line(x, draw_state.dy, x, options['end'], (.1, .4, .9))
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app, ticks=[25., 50., 75.], end=100., other=100.)
+    try:
+        fields = inspect(host, 'app', 320, 130)
+        assert [fields.metadata('ticks', i).usage for i in range(3)] == ['used'] * 3
+        assert fields.local.metadata('dy').usage == 'used'
+        assert fields.metadata('end').usage == 'used'
+        assert fields.metadata('other').usage == 'unused'
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('control', ['draw_bool', 'draw_float'])
+def test_control_fill_keeps_known_inputs(control):
+    from meltygui import gui
+    from meltygui.rust import draw_bool, draw_float
+
+    @gui(width=470, height=260)
+    def app():
+        draw_bool(True, width=150, height=38)
+        draw_float(3., width=150, height=38)
+
+    host = Host(app)
+    try:
+        fields = inspect(host, control, 4, 8)
+        if control == 'draw_bool':
+            assert fields.metadata('input_value').usage == 'used'
+        assert fields.metadata('fill').usage == 'used'
+        assert fields.metadata('draw_list').usage == 'used'
     finally:
         host.close()
 

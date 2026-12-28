@@ -152,6 +152,16 @@ means Inspect couldn’t establish whether the input contributed. Inputs
 that contributed have no label. Edit any of them as usual. For example,
 an inactive bound of `min` is still used even when its slope is zero.
 
+An operation Inspect can’t follow leaves only its possible inputs
+uncertain. In `width = math.floor(offset) + gain`, Inspect can still
+trace `gain` and mark an unrelated title **Unused**. If the drawing
+also reads `offset` directly, that confirmed use wins.
+
+Right-click empty space to inspect the view as a whole. Usage then
+reflects what the view read during this run, including nested fields
+and individual entries read in loops. A branch that didn’t run adds
+no reads.
+
 A custom inspector receives the same `Bindings`. Metadata stays separate
 from the value and the editable keys.
 
@@ -168,7 +178,9 @@ fields.metadata("meter", "ticks", 1)
 returned to its caller for editing is `caller`. Other bindings are
 `calculation` or `observation`. `affects` names the drawing arguments
 reached by the input. `visibility` denotes a condition controlling the
-selected call. An empty tuple can mean the trace was incomplete. Check
+selected call, `receiver` is the object the drawing method ran on, and
+`view` indicates a read during a background inspection. An empty
+tuple can mean the trace was incomplete. Check
 `usage` to distinguish those cases.
 
 For `fields = derivatives()` without a picked drawing, usage defaults

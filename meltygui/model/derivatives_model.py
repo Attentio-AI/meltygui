@@ -23,10 +23,12 @@ from meltygui.model.origin_model import (
     Arg,
     Calc,
     Live,
+    Map,
     Pack,
     Site,
     _attribute,
     _attribute_owner,
+    _Opaque,
     _Partial,
     _same,
     recorded,
@@ -1097,39 +1099,49 @@ class _Origins:
                 self.drawn(part, f'{name}[{i}]')
 
     def dependencies(self, trace):
-        """Walk only the selected arguments and the decisions controlling this call."""
+        """Trace one drawing back to its inputs, or report the reads of a whole view."""
         deps = _Dependencies()
-        if not self.outputs:
-            deps.complete = False
-            return deps
+        if trace.reads is not None:
+            self.outputs.extend((item, 'view') for item in trace.reads.values())
+        elif not self.outputs:
+            return _Dependencies(complete=False)
         while trace is not None:
             self.outputs.extend((guard, 'visibility') for guard in trace.controls())
             trace = trace.caller
-        for root, output in self.outputs:
-            pending, seen = [root], set()
-            while pending:
-                origin = pending.pop()
-                if origin is None:
-                    deps.complete = False
-                    continue
-                if origin in seen:
-                    continue
-                seen.add(origin)
-                field = self.fields.get(self.key(origin))
-                if field is not None:
-                    deps.follow(field, output)
-                pending.extend(origin.links)
-                if isinstance(origin, (Calc, _Partial)):
-                    pending.extend(origin.operands)
-                elif isinstance(origin, Pack):
-                    pending.extend(origin.parts)
-                elif isinstance(origin, Live):
-                    if origin.access is not None:
-                        deps.add(origin.access, output)
-                    if origin.owner is not None:
-                        deps.add((id(origin.owner), origin.keys[-1]), output)
-                    if origin.root is not None:
-                        pending.append(origin.root)
+        pending = list(reversed(self.outputs))
+        seen = set()
+        while pending:
+            origin, output = pending.pop()
+            if origin is None or (origin, output) in seen:
+                continue
+            seen.add((origin, output))
+            field = self.fields.get(self.key(origin))
+            if field is not None:
+                deps.follow(field, output)
+            pending.extend((link, output) for link in origin.links)
+            if isinstance(origin, _Opaque):
+                pending.extend((part, None) for part in origin.possible)
+            elif isinstance(origin, (Calc, _Partial)):
+                pending.extend((part, output) for part in origin.operands)
+            elif isinstance(origin, Pack):
+                pending.extend((part, output) for part in origin.parts)
+            elif isinstance(origin, Map):
+                pending.extend((part, output) for part in origin.parts.values())
+            elif isinstance(origin, Live):
+                if origin.access is not None:
+                    deps.add(origin.access, output)
+                if origin.owner is not None:
+                    key = origin.keys[-1]
+                    deps.add((id(origin.owner), key), output)
+                    if type(origin.owner) is NativeState and field is None:
+                        for view in self.views.values():
+                            if view.state is origin.owner:
+                                slot = view.resolved.get(key, view.local.get(key))
+                                if slot is not None:
+                                    deps.follow(slot, output)
+                                break
+                if origin.root is not None:
+                    pending.append((origin.root, output))
         return deps
 
     def label(self, origin):
@@ -1230,6 +1242,7 @@ def _recorded(trace):
                 add(owner, name, origins.fields.get(origins.key(origin)))
         if scope is trace:
             if trace.call and trace.recording.site == (trace.code, trace.call[0]):
+                origins.outputs.append((trace.call[1], 'receiver'))
                 parameters = trace.recording.parameters
                 for i, arg in enumerate(trace.call[2]):
                     origins.drawn(arg, parameters[i] if i < len(parameters) else f'arg{i + 1}')
@@ -1275,7 +1288,8 @@ def _recorded(trace):
             if field is not None:
                 add(trace.code.co_name, name, field)
             elif name in trace.frame.f_locals:
-                add(trace.code.co_name, name, _Observed(trace.frame.f_locals[name]))
+                observed = origins.fields[origins.key(origin)] = _Observed(trace.frame.f_locals[name])
+                add(trace.code.co_name, name, observed)
     result = runtime.finish(fields, views, lambda frame: _Scope(frame, views), received)
     runtime.annotate(result, origins.dependencies(trace))
     object.__setattr__(result, '_revisions', revisions)
