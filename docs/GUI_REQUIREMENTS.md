@@ -333,6 +333,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Runtime
 
+- **2026-12-28** — Resize Inspect with its current bindings. Record
+  the selected view and its callers up to the chosen drawing. Release
+  the hooks before painting the popup and keep edits live. This extends
+  the 27 December popup decision and supersedes replaying the caller
+  chain for a resize alone under `derivatives()`.
 - **2026-12-27** — Let the Inspect popup redraw without requesting
   live callers. This supersedes the popup’s automatic request on every
   interaction in the 26 December decision. The inspected drawing and

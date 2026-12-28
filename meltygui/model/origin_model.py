@@ -958,7 +958,7 @@ def _dispatch(code, offset):
         try:
             t = recording.frames[-1] if recording.frames else None
             if t is None or t.frame is not frame:
-                if recording.suspended or get_ident() != recording.thread:
+                if get_ident() != recording.thread:
                     continue
                 if id(code) in recording.helpers and not any(c.frame is frame.f_back for c in recording.frames):
                     continue
@@ -989,12 +989,11 @@ def recorded(frame):
 
 class Recording:
     def __init__(self):
-        self.codes, self.frames = [], []
-        self.watching, self.helpers = set(), set()
+        self.codes, self.frames = (), []
+        self.watching, self.helpers = {}, set()
         self.parameters = ()
         self.objects = {}  # Hold fresh objects until the next outermost call.
-        self.thread = self.site = self.view = self.paused = None
-        self.suspended = False
+        self.thread = self.site = self.view = None
         self.events = 0
 
     def arm(self, codes):
@@ -1017,48 +1016,36 @@ class Recording:
                 if owners:  # Another inspector may have disabled some offsets.
                     monitor.set_local_events(_slot, code, 0)
                 owners.append(self)
-                self.codes.append(code)
-                self.watching.add(id(code))
+                self.watching[id(code)] = code
                 monitor.set_local_events(_slot, code, monitor.events.INSTRUCTION)
         return True
 
-    def pause(self, frame):
-        """Ignore new calls inside the popup, even when it draws with the same helpers."""
-        self.suspended = True
-        code = frame.f_code
-        if (self.site and self.site[0] is code and self.frames and self.frames[-1].frame is frame
-                and not self.frames[-1].loop and _active.get(id(code)) == [self]):
-            self.frames.pop()
-            self.paused = code
-            sys.monitoring.set_local_events(_slot, code, 0)
-
-    def resume(self):
-        self.suspended = False
-        if self.paused is not None:
-            sys.monitoring.set_local_events(_slot, self.paused, sys.monitoring.events.INSTRUCTION)
-            self.paused = None
-
-    def stop(self):
+    def pause(self):
+        """Release this pass's hooks and frames, keeping the list of codes it visited."""
         global _slot
-        if _slot is None:
+        if not self.watching:
             return
         monitor = sys.monitoring
-        for code in self.codes:
-            owners = _active[id(code)]
+        if self.frames:
+            self.codes = tuple(self.watching.values())
+        for key, code in self.watching.items():
+            owners = _active[key]
             owners.remove(self)
             if not owners:
                 monitor.set_local_events(_slot, code, 0)
-                del _active[id(code)]
-        self.codes.clear()
+                del _active[key]
         self.watching.clear()
         self.helpers.clear()
-        self.paused = None
         self.frames.clear()
         self.objects.clear()
         if not _active:
             monitor.register_callback(_slot, monitor.events.INSTRUCTION, None)
             monitor.free_tool_id(_slot)
             _slot = None
+
+    def stop(self):
+        self.pause()
+        self.codes = ()
 
     def instruction(self, t, offset):
         if t.loop:

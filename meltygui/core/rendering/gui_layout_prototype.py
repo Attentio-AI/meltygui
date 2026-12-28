@@ -1233,8 +1233,9 @@ class GuiGeometry:
             else:
                 graph.drag(gesture['token'],edge,delta,walls,opposite)
         if not gesture['move']:self.carry_windows(gesture['parents'])
-        if before!=tuple(g.values() for g in self.axes):
-            self.invalidate_raw()
+        after=tuple(g.values() for g in self.axes)
+        if before!=after:
+            self.invalidate_raw(before,after)
             self.apply()
         button_down=right_down if gesture['button'] else down
         button_up=right_released if gesture['button'] else released
@@ -1254,9 +1255,14 @@ class GuiGeometry:
             node=self.cache.graph.parent(node)
         return False
 
-    def invalidate_raw(self):
+    def invalidate_raw(self, before, after):
+        # Moving a floating window leaves the panes behind it unchanged.
         for layout in self.layouts.values():
-            if layout.raw:self.cache.graph.invalidate_node(layout.owner)
+            if not layout.raw:continue
+            axis=layout.axis
+            if (any(before[axis].get(e)!=after[axis].get(e) for e in layout.edges)
+                    or any(before[1-axis].get(e)!=after[1-axis].get(e) for e in layout.cross)):
+                self.cache.graph.invalidate_node(layout.owner)
 
     def end_gesture(self):
         self.settle()

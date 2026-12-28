@@ -102,6 +102,95 @@ def test_inspector_inside_inspector(floating):
         host.close()
 
 
+@pytest.mark.parametrize('live', [False, True])
+def test_resize_only_redraws_the_popup(live):
+    from test_gui_collision_layout import attach_native
+
+    from meltygui import columns
+    from meltygui.model.derivatives_model import derivatives
+    from meltygui.rust import draw_any
+
+    runs = []
+    levels = {'levels': {'gain': .5}}
+
+    @gui(width=760, height=560)
+    def app():
+        runs.append(1)
+        if live:
+            derivatives()
+        with columns(2) as (left, right):
+            with left:
+                draw_any(levels)
+            with right:
+                imgui.text('Other pane')
+
+    host = Host(app)
+    attach_native(host.cache, width=760, height=560)
+    try:
+        cache = host.cache
+        table, = (n for n, r in cache.records.items() if r[2].__name__ == 'draw_collection')
+        x, y = cache.position(table)
+        right_click(host, (x + 112, y + 9))
+        popup, = cache.focus.stack
+        assert popup.parent == table
+        host.frame()
+        x, y = cache.position(popup.node)
+        _, _, w, h = cache.graph.rect(popup.node)
+        at = x + w - 24, y + h - 24
+        host.frame(at)
+        host.io.mouse_down[1] = True
+        host.frame(at)
+        recording = host.top_inspection.recording
+        before = len(runs), recording.events
+        for dx in (-36, -60, 0):
+            host.frame((at[0] + dx, at[1] + dx))
+            assert cache.graph.rect(popup.node)[2:] == pytest.approx((w + dx, h + dx))
+            assert (len(runs), recording.events) == before
+        host.io.mouse_down[1] = False
+        host.frame(at)
+        assert cache.focus.stack == [popup]
+        cache.invalidate_node(table)
+        host.frame()
+        assert recording.events > before[1]
+    finally:
+        host.io.mouse_down[1] = False
+        host.close()
+
+
+def test_record_only_the_selected_instance():
+    import sys
+
+    from meltygui.model.origin_model import recorded
+
+    traced = []
+
+    @gui
+    def meter(input_value: str):
+        traced.append((input_value, recorded(sys._getframe()) is not None))
+        imgui.get_window_draw_list().add_rect_filled(5, 5, 110, 32, 0xffffffff)
+
+    @gui(width=740, height=540)
+    def app(cache):
+        cache.with_callers()
+        for i, name in enumerate(('before', 'pick', 'after')):
+            meter(name, key=name, left=0, top=i * 50, width=150, height=40)
+
+    host = Host(app)
+    try:
+        cache = host.cache
+        x, y = cache.position(next(iter(cache.root_ids)))
+        right_click(host, (x + 16, y + 65))
+        assert cache.focus.stack
+        traced.clear()
+        for node, record in cache.records.items():
+            if record[2].__name__ == 'meter':
+                cache.invalidate_node(node)
+        host.frame()
+        assert dict(traced) == {'before': False, 'pick': True, 'after': False}
+    finally:
+        host.close()
+
+
 def test_custom_inspector_can_inspect_its_own_drawing():
     import meltygui
     from meltygui.model import origin_model

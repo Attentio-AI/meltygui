@@ -25,6 +25,7 @@ class Inspection:
         self.cache, self.node = cache, node
         self.drawing = Drawing(imgui, point, self.show, self.active)
         self.recording = Recording()
+        self.callers = self.path = ()
 
     def close(self):
         self.recording.stop()
@@ -35,7 +36,7 @@ class Inspection:
 
     def show(self, name, caller, opening):
         fields = _derivatives(caller)
-        self.recording.pause(caller)
+        self.recording.pause()
         annotate(fields)
         wide, tall = imgui.get_io().display_size
         w, h = min(408, wide), min(144, tall)
@@ -61,10 +62,12 @@ class Inspection:
     def run(self, draw, *args, **kwargs):
         cache = self.cache
         picking = self.drawing.target is None
+        if not picking:
+            self.recording.arm(self.path)
         try:
             result = self.drawing.run(draw, *args, **kwargs)
         finally:
-            self.recording.resume()
+            self.recording.pause()
         if picking and self.drawing.target is None:
             # The router already hit this view. Its own bounds sit behind every drawing in it.
             view = cache.records[self.node][2] if self.node else draw.__gui_definition__[0]
@@ -74,14 +77,14 @@ class Inspection:
         target = self.drawing.target
         if picking and target is not None:
             # From the next run on, record the selected call chain: its path here and the live callers above.
-            codes = [target] if isinstance(target, CodeType) else [code for code, _ in target[0][1]]
-            self.recording.view = codes[-1]
+            self.path = (target,) if isinstance(target, CodeType) else tuple(code for code, _ in target[0][1])
+            self.recording.view = self.path[-1]
             if not isinstance(target, CodeType):
                 self.recording.site = target[0][1][0]
                 self.recording.parameters = _parameters(target[0][0])
             # The straight-line caller plan can stop at a branch. Retained ancestors are known.
             parents = (dispatch.code(cache.records[node][2]) for node in cache.stack if node)
-            self.recording.arm([*codes, *_callers(sys._getframe(1), codes[-1]), *parents])
+            self.callers = (*_callers(sys._getframe(1), self.recording.view), *parents)
         if self.drawing.opening:
             if self.node:
                 cache.wake_next(self.node)

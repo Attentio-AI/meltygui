@@ -452,7 +452,16 @@ class RetainedGui:
 
     def _needs_callers(self, node):
         # A control inside the inspector can wake without the inspector itself.
-        if node in self._callers or 0 in self._inspected:
+        if node in self._callers:
+            return True
+        if self._inspections and self.focus.stack:
+            # A resize of Inspect can reuse its bindings even under a caller of derivatives().
+            popup = self.focus.stack[-1]
+            gesture = self.geometry.gesture
+            if (node == popup.node and popup.parent in self._inspections and gesture and gesture['button'] == 1
+                    and any(owner == node for _, _, owner in gesture['targets'].values())):
+                return False
+        if 0 in self._inspected:
             return True
         while node:
             if node in self._inspected:
@@ -602,6 +611,10 @@ class RetainedGui:
         self.levels.readers.pop(0, None)
         styled = (context is not relative_style.ROOT or bool(relative_style.STYLES)) and self.levels.enter(context)
         try:
+            if self._inspections:
+                for inspection in self._inspections.values():
+                    if inspection.callers:
+                        inspection.recording.arm(inspection.callers)
             yield self
             if self.error_pins:
                 from meltygui.view.common.frame_view import pins
@@ -616,6 +629,9 @@ class RetainedGui:
                 self.graph.retire(node)
             self.root_ids = self.frame_roots
         finally:
+            if self._inspections:
+                for inspection in self._inspections.values():
+                    inspection.recording.pause()
             if styled:
                 self.levels.leave()
             self.frame_roots = None
