@@ -221,9 +221,16 @@ With a 4 px gap, `margin=lambda: 4` gives a 4 px outer margin and an
 returns the new share and can use the resolved `parent` and incoming
 `delta` to compound through the hierarchy.
 
-An explicit `left` or `top` moves by its leading margin. For example,
+A new margin moves explicitly positioned content once. For example,
 `left=20, top=20, width=100, height=40` under `margin=10` draws a
-100 × 40 control at (30, 30). The hit area moves with it. A wrapped
+100 × 40 control at (30, 30). An overlay at (0, 0) inside it starts
+at that same point. An additional `style(margin=3)` around the overlay
+moves it to (33, 33). Sibling gaps still use both facing sides.
+
+A position supplied through `initial` or a later state edit moves like
+one supplied directly. The state keeps local coordinates so adding one
+to `state.left` moves the view one pixel. Use `here` to follow its
+placed rectangle from another view. The hit area moves with it. A wrapped
 parent measures the space after the control too. A filling view keeps
 the room it had before the margin moved it. At the edge of a fixed
 parent, content can clip or scroll.

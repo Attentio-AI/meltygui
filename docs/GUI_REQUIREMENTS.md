@@ -393,6 +393,15 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Color and styling
 
+- **2026-12-28** — Move a run of content once per margin layer. An
+  explicitly positioned child shares its parent's local coordinates.
+  A new layer can move it again. Keep the facing sides of sibling gaps
+  and the perimeter of a layout that measures its own rows. Apply the
+  translation after resolving each axis from the call, saved edits,
+  `initial` or the definition. Keep authored positions local. This
+  supersedes applying the full inherited margin on every explicit
+  placement in the December 27 decisions.
+
 - **2026-12-27** — Allow relative rules to use Python `min`, `max` and
   ordered comparisons on individual RGB channels, corners and margin
   sides. Preserve opacity when operating on RGB. This supersedes requiring

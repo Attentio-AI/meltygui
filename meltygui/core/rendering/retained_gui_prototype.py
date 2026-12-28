@@ -82,7 +82,7 @@ INFINITE = float('inf')
 # of view it is, its other arguments, its identity. They are also the ones that do not run a
 # body by themselves. A parameter belongs here when the state holds it and `_settle` writes it.
 PLACED = ('left', 'top', 'width', 'height', 'scroll_offset', 'content_offset')
-SIZED = ('left', 'top', 'width', 'height')      # None selects flow for positions and wrap for sizes
+SIZED = frozenset(('left', 'top', 'width', 'height'))  # None selects flow for positions and wrap for sizes
 NOTHING = {}
 # Lever: the size of a filling view that has no parent to fill: a floating window or popup, a root
 # without a host. (FILL and WRAP, what a size can be besides pixels: gui_size.py.)
@@ -103,6 +103,13 @@ DOUBLE_SCALE = 0.8
 DOUBLE_PAD = 3.0
 
 
+def _axis(state, initial, name, default):
+    """The local coordinate the next declaration will use, before sizing the view."""
+    if name in initial and state._peek(name) is None:
+        return initial[name]
+    return state._local(name, default)
+
+
 def _pane_position(start, cursor, offset):
     if offset is not None:
         return start + offset
@@ -120,14 +127,11 @@ def _sized(func, state, width, height, automatic):
     return width, height
 
 
-def _settle(func, state, caller, initial, left, top, width, height, minimum, maximum, bar=0.):
-    """Write a declaration's rectangle to the view's state and return the one that holds: (left,
-    top, width, height). The one place a view's rectangle is decided, for a first declaration and
-    for one that is only placed again. `caller` holds what the call passed (it wins over the
-    state), `left` ... `height` what applies where it passed nothing and the user set nothing,
-    `bar` the height of a window's title strip."""
+def _settle(func, state, caller, initial, left, top, width, height, minimum, maximum, bar=0., placement=None):
+    """Resolve a rectangle on first declaration and subsequent placements. The caller
+    wins over saved values, which win over defaults. Translate positioned axes last."""
     state.configure({'width': width, 'height': height, 'left': left, 'top': top,
-                     'scroll_offset': (0., 0.), 'content_offset': (0., bar)}, caller, initial)
+                     'scroll_offset': (0., 0.), 'content_offset': (0., bar)}, caller, initial, placement)
     width, height = state._peek('width'), state._peek('height')
     if not (MIN_WIDTH <= width <= 8192. and 0. <= height < INFINITE):
         width, height = _fit_size(func, width, height)
@@ -813,7 +817,8 @@ class RetainedGui:
                         closed = self.focus.result(identity_handle, None if input_value is ABSENT else input_value)
                         return (*closed, None) if kwargs.get('return_extras') else closed
                 binding = bindings.get(identity_handle)
-                if binding is None:
+                first = binding is None
+                if first:
                     if not shared:
                         native = _new_native(graphics=graphics, identities=identities)
                         shared.extend((native, _bind_native(native, func, inject=inject, events=events,
@@ -852,6 +857,20 @@ class RetainedGui:
                     raise ValueError('height bounds must satisfy 0 <= min_height <= max_height <= 8192')
                 minimum, maximum = math.ceil(minimum), math.ceil(maximum)
                 allocation = geometry.allocation(parent) if not portal else None
+                context = now[0]
+                px, py = kwargs.get('left', left), kwargs.get('top', top)
+                # Old divider drags saved the whole solved cell as four overrides.
+                # Only migrate unpositioned fills. A local edit can still move them later.
+                if (first and allocation is not None and px is None and py is None and _fills(w) and _fills(h)
+                        and SIZED.isdisjoint(initial) and SIZED.issubset(state._overrides())):
+                    for name in SIZED:
+                        state._reset_local(name)
+                if graphics and not portal:
+                    context = relative_style.position_context(context, renderer_name)
+                    if 'left' not in kwargs:
+                        px = _axis(state, initial, 'left', left)
+                    if 'top' not in kwargs:
+                        py = _axis(state, initial, 'top', top)
                 # `left=None` / `top=None` on the call: that axis follows the flow, whatever position
                 # the state holds (a window's, once the view is no window). Not passed, the held one stands.
                 flowed = tuple(name for name in ('left', 'top') if name in raw and raw[name] is None)
@@ -877,15 +896,15 @@ class RetainedGui:
                 hosted = allocation is None and not portal and (parent or graphics)
                 if allocation is not None:
                     ax, ay, aw, ah = allocation
-                    x = _pane_position(ax, x if reads_cursor else ax, kwargs.get('left', left))
-                    y = _pane_position(ay, y if reads_cursor else ay, kwargs.get('top', top))
+                    x = _pane_position(ax, x if reads_cursor else ax, px)
+                    y = _pane_position(ay, y if reads_cursor else ay, py)
                     # Tile bodies and views that fill a pane from its origin follow
                     # the solver directly. Everything else uses the remaining room.
                     pane_flow = parent not in geometry.tiles and not (
                         x == ax and y == ay and _fills(w) and _fills(h) and minimum == 0 and maximum == 8192)
                     if pane_flow:
-                        wide = max(MIN_WIDTH, aw - (x - ax) + (dx if kwargs.get('left', left) is None else 0.))
-                        tall = max(0., ah - (y - ay) + (dy if kwargs.get('top', top) is None else 0.))
+                        wide = max(MIN_WIDTH, aw - (x - ax) + (dx if px is None else 0.))
+                        tall = max(0., ah - (y - ay) + (dy if py is None else 0.))
                         if w is None: wrap_width = wide
                         elif _fills(w): w = wide
                         if h is None: wrap_height = tall
@@ -901,25 +920,21 @@ class RetainedGui:
                     if w is None: wrap_width = min(max(within[0], MIN_WIDTH), 8192.)
                     if h is None and within[1] >= 0: wrap_height = within[1]
                 # FILL and WRAP are both resolved from the room the parent has: from the view's left /
-                # top edge to the parent's right / bottom one. The edge is the one the call or the
-                # definition fixes, else the flow cursor. `automatic_*` is what the native memo
+                # top edge to the parent's right / bottom one. Measure from the local position
+                # or the flow cursor. `automatic_*` is what the native memo
                 # compares (declare.rs): the room right of / below the cursor. In a parent that is
                 # as large as its content a filling view has nothing to fill: it wraps too.
                 if hosted and (w is None or _fills(w)):
                     room = graph.constraints(parent)[0] if parent else imgui.get_content_region_available()[0] + x
                     automatic_width = room - x
-                    edge = kwargs.get('left')
-                    if edge is None: edge = left
-                    span = min(max(room - (x - dx if edge is None else edge), MIN_WIDTH), 8192.)
+                    span = min(max(room - (x - dx if px is None else px), MIN_WIDTH), 8192.)
                     if w is None or (parent and self.invocations[parent][1].get('width', 0.) is None):
                         wrap_width = span
                     else:
                         w = span
                 if hosted and (h is None or _fills(h)):
                     room = graph.constraints(parent)[1] if parent else imgui.get_content_region_available()[1] + y
-                    edge = kwargs.get('top')
-                    if edge is None: edge = top
-                    span = max(room - (y - dy if edge is None else edge), 0.)
+                    span = max(room - (y - dy if py is None else py), 0.)
                     if h is not None:
                         automatic_height = room - y
                         h = None if parent and room < 0 else span
@@ -928,22 +943,14 @@ class RetainedGui:
                         # view, or a parent that wraps too, nothing bounds it (UNBOUNDED).
                         automatic_height = room - y
                         wrap_height = span
-                # Explicit axes bypass ImGui's cursor. Move the resolved
-                # rectangle before registering its drawing and hit area.
-                context = now[0]
-                px, py = kwargs.get('left', left), kwargs.get('top', top)
-                if not portal and (px is not None or py is not None):
-                    context = relative_style.position_context(context, renderer_name)
-                    if context.spaces and graphics:
-                        l, t, _, _ = relative_style.perimeter(context)
-                        if px is not None:
-                            placed |= 1
-                            caller['left'] = x = (x if allocation is not None else px) + l
-                        if py is not None:
-                            placed |= 2
-                            caller['top'] = y = (y if allocation is not None else py) + t
-                        if allocation is not None and (x != ax or y != ay) and parent not in geometry.tiles:
-                            pane_flow = True
+                # Only positioned axes need a translation. The other axes follow the cursor.
+                placement = None
+                if graphics and not portal and (context.spaces or pane_flow):
+                    l, t, _, _ = relative_style.placement(context)
+                    if allocation is not None:
+                        l, t = l + ax, t + ay
+                    placed = (1 if px is not None else 0) | (2 if py is not None else 0)
+                    placement = l, t, placed
                 auto_height = h is None
                 if wrap_width is not None:
                     # Until it is measured (and where it is not: no host), the width measured last.
@@ -964,10 +971,12 @@ class RetainedGui:
                 if popup and 'left' in caller and 'top' in caller and not flowed:
                     caller['left'], caller['top'] = self._fit(parent, caller['left'], caller['top'], w, h)
                 if allocation is not None:
-                    caller.update(width=w, height=h, left=x, top=y)
+                    caller.update(width=w, height=h, left=px if placed & 1 else x, top=py if placed & 2 else y)
                 x, y, w, h = _settle(func, state, caller, initial,
                                      float(x) if left is None else left, float(y) if top is None else top,
-                                     w, h, minimum, maximum, 28. if portal and not popup else 0.)
+                                     w, h, minimum, maximum, 28. if portal and not popup else 0., placement)
+                if placed and allocation is not None and (x != ax or y != ay) and parent not in geometry.tiles:
+                    pane_flow = True
                 arguments = {**layout, **kwargs, 'width': w, 'height': None if auto_height else h,
                              'min_height': minimum, 'max_height': maximum}
                 if wrap_width is not None:
@@ -1684,7 +1693,7 @@ class RetainedGui:
     def _scroll_region(self, move, state):
         # Immediate calls have no node. Their hit regions live with the body that drew them.
         regions, node = (self.staged_regions, self.current) if self.stack else (self.regions, 0)
-        rect = state.left, state.top, state.width, state.height
+        rect = state._peek('left'), state._peek('top'), state.width, state.height
         regions.setdefault(node, []).append(_ScrollRegion(move, rect))
 
     def _offer_scroll(self, x, y, dx, dy):

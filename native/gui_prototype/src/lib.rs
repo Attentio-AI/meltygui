@@ -151,6 +151,9 @@ pub(crate) struct NativeState {
     values: Vec<Option<Value>>,
     owned: HashMap<usize, Py<PyAny>>,
     overrides: HashMap<usize, Value>,
+    // Only resolved geometry moves. Overrides and initial positions stay local.
+    placement: (f64, f64),
+    placed_axes: u8,
     revision: u64,
     // Placement, size and scroll values as the last retained declaration
     // resolved them. While the current values still match and the call's
@@ -176,6 +179,8 @@ impl NativeState {
             values: Vec::new(),
             owned: HashMap::default(),
             overrides: HashMap::default(),
+            placement: (0., 0.),
+            placed_axes: 0,
             revision: 0,
             resolved: None,
             excluded: TRANSIENT_STATE.iter().map(|v| v.to_string()).collect(),
@@ -228,11 +233,34 @@ impl NativeState {
         let slot = self.shape.borrow_mut().slot(name);
         self.put_slot(slot, value);
     }
+    fn axis(slot: usize) -> u8 {
+        match slot { SLOT_LEFT => 1, SLOT_TOP => 2, _ => 0 }
+    }
+    // Keep read-modify-write in the same coordinates as the original assignment.
+    fn local_value(&self, py: Python<'_>, slot: usize) -> Option<Py<PyAny>> {
+        let value = self.at(slot)?;
+        if self.placed_axes & Self::axis(slot) != 0 {
+            let offset = if slot == SLOT_LEFT { self.placement.0 } else { self.placement.1 };
+            if offset != 0. {
+                if let Some(v) = value.number() { return Some(Value::Float(v - offset).to_py(py)); }
+            }
+        }
+        Some(value.to_py(py))
+    }
+    fn placed(&self, slot: usize, value: Value) -> Value {
+        match (slot, value) {
+            (SLOT_LEFT, Value::Float(x)) => Value::Float(x + self.placement.0),
+            (SLOT_TOP, Value::Float(y)) => Value::Float(y + self.placement.1),
+            (_, value) => value,
+        }
+    }
     /// A local edit wins over defaults while a supplied argument takes precedence.
     /// `save_state` applies persistence exclusions such as `no_save` separately.
     fn author(&mut self, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         let slot = self.shape.borrow_mut().slot(name);
-        self.put_slot(slot, Value::field(name, value)?);
+        let placed = self.placed(slot, Value::field(name, value)?);
+        self.placed_axes |= Self::axis(slot);
+        self.put_slot(slot, placed);
         self.overrides.insert(slot, Value::field(name, value)?);
         Ok(())
     }
@@ -244,7 +272,7 @@ impl NativeState {
         self.at(slot)
     }
     fn read(&self, py: Python<'_>, name: &str, slot: usize) -> Result<Option<Py<PyAny>>, ()> {
-        let local = || self.at(slot).map(|v| v.to_py(py));
+        let local = || self.local_value(py, slot);
         let argument = |args: &Py<PyDict>| args.bind(py).get_item(name).map(|v| v.map(Bound::unbind)).map_err(|_| ());
         match &self.caller {
             Caller::Retained(record, primary) => {
@@ -282,7 +310,14 @@ impl NativeState {
     #[new]
     fn py_new() -> Self { Self::new(Rc::new(RefCell::new(Shape::default()))) }
 
-    fn configure(&mut self, defaults: &Bound<'_, PyDict>, caller: &Bound<'_, PyDict>, initial: &Bound<'_, PyDict>) -> PyResult<()> {
+    #[pyo3(signature = (defaults, caller, initial, placement=None))]
+    fn configure(&mut self, defaults: &Bound<'_, PyDict>, caller: &Bound<'_, PyDict>, initial: &Bound<'_, PyDict>,
+                 placement: Option<(f64, f64, u8)>) -> PyResult<()> {
+        let (dx, dy, axes) = placement.unwrap_or_default();
+        if placement.is_some() || defaults.contains("left")? || defaults.contains("top")? {
+            self.placement = (dx, dy);
+            self.placed_axes = axes;
+        }
         for (name, value) in initial.iter() {
             let name=name.extract::<String>()?;
             let slot=self.shape.borrow_mut().slot(&name);
@@ -297,7 +332,8 @@ impl NativeState {
             let value=if let Some(explicit)=caller.get_item(&name)? {Value::field(&name,&explicit)?}
                 else if let Some(authored)=self.overrides.get(&slot) {Value::field(&name,authored.to_py(defaults.py()).bind(defaults.py()))?}
                 else {Value::field(&name,&value)?};
-            self.put_slot(slot,value);
+            // Flow positions already include the cursor's displacement.
+            self.put_slot(slot, if axes & Self::axis(slot) != 0 { self.placed(slot, value) } else { value });
         }
         Ok(())
     }
@@ -308,7 +344,7 @@ impl NativeState {
         let overrides = PyDict::new(py);
         for (name, slot) in self.shape.borrow().slots.iter() {
             if name.starts_with('_') || self.excluded.contains(name) || excluded.contains(name) { continue; }
-            if let Some(value) = self.at(*slot) { values.set_item(name, value.to_py(py))?; }
+            if let Some(value) = self.local_value(py, *slot) { values.set_item(name, value)?; }
             if let Some(value) = self.owned.get(slot) { owned.set_item(name, value)?; }
             if let Some(value) = self.overrides.get(slot) { overrides.set_item(name, value.to_py(py))?; }
         }
@@ -384,6 +420,9 @@ impl NativeState {
     /// Framework lookups for declaration and layout are not body reads.
     #[pyo3(signature = (name, default=None))]
     fn _peek(slf: PyRef<'_, Self>, name: &str, default: Option<Py<PyAny>>) -> Py<PyAny> {
+        if matches!(name, "left" | "top") {
+            return slf.lookup(name).map(|v| v.to_py(slf.py())).or(default).unwrap_or_else(|| slf.py().None());
+        }
         slf.field_value(slf.py(), name).ok().flatten()
             .unwrap_or_else(|| default.unwrap_or_else(|| slf.py().None()))
     }
@@ -937,15 +976,25 @@ impl Renderer {
             None => (number(intern!(py, "width"), inherited_width)?.max(1.0),
                      number(intern!(py, "height"), stored_height)?.max(1.0)),
         };
+        let mut placement = (0., 0.);
         if !captured {
+            let Args::Merged(merged) = &args else { unreachable!() };
+            let key = intern!(py, "_gui_placement");
+            if let Some(offset) = merged.get_item(key)? {
+                placement = offset.extract::<(f64, f64)>()?;
+                merged.del_item(key)?;
+            }
             if let Some(initial) = args.get(intern!(py, "initial"))? {
                 let initial = initial.downcast::<PyDict>()?;
                 if initial.contains(intern!(py, "window_pos"))? {
                     return Err(PyTypeError::new_err("initial uses left and top, not window_pos"));
                 }
                 let empty = PyDict::new(py);
-                state.borrow_mut(py).configure(&empty, &empty, initial)?;
+                state.borrow_mut(py).configure(&empty, &empty, initial, None)?;
             }
+            let mut ds = state.borrow_mut(py);
+            ds.placement = placement;
+            ds.placed_axes = 0;
         }
         // The layout cursor is only consulted for flow placement, an immediate
         // call's cursor move, or event rectangles. Explicit captures skip it.
@@ -977,7 +1026,9 @@ impl Renderer {
             };
             match value {
                 Some(v) if !v.is_none(py) => {
-                    let number = v.extract::<f64>(py)?;
+                    let offset = if slot == SLOT_LEFT { placement.0 } else { placement.1 };
+                    if offset != 0. { state.borrow_mut(py).placed_axes |= NativeState::axis(slot); }
+                    let number = v.extract::<f64>(py)? + offset;
                     if !number.is_finite() {return Err(PyTypeError::new_err("position must be finite"));}
                     Ok(Some(number))
                 }

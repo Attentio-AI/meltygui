@@ -248,15 +248,9 @@ def _view_call(func, decoration, local=None):
                             input_value = kwargs.pop(first)
                     return window.child(view, input_value, kwargs)
                 if immediate:
-                    left, top = kwargs.get('left', decoration.get('left')), kwargs.get('top', decoration.get('top'))
-                    if left is not None or top is not None:
-                        context = relative_style.position_context(relative_style.NOW[0], name)
-                        if context.spaces:
-                            dx, dy, _, _ = relative_style.perimeter(context)
-                            if left is not None:
-                                kwargs['left'] = left + dx
-                            if top is not None:
-                                kwargs['top'] = top + dy
+                    context = relative_style.position_context(relative_style.NOW[0], name)
+                    if context.spaces:
+                        kwargs['_gui_placement'] = relative_style.placement(context)[:2]
                 bound = window.bindings.get(view)
                 if bound is None:
                     return window.call(view, input_value, kwargs, more)

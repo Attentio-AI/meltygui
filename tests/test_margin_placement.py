@@ -111,6 +111,165 @@ def test_position_defaults_and_call_overrides_apply_once(cached):
         host.close()
 
 
+@pytest.mark.parametrize('cached', [False, True])
+def test_authored_position_follows_margin_and_survives_override(cached):
+    seen = []
+    initial = {'left': 10, 'top': 12}
+
+    @gui(use_cache=cached, width=40, height=18)
+    def cell(input_value, left=None, top=None, draw_state=None):
+        seen.append((left, top, draw_state))
+        imgui.button('cell', 40, 18)
+
+    @gui
+    def page(input_value):
+        margin, override = input_value
+        with style(margin=margin):
+            cell(input_value, initial=initial, **({'left': 50} if override else {}))
+
+    m = (4, 38, 0, 0)
+    host = Host(lambda value: page(value, width=240, height=165, left=0, top=0), value=(m, False))
+    try:
+        x, y, state = seen[-1]
+        assert (x, y) == (14, 50)
+        state.left, state.top = 20, 23
+        if cached:
+            host.frame()
+            assert bounds(host) == (24, 61, 64, 79)
+        for value, expected in [((m, True), (54, 61)), ((-3, False), (17, 20)),
+                                ((None, False), (20, 23)), ((m, False), (24, 61))]:
+            host.frame(value=value)
+            assert seen[-1][:2] == expected
+        assert initial == {'left': 10, 'top': 12}
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('margin', [(4, 38, 0, 0), [(4, 38, 0, 0), 6], lambda: (4, 38, 0, 0)])
+def test_local_overlay_inherits_placement_once(margin):
+    origins = {}
+
+    @gui(width=12, height=8)
+    def mark(input_value, cache=None):
+        origins[input_value] = cache.current
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 12, 8, 0xffffffff)
+
+    @gui(width=150, height=100)
+    def panel():
+        mark('text', left=10, top=12)
+        mark('caret', initial={'left': 10, 'top': 12})
+        with style(margin=(3, -2, 0, 0)):
+            mark('inset', left=10, top=12)
+
+    @gui(width=300, height=200)
+    def page():
+        with style(margin=margin):
+            panel(left=20, top=30)
+
+    host = Host(lambda: page(left=0, top=0))
+    try:
+        assert host.cache.graph.origin(origins['text']) == (34, 80)
+        assert host.cache.graph.origin(origins['caret']) == (34, 80)
+        assert host.cache.graph.origin(origins['inset']) == (37, 78)
+        assert bounds(host) == (34, 78, 49, 88)
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('in_pane', [False, True])
+def test_pane_positions_use_local_edits_and_fill_the_same_room(in_pane):
+    from contextlib import nullcontext
+    from meltygui import columns
+    cells = {}
+
+    @gui
+    def cell(input_value, cache=None, draw_state=None):
+        cells[input_value] = cache.current, draw_state
+
+    @gui(width=640, height=400)
+    def page(input_value):
+        with style(margin=input_value):
+            with columns(2)[1] if in_pane else nullcontext():
+                cell('held', initial={'left': 10, 'top': 12})
+                cell('placed', left=10, top=12)
+
+    host = Host(lambda m: page(m, left=0, top=0), m=(4, 38, 0, 0))
+    try:
+        held, state = cells['held']
+        placed, _ = cells['placed']
+        rect = host.cache.graph.rect
+        assert rect(held) == rect(placed)
+        x, y, w, h = rect(placed)
+        state.left += 1
+        state.top += 2
+        host.frame()
+        assert rect(held)[:2] == (x + 1, y + 2)
+        host.frame(m=0)
+        assert rect(held) == (x + 1 - 4, y + 2 - 38, w - 1, h - 2)
+    finally:
+        host.close()
+
+
+def test_saved_pane_rectangle_is_not_a_local_offset(monkeypatch):
+    from editor_host import _GuiWindow
+    from meltygui import columns
+    from meltygui.core.runtime.app_session import AppSession
+    from test_gui_persistence import restore
+
+    seen = []
+
+    @gui
+    def panel(cache=None, draw_state=None):
+        seen.append((cache.current, draw_state))
+
+    @gui(width=560, height=280)
+    def page():
+        with columns(2)[1]:
+            panel()
+
+    session = AppSession()
+    monkeypatch.setattr('editor_host._GuiWindow', lambda: _GuiWindow(state_registry=session.draw_state_registry))
+    host = Host(lambda: page(left=0, top=0))
+    try:
+        node, state = seen[-1]
+        rect = host.cache.graph.rect(node)
+        # Older divider drags saved the entire solved rectangle as overrides.
+        state.left, state.top, state.width, state.height = rect
+        host.cache.prepare_save()
+        session = restore(session)
+    finally:
+        host.close()
+    host = Host(lambda: page(left=0, top=0))
+    try:
+        assert host.cache.graph.rect(seen[-1][0]) == rect
+    finally:
+        host.close()
+
+
+def test_editor_line_follows_click_under_margin():
+    from meltygui.rust import draw_editor
+    from meltygui.state.editor_state import EditorState
+    state = EditorState()
+
+    @gui(width=520, height=420)
+    def page():
+        with style(margin=(4, 38, 0, 0)):
+            draw_editor('abcdefghij\n' * 12, state=state, width=460, height=340, complete=False)
+
+    host = Host(lambda: page(left=0, top=0))
+    try:
+        ed = state.editor
+        graph = host.cache.graph
+        nodes = {fn.__name__: node for node, (_, _, fn) in host.cache.records.items()}
+        x, y = graph.origin(nodes['block'])
+        host.click(x + ed.x(1, 3), y + 1.5 * ed.lh)
+        assert ed.doc.place(ed.doc.caret) == (1, 3)
+        assert graph.origin(nodes['band']) == (x, y + ed.lh)
+        assert graph.origin(nodes['caret']) == (x + ed.x(1, 3), y + ed.lh)
+    finally:
+        host.close()
+
+
 @pytest.mark.parametrize('amount, expected', [
     (10, (30, 30, 100, 40)), ((2, 3, 5, 7), (22, 23, 100, 40)),
     (lambda: 10, (30, 30, 100, 40)), ([10, 1], (30, 30, 100, 40)),

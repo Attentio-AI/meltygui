@@ -1091,8 +1091,13 @@ impl RetainedGraph {
         for (name,value,wrapped) in [("left",Value::Float(rect.0),false),("top",Value::Float(rect.1),false),
                                      ("width",Value::Float(rect.2),wraps.0),("height",Value::Float(rect.3),wraps.1)] {
             if wrapped {continue;}
-            let python=value.to_py(py);
-            s.__setattr__(name,python.bind(py))?;
+            // A pane's solved edges are already in the parent's coordinates.
+            // Only a movable window owns its position across declarations.
+            if node.parent != 0 && !node.portal {
+                s.put(name, value);
+            } else {
+                s.__setattr__(name, value.to_py(py).bind(py))?;
+            }
         }
         drop(s);self.sync(py);Ok(true)
     }

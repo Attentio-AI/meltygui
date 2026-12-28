@@ -702,23 +702,33 @@ def position_context(context, name):
     return context
 
 
-def perimeter(context=None):
-    """Resolve a new allocation at the current depth, starting with four flush edges."""
-    if context is None:
-        context = NOW[0]
-    if not context.spaces:
-        return NO_SIDES
-    if context.fixed_margin is not None:
-        return context.fixed_margin.styled
+def perimeter():
+    """Start a measured layout. Its labels and placed cells share the same four sides."""
     ran = running()
-    if ran is None:
-        return fold(context.spaces, NO_TRAIL, NO_SIDES, space).styled
-    styles, above, _ = ran
-    outer = getattr(above, 'trail', NO_TRAIL)
-    depth = getattr(styles.owner.imgui.core, '_margin_depth', None)
-    for _ in range(depth() if depth else 0):
-        outer = fold(context.spaces, outer, NO_SIDES, space)
-    return fold(context.spaces, outer, NO_SIDES, space).styled
+    if ran is not None and ran[1] is not None:
+        ran[1].allocating = True
+    return placement(NOW[0])
+
+
+def placement(context):
+    """Only layers added since this view was placed translate its local coordinates."""
+    spaces = context.spaces
+    if not spaces:
+        return NO_SIDES
+    ran = running()
+    above = ran[1] if ran else None
+    inherited = 0 if above is None or above.allocating else len(above.context.spaces)
+    if inherited == len(spaces):
+        return NO_SIDES
+    made = context.fixed_margin
+    if made is None:
+        outer = above.trail if above is not None else NO_TRAIL
+        depth = getattr(ran[0].owner.imgui.core, '_margin_depth', None) if ran else None
+        for _ in range(depth() if depth else 0):
+            outer = fold(spaces, outer, NO_SIDES, space)
+        made = fold(spaces, outer, NO_SIDES, space)
+    # Compare at the same depth. A change of stop alone creates no new origin.
+    return made.styled - made.values[inherited - 1] if inherited else made.styled
 
 
 def told(trail):
@@ -1449,6 +1459,7 @@ def recorder(base):
         running = False     # its body is running
         before = None       # the context in force as its run began
         trail = NO_TRAIL    # its margin, for the views and items in it
+        allocating = False  # this body requested a fresh perimeter for its rows
         spacing = NO_SIDES  # the margin as written of the items of its body
         opened = ()         # the blocks open in the run that is drawing, each with what it changed
 
@@ -1636,6 +1647,7 @@ def recorder(base):
                     RUNNING.pop()
                 switch(self.before)
                 self.before = None
+                self.allocating = False
 
         def end(self):
             # (A body that raised ends here, with no `end_view`.)
