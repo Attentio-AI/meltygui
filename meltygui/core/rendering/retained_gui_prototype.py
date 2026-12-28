@@ -1188,8 +1188,37 @@ class RetainedGui:
                 return changed, value, self.states[node]
             return changed, value
 
+        def update(option, value):
+            nonlocal decorated_left, decorated_top, width, height, min_height, max_height
+            if self.closed:
+                return
+            if option == 'left':
+                decorated_left = value
+            elif option == 'top':
+                decorated_top = value
+            elif option == 'width':
+                width = value
+            elif option == 'height':
+                height = value
+            elif option == 'min_height':
+                min_height = value
+            elif option == 'max_height':
+                max_height = value
+            elif option is not None:
+                decoration[option] = value
+                if option in layout:
+                    layout[option] = value
+            refresh_positions()
+            if option in FILLED:
+                call.generation = (call.generation + (1 << 48)) & 0xFFFFFFFFFFFFFFFF
+                for node, (_, _, owner) in self.records.items():
+                    if owner is func and (parent := self.graph.parent(node)):
+                        self.invalidate_node(parent)
+            self._edited(func)
+
         call = _Call(self, func, renderer_id, resolve, me)
         wrapper = _view_call(func, decoration, call)
+        wrapper.__gui_update__ = update
         me.append(wrapper)
         VIEWS.add(wrapper)
         return wrapper

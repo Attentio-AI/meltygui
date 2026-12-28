@@ -6,11 +6,18 @@ from weakref import ref
 
 from meltygui.core.input.event import Event
 from meltygui.core.rendering._gui_native import NativeState, _active_views
-from meltygui.core.rendering.gui_prototype import ABSENT, FILLED, _window, positional
+from meltygui.core.rendering.gui_prototype import (
+    ABSENT,
+    FILLED,
+    _window,
+    parameter_edited,
+    positional,
+)
 from meltygui.core.rendering.gui_size import Canvas
 from meltygui.core.rendering.injected_state import parameter_annotations
 from meltygui.core.rendering.keyed import ATTRS, keyed
 from meltygui.core.runtime import dispatch
+from meltygui.model.inspect_literal_model import original
 from meltygui.model.source_binding_model import (
     _SCALARS,
     Bindings,
@@ -58,6 +65,66 @@ class _Owner:
             cache.invalidate_node(self.node)
         elif cache.request_frame:
             cache.request_frame()
+
+
+class _Parameter(_ItemRef):
+    """A declared input keeps its Source definition even while a local edit hides it."""
+    kind = 'source'
+
+    def __init__(self, function, name, source, option, view):
+        self.owner = self.root = function
+        self.code = original(dispatch.code(function))
+        self.keys, self.definition, self.option = (name,), source, option
+        self.original = source.value
+        self.view = view is not None
+
+    @property
+    def value(self):
+        if original(dispatch.code(self.owner)) is not self.code:
+            raise ValueError('The inspected function changed')
+        return self.definition.value
+
+    def put(self, value):
+        name, = self.keys
+        if not self.option:
+            dispatch.default(self.owner, name, (), value)
+            dispatch.sync(self.owner)
+        if self.view:
+            parameter_edited(self.owner, name if self.option else None, value)
+
+
+def parameter(function, name, source, option, view):
+    entry = _Parameter(function, name, source, option, view)
+    return _runtime(entry, entry.original)
+
+
+class _Cell(_ItemRef):
+    """Captured data belongs to this cell, including any other functions sharing it."""
+
+    def __init__(self, function, name, cell):
+        self.root, self.owner = function, cell
+        self.keys, self.original = (name,), cell.cell_contents
+        self.code = original(dispatch.code(function))
+
+    @property
+    def value(self):
+        if original(dispatch.code(self.root)) is not self.code or self.owner.cell_contents is not self.original:
+            raise ValueError('The captured value changed')
+        return self.original
+
+    def put(self, value):
+        self.owner.cell_contents = value
+
+
+def captured(function, name, value, items):
+    code = dispatch.code(function)
+    cell = function.__closure__[code.co_freevars.index(name)]
+    if cell.cell_contents is not value:
+        return None
+    key = 'cell', id(cell)
+    if key not in items:
+        items[key] = _runtime(_Cell(function, name, cell), value)
+    return items[key]
 
 
 class _Slot(_ItemRef):
@@ -168,7 +235,7 @@ class _View:
         self.func, self.state, self.args = function, state, args
         self.kinds, self.primary = kinds, primary
         self.local, self.resolved, self.defaults = {}, {}, {}
-        self.slots = {}
+        self.slots, self.parameters = {}, {}
         node = next((n for n in reversed(cache.stack) if cache.states.get(n) is state), None) if cache else None
         self.host = _Owner(state, cache, node or parent, node is not None)
         self.overrides = set(state._overrides())

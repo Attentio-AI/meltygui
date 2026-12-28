@@ -28,6 +28,7 @@ from meltygui.core.rendering._gui_native import NativeState
 from meltygui.core.runtime import dispatch
 from meltygui.core.styling.effect import Effect
 from meltygui.core.styling.relative_style import style
+from meltygui.model import inspect_literal_model as literals
 from meltygui.model.live_dict_model import LiveDict
 from meltygui.model.source_binding_model import _SCALARS, _VALUES, _Located
 
@@ -52,10 +53,11 @@ class Origin:
 
 class Site(Origin):
     """A scalar literal at an instruction. `indices` select one element of a folded tuple."""
-    __slots__ = ('code', 'end', 'indices', 'start')
+    __slots__ = ('code', 'end', 'indices', 'offset', 'start', 'trace')
 
-    def __init__(self, code, positions, value, indices=()):
+    def __init__(self, code, positions, value, indices=(), trace=None, offset=None):
         Origin.__init__(self, value)
+        self.trace, self.offset = trace, offset
         self.code, self.indices = code, indices
         self.start = positions.lineno, positions.col_offset
         self.end = positions.end_lineno, positions.end_col_offset
@@ -85,7 +87,7 @@ class _StyleCall(_Opaque):
 
     def __init__(self, code, inst, callee, args, kw):
         super().__init__(callee, *args, *kw.values())
-        self.code, self.offset, self.positions, self.keywords = code, inst.offset, inst.positions, kw
+        self.code, self.offset, self.positions, self.keywords = literals.original(code), inst.offset, inst.positions, kw
 
 
 class _Partial(Origin):
@@ -184,14 +186,16 @@ class _Guard(NamedTuple):
 
 class Trace:
     """One running frame: its shadow operand stack and the origin of each local."""
-    __slots__ = ('call', 'caller', 'code', 'conditions', 'direct', 'done', 'entry', 'frame', 'fresh', 'globals', 'guards',
-                 'handlers', 'kw', 'labels', 'loop', 'names', 'pending', 'reads', 'recording', 'result', 'stack',
-                 'table', 'values')
+    __slots__ = ('call', 'caller', 'code', 'conditions', 'direct', 'done', 'entry', 'frame', 'fresh', 'function', 'globals',
+                 'guards', 'handlers', 'kw', 'labels', 'loop', 'names', 'pending', 'reads', 'recording', 'result',
+                 'stack', 'table', 'values', 'version')
 
     def __init__(self, recording, frame, code):
         self.recording, self.frame, self.code = recording, frame, code
         self.values, self.fresh = None, {}
-        self.table, self.handlers = _table(code)
+        self.function = None
+        self.version = literals.layout(code)
+        self.table, self.handlers = _table(self.version.base if self.version else code)
         self.globals = frame.f_globals
         self.loop = None
         self.stack, self.names, self.labels = [], {}, {}
@@ -259,13 +263,13 @@ def _same(a, b):
     return a == b
 
 
-def _folded(code, positions, value, indices=()):
+def _folded(t, inst, value, indices=()):
     parts = []
     for i, item in enumerate(value):
         if type(item) is tuple:
-            parts.append(_folded(code, positions, item, (*indices, i)))
+            parts.append(_folded(t, inst, item, (*indices, i)))
         elif type(item) in _SCALARS:
-            parts.append(Site(code, positions, item, (*indices, i)))
+            parts.append(Site(t.code, inst.positions, item, (*indices, i), t, inst.offset))
         else:
             parts.append(Live(item))
     return Pack(parts, False)
@@ -273,11 +277,13 @@ def _folded(code, positions, value, indices=()):
 
 def _load_const(self, t, inst):
     value, p = inst.argval, inst.positions
+    if t.version:
+        value = t.code.co_consts[t.version.slots.get(inst.offset, inst.arg)]
     if (type(value) in _SCALARS and p.lineno is not None and p.col_offset is not None
             and (p.lineno == p.end_lineno or type(value) is str)):
-        t.stack.append(Site(t.code, p, value))
+        t.stack.append(Site(t.code, p, value, (), t, inst.offset))
     elif type(value) is tuple and p.lineno is not None and p.col_offset is not None:
-        t.stack.append(_folded(t.code, p, value))
+        t.stack.append(_folded(t, inst, value))
     else:
         t.stack.append(Live(value))
 
@@ -695,7 +701,7 @@ def _condition(self, t, inst):
     following = t.table[inst.offset][2]
     if depth and t.stack[-1] is condition and t.table[following][1].opname == 'POP_TOP':
         depth -= 1
-    t.guards.append(_Guard(inst.offset, _joins(t.code)[inst.offset], depth, condition))
+    t.guards.append(_Guard(inst.offset, _joins(t.version.base if t.version else t.code)[inst.offset], depth, condition))
     parts = condition.operands if type(condition) is _Partial else (condition,)
     choices = tuple(p for p in parts if p is not None and type(p.value) in (bool, str))
     if choices:
@@ -1177,6 +1183,7 @@ class Recording:
                 function, shift = function.__func__, 1
             definition = getattr(function, '__gui_definition__', None)
             if type(function) is FunctionType and dispatch.code(definition[0] if definition else function) is code:
+                t.function = definition[0] if definition else function
                 t.caller, t.direct = caller, frame.f_back is back
                 if t.direct and caller.reads is not None:
                     t.reads = caller.reads
@@ -1215,6 +1222,9 @@ class Recording:
             options = values.get(rest, {})
             packed = t.names[rest] = Map({k: Arg(t, k, v) for k, v in options.items()})
             packed.value = options
+        for name in code.co_freevars:
+            if type(value := values.get(name)) in _VALUES:
+                t.names[name] = Arg(t, name, value)
         t.entry = t.names.copy()
         if rest:
             for key, part in t.names[rest].parts.items():

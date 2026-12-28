@@ -582,6 +582,10 @@ def test_style_exit_keeps_the_view_and_edits_only_this_glass_call(tmp_path, floa
             assert look.effects[0].values[key] == (target,)
             assert len(host.cache.focus.stack) == 1
         assert effects.glass.values == original
+        popup_fields(host).local_number = 108
+        host.frame()
+        assert popup_fields(host).local_number == 108
+        assert host.cache.levels.contexts[button].effect.effects[0].values['blur'] == (7.,)
         flush()
         saved = path.read_text()
         assert saved.count('blur=') == saved.count('shine=') == 1

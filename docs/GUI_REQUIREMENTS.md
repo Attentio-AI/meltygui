@@ -106,6 +106,14 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-28** — Edits from Inspect and `derivatives()` should reach
+  the next execution without recompiling Python. Update verified function
+  defaults, decorator inputs, captured cells and individual constant
+  loads. Preserve the active inspection and existing state and Source
+  ownership. This extends the 27 December live class decision and
+  supersedes waiting for a reload after a literal edit when the running
+  function can accept the change.
+
 - **2026-12-28** — Resize nested columns and rows like tiles. Dragging
   an inner divider past a minimum pushes the next pane on that side,
   then the window. Reverse the same drag to restore them. This extends

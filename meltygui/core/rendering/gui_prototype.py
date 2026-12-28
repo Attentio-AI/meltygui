@@ -37,6 +37,36 @@ _window = ContextVar('prototype_gui_window', default=None)
 # Every view made: the public ones (`gui`) and the ones a surface makes (RetainedGui.gui). A table of
 # styles that names things by type has every view call seen (core/styling/relative_style.py: `watch_views`).
 VIEWS = weakref.WeakSet()
+_BOUND = weakref.WeakSet()
+
+
+def parameter_edited(func, option=None, value=None):
+    """Push an edited default to existing bindings and future calls of this definition."""
+    def refresh():
+        for bound in _BOUND:
+            if bound.__wrapped__ is func:
+                if option is None:
+                    bound.__gui_refresh__(True)
+                elif option in bound.decoration:
+                    bound.decoration[option] = value
+        # Wake siblings only after they can resolve the new default.
+        for view in VIEWS:
+            if view.__wrapped__ is not func:
+                continue
+            if hasattr(view, '__gui_definition__'):
+                if option is not None:
+                    view.__gui_definition__[1][option] = value
+            else:
+                view.__gui_update__(option, value)
+
+    window = _window.get()
+    if window is None:
+        refresh()
+    else:
+        # The active Rust renderer is borrowed until its body returns.
+        from meltygui.core.windowing import glfw_utils
+        window.cache.drain = glfw_utils.drain_wakes
+        glfw_utils.ask(refresh)
 
 
 def constructor(annotation):
@@ -400,10 +430,10 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
     code = [func.__code__]
     names, first = positional(func)
 
-    def refresh():
-        """Recompile the parameter plan after the function's code was replaced."""
+    def refresh(force=False):
+        """Rebuild the parameter plan after a body or signature default changed."""
         nonlocal names, first
-        if func.__code__ is not code[0]:
+        if force or func.__code__ is not code[0]:
             renderer.reconfigure(compile_plan())
             code[0] = func.__code__
             names, first = positional(func)
@@ -428,6 +458,7 @@ def _bind_native(native, func=None, *, inject=None, events=(), state_id=None, no
     wrapper.__gui_native__ = renderer
     # Retained captures call the native renderer directly and refresh through this.
     wrapper.__gui_refresh__ = refresh
+    _BOUND.add(wrapper)
     wrapper.decoration = decoration
     wrapper.no_save = tuple(no_save)
     return wrapper

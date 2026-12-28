@@ -275,6 +275,48 @@ def test_recursive_instances_and_selected_inverse_input(tmp_path):
         host.close()
 
 
+def test_default_edited_from_inside_inspect_updates_unmasked_siblings(tmp_path):
+    """Both shared callers follow the default, regardless of declaration order."""
+    import meltygui
+    from meltygui.rust import draw_inspect
+
+    seen = {}
+    path = tmp_path / 'siblings.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+        @gui(width=140., height=140.)
+        def bar(label, gain=.5):
+            edge = gain * 120.
+            seen[label] = edge
+            imgui.get_window_draw_list().add_rect_filled(0., 0., edge, 45., (.2, .5, .8))
+
+        @gui(width=640.,height=250.)
+        def app():
+            bar('first', key=1)
+            bar('second', key=2, left=150.)
+            bar('local', key=3, left=300., initial={'gain': .75})
+            bar('caller', key=4, left=450., gain=.5)
+    """, seen=seen)['app']
+    _ = Source(path).tree
+
+    @meltygui.gui
+    def custom(input_value):
+        if input_value.gain == .5:
+            input_value.gain = .625
+        return draw_inspect(input_value)
+
+    meltygui.inspect_gui(custom)
+    host = Host(app)
+    try:
+        inspect(host, 'bar', 23, 15)
+        host.frame()
+        assert seen == {'first': 75., 'second': 75., 'local': 90., 'caller': 60.}
+    finally:
+        host.close()
+        meltygui.inspect_gui(None)
+        flush()
+
+
 def test_decorator_and_masked_default_have_different_destinations(tmp_path):
     frames = []
     path = tmp_path / 'layers.py'
@@ -291,6 +333,9 @@ def test_decorator_and_masked_default_have_different_destinations(tmp_path):
         assert fields.gain == fields.defaults.gain == 4.
         fields.gain = 5.
         fields.defaults.gain = 6.
+        host.frame()
+        assert frames[-1].gain == 5. and frames[-1].defaults.gain == 6.
+        assert app.__wrapped__.__defaults__[0] == 6.
         flush()
         text = path.read_text()
         assert 'height=220., gain=5.0)' in text and 'app(gain=6.0,' in text

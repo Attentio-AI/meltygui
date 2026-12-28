@@ -16,6 +16,7 @@ from meltygui import Expression, Source
 from meltygui.core.rendering._gui_native import NativeState
 from meltygui.core.rendering.gui_prototype import _window
 from meltygui.core.runtime import dispatch
+from meltygui.model import inspect_literal_model as literals
 from meltygui.model import inspect_state_model as runtime
 from meltygui.model.live_dict_model import LiveDict
 from meltygui.model.origin_model import (
@@ -64,6 +65,7 @@ class _Literal(NamedTuple):
     start: tuple
     end: tuple
     value: int | float | bool | str
+    offset: int | None = None
 
 
 class _Item(NamedTuple):
@@ -78,6 +80,7 @@ class _Item(NamedTuple):
 class _Keys(NamedTuple):
     value: tuple
     site: tuple
+    offset: int | None = None
 
 
 class _Unpack(NamedTuple):
@@ -94,8 +97,8 @@ def _parts(term):
         return term
     # CPython folds a constant tuple into one instruction. Keep each
     # component distinct even when several use the same numeric constant.
-    return tuple(_Literal((*term.site, i), (), value) if type(value) in _SCALARS
-                 else _Keys(value, (*term.site, i)) if type(value) is tuple else None
+    return tuple(_Literal((*term.site, i), (), value, term.offset) if type(value) in _SCALARS
+                 else _Keys(value, (*term.site, i), term.offset) if type(value) is tuple else None
                  for i, value in enumerate(term.value))
 
 
@@ -228,11 +231,15 @@ def _subscript(base, index):
 @lru_cache(maxsize=128)
 def _plan(code, here):
     """Keep names and instruction positions only. Equal code can live in different files."""
+    return _scan(code, here, dis.get_instructions(code))
+
+
+def _scan(code, here, instructions, version=None):
     params = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
     stores, stack, assigned = {}, [], set()
     # The last instruction is the live call. A completed helper could have
     # replaced any earlier class owner, even with an equal-valued one.
-    steps = list(takewhile(lambda i: i.offset <= here, dis.get_instructions(code)))
+    steps = list(takewhile(lambda i: i.offset <= here, instructions))
     writes = ('STORE_ATTR', 'DELETE_ATTR', 'STORE_GLOBAL', 'DELETE_GLOBAL', 'STORE_SUBSCR', 'DELETE_SUBSCR')
     last_change = next((i.offset for i in reversed(steps[:-1])
                         if i.opname.startswith('CALL') or i.opname in writes), -1)
@@ -270,11 +277,13 @@ def _plan(code, here):
             store(arg[0])
             store(arg[1])
         elif op == 'LOAD_CONST':
+            if version:
+                arg = code.co_consts[version.slots.get(inst.offset, inst.arg)]
             p = inst.positions
             if type(arg) in _SCALARS and (p.lineno == p.end_lineno or type(arg) is str) and p.col_offset is not None:
-                stack.append(_Literal((p.lineno, p.col_offset), (p.end_lineno, p.end_col_offset), arg))
+                stack.append(_Literal((p.lineno, p.col_offset), (p.end_lineno, p.end_col_offset), arg, inst.offset))
             elif type(arg) is tuple:
-                stack.append(_Keys(arg, (p.lineno, p.col_offset)))
+                stack.append(_Keys(arg, (p.lineno, p.col_offset), inst.offset))
             else:
                 stack.append(None)
         elif op in ('STORE_FAST', 'STORE_DEREF', 'STORE_NAME'):
@@ -429,14 +438,34 @@ def _calls(code, name):
     return dict(sorted(calls.items()))
 
 
+def _function(frame):
+    """Resolve a module function only when the running code still belongs to it."""
+    code = frame.f_code
+    candidate = frame.f_globals.get(code.co_name)
+    if type(candidate) is FunctionType:
+        definition = getattr(candidate, '__gui_definition__', None)
+        function = definition[0] if definition else candidate
+        if dispatch.code(function) is code and not code.co_freevars:
+            return function
+
+
 class _Scope:
-    def __init__(self, frame, views=None):
+    def __init__(self, frame, views=None, function=None):
         self.views = views
         self.view = views.get(frame) if views else None
         self.frame = frame
         self.code = frame.f_code
         self.locals = frame.f_locals
-        self.stores, self.call, self.may_have_written = _plan(self.code, frame.f_lasti)
+        self.function = self.view.func if self.view else function or _function(frame)
+        version = literals.layout(self.code)
+        here = frame.f_lasti
+        if version is None:
+            plan = _plan(self.code, here)
+        else:
+            plan = version.plans.get(here)
+            if plan is None:
+                plan = version.plans[here] = _scan(self.code, here, version.instructions, version)
+        self.stores, self.call, self.may_have_written = plan
         self.allow_settings = True
         self.fields = {}
         self.inputs = None
@@ -450,6 +479,7 @@ class _Scope:
         caller = _caller(self.frame.f_back, self.code, self.views)
         if caller is None:
             return
+        self.function = caller.callee
         name, positional, keywords, position = caller.call
         # The argument was read before any of the callee's work.
         caller.allow_settings = self.allow_settings and not self.may_have_written
@@ -472,9 +502,19 @@ class _Scope:
             return None
         try:
             _, path = self.source()
-            return self.literal(_Literal((), (), value), (*path[:-1], 'parameters', name))
+            source = self.literal(_Literal((), (), value), (*path[:-1], 'parameters', name))
+            return self.parameter(name, source, False)
         except (LookupError, TypeError, ValueError):
             return None
+
+    def parameter(self, name, source, option):
+        if self.function is None or source is None:
+            return source
+        entries = self.view.parameters if self.view else self.items
+        key = option, name
+        if key not in entries:
+            entries[key] = runtime.parameter(self.function, name, source, option, self.view)
+        return entries[key]
 
     def decoration(self, name, value):
         """Follow a literal passed to the decorator, separately from the signature."""
@@ -502,7 +542,8 @@ class _Scope:
                             raw = body.encode()
                             location = at + skip + len(raw[:low].decode()) - len(prefix), raw[low:high].decode()
                             term = _Keys(value, (start, low)) if type(value) is tuple else _Literal((start, low), (), value)
-                            return self.bind(term, written=location)[0]
+                            source = self.bind(term, written=location)[0]
+                            return self.parameter(name, source, True)
         except (LookupError, TypeError, ValueError, TokenError, IndentationError):
             return None
         return None
@@ -531,7 +572,7 @@ class _Scope:
         return doc, self.origin
 
     def argument(self, doc, path, owner):
-        calls = _calls(self.code, owner.name)
+        calls = _calls(literals.original(self.code), owner.name)
         target = calls[owner.position]
         if target is not None:
             body = doc.tree.down(path)
@@ -585,7 +626,7 @@ class _Scope:
         sites = _sites(doc)
         value = term.value
         window = _window.get()
-        key = self.code, sites, sites.external, path, term
+        key = literals.original(self.code), sites, sites.external, path, term
         field = _view_sites.get(key) if window is not None else None
         if field is None:
             if path is not None:
@@ -601,6 +642,11 @@ class _Scope:
                 _view_sites[key] = field
         if window is not None:
             _ = field.value
+        if term.offset is not None:
+            if self.function is None and self.inputs is None:
+                self.arguments()
+            start = term.site if isinstance(term, _Keys) else term.start
+            literals.attach(field, self.function, self.code, term.offset, start[2:])
         return field
 
     def pack(self, term, owner, path=None, written=None):
@@ -810,6 +856,8 @@ class _Scope:
         if self.inputs is None:
             self.arguments()
         field = None
+        if name in self.code.co_freevars and self.function is not None:
+            return runtime.captured(self.function, name, value, self.items), value
         if name in self.inputs:
             try:
                 field, original = self.caller.bind(*self.inputs[name])
@@ -895,7 +943,8 @@ def _caller(frame, code, views=None):
     if type(function) is not FunctionType:
         return None
     definition = getattr(function, '__gui_definition__', None)
-    if dispatch.code(definition[0] if definition else function) is not code:
+    caller.callee = definition[0] if definition else function
+    if dispatch.code(caller.callee) is not code:
         return None
     return caller
 
@@ -927,7 +976,8 @@ class _Origins:
     @staticmethod
     def key(origin):
         if type(origin) is Site:
-            return origin.code, origin.start, origin.end, origin.indices
+            owner = origin.trace.function if origin.trace else None
+            return id(origin.code), id(owner), origin.start, origin.end, origin.indices
         if isinstance(origin, Live) and origin.owner is not None:
             return id(origin.owner), origin.keys[-1], id(origin.original), origin.indices
         return id(origin)
@@ -1003,7 +1053,7 @@ class _Origins:
         sites.refresh()
         self.revisions[sites] = sites.external
         # The running code keeps its instruction positions while our own splices move the text.
-        key = code, sites, sites.external, origin.start, origin.end, origin.indices
+        key = literals.original(code), sites, sites.external, origin.start, origin.end, origin.indices
         field = _view_sites.get(key)
         if field is None:
             if origin.indices:
@@ -1012,6 +1062,11 @@ class _Origins:
                 field = literal(code, origin.start, origin.end, origin.value)
             _view_sites[key] = field
         _ = field.value
+        if origin.trace is not None:
+            trace = origin.trace
+            view = self.views.get(trace.frame)
+            function = view.func if view else trace.function or _function(trace.frame)
+            literals.attach(field, function, code, origin.offset, origin.indices)
         return field
 
     @staticmethod
@@ -1038,13 +1093,12 @@ class _Origins:
             return _component(field, origin.root.value, origin.indices)[0]
         scope = self.scopes.get(trace)
         if scope is None:
-            scope = self.scopes[trace] = _Scope(trace.frame, self.views)
+            scope = self.scopes[trace] = _Scope(trace.frame, self.views, trace.function)
         name, value = origin.key, origin.value
         # Returned helpers have lost f_back. The recorder saw which arguments they received.
         try:
             if origin.omitted:
-                _, path = scope.source()
-                return scope.literal(_Literal((), (), value), (*path[:-1], 'parameters', name))
+                return scope.default(name, value)
             field, original = scope.received(name, value)
             if field is not None and _same(original, value):
                 return field

@@ -407,7 +407,7 @@ class _Sites:
 
 
 class _Literal:
-    field = None
+    field = preview = None
     def __init__(self, sites, low, high, value):
         self.sites, self.low, self.high = sites, low, high
         self._value = value
@@ -746,8 +746,12 @@ def _write(values):
                 _ = ref.value  # Follow a moved definition before preparing the batch.
             grouped.setdefault(ref.sites, []).append((ref, value))
     plans = [(sites, sites.prepare(items)) for sites, items in grouped.items()]
-    for sites, plan in plans:
-        sites.apply(*plan)
+    if plans:
+        from meltygui.model import inspect_literal_model
+        changes = inspect_literal_model.prepare(plans)
+        for sites, plan in plans:
+            sites.apply(*plan)
+        inspect_literal_model.install(changes)
     for ref, value in runtime.items():
         ref.write(value)
 

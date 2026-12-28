@@ -63,10 +63,66 @@ def test_plan_reuse_across_files_and_after_write(tmp_path, monkeypatch):
         assert first.width == 100 and first.right == 112
         assert first.some_value == first.scale and first.some_value_two == first.gain
         assert second.width == 50
-        assert_unbound(app(), width=50.)
+        assert app().width == 100 and other().width == 50
     flush()
     assert run_path(str(a))['app']().width == 100
     assert b.read_text() == dedent(demo)
+
+
+def test_live_owners_follow_the_solver_and_preserve_cells(tmp_path, monkeypatch):
+    """Any fitting input may win when several can reach a target."""
+    app = scene(tmp_path / 'owners.py', """
+        def make(gain):
+            def bar():
+                amount = gain * 100.
+                return derivatives(), amount
+            return bar, lambda: gain
+
+        def draw(a=3., *, rgb=(.2, .3, .4)):
+            x = .5
+            y = .5
+            return derivatives(), (a, rgb, x, y)
+
+        def call():
+            return draw()
+    """)
+    first, shared = app['make'](.5)
+    other, _ = app['make'](.5)
+    draw, call = app['draw'], app['call']
+    fields, before = call()
+    with monkeypatch.context() as patch:
+        patch.setattr('builtins.compile', lambda *a, **kw: pytest.fail('Compiled Python during a live edit'))
+        fields.a = 6.
+        fields.rgb = (2., -.5, .4)
+        fields.x = .875
+        assert before == (3., (.2, .3, .4), .5, .5)
+        assert call()[1] == (6., (2., -.5, .4), .875, .5)
+        assert draw(3.)[1][0] == 3.
+        live, _ = first()
+        live.gain = .8
+        assert first()[1] == 80. and shared() == .8 and other()[1] == 50.
+    flush()
+
+
+def test_shared_definition_and_independent_captures(tmp_path):
+    """Callbacks can share code or have separate copies with the same literal."""
+    app = scene(tmp_path / 'factory.py', """
+        def make(gain):
+            def draw():
+                scale = 100.
+                edge = scale * gain
+                return derivatives(), edge
+            return draw
+    """)
+    first = app['make'](.5)
+    second = app['make'](.5)
+    a, _ = first()
+    b, _ = second()
+    a.scale = 120.
+    assert first()[1] == second()[1] == 60.
+    b.gain = .25
+    assert first()[1] == 60. and second()[1] == 30.
+    flush()
 
 
 def test_call_sites_keep_equal_values_separate_and_aliases_together(tmp_path):

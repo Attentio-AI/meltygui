@@ -54,27 +54,6 @@ def named(code, found):
     return found
 
 
-def default(function, name, inside, value):
-    """Make `value` the default of the parameter `name`, or the item under the keys `inside` of it."""
-    code, keyword = dispatch.code(function), function.__kwdefaults__
-    if keyword and name in keyword:
-        top, at = keyword, name
-    else:
-        top, names = list(function.__defaults__ or ()), code.co_varnames[:code.co_argcount]
-        at = names.index(name) - len(names) + len(top) if name in names else -1
-        if at < 0:
-            return
-    try:
-        held, key = top, at
-        for step in inside:
-            held, key = held[key], step
-        held[key] = value
-    except (LookupError, TypeError):
-        return                      # the live default is not what the text says: left as it is
-    if top is not keyword:
-        function.__defaults__ = tuple(top)
-
-
 class Live:
     """Compile edited literals without executing the definition, its decorators or its defaults."""
 
@@ -100,7 +79,7 @@ class Live:
         if path[0] == 'parameters':
             if isinstance(value, Code):
                 return
-            default(function, path[1], path[2:], value)
+            dispatch.default(function, path[1], path[2:], value)
             dispatch.sync(function)
         else:
             try:

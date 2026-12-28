@@ -420,6 +420,74 @@ def test_cached_namedtuple_only_edits_the_selected_owner(tmp_path, shared):
     assert not origin_model._active and origin_model._slot is None
 
 
+def test_distinct_helper_files_keep_distinct_literal_owners(tmp_path):
+    """Either operand order works. The second file owns the right input."""
+    body = 'def read():\n    value = 0.5\n    return value\n'
+    a, b = tmp_path / 'a.py', tmp_path / 'b.py'
+    left, right = (scene(p, body)['read'] for p in (a, b))
+    calc = scene(tmp_path / 'use.py', """
+        def calc():
+            x = left()
+            y = right()
+            size = x + y
+            return derivatives()
+    """, left=left, right=right)['calc']
+    fields = _capture(calc)
+    fields.y = .8
+    assert left() == .5 and right() == .8 and _capture(calc).size == pytest.approx(1.3)
+    flush()
+    assert a.read_text() == body and b.read_text() != body
+
+
+def test_live_edits_follow_an_occurrence_through_repeated_drags(tmp_path):
+    """Allow any gain sensitivity and numeric spelling. Only the picked bar moves."""
+    import glfw
+
+    seen = []
+    path = tmp_path / 'bars.py'
+    pair = scene(path, """
+        from meltygui import gui, imgui
+        def bar(gain, y, color):
+            edge = gain * 240.
+            seen.append((edge, color))
+            imgui.get_window_draw_list().add_rect_filled(0., y, edge, y + 40., color)
+
+        @gui(width=520., height=270.)
+        def pair():
+            bar(.5, 10., (.2, .3, .4)), bar(.5, 100., (.2, .3, .4))
+    """, seen=seen)['pair']
+    _ = Source(path).tree
+    host = Host(pair)
+    try:
+        fields = inspect(host, 'pair', 35., 20.)
+        popup = host.cache.focus.stack[-1].node
+        x, y = host.cache.position(host.field('draw_float', 'gain'))
+        for dx in (0, 24, 0):
+            host.frame((x + 30 + dx, y + 8), True)
+            host.frame()
+            assert host.cache.focus.stack[-1].node == popup
+            assert seen[-1][0] == 120.
+            assert seen[-2][0] > 120. if dx else seen[-2][0] == pytest.approx(120.)
+        host.frame(down=False)
+        fields = popup_fields(host)
+        fields._assign('edge', 198., fields._inputs('edge')['gain'])
+        host.frame()
+        assert [v[0] for v in seen[-2:]] == pytest.approx([198., 120.])
+        host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        host.frame()
+        other = inspect(host, 'pair', 35., 120.)
+        other.color = (2., -.5, .4)
+        host.frame()
+        assert [v[1] for v in seen[-2:]] == [(.2, .3, .4), (2., -.5, .4)]
+        assert popup_fields(host)._editable('gain')
+        runs = host.cache.executor.runs
+        host.frame()
+        assert host.cache.executor.runs == runs
+    finally:
+        host.close()
+        flush()
+
+
 def test_all_drawing_operands(tmp_path):
     path = tmp_path / 'shape.py'
     app = scene(path, """

@@ -121,7 +121,8 @@ _edits = {}
 
 
 def _preview(frame, values):
-    edits = _edits.get(id(frame.f_code))
+    from meltygui.model.inspect_literal_model import original
+    edits = _edits.get(id(original(frame.f_code)))
     if edits is not None:
         for key, field in edits.get(frame.f_lasti, {}).items():
             if not field.current():

@@ -20,7 +20,11 @@ def app():
 
 Save this snippet in a disposable file. In that file, `source = app()` gives a width of 50. Setting `source.width = 100` changes `some_value` to 400. The next run computes a right edge of 112.
 
-Inside a view, use `draw_any(derivatives())` from `meltygui.rust`. The rows for `scale` and `some_value` edit the same literal. The view keeps those bindings during a drag. Existing Python locals keep their values until the edited code runs.
+Inside a view, use `draw_any(derivatives())` from `meltygui.rust`. The rows for `scale` and `some_value` edit the same literal. The view keeps those bindings during a drag. The current call finishes with its original locals. The next call reads the edited values.
+
+Inspect updates the running function when it can identify the owner. Editing a signature default affects callers still using it. Explicit arguments, local state and decorator options keep precedence. A captured value edits its closure cell in memory. Other closures that share the cell see the edit.
+
+For a body literal, Inspect can replace the constant used by that exact instruction without recompiling Python. Equal literals keep independent edits. A calculation folded away by Python may have no editable operand. If there is no known function or the replacement would need a wider instruction, a source edit waits for the edited code to load.
 
 An omitted scalar argument can be edited at its literal default in the function signature. A supplied argument takes precedence even when it has the same value. When view state overrides a signature literal, `local` edits the view's value and `defaults` edits the shared definition.
 

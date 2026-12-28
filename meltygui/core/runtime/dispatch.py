@@ -193,6 +193,27 @@ def restore(function):
             del function.__wrapped__
 
 
+def default(function, name, inside, value):
+    """Make `value` the default of the parameter `name`, or the item under the keys `inside` of it."""
+    body, keyword = code(function), function.__kwdefaults__
+    if keyword and name in keyword:
+        top, at = keyword, name
+    else:
+        top, names = list(function.__defaults__ or ()), body.co_varnames[:body.co_argcount]
+        at = names.index(name) - len(names) + len(top) if name in names else -1
+        if at < 0:
+            return
+    try:
+        held, key = top, at
+        for step in inside:
+            held, key = held[key], step
+        held[key] = value
+    except (LookupError, TypeError):
+        return                      # the live default is not what the text says: left as it is
+    if top is not keyword:
+        function.__defaults__ = tuple(top)
+
+
 def sync(function):
     """A hot edit changed the signature. Inspection and other dispatchers use the original directly."""
     record = recorded(function)

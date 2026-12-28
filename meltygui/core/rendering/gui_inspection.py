@@ -7,6 +7,7 @@ import meltygui_imgui as imgui
 from meltygui.core.rendering.drawing import Drawing
 from meltygui.core.runtime import dispatch
 from meltygui.model.derivatives_model import _callers, _derivatives
+from meltygui.model.inspect_literal_model import inspections
 from meltygui.model.inspect_state_model import annotate, usage_label
 from meltygui.model.origin_model import Recording
 from meltygui.view.common.inspect_view import _expanded, _popup
@@ -28,6 +29,28 @@ class Inspection:
         self.drawing = Drawing(imgui, point, self.show, self.active)
         self.recording = Recording()
         self.callers = self.path = ()
+        inspections.add(self)
+
+    def replace(self, previous, updated):
+        """Keep the selected call and ordinal through a constant-only replacement."""
+        if not any(c is previous for c in (*self.path, *self.callers)):
+            return
+
+        def current(code):
+            return updated if code is previous else code
+
+        self.path = tuple(map(current, self.path))
+        self.callers = tuple(map(current, self.callers))
+        self.view_code = current(self.view_code)
+        self.recording.view = current(self.recording.view)
+        target = self.drawing.target
+        if isinstance(target, tuple):
+            (name, path), ordinal = target
+            path = tuple((current(code), offset) for code, offset in path)
+            self.drawing.target = (name, path), ordinal
+            self.recording.site = path[0]
+        else:
+            self.drawing.target = current(target)
 
     last_style = None
     exits = 0
@@ -45,6 +68,7 @@ class Inspection:
                 drawing._show('style', frame)
 
     def close(self):
+        inspections.discard(self)
         self.recording.stop()
 
     def active(self):
