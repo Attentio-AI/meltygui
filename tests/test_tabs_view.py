@@ -206,6 +206,133 @@ def test_pages_keep_their_own_controls():
         host.close()
 
 
+def test_shift_click_opens_pages_in_resizable_columns():
+    """Any initial widths work if both controls fit and the divider moves between them."""
+    from meltygui import gui, tabs
+    from meltygui.rust import draw_bool
+
+    @gui
+    def panel():
+        shown = {}
+        with tabs('Light', 'Dark') as (light, dark):
+            if light:
+                _, shown['light'] = draw_bool()
+            if dark:
+                _, shown['dark'] = draw_bool()
+        return False, shown
+
+    host = Host(panel, left=10, top=10, width=500, height=200)
+    try:
+        def buttons():
+            cache = host.cache
+            return sorted(cache.position(n) for n, r in cache.records.items()
+                          if r[2] is draw_bool.__gui_definition__[0])
+
+        def click(point):
+            host.click(point[0] + 12, point[1] + 10)
+            return host.result[1]
+
+        press(host, 1)
+        solo, = buttons()
+        assert click(solo) == {'dark': True}
+        press(host, 0, shift=True)
+        assert host.result[1] == {'light': False, 'dark': True}
+        left, right = buttons()
+        assert left[0] < right[0] and left[1] == right[1]
+        assert click(solo) == {'light': True, 'dark': True}
+        assert click(right) == {'light': True, 'dark': False}
+
+        layout, = host.cache.geometry.layouts.values()
+        x = 10 + layout.sizes()[0]
+        host.frame((x, 120), True)
+        host.frame((x + 80, 120), True)
+        host.frame((x + 80, 120), False)
+        _, moved = buttons()
+        assert moved[0] > right[0]
+        assert click(right) == {'light': True, 'dark': False}
+        assert click(moved) == {'light': True, 'dark': True}
+
+        press(host, 0, shift=True)
+        assert host.result[1] == {'dark': True}
+        assert click(moved) == {'dark': True}
+        assert click(solo) == {'dark': False}
+        press(host, 1, shift=True)
+        assert host.result[1] == {'dark': False}
+        press(host, 0, shift=True)
+        assert buttons()[1] == pytest.approx(moved)
+        press(host, 0)
+        assert host.result[1] == {'light': True}
+        host.frame()
+        before = host.cache.executor.runs
+        host.frame()
+        assert host.cache.executor.runs == before
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('nested', [False, True])
+def test_wrapped_comparison_fits_controls_and_divider(nested):
+    """Any padding works if the divider reaches the last full-height control."""
+    from meltygui import gui, tabs
+    from meltygui.rust import draw_bool
+
+    @gui(height=None)
+    def panel():
+        with tabs('One', 'Two') as (one, two):
+            if one:
+                draw_bool()
+            if two:
+                draw_bool()
+                draw_bool()
+
+    @gui
+    def window():
+        panel()
+
+    host = Host(window if nested else panel, left=10, top=10, width=400)
+    try:
+        natural = boxes(host, draw_bool)[0][3]
+        press(host, 1, shift=True)
+        layout, = host.cache.geometry.layouts.values()
+        height = host.cache.graph.rect(layout.owner)[3]
+        buttons = boxes(host, draw_bool)
+        assert len(buttons) == 3
+        for _, y, _, h in buttons:
+            assert h == pytest.approx(natural)
+            assert y + h <= height
+
+        x = 10 + layout.sizes()[0]
+        y = 10 + max(y + h / 2 for _, y, _, h in buttons)
+        host.frame((x, y), True)
+        host.frame((x + 40, y), True)
+        host.frame((x + 40, y), False)
+        assert 10 + layout.sizes()[0] > x
+    finally:
+        host.close()
+
+
+def test_compared_pages_follow_the_available_captions():
+    """Selection follows labels through filtering, regardless of the order of clicks."""
+    from meltygui import gui, tabs
+
+    @gui
+    def panel(input_value: tuple):
+        with tabs(*input_value) as active:
+            return False, tuple(name for name, show in zip(input_value, active) if show)
+
+    host = Host(panel, input_value=FILES, left=10, top=10, width=500, height=200)
+    try:
+        press(host, 2, shift=True)
+        assert host.result[1] == (FILES[0], FILES[2])
+        press(host, 1, shift=True)
+        assert host.result[1] == FILES
+        assert host.frame(input_value=FILES[::-1])[1] == FILES[::-1]
+        assert host.frame(input_value=FILES[1:])[1] == FILES[1:]
+        assert host.frame(input_value=FILES[:1])[1] == FILES[:1]
+    finally:
+        host.close()
+
+
 def test_page_content_can_change_without_redrawing_the_strip():
     """The page may redraw inline or reuse a child. Leave its unchanged tabs alone."""
     from meltygui import gui, imgui, tabs

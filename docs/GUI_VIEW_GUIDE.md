@@ -178,8 +178,13 @@ GIO to mount the location. File picks still return a local filesystem path.
 
 ### Tabs
 
-Use `tabs` for pages. Unpack the flags in caption order and draw inside
-the selected branch. Only that branch runs.
+Click a tab to show it alone. Shift-click another tab to open both
+pages in [columns](#columns-and-rows). Drag the divider to resize them.
+Shift-click an open tab to remove it from the comparison. The last
+page stays open.
+
+Use a separate `if` for each page. Testing a selected flag starts
+drawing in its column. The columns follow the order of the captions.
 
 ```python
 from meltygui import tabs
@@ -191,10 +196,10 @@ with tabs("Edit", "Preview") as (edit, preview):
         draw_preview(source)
 ```
 
-The first page opens by default. Melty remembers the caption across
-reordering and restarts. Use distinct captions. If the selected page
-disappears, the first available page opens. `tabs(*labels)` with no
-labels yields an empty tuple.
+The first page opens by default. Melty remembers open pages by caption
+across reordering and restarts. Use distinct captions. If all open pages
+disappear, the first available page opens. `tabs(*labels)` with no labels
+yields an empty tuple.
 
 Each page gives its controls and dividers independent state. For example,
 both branches can call `draw_str()` without sharing a field. Give the

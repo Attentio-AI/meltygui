@@ -7,6 +7,10 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
+- **2026-12-28** — Shift-click a tab to compare [pages](GUI_VIEW_GUIDE.md#tabs)
+  in resizable columns. A plain click shows just that page. This supersedes
+  the single-page limit in the earlier December 28 decision and keeps the
+  same `with tabs(...)` call.
 - **2026-12-28** — Use `with` for [tab pages](GUI_VIEW_GUIDE.md#tabs),
   as for panes. Reuse the tab strip directly. A nested `@gui` just to
   remember the selection adds render work. This extends the December 17

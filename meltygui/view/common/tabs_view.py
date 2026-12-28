@@ -1,11 +1,11 @@
 """Pages with local selection and a tab strip for editing a caller's selection."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import lru_cache
 
 import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
-from meltygui.core.rendering.gui_layout_prototype import _page
+from meltygui.core.rendering.gui_layout_prototype import _page, columns
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common.choice_view import entries
 from meltygui.view.common.value_view import PAD, ROUND, SLATE, box_row, look
@@ -60,7 +60,13 @@ class _Pages(tuple):
     """A page strip always shows one of the available pages."""
 
     def current(self, selected):
-        return self[0] if self and selected not in self else selected
+        if not self:
+            return selected
+        if not isinstance(selected, list):
+            return [selected if selected in self else self[0]]
+        if selected and all(label in self for label in selected):
+            return selected
+        return [label for label in selected if label in self] or [self[0]]
 
 
 @gui(height=None)
@@ -101,6 +107,8 @@ def draw_tabs(input_value: object = None, options=(), label=str, width=0.0, heig
                 continue
             value[:] = [choice]
         elif selected:
+            if len(value) == 1 and isinstance(options, _Pages):
+                continue
             value.remove(choice)
         else:
             value.append(choice)
@@ -116,9 +124,25 @@ def _pages(labels):
     return _Pages(labels)
 
 
+class _PageColumn:
+    """Testing a selected flag starts its branch in the matching column."""
+
+    def __init__(self, active, pane, strip, label):
+        self.active = active
+        self.pane = pane
+        self.strip = strip
+        self.label = label
+
+    def __bool__(self):
+        self.active.close()
+        self.active.enter_context(self.pane)
+        self.active.enter_context(_page(self.strip, self.label))
+        return True
+
+
 @contextmanager
 def tabs(*labels: str, key=None):
-    """Unpack one flag per page. The selected page has its own scope for child views.
+    """Test each page with its own if. Shift-click to compare pages in resizable columns.
 
     with tabs("Edit", "Preview") as (edit, preview):
         if edit:
@@ -129,5 +153,14 @@ def tabs(*labels: str, key=None):
     identity = {} if key is None else {'key': key}
     _, selected, strip = draw_tabs(options=_pages(labels), return_extras=True, **identity)
 
-    with _page(strip, selected):
-        yield tuple(label == selected for label in labels)
+    if not labels or len(selected) == 1:
+        current = selected[0] if labels else None
+        with _page(strip, current):
+            yield tuple(label == current for label in labels)
+        return
+
+    visible = tuple(label for label in labels if label in selected)
+    panes = columns(visible, key=('tabs', strip._peek('unique'), visible))
+    with ExitStack() as active:
+        pages = {label: _PageColumn(active, pane, strip, label) for label, pane in zip(visible, panes)}
+        yield tuple(pages.get(label, False) for label in labels)

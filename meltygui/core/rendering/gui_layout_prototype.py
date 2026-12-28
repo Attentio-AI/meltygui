@@ -106,13 +106,11 @@ class _Slot:
             right, bottom = x-ox+w, y-oy+h
             # Nested splits can still grow the owner's wrapping span. Leave
             # clipping at that outer edge to its final capture.
-            if layout.owner in manager.anchored:
-                cross = 1 - layout.axis
-                if layout.wraps[cross] and layout._bounds[cross] == manager.frames[layout.owner][1][cross]:
-                    if cross:
-                        bottom = UNBOUNDED
-                    else:
-                        right = UNBOUNDED
+            if layout._wraps_across():
+                if layout.axis == 0:
+                    bottom = UNBOUNDED
+                else:
+                    right = UNBOUNDED
             dl.push_clip_rect(x-ox, y-oy, right, bottom, True)
             self.vertices = dl.vtx_buffer_size
             self.binds = manager.binds
@@ -189,6 +187,11 @@ class Layout:
     def wraps(self):
         """Whether the owning view wraps its width and height, in that order."""
         return self.manager.wraps(self.owner)
+
+    def _wraps_across(self):
+        """The owner's content sets this span, so its previous size cannot clip it."""
+        cross = 1 - self.axis
+        return self.wraps[cross] and self.cross[1] == self.manager.frames[self.owner][1][cross][1]
 
     def move(self, divider, delta):
         """Move divider 1..n-1 relative to its current position."""
@@ -980,6 +983,10 @@ class GuiGeometry:
     def layout_rect(self, layout):
         a,b = (self.axes[layout.axis].position(e) for e in (layout.edges[0],layout.edges[-1]))
         c,d = (self.axes[1-layout.axis].position(e) for e in layout.cross)
+        # After capture the tallest column sets the bottom of the fill and divider.
+        if layout.owner in self.anchored and layout.owner not in self.staged and layout._wraps_across():
+            cross = 1 - layout.axis
+            d = self.projected_position(layout.owner)[cross] + self.cache.graph.rect(layout.owner)[2 + cross]
         return (a,c,b-a,d-c) if layout.axis==0 else (c,a,d-c,b-a)
 
     def allocation(self, parent):

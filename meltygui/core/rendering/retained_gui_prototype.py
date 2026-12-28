@@ -928,7 +928,10 @@ class RetainedGui:
                         tall = max(0., ah - (y - ay) + (dy if py is None else 0.))
                         if w is None: wrap_width = wide
                         elif _fills(w): w = wide
-                        if h is None: wrap_height = tall
+                        if h is None:
+                            pane = geometry.cell_scope[0]
+                            if pane.axis or not pane._wraps_across():
+                                wrap_height = tall
                         elif _fills(h): h = tall
                     else:
                         x, y, w, h = allocation
