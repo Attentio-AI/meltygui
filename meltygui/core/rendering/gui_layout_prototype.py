@@ -741,11 +741,13 @@ class GuiGeometry:
                 raise ValueError('initial sizes must be finite and nonnegative')
             if not missing and sum(widths)>0:
                 widths = [v*(b-a)/sum(widths) for v in widths]
+            # A split returning during reversal starts at its press-time dividers.
+            original = self.gesture and self.gesture.get('dividers', {}).get((identity, keys))
             edges = [pair[0]]
             at = a
             for index, width in enumerate(widths[:-1]):
                 at += width
-                edges.append(graph.edge(serial, f'divider:{index}', at))
+                edges.append(graph.edge(serial, f'divider:{index}', original[index] if original else at))
             edges.append(pair[1])
             layout = Layout(self,owner,identity,serial,axis,keys,edges,cross,float(padding),minima,maxima,
                             children=_Tracked(self.changes), _bounds=bounds)
@@ -1006,20 +1008,23 @@ class GuiGeometry:
             if not layout.raw:
                 layout.raw = True
                 self.changes[0] += 1
-        if scope and scope[0].owner==parent and not portal and not flow:
+        cell=scope if scope and scope[0].owner==parent and not portal and not flow else None
+        previous=self.bindings.get(node)
+        if cell or previous:
             self._open_transactions()
-            previous=self.bindings.get(node)
-            rebound=previous is None or previous[0] is not scope[0] or previous[1]!=scope[1]
-            if rebound:
-                self.stale.add(node)
-            if node in self.frames and rebound:
-                self.drop_frame(node)
-                self.cache.graph.invalidate_node(node)
-            self.bindings[node]=scope
-            scope[0].children[node]=scope[1]
-            self.binds+=1
-        else:
-            self.bindings.pop(node, None)
+            # Detach the old frame before drawing, including when leaving a pane.
+            # Retiring it at the parent's commit would run the child twice.
+            if not cell or not previous or previous[0] is not cell[0] or previous[1]!=cell[1]:
+                if cell:self.stale.add(node)
+                if node in self.frames:
+                    self.drop_frame(node)
+                    self.cache.graph.invalidate_node(node)
+            if cell:
+                self.bindings[node]=cell
+                cell[0].children[node]=cell[1]
+                self.binds+=1
+            else:
+                self.bindings.pop(node)
         if portal:
             self.window(node)
         elif node in self.windows:
@@ -1225,10 +1230,8 @@ class GuiGeometry:
             # The surface input adapter already removes native window movement.
             # Adding the moving OS origin again feeds our resize back into itself.
             pointer=tuple(drag_position)
-        # A header wrapping vertically leaves a horizontal drag intact.
-        if self.gesture and any(self.gesture['versions'][axis] != self.axes[axis].stats()[2]
-                                for axis in self.gesture['targets']):
-            self.end_gesture()
+        if self.gesture:
+            self.resume_gesture()
         if pressed and self.tiles and self.cache.imgui_input.corner is not None:
             self.claim = (True, False)
             return True
@@ -1252,6 +1255,7 @@ class GuiGeometry:
                     bool(layouts) or portal is not None)
         if not self.gesture:
             move=False
+            paths={}
             if pressed and divider:
                 layout,index=divider
                 targets[layout.axis]=(layout.edges[index],None,layout.owner)
@@ -1260,22 +1264,14 @@ class GuiGeometry:
                 targets={axis:(pair[0],pair[1],portal) for axis,pair in enumerate(self.windows[portal])}
             elif right_pressed and not widget_claim[1] and (layouts or portal) and (
                     not portal or self.cache.invocations[portal][1].get('resizable',True)):
-                for layout in layouts:
-                    axis=layout.axis
-                    if axis in targets:continue
-                    graph=self.axes[axis]
-                    for index,(a,b) in enumerate(zip(layout.edges,layout.edges[1:])):
-                        if graph.position(a)<=point[axis]<graph.position(b):
-                            targets[axis]=(*self.grab(axis,a,b,point[axis],reverse),layout.owner)
-                            break
                 for axis in range(2):
-                    if axis in targets:continue
-                    pair=self.windows[portal][axis] if portal else self.native.pairs[axis] if self.native else None
-                    if pair:
-                        targets[axis]=(*self.grab(axis,*pair,point[axis],reverse),portal)
+                    path=self.resize_path(axis,point[axis],layouts,portal,reverse)
+                    if path:
+                        paths[axis]=path
+                        targets[axis]=path[0]
             if targets:
                 self.sequence+=1
-                self.gesture={'targets':targets,'start':pointer,'token':self.sequence,
+                self.gesture={'targets':targets,'paths':paths,'start':list(pointer),'token':self.sequence,
                               'button':1 if right_pressed else 0,'move':move,
                               'base':tuple(g.values() for g in self.axes),
                               'parents':{node:self.carry_origin(node)
@@ -1288,9 +1284,10 @@ class GuiGeometry:
                         graph=self.axes[axis];span=graph.position(b)-graph.position(a)
                         graph.replace_cells(4,[(a,b,span,span)])
                     if self.native:self.native.move_policy(True)
-                self.gesture['versions']=tuple(g.stats()[2] for g in self.axes)
+                self.gesture['versions']=[g.stats()[2] for g in self.axes]
         if not self.gesture:return any(self.claim)
         gesture=self.gesture
+        gesture['last']=pointer
         before=tuple(g.values() for g in self.axes)
         self.claim=(gesture['button']==0,gesture['button']==1)
         for axis,(edge,opposite,owner) in gesture['targets'].items():
@@ -1315,6 +1312,15 @@ class GuiGeometry:
                     if node!=owner and self.descendant(node,owner):self.contain_carried(node,axis,actual)
             else:
                 graph.drag(gesture['token'],edge,delta,walls,opposite)
+        # A returning split may still be squeezed against a minimum. Let its
+        # dividers recover as room returns, keeping both outer edges fixed.
+        for (identity,keys),positions in gesture.get('dividers',{}).items():
+            layout=self.layouts.get(identity)
+            if layout is None or layout.keys!=keys:continue
+            graph=self.axes[layout.axis]
+            for edge,at in zip(layout.edges[1:-1],positions):
+                if graph.position(edge)!=at:
+                    graph.solve(edge,at,[layout.edges[0],layout.edges[-1]])
         if not gesture['move']:self.carry_windows(gesture['parents'])
         after=tuple(g.values() for g in self.axes)
         if before!=after:
@@ -1325,12 +1331,60 @@ class GuiGeometry:
         if button_up or not button_down:self.end_gesture()
         return True
 
-    def grab(self,axis,near,far,at,reverse=False):
-        """(moved edge, opposite edge) of the cell `near`..`far` for a right press at `at`."""
+    def resize_path(self,axis,at,layouts,portal,reverse):
+        """Capture the pressed cell and its enclosing spans, innermost first."""
         position=self.axes[axis].position
-        low=position(near)
-        if reverse or at-low<min(BAND,(position(far)-low)*BAND_SHARE):return near,far
-        return far,near
+        spans=[]
+        for layout in layouts:
+            if layout.axis!=axis:continue
+            for a,b in zip(layout.edges,layout.edges[1:]):
+                if position(a)<=at<position(b):
+                    spans.append((a,b,layout.owner))
+                    break
+            if not spans:continue
+            while True:
+                spans.append((*layout._bounds[axis],layout.owner))
+                parent=layout._parent
+                if not parent or parent[0].owner!=layout.owner:
+                    parent=self.bindings.get(layout.owner)
+                if not parent:break
+                layout,index=parent
+                if layout.axis==axis:
+                    spans.append((layout.edges[index],layout.edges[index+1],layout.owner))
+            break
+        if portal or self.native:
+            pair=self.windows[portal][axis] if portal else self.native.pairs[axis]
+            spans.append((*pair,portal))
+        if spans:
+            a,b,_=spans[0]
+            low=position(a)
+            if not reverse and at-low>=min(BAND,(position(b)-low)*BAND_SHARE):
+                return [(b,a,owner) for a,b,owner in spans]
+        return spans
+
+    def resume_gesture(self):
+        """A changed graph starts its next solve at the last applied pointer sample."""
+        gesture=self.gesture
+        for axis in tuple(gesture['targets']):
+            graph=self.axes[axis]
+            version=graph.stats()[2]
+            if gesture['versions'][axis]==version:continue
+            if not gesture.get('paths'):
+                self.end_gesture()
+                return
+            live=graph.values()
+            for edge,other,owner in gesture['paths'][axis]:
+                if edge in live and other in live:
+                    gesture['targets'][axis]=(edge,other,owner)
+                    break
+            else:
+                del gesture['targets'][axis]
+            gesture['versions'][axis]=version
+            gesture['start'][axis]=gesture['last'][axis]
+            for node in self.windows:
+                origin=self.carry_origin(node)
+                old=gesture['parents'].get(node,origin)
+                gesture['parents'][node]=(origin[0],old[1]) if axis==0 else (old[0],origin[1])
 
     def descendant(self,node,ancestor):
         while node:
@@ -1422,6 +1476,11 @@ class GuiGeometry:
     def remove_layout(self, identity):
         layout=self.layouts.pop(identity,None)
         if layout is None:return
+        if self.gesture and self.gesture.get('paths') and len(layout.edges)>2:
+            base=self.gesture['base'][layout.axis]
+            if layout.edges[1] in base:
+                self.gesture.setdefault('dividers', {})[identity, layout.keys]=tuple(
+                    base[e] for e in layout.edges[1:-1])
         self.owner_layouts[layout.owner].discard(identity)
         if not self.owner_layouts[layout.owner]:self.owner_layouts.pop(layout.owner)
         dependents = self.axes[layout.axis].remove(layout.serial)
@@ -1442,7 +1501,6 @@ class GuiGeometry:
                 if node in self.cache.graph.nodes():self.cache.graph.invalidate_node(node)
         for node,binding in tuple(self.bindings.items()):
             if binding[0] is layout:self.bindings.pop(node,None)
-        if self.gesture:self.end_gesture()
 
     def retire(self,node):
         self.tiles.pop(node, None)

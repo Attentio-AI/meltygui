@@ -379,6 +379,45 @@ def test_click_follows_chat_after_reorder_and_reversal():
         host.close()
 
 
+def test_right_drag_crosses_both_chat_layout_changes_and_reverses():
+    """Allow any sidebar widths or compact presentation along the way."""
+    from test_gui_collision_layout import attach_native
+    hub = Hub(_feed=Sample(10))
+    chat = hub.chats['local:glass'].wait()
+    native = None
+
+    def show():
+        width, height = (b - a for a, b in native.last) if native else (1100., 610.)
+        draw_chat(hub, selected=chat.key, browsing=False, left=0., top=0., width=width, height=height)
+
+    host = Host(show)
+
+    def panes():
+        return sorted(layout.sizes() for layout in host.cache.geometry.layouts.values())
+
+    try:
+        native = attach_native(host.cache, 1100, 610)
+        host.frame()
+        original = panes()
+        assert len(original) == 2
+        host.io.mouse_down[1] = True
+        for width in (1100, 1000, 960, 700, 660, 660, 580, 750, 1000, 1040, 1100):
+            dy = (1100 - width) // 10
+            host.frame((width - 20, 350 + dy))
+            assert native.last == ((100, 100 + width), (100, 710 + dy))
+            if width == 580:
+                assert len(panes()) < len(original)
+        assert panes() == original
+        host.io.mouse_down[1] = False
+        host.frame((1080, 350))
+        host.frame((900, 300))
+        assert native.last == ((100, 1200), (100, 710))
+    finally:
+        host.io.mouse_down[1] = False
+        host.close()
+        hub.close()
+
+
 @pytest.mark.parametrize('width,height', [(1080., 610.), (390., 440.), (None, None)])
 def test_public_browser_renders_only_visible_edits_and_settles(width, height):
     feed = Sample(10)

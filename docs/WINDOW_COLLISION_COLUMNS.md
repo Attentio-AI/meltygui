@@ -22,6 +22,12 @@ edge. Otherwise select the right or bottom. Keep the choice for the
 gesture. See `BAND` and `BAND_SHARE` in [layout](../meltygui/core/rendering/gui_layout_prototype.py)
 and the [native title bar](../meltygui/core/windowing/titlebar.py).
 
+Keep resizing through changes to rows and columns. On each axis, follow
+the pressed edge while it survives. If it disappears, continue from the
+same side of the nearest surviving enclosing pane or window. Count only
+new pointer travel from the transition. A newly appearing divider under
+the pointer cannot take over the gesture.
+
 A control owns a left drag only over its own interactive region. For
 example, the editor selects text over its lines and leaves empty space
 below them available for movement. Keep right-drag resizing over controls.

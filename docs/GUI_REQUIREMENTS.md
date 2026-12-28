@@ -106,6 +106,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-28** — Keep a right-drag resize going as panes appear or
+  disappear. Keep each pressed edge while it exists, then follow the
+  same side of the enclosing pane or window. This extends the December
+  16 [window rules](WINDOW_COLLISION_COLUMNS.md#gestures) and supersedes
+  ending a resize whenever the layout changes.
+
 - **2026-12-28** — Keep the source of a parsed value when it travels
   through analysis, stored results and drawing helpers. Inspect can edit
   the [original tuple](SOURCE_BINDINGS.md#inspecting-a-drawing) from a

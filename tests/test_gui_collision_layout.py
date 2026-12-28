@@ -221,6 +221,48 @@ def test_near_edge_right_drag_pushes_at_the_minimum_and_reverses_exactly():
     finally:cache.close()
 
 
+@pytest.mark.parametrize('axis', [0, 1])
+@pytest.mark.parametrize('near', [False, True])
+def test_right_drag_follows_the_enclosing_pane_when_a_divider_retires(axis, near):
+    """The enclosing split can draw any number of new dividers under the held pointer."""
+    cache = RetainedGui(graphics=False)
+    geometry = cache.geometry
+    splits = []
+    count = 2
+
+    @cache.gui(width=600, height=600)
+    def root():
+        outer = geometry.declare(2, axis=axis, key='outer', padding=0)
+        splits.append(outer)
+        with outer.cell(int(near)):
+            if count:
+                geometry.declare(count, axis=axis, key='inner', padding=0)
+
+    def hand(at, **buttons):
+        point = (at, 320) if axis == 0 else (320, at)
+        geometry.pointer(point, drag_position=point, **buttons)
+        cache.flush()
+
+    try:
+        root()
+        native = attach_native(cache, 600, 600)
+        press = 460 if near else 130
+        hand(press, right_pressed=True, right_down=True)
+        hand(press + 10, right_down=True)
+        assert splits[-1].sizes() == [300, 300]
+        for count, travel in ((0, 10), (0, 45), (3, 60), (3, 10)):
+            cache.invalidate(root)
+            root()
+            hand(press + travel, right_down=True)
+            assert splits[-1].sizes() == [300 + travel - 10, 300 - travel + 10]
+            assert native.last == ((100, 700), (100, 700))
+        hand(press + 15, right_released=True)
+        assert splits[-1].sizes() == [305, 295]
+        assert geometry.gesture is None
+    finally:
+        cache.close()
+
+
 def test_nested_rows_share_constraints_and_padding():
     cache=RetainedGui(graphics=False); layouts={}; ids={}
     @cache.gui
