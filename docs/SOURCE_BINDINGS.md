@@ -144,6 +144,38 @@ After the view runs again, `fields.yaw` is that override and
 including `no_save`, applies. Runtime objects are expanded on demand.
 Inputs without a controllable owner remain visible as observations.
 
+## Input metadata
+
+Right-click a drawing. **Unused** means the recorded arguments and the
+conditions that led to this call have no path to that input. **Unknown**
+means Inspect couldn’t establish whether the input contributed. Inputs
+that contributed have no label. Edit any of them as usual. For example,
+an inactive bound of `min` is still used even when its slope is zero.
+
+A custom inspector receives the same `Bindings`. Metadata stays separate
+from the value and the editable keys.
+
+```python
+info = fields.metadata("gain")
+info.usage     # "used", "unused" or "unknown"
+info.owner     # for example, "local" after a per-view edit
+info.affects   # for example, ("lower_right_x",)
+fields.metadata("meter", "ticks", 1)
+```
+
+`owner` describes the binding. A literal or source-backed setting is
+`source`, a view slot is `local`, a live member is `runtime`, and a value
+returned to its caller for editing is `caller`. Other bindings are
+`calculation` or `observation`. `affects` names the drawing arguments
+reached by the input. `visibility` denotes a condition controlling the
+selected call. An empty tuple can mean the trace was incomplete. Check
+`usage` to distinguish those cases.
+
+For `fields = derivatives()` without a picked drawing, usage defaults
+to `unknown`. Ask about a named calculation with
+`fields.metadata("gain", result="length")`. Read a parameter itself
+named `metadata` as `fields["metadata"]`.
+
 ## Explicit bindings
 
 Run `.venv/bin/python examples/source_bindings.py`. Click **100 px** and watch the assignment to `some_value_two` change. Click **Reset**, select **Adam**, and try **100 px** again. Both numbers should change. Drag `width` or either caller input. The right pane shows the Python saved to this worktree’s `.venv/width_example.py`. The example never edits itself.

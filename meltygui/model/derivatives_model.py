@@ -38,6 +38,7 @@ from meltygui.model.source_binding_model import (
     _AttributeRef,
     _branch,
     _ClassRef,
+    _Dependencies,
     _ItemRef,
     _literal_text,
     _ModuleRef,
@@ -917,6 +918,7 @@ class _Origins:
         self.fields, self.rows, self.items = {}, {}, {}
         self.scopes, self.revisions = {}, {}
         self.extra = {}
+        self.outputs = []
 
     @staticmethod
     def key(origin):
@@ -1086,12 +1088,49 @@ class _Origins:
         return _Item(origin.root.name, origin.keys).label
 
     def drawn(self, origin, name):
+        self.outputs.append((origin, name))
         if origin is None:
             return
         field = self.operand(origin, origin.name or name)
         if field is None and isinstance(origin, Pack):
             for i, part in enumerate(origin.parts):
                 self.drawn(part, f'{name}[{i}]')
+
+    def dependencies(self, trace):
+        """Walk only the selected arguments and the decisions controlling this call."""
+        deps = _Dependencies()
+        if not self.outputs:
+            deps.complete = False
+            return deps
+        while trace is not None:
+            self.outputs.extend((guard, 'visibility') for guard in trace.controls())
+            trace = trace.caller
+        for root, output in self.outputs:
+            pending, seen = [root], set()
+            while pending:
+                origin = pending.pop()
+                if origin is None:
+                    deps.complete = False
+                    continue
+                if origin in seen:
+                    continue
+                seen.add(origin)
+                field = self.fields.get(self.key(origin))
+                if field is not None:
+                    deps.follow(field, output)
+                pending.extend(origin.links)
+                if isinstance(origin, (Calc, _Partial)):
+                    pending.extend(origin.operands)
+                elif isinstance(origin, Pack):
+                    pending.extend(origin.parts)
+                elif isinstance(origin, Live):
+                    if origin.access is not None:
+                        deps.add(origin.access, output)
+                    if origin.owner is not None:
+                        deps.add((id(origin.owner), origin.keys[-1]), output)
+                    if origin.root is not None:
+                        pending.append(origin.root)
+        return deps
 
     def label(self, origin):
         if type(origin) is Site:
@@ -1238,6 +1277,7 @@ def _recorded(trace):
             elif name in trace.frame.f_locals:
                 add(trace.code.co_name, name, _Observed(trace.frame.f_locals[name]))
     result = runtime.finish(fields, views, lambda frame: _Scope(frame, views), received)
+    runtime.annotate(result, origins.dependencies(trace))
     object.__setattr__(result, '_revisions', revisions)
     return result
 

@@ -3,6 +3,7 @@ import math
 import sys
 from bisect import bisect_left
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import lru_cache
 from importlib.util import resolve_name
 from inspect import getattr_static
@@ -452,6 +453,7 @@ def _replace(value, indices, new):
 class _ItemRef:
     """A value owned by a live dictionary, including normal @save state."""
     definition = None
+    kind = 'runtime'
 
     def ready(self):
         if isinstance(self.definition, File):
@@ -681,9 +683,65 @@ def _write(values):
         ref.write(value)
 
 
+@dataclass(frozen=True, slots=True)
+class Metadata:
+    """Facts about one field in one inspection. New facts get defaults here."""
+    owner: str
+    usage: str = 'unknown'
+    affects: tuple[str, ...] = ()
+
+
+def _owner(field):
+    if isinstance(field, _Member):
+        return _owner(field.entry)
+    if isinstance(field, _Tuple):
+        owners = {_owner(part) for part in field.parts}
+        return owners.pop() if len(owners) == 1 else 'calculation'
+    if isinstance(field, (_Literal, _ClassRef, _ModuleRef)):
+        return 'source'
+    if isinstance(field, _ItemRef):
+        return field.kind
+    if isinstance(field, Expression):
+        return 'calculation'
+    return 'observation'
+
+
+class _Dependencies:
+    """The outputs reached by each binding or container entry, for one selection only."""
+
+    def __init__(self, *, complete=True):
+        self.outputs = {}
+        self.complete = complete
+
+    def add(self, key, output):
+        self.outputs.setdefault(key, {})[output] = None
+
+    def follow(self, field, output):
+        if output in self.outputs.get(field, ()):
+            return
+        self.add(field, output)
+        if isinstance(field, Expression):
+            for part in field.inputs.values():
+                self.follow(part, output)
+        elif isinstance(field, _Tuple):
+            for part in field.parts:
+                self.follow(part, output)
+        elif isinstance(field, _Member):
+            self.follow(field.entry, output)
+        elif isinstance(field, _ItemRef) and hasattr(field, 'keys'):
+            self.add((id(field.owner), field.keys[-1]), output)
+
+    def metadata(self, field, owner):
+        targets = self.outputs.get(field, ()) or self.outputs.get(getattr(field, 'access', None), ())
+        if not targets and isinstance(field, _Tuple):
+            targets = dict.fromkeys(name for part in field.parts for name in self.outputs.get(part, ()))
+        usage = 'used' if targets else 'unused' if self.complete else 'unknown'
+        return Metadata(owner, usage, tuple(targets))
+
+
 class Bindings(Mapping):
     """A fixed set of keys. Attribute and item assignment share the same write path."""
-    __slots__ = ('_actions', '_fields', '_host', '_optimizer', '_revisions', '_types')
+    __slots__ = ('_actions', '_dependencies', '_fields', '_host', '_optimizer', '_revisions', '_types')
 
     def __init__(self, fields, *, optimizer=Deepest):
         if not all(isinstance(v, (_Literal, _ItemRef, _Member, _Tuple, Expression, _Observed)) for v in fields.values()):
@@ -692,6 +750,7 @@ class Bindings(Mapping):
         object.__setattr__(self, '_optimizer', optimizer)
         object.__setattr__(self, '_revisions', {})
         object.__setattr__(self, '_actions', {})
+        object.__setattr__(self, '_dependencies', None)
         object.__setattr__(self, '_types', {})
         object.__setattr__(self, '_host', None)
 
@@ -703,6 +762,23 @@ class Bindings(Mapping):
 
     def __getitem__(self, key):
         return self._fields[key].value
+
+    def metadata(self, key, *path, result=None) -> Metadata:
+        """Describe a field relative to the picked drawing or a named calculation."""
+        deps = self._dependencies
+        if result is not None:
+            root = self._fields[result]
+            deps = _Dependencies(complete=isinstance(root, (Expression, _Tuple, _Literal)))
+            deps.follow(root, result)
+        if path:
+            from meltygui.model.inspect_state_model import nested_metadata
+            return nested_metadata(self, key, path, deps)
+        return self._describe(key, deps)
+
+    def _describe(self, key, deps):
+        field = self._fields[key]
+        owner = _owner(field)
+        return deps.metadata(field, owner) if deps is not None else Metadata(owner)
 
     def _editable(self, key, indices=()):
         field = self._fields[key]

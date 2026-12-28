@@ -7,6 +7,7 @@ import meltygui_imgui as imgui
 from meltygui.core.rendering.drawing import Drawing
 from meltygui.core.runtime import dispatch
 from meltygui.model.derivatives_model import _callers, _derivatives
+from meltygui.model.inspect_state_model import annotate, usage_label
 from meltygui.model.origin_model import Recording
 from meltygui.view.common.inspect_view import _popup
 
@@ -34,11 +35,16 @@ class Inspection:
 
     def show(self, name, caller, opening):
         fields = _derivatives(caller)
+        annotate(fields)
         wide, tall = imgui.get_io().display_size
         w, h = min(408, wide), min(144, tall)
         if opening and fields:
             from meltygui.view.common.dict_view import ARROW, PAD, SPLIT, pitch
-            label = max(imgui.core._box_text(key).x for key in fields)
+            label = 0.
+            for key in fields:
+                status = usage_label(fields, key)
+                extra = imgui.core._box_text(status).x + 2 * PAD if status else 0.
+                label = max(label, imgui.core._box_text(key).x + extra)
             w = min(wide, max(w, (label + ARROW + 2 * PAD) / SPLIT))
             h = min(tall, max(h, (len(fields) + 1) * pitch(1)))
         x, y = self.drawing.point

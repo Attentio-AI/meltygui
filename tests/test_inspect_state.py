@@ -72,10 +72,17 @@ def test_local_override_and_equal_caller(tmp_path, cached, floating):
     try:
         state, fields = frames[-1]
         assert fields.gain == .5 and fields.other is None
+        assert fields.metadata('gain').owner == 'source'
+        assert fields.metadata('gain').usage == 'unknown'
+        assert fields.metadata('gain', result='width').usage == 'used'
+        assert fields.metadata('other', result='width').usage == 'unused'
         fields.local.gain = .6
         host.frame()
         state, fields = frames[-1]
         assert fields.gain == .6 and fields.defaults.gain == .5
+        assert fields.metadata('gain').owner == 'local'
+        assert fields.defaults.metadata('gain').owner == 'source'
+        assert fields.metadata('width').owner == 'calculation'
         assert 'gain' not in state.save_state()[2]
         host.frame(supplied=True)
         fields = frames[-1][1]
@@ -122,6 +129,12 @@ def test_typed_state_and_draw_state_share_inputs(tmp_path):
         node, = nodes(host.cache, 'app')
         state = host.cache.states[node]
         assert fields.unused == 'quiet' and fields.hidden is False
+        assert fields.metadata('unused').usage == fields.metadata('hidden').usage == 'unused'
+        assert fields.metadata('amount').usage == fields.local.metadata('amount').usage == 'used'
+        assert fields.metadata('settings').usage == fields.metadata('settings', 'gain').usage == 'used'
+        assert fields.metadata('settings', 'palette').usage == 'unused'
+        assert fields.metadata('settings.gain').owner == 'runtime'
+        assert fields.metadata('draw_state.offset').affects == ('lower_right_x',)
         assert fields.settings is state.settings
         assert fields['draw_state.offset'] == 4.
         fields['settings.gain'] = 25.
@@ -361,6 +374,9 @@ def test_runtime_collection_calculation_and_event_context(tmp_path, popup):
         assert 'x' in fields.context.event
         fields['model["settings"]["size"]'] = 42.
         assert model['settings']['size'] == 42. and fields.size == 84.
+        if popup:
+            assert fields.metadata('model', 'settings', 'size').usage == 'used'
+            assert fields.metadata('model', 'settings').usage == 'used'
         host.frame()
         assert frames[-1].size == 84.
     finally:
@@ -399,6 +415,171 @@ def test_extras_from_another_view_edit_the_producer(tmp_path):
         assert owner.gain == .9 and fields.width == 90.
         flush()
         assert path.read_text() == before
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('lower', [False, True])
+def test_usage_belongs_to_the_selected_call(tmp_path, lower):
+    from meltygui.model.inspect_state_model import presentation
+
+    path = tmp_path / 'bars.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        def rect(draw, y, end):
+            draw.add_rect_filled(0., y, end, y + 50., (.2, .5, .8))
+
+        @gui(width=440, height=300)
+        def app(upper=80., lower=80., show=True, limit=160., threshold=1., spare=80., metadata='test'):
+            draw = imgui.get_window_draw_list()
+            end = min(upper, limit)
+            if show:
+                rect(draw, 0., end)
+            if threshold > 0.:
+                rect(draw, 90., lower)
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 20, 110 if lower else 20)
+        assert fields['metadata'] == 'test'
+        for key in ('upper', 'limit', 'show'):
+            assert fields.metadata(key).usage == ('unused' if lower else 'used')
+        for key in ('lower', 'threshold'):
+            assert fields.metadata(key).usage == ('used' if lower else 'unused')
+        assert fields.metadata('lower' if lower else 'upper').affects == ('lower_right_x',)
+        assert fields.metadata('threshold' if lower else 'show').affects == ('visibility',)
+        assert fields.metadata('spare').usage == 'unused'
+        assert fields.metadata('spare') == presentation(fields).metadata('spare')
+        assert fields._editable('spare')
+        fields.spare = 22.
+        flush()
+        assert 'spare=22.0' in path.read_text()
+        with pytest.raises(KeyError):
+            fields.metadata('missing')
+    finally:
+        host.close()
+
+
+def test_partial_trace_keeps_known_inputs(tmp_path):
+    path = tmp_path / 'partial.py'
+    app = scene(path, """
+        import math
+        from meltygui import gui, imgui
+        @gui(width=460, height=240)
+        def app(gain=10., value=20., title='other'):
+            x = math.floor(value) + gain
+            imgui.get_window_draw_list().add_rect_filled(0., 0., x, 60., (.1, .2, .3))
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 15, 20)
+        assert fields.metadata('gain').usage == 'used'
+        assert fields.metadata('value').usage == 'unknown'
+        assert fields._editable('value')
+    finally:
+        host.close()
+
+
+def test_selected_helper_result_retains_branch_and_dynamic_index(tmp_path):
+    path = tmp_path / 'index.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        def choose(on, size):
+            return size if on else 10.
+
+        @gui(width=440, height=220)
+        def app(data, on=True, channel='first', scratch=2.):
+            x = choose(on, data[channel])
+            imgui.get_window_draw_list().add_rect_filled(0., 0., x, 45., (.1, .2, .3))
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app, data={'first': 45., 'second': 45.})
+    try:
+        fields = inspect(host, 'app', 25, 15)
+        assert fields.metadata('on').usage == fields.metadata('channel').usage == 'used'
+        assert fields.metadata('data', 'first').usage == 'used'
+        assert fields.metadata('data', 'second').usage == 'unused'
+        assert fields.metadata('scratch').usage == 'unused'
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('helper', [False, True])
+def test_selected_list_entry_in_a_draw_loop(tmp_path, helper):
+    path = tmp_path / 'ticks.py'
+    draw = 'rect(draw, tick)' if helper else 'draw.add_rect_filled(tick, 0., tick + 20., 60., (.1, .2, .3))'
+    app = scene(path, f"""
+        from meltygui import gui, imgui
+
+        def rect(draw, tick):
+            draw.add_rect_filled(tick, 0., tick + 20., 60., (.1, .2, .3))
+
+        class Meter:
+            def __init__(self):
+                self.ticks = [10., 70., 120.]
+                self.show_ticks = True
+
+        @gui(width=440, height=240)
+        def app(meter: Meter, gain=1.):
+            draw = imgui.get_window_draw_list()
+            if meter.show_ticks:
+                for tick in meter.ticks:
+                    {draw}
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 80, 20)
+        assert fields.metadata('meter', 'ticks').usage == 'used'
+        assert fields.metadata('meter', 'show_ticks').usage == 'used'
+        assert fields.metadata('meter', 'ticks', 1).affects == ('upper_left_x', 'lower_right_x')
+        assert fields.metadata('meter', 'ticks', 0).usage == fields.metadata('gain').usage == 'unused'
+    finally:
+        host.close()
+
+
+def test_canvas_read_and_unrelated_condition(tmp_path):
+    path = tmp_path / 'canvas.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+        @gui(width=440, height=220)
+        def app(canvas=None, show=False, label='title'):
+            draw = imgui.get_window_draw_list()
+            if show:
+                draw.add_text(0., 80., (.1, .2, .3), label)
+            draw.add_rect_filled(0., 0., canvas.width, 60., (.1, .2, .3))
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 80, 20)
+        assert fields.context.canvas.metadata('width').usage == 'used'
+        assert fields.context.canvas.metadata('height').usage == 'unused'
+        assert fields.metadata('show').usage == fields.metadata('label').usage == 'unused'
+    finally:
+        host.close()
+
+
+def test_usage_of_individual_view_kwargs(tmp_path):
+    path = tmp_path / 'kwargs.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        @gui(width=440, height=200)
+        def app(**options):
+            edge = options['gain'] * 100
+            imgui.get_window_draw_list().add_rect_filled(0., 0., edge, 50., (.1, .2, .3))
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app, gain=.5, unused=.5)
+    try:
+        fields = inspect(host, 'app', 25, 25)
+        assert fields.metadata('gain').usage == 'used'
+        assert fields.metadata('unused').usage == 'unused'
     finally:
         host.close()
 

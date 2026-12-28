@@ -92,6 +92,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-27** — Label unused inputs and uncertain dependencies in
+  Inspect without hiding them or changing how they edit. Usage belongs
+  to the selected drawing, including the conditions controlling it.
+  A zero derivative still counts as a dependency. Expose [metadata](SOURCE_BINDINGS.md#input-metadata)
+  alongside ordinary values for custom inspectors. This extends the
+  runtime state decision below and supersedes showing every input
+  with no indication of which drawing uses it.
 - **2026-12-27** — Show all inputs to the inspected drawing and view,
   including runtime state. Edit live state through the same controls
   as source values. Keep the owner’s existing persistence rules.

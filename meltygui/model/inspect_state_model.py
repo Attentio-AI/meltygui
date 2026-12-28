@@ -14,6 +14,8 @@ from meltygui.core.runtime import dispatch
 from meltygui.model.source_binding_model import (
     _SCALARS,
     Bindings,
+    Metadata,
+    _Dependencies,
     _ItemRef,
     _runtime,
 )
@@ -60,6 +62,7 @@ class _Owner:
 
 class _Slot(_ItemRef):
     """The local layer of one view parameter. A supplied argument can hide this layer."""
+    kind = 'local'
 
     def __init__(self, host, name, fallback):
         self.host, self.name, self.fallback = host, name, fallback
@@ -87,6 +90,7 @@ class _Slot(_ItemRef):
 
 class _Return(_ItemRef):
     """An opaque primary argument can still deliver a normal (changed, value) result."""
+    kind = 'caller'
 
     def __init__(self, host, value):
         self.host, self.original = host, value
@@ -152,6 +156,7 @@ def _context(value):
         for name in value.__slots__:
             data = getattr(value, name)
             fields[name] = _Observed(data if type(data) in _SCALARS or data is None else _Summary(type(data).__name__))
+            fields[name].access = id(value), name
         return _Observed(Bindings(fields))
     if type(value) in _SCALARS or value is None:
         return _Observed(value)
@@ -320,6 +325,23 @@ def finish(fields, views, scopes, origins=None):
     return result
 
 
+def annotate(fields, dependencies=None):
+    """Share the selection across groups. Do not expand the inspected objects."""
+    if dependencies is None:
+        if fields._dependencies is not None:
+            return
+        dependencies = _Dependencies(complete=False)
+    if fields._dependencies is dependencies:
+        return
+    object.__setattr__(fields, '_dependencies', dependencies)
+    for field in fields._fields.values():
+        if isinstance(field, _Observed) and isinstance(field.value, Bindings):
+            annotate(field.value, dependencies)
+    if fields._host is not None:
+        for linked in fields._host.links.values():
+            annotate(linked, dependencies)
+
+
 class _Summary:
     def __init__(self, text):
         self.text = text
@@ -328,11 +350,24 @@ class _Summary:
         return self.text
 
 
+def nested_metadata(binding, key, path, deps):
+    """Resolve just the requested entries, including children of a collapsed object."""
+    current = display(binding, key)
+    for part in path[:-1]:
+        current = display(current, part) if isinstance(current, Bindings) else current[part]
+    key = path[-1]
+    if isinstance(current, (Bindings, _Children)):
+        return current._describe(key, deps)
+    raise KeyError(key)
+
+
 def display(binding, name):
     value = binding[name]
     if type(value) is NativeState and binding._host is not None:
         linked = link(binding._host, value)
         if linked is not None:
+            if binding._dependencies is not None:
+                annotate(linked, binding._dependencies)
             return linked
     return _present(value, binding, name, ())
 
@@ -360,6 +395,13 @@ class _Children:
     def __init__(self, value, access, parent, key, path):
         self.value, self.access = value, access
         self.parent, self.key, self.path = parent, key, path
+        self._dependencies = parent._dependencies
+
+    def metadata(self, key):
+        return self._describe(key, self._dependencies)
+
+    def _describe(self, key, deps):
+        return deps.metadata((id(self.value), key), 'runtime') if deps else Metadata('runtime')
 
     def keys(self):
         return self.access.keys(self.value)
@@ -406,6 +448,17 @@ class _Children:
             host.wake(outer.value)
 
 
+def usage_label(fields, key):
+    if not isinstance(fields, (Bindings, _Children)) or fields._dependencies is None:
+        return ''
+    if isinstance(fields, Bindings):
+        field = fields._fields[key]
+        if isinstance(field, _Observed) and isinstance(field.value, Bindings):
+            return ''
+    usage = fields.metadata(key).usage
+    return '' if usage == 'used' else usage.capitalize()
+
+
 def presentation(fields):
     """Keep the selected inputs together and put long tails of intermediate values behind a branch."""
     if not isinstance(fields, Bindings) or fields._host is None or len(fields) < 16:
@@ -421,6 +474,6 @@ def presentation(fields):
     nested = _group(main, 'operands', more)
     result = Bindings(main)
     for target in (result, nested):
-        for attr in ('_host', '_revisions', '_types', '_actions'):
+        for attr in ('_host', '_revisions', '_types', '_actions', '_dependencies'):
             object.__setattr__(target, attr, getattr(fields, attr))
     return result
