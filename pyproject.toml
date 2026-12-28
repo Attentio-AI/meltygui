@@ -65,10 +65,10 @@ cmd = "python theme.py"
 cwd = "examples"
 module = "examples/theme.py"
 
-[tool.melty.tasks."Run examples/hub_demo.py"]
-cmd = "python hub_demo.py"
+[tool.melty.tasks."Run examples/chat_demo.py"]
+cmd = "python chat_demo.py"
 cwd = "examples"
-module = "examples/hub_demo.py"
+module = "examples/chat_demo.py"
 
 [tool.melty.tasks."Run examples/point_pair.py"]
 cmd = "python point_pair.py"

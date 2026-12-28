@@ -47,7 +47,7 @@ stands alone. Copy any one into your own app folder and run it there.
 | [Panes and tiles](examples/panes.py) | Open a second scope and drag **Cycles**. Shift-click **Tiles** to compare layouts. Drag a tile corner to split it. |
 | [Live theme](examples/theme.py) | Change **radius** beside the album preview. Open **Color** and drag above white. |
 | [Linked points](examples/point_pair.py) | Drag either cloud, click a point to pin its partner and right-click to inspect the drawing. |
-| [Hub conversations](examples/hub_demo.py) | Search your [Hub](docs/HUB.md) chats and compare recorded edits in **Files**. Uses your enrolled profile in read-only mode. |
+| [Hub conversations](examples/chat_demo.py) | Search your [Hub](docs/HUB.md) chats and compare recorded edits in **Files**. Uses your enrolled profile in read-only mode. |
 
 ## Find what you need
 
