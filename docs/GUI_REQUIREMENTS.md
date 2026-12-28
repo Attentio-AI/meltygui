@@ -343,6 +343,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Runtime
 
+- **2026-12-28** — Move or resize Inspect through a native window
+  edge using the current bindings at every open level. Keep drawing
+  the app at its new size. Refresh affected inspections on release.
+  This extends the resize decision below and supersedes tracing
+  callers on every frame of an edge push.
+
 - **2026-12-28** — Resize Inspect with its current bindings. Record
   the selected view and its callers up to the chosen drawing. Release
   the hooks before painting the popup and keep edits live. This extends

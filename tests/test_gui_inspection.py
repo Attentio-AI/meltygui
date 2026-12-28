@@ -156,6 +156,82 @@ def test_resize_only_redraws_the_popup(live):
         host.close()
 
 
+@pytest.mark.parametrize('nested', [False, True])
+@pytest.mark.parametrize('resize', [False, True])
+def test_inspect_edge_push(nested, resize):
+    """Allow any number of cached siblings to repaint. Only the inspection traces must wait."""
+    from test_gui_collision_layout import attach_native
+
+    from meltygui import columns
+
+    heights = []
+
+    @gui
+    def meter(levels, height=0.):
+        gain = levels['gain']
+        span = height * gain
+        heights.append(height)
+        imgui.get_window_draw_list().add_rect_filled(10, 10, 80, span, 0xffffffff)
+
+    @gui
+    def app(levels):
+        with columns(2) as (left, right):
+            with left:
+                meter(levels)
+            with right:
+                imgui.text('Other pane')
+
+    levels = {'gain': .5}
+    host = Host(app, levels=levels, left=0., top=0., width=800., height=600.)
+    cache = host.cache
+    native = attach_native(cache, width=800, height=600)
+    try:
+        right_click(host, (35, 35))
+        outer, = cache.focus.stack
+        if nested:
+            x, y = cache.position(host.field('draw_float', 'gain'))
+            right_click(host, (x + 12, y + 9))
+            assert len(cache.focus.stack) == 2
+        host.frame()
+        stack = list(cache.focus.stack)
+        popup = stack[-1].node
+        x, y = cache.position(popup)
+        _, _, w, h = cache.graph.rect(popup)
+        at = (x + w - 24, y + h - 24) if resize else (x + 80, y + 10)
+        host.frame(at)
+        host.io.mouse_down[int(resize)] = True
+        host.frame(at)
+        before = heights[-1]
+        events = {i.recording: i.recording.events for i in cache._inspections.values()}
+        for delta in (20, 40, 12):
+            end = at[0], at[1] + 600 - y - h + delta
+            host.frame(end, height=600. + delta)
+            assert native.last[1][1] == pytest.approx(700 + delta)
+            assert cache.position(popup)[1] + cache.graph.rect(popup)[3] == pytest.approx(600 + delta)
+            assert heights[-1] == pytest.approx(before + delta)
+            assert cache.focus.stack == stack
+            assert all(rec.events == count for rec, count in events.items())
+        host.io.mouse_down[int(resize)] = False
+        host.frame(end)
+        host.frame()
+        assert cache.focus.stack == stack
+        assert cache.invocations[outer.node][0].span == pytest.approx((before + 12) * .5)
+        runs = cache.executor.runs
+        host.frame()
+        assert cache.executor.runs == runs
+        if nested:
+            host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        x, y = cache.position(host.field('draw_float', 'gain'))
+        host.frame((x + 12, y + 9), True)
+        host.frame((x + 36, y + 9), True)
+        host.frame(down=False)
+        host.frame()
+        assert cache.invocations[outer.node][0].gain == levels['gain'] > .5
+    finally:
+        host.io.mouse_down[0] = host.io.mouse_down[1] = False
+        host.close()
+
+
 def test_record_only_the_selected_instance():
     import sys
 

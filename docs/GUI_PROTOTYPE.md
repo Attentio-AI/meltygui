@@ -57,7 +57,7 @@ On an unclaimed right-button release, [context_menu.click](../meltygui/core/inpu
 
 Each view keeps its own selection and recorder. The frame starts tracing callers before the root runs. The selected view starts tracing its drawing path when that instance runs. Once Inspect binds the selected call, it removes the instruction hooks before drawing the popup. The frame releases any remaining hooks if the call never ran. A right-click inside Inspect follows the same path, even when both levels draw with the same helper. Escape closes the innermost popup.
 
-A right drag on the popup reuses its current bindings. The layout solver wakes owners of raw ImGui content only if their pane edges moved. An edit or another change to the inspected view still runs its drawing and refreshes the bindings.
+Moving or resizing Inspect reuses each open popup's bindings. When the gesture pushes a native edge, resized views still draw at their new size. The runtime skips caller and drawing instruction recording during the gesture and refreshes the chain on release if a caller ran. The layout solver wakes owners of raw ImGui content only if their pane edges moved. Editing a field keeps live inspection.
 
 [Recording](../meltygui/model/origin_model.py) tracks the selected code and its callers using local Python monitoring events. On CPython 3.12, independent loops can retain inputs at the end of each iteration. The same opcode handlers expand the requested rows, including tuples recognized by object identity. Other loops use ordinary instruction recording. Replacing or dismissing an inspection, retiring its view or closing its window releases the recorder. See [the design comparison](INSPECT_RECORDER_DESIGN.md).
 

@@ -177,6 +177,7 @@ class _Binding:
 class RetainedGui:
     _inspected = None  # Also covers open windows when the runtime is hot-swapped.
     _inspections = None
+    _refresh_inspect = False
 
     def __init__(self, *, graphics=True, state_registry=None, calibration=True, input=ImGuiInput,
                  texture_bytes=None):
@@ -454,17 +455,22 @@ class RetainedGui:
         for node in self._inspected:
             self._add_callers(node)
 
+    def _dragged_inspector(self):
+        gesture = self.geometry.gesture
+        if gesture and self._inspections and self.focus.stack:
+            popup = self.focus.stack[-1]
+            if popup.parent in self._inspections and any(
+                    owner == popup.node for _, _, owner in gesture['targets'].values()):
+                return popup.node
+        return None
+
     def _needs_callers(self, node):
         # A control inside the inspector can wake without the inspector itself.
         if node in self._callers:
             return True
-        if self._inspections and self.focus.stack:
-            # A resize of Inspect can reuse its bindings even under a caller of derivatives().
-            popup = self.focus.stack[-1]
-            gesture = self.geometry.gesture
-            if (node == popup.node and popup.parent in self._inspections and gesture and gesture['button'] == 1
-                    and any(owner == node for _, _, owner in gesture['targets'].values())):
-                return False
+        # Even under derivatives(), a popup can resize with its current bindings.
+        if node == self._dragged_inspector():
+            return False
         if 0 in self._inspected:
             return True
         while node:
@@ -474,12 +480,12 @@ class RetainedGui:
         return False
 
     def _prepare_callers(self):
+        graph = self.graph
         # The native fast path would run an inspected child without entering _execute.
         for node in self._inspections or ():
             if node:
                 self.declared.forget(self.declarations[node].handle)
         # Input, worker wakes and wake_next meet here, before any root declaration.
-        graph = self.graph
         for node in self.due:
             if node in self.records and self._needs_callers(node):
                 graph.invalidate_node(node)
@@ -605,6 +611,12 @@ class RetainedGui:
         # A view follows its caller within a few frames of an edit the caller did not take (retained.rs, `SETTLE`).
         if self.graph.settle() and self.request_frame:
             self.request_frame()
+        dragging = self._inspections and self._dragged_inspector()
+        if self._refresh_inspect and not dragging:
+            self._refresh_inspect = False
+            for node in self._inspections:
+                if node:
+                    self.graph.invalidate_node(node)
         if self._inspected or self._inspections:
             self._prepare_callers()
         previous = self.root_ids.copy()
@@ -615,8 +627,13 @@ class RetainedGui:
         styled = (context is not relative_style.ROOT or bool(relative_style.STYLES)) and self.levels.enter(context)
         try:
             if self._inspections:
+                if dragging:
+                    # A pushed edge can resize any caller, including an enclosing inspector.
+                    for popup in self.focus.stack:
+                        if inspection := self._inspections.get(popup.parent):
+                            inspection.held = self.invocations[popup.node][0]
                 for inspection in self._inspections.values():
-                    if inspection.callers:
+                    if inspection.callers and inspection.held is None:
                         inspection.recording.arm(inspection.callers)
             yield self
             if self.error_pins:
@@ -635,6 +652,10 @@ class RetainedGui:
             if self._inspections:
                 for inspection in self._inspections.values():
                     inspection.recording.pause()
+                    inspection.held = None
+                if dragging and not self._refresh_inspect:
+                    self._refresh_inspect = 0 in self._inspections or any(
+                        self.executor.ran_since(node, self.since) for node in self._callers)
             if styled:
                 self.levels.leave()
             self.frame_roots = None

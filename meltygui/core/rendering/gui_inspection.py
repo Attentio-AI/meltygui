@@ -21,6 +21,8 @@ def _parameters(name):
 
 
 class Inspection:
+    held = None  # Existing popup bindings for a move or resize frame.
+
     def __init__(self, cache, node, point):
         self.cache, self.node = cache, node
         self.drawing = Drawing(imgui, point, self.show, self.active)
@@ -35,9 +37,11 @@ class Inspection:
         return (stack[-1] if stack else 0) == self.node
 
     def show(self, name, caller, opening):
-        fields = _derivatives(caller)
-        self.recording.pause()
-        annotate(fields)
+        fields = self.held
+        if fields is None:
+            fields = _derivatives(caller)
+            self.recording.pause()
+            annotate(fields)
         wide, tall = imgui.get_io().display_size
         w, h = min(408, wide), min(144, tall)
         if opening and fields:
@@ -62,7 +66,7 @@ class Inspection:
     def run(self, draw, *args, **kwargs):
         cache = self.cache
         picking = self.drawing.target is None
-        if not picking:
+        if not picking and self.held is None:
             self.recording.arm(self.path)
         try:
             result = self.drawing.run(draw, *args, **kwargs)
