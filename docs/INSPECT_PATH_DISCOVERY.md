@@ -2,6 +2,9 @@
 
 Experiment on 27 December 2026. Four Fable 5.2 and four GPT-6.3 Astra agents each built a different prototype from the same `meltygui-inspect-geometry` starting point. Each agent tested a distinct design, so model effects cannot be separated from design choices. The prototypes are isolated from the running application.
 
+The [speed comparison](INSPECT_SHADOW_PERFORMANCE.md) follows up with ten
+prototypes that preserve the shadow stack's measured behavior. It includes
+changing inputs, larger drawings and first-frame timings.
 ## What worked
 
 **The strongest evidence came from the point cloud.** Right-clicking a circle in [Point Pair](../examples/point_pair.py) originally returned an empty mapping. The shadow stack followed point 40 from the projection loop into a dictionary, through a depth sort, and back out of the drawing loop. It found how that point moves with yaw. This is harder than recovering the default arguments of the drawing function.
