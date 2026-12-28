@@ -697,14 +697,14 @@ def test_decoration_stops_and_removing_a_live_override():
 
 def test_decoration_follows_each_split_scope_during_replay():
     from editor_host import Host
-    from meltygui import columns, gui, imgui, rows
+    from meltygui import gui, imgui, rows
 
     layouts = []
 
     @gui(width=320, height=220)
     def panel():
         with style(decoration=lambda: .8):
-            pair = columns(2)
+            pair = rows(2)
             layouts.append(pair)
             with pair[0], style(decoration=lambda: .2):
                 rows(2)
@@ -718,7 +718,7 @@ def test_decoration_follows_each_split_scope_during_replay():
             with host.cache.capture_frame():
                 draw = imgui.get_window_draw_list()
                 first = draw.vtx_buffer_size
-                host.cache.geometry.paint(draw, (0, 0))
+                host.cache.geometry.paint(draw, (0, 0), line_tint=(1., 1., 1., 1.))
                 colours = [vertex_red(draw, i) for i in range(first, draw.vtx_buffer_size, 4)]
                 assert sorted(colours) == pytest.approx([51, 204], abs=1)
         assert len(layouts) == 1
@@ -1217,11 +1217,78 @@ def test_styled_views_reach_the_raster(rules, monkeypatch):
         cache.close()
 
 
-@pytest.mark.parametrize('split', ['columns', 'rows'])
-def test_foreground_marks_follow_the_fill_under_a_moving_divider(split):
+def test_column_backgrounds_follow_the_gap_behind_content_without_rerunning_the_owner():
+    """Any gap width inside the padding works. Either column can be left empty."""
+    from editor_host import Host
+    from meltygui import columns, gui, imgui
+
+    runs = []
+
+    @gui
+    def marker():
+        imgui.get_window_draw_list().add_rect_filled(0, 0, 24, 24, (1., 0., 0.))
+
+    @gui(width=240, height=120)
+    def panel():
+        runs.append(1)
+        with style(background=lambda: (0., .6, 0.)):
+            left, right = columns(('left', 'right'))
+        with right:
+            marker(key='right')
+
+    host = Host(panel, left=0, top=0)
+    try:
+        cache = host.cache
+        root, = cache.root_ids
+        # The press and release can wake the owner for input. Motion only resizes the child.
+        host.frame((120, 50), True)
+        pressed = len(runs)
+        for x, down in [(164, True), (120, True), (120, False)]:
+            host.frame((x, 50), down)
+            if down:
+                assert len(runs) == pressed
+            image = pixels(cache, root, 240, 120)
+            assert image[60, x-1:x+1, 3].min() < .1
+            for at in (30, 210, 120 if x == 164 else 164):
+                assert image[60, at, 1] > .2
+            assert image[16, x+16, 0] > .8
+            with cache.capture_frame():
+                draw = imgui.get_window_draw_list()
+                before = draw.vtx_buffer_size
+                cache.geometry.paint(draw, (0, 0), line_tint=(1., 1., 1., 1.))
+                assert draw.vtx_buffer_size == before
+    finally:
+        host.close()
+
+
+def test_nested_column_backgrounds_keep_their_gaps_visible_through_rows_and_columns():
+    """Either a lighter or a darker fill can distinguish the inner columns."""
+    from editor_host import Host
+    from meltygui import columns, gui, rows
+
+    @gui(width=480, height=240)
+    def panel():
+        left, right = columns(2)
+        with left, rows(2)[0]:
+            columns(2)
+        with right, columns(2)[0]:
+            columns(2)
+
+    host = Host(panel)
+    try:
+        root, = host.cache.root_ids
+        scan = pixels(host.cache, root, 480, 240)[60]
+        for gap in (120, 300):
+            for x in (gap - 20, gap + 20):
+                assert not numpy.array_equal(scan[x], scan[gap])
+    finally:
+        host.close()
+
+
+def test_foreground_marks_follow_the_fill_under_a_moving_row_divider():
     import ctypes
     from editor_host import Host
-    from meltygui import columns, gui, imgui, rows
+    from meltygui import gui, imgui, rows
 
     def last(draw):
         address = draw.vtx_buffer_data + (draw.vtx_buffer_size - 1) * imgui.VERTEX_SIZE
@@ -1234,11 +1301,10 @@ def test_foreground_marks_follow_the_fill_under_a_moving_divider(split):
         draw = imgui.get_window_draw_list()
         for start, lift in [(0, .1), (150, .3)]:
             with style(background=lift):
-                x, y = (start, 0) if split == 'columns' else (0, start)
-                draw.add_rect_filled(x, y, 240, 240, (.2, .2, .2))
-                draw.add_rect_filled(x, y, x+2, 240, 0xFF777777)
+                draw.add_rect_filled(0, start, 240, 240, (.2, .2, .2))
+                draw.add_rect_filled(0, start, 240, start+2, 0xFF777777)
                 colours.append(last(draw))
-        layouts.append((columns if split == 'columns' else rows)(2))
+        layouts.append(rows(2))
 
     host = Host(lambda: panel(left=70, top=70))
     try:
@@ -1250,7 +1316,7 @@ def test_foreground_marks_follow_the_fill_under_a_moving_divider(split):
                 cache.flush()
             with cache.capture_frame():
                 draw = imgui.get_window_draw_list()
-                cache.geometry.paint(draw, (0, 0))
+                cache.geometry.paint(draw, (0, 0), line_tint=(119/255,)*3 + (1.,))
                 assert last(draw) == expected
                 draw.add_rect_filled(10, 10, 12, 30, 0xFF777777)
                 assert last(draw) == 0xFF777777

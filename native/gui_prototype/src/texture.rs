@@ -813,6 +813,21 @@ impl TextureCache {
         entry.commands = total_commands;
         Ok((self.capture_bytes(id), pyo3::types::PyTuple::new(py, textures)?.unbind()))
     }
+    // The plain fills at a columns() call stay in paint order, like the child images below.
+    // Only move the four corners. Keep the colour, UVs and the rest of the owner's drawing.
+    fn _place_columns(&mut self, owner: u64, first: usize, rects: Vec<[f32; 4]>) -> PyResult<()> {
+        let vertices = self.packets.get_mut(&owner).and_then(|lists| lists.first_mut())
+            .and_then(|packet| packet.vertices.get_mut(first.checked_mul(20)?..))
+            .and_then(|tail| tail.get_mut(..rects.len() * 80))
+            .ok_or_else(|| PyRuntimeError::new_err("missing column background vertices"))?;
+        for (quad, [l, t, r, b]) in vertices.chunks_exact_mut(80).zip(rects) {
+            for (vertex, (x, y)) in quad.chunks_exact_mut(20).zip([(l, t), (r, t), (r, b), (l, b)]) {
+                vertex[..4].copy_from_slice(&x.to_ne_bytes());
+                vertex[4..8].copy_from_slice(&y.to_ne_bytes());
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn place_child(
         &mut self,
         parent: u64,

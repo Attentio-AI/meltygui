@@ -184,9 +184,10 @@ with style(decoration=lambda: (0.82, 0.48, 0.58)):
         draw_tiles(tiles)
 ```
 
-This makes the divider, disclosure triangles and tile grips pink. Put
-the style around the split itself to include its divider. An inner
-block can give a nested split its own color.
+This makes disclosure triangles and tile grips pink. Row dividers
+also use `decoration`. To color the rectangles behind the columns,
+put `with style(background=lambda: (0.12, 0.18, 0.24)):` around the
+`columns(2)` call. Drag the gap between them to resize.
 
 Thin rectangles (under 4 px on either axis), open strokes, filled
 triangles and translucent fills are marks. Closed outlines keep their

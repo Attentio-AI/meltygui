@@ -20,6 +20,9 @@ BAND = 400          # px
 BAND_SHARE = 0.3    # of the cell's span, the cap for small cells
 
 
+COLUMN = (.12, .15, .18)        # fill behind each column, before the enclosing style
+NESTED_COLUMN = (.16, .19, .22)
+
 RECT = ('left', 'top', 'width', 'height')     # the fields of a view's state that are its rectangle
 
 
@@ -131,7 +134,7 @@ class _Slot:
                 layout._reserve()
             else:
                 imgui.set_cursor_screen_pos(self.cursor)
-            # Only images bound to the edges can move without recapturing the pane.
+            # Bound images and column backgrounds move without recapturing the pane.
             if not layout.raw and dl.vtx_buffer_size - self.vertices > 4 * (manager.binds - self.binds):
                 layout.raw = True
                 manager.changes[0] += 1
@@ -163,6 +166,8 @@ class Layout:
     _parent: tuple | None = None
     _cursor: object = None
     _foreground: object = None
+    _fill: tuple | None = None        # rows carry the enclosing column's shade
+    _columns: tuple | None = None     # first vertex and local rectangles in the owner's drawing
     _header = False     # the fixed row above a tile, without a draggable divider
 
     def __len__(self):
@@ -223,6 +228,55 @@ class Layout:
         if exc_type is None and self._cursor is None:
             self._reserve()
 
+    def _rects(self):
+        manager = self.manager
+        ox, oy = manager.projected_position(self.owner)
+        left, top, width, height = manager.layout_rect(self)
+        right, bottom = left + width, top + height
+        inset = min(2., max(1., self.padding * .5))
+        top, bottom = top + inset, bottom - inset
+        # Nested splits share edges. Intersect their padding instead of adding it.
+        parent = self._parent
+        while parent and parent[0].owner == self.owner:
+            x, y, w, h = manager.cell_rect(*parent)
+            left, top = max(left, x), max(top, y)
+            right, bottom = min(right, x+w), min(bottom, y+h)
+            parent = parent[0]._parent
+        top, bottom = math.floor(top - oy + .5), math.floor(bottom - oy + .5)
+        position = manager.axes[0].position
+        rects = []
+        for a, b in zip(self.edges, self.edges[1:]):
+            x = math.floor(max(left, position(a) + inset) - ox + .5)
+            end = math.floor(min(right, position(b) - inset) - ox + .5)
+            rects.append((x, top, max(x, end), max(top, bottom)))
+        return rects
+
+    def _paint_columns(self):
+        import meltygui_imgui as imgui
+        from meltygui.core.styling.relative_style import NOW
+
+        draw = imgui.get_window_draw_list()
+        rects = self._rects()
+        first = draw.vtx_buffer_size
+        # Don't bake a moving parent pane's scissor into the cached fills.
+        nested = self._parent and self._parent[0].owner == self.owner
+        if nested:
+            draw.push_clip_rect(0, 0, UNBOUNDED, UNBOUNDED, False)
+        try:
+            for rect in rects:
+                draw.add_rect_filled(*rect, self._fill)
+        finally:
+            if nested:
+                draw.pop_clip_rect()
+        self._columns = None
+        if (draw.vtx_buffer_size - first == 4 * len(self) and not NOW[0].effect
+                and not NOW[0].spaces and hasattr(self.manager.cache.gpu, '_place_columns')):
+            self._columns = first, rects
+            self.manager.binds += len(self)
+        else:
+            # Rounded or transformed fills need their original drawing call on resize.
+            self.raw = True
+
     def _reserve(self):
         self.manager.wrap(self)
         if self.manager.cache.graphics:
@@ -273,7 +327,7 @@ class GuiGeometry:
         # What `apply` last placed, so that it visits only the cells that changed since: the edge
         # positions of each axis with the solver stamp they were read at, each layout owner's
         # origin and scroll, and the bound views still to place (`stale`).
-        # Views bound to a cell so far: a cell counts the images drawn in it by the difference.
+        # Number of quads bound to edges so far, including column backgrounds.
         self.binds = 0
         self.placed_edges = ({}, {})
         self.placed_stamps = [None, None]
@@ -717,7 +771,12 @@ class GuiGeometry:
         layout.padding = float(padding)
         layout.minima, layout.maxima, layout.raw, layout.kept = minima, maxima, False, False
         layout._parent = self.cell_scope
-        layout._foreground = getattr(self.cache.captures.get(owner), 'foreground', None)
+        parent = self.cell_scope if self.cell_scope and self.cell_scope[0].owner == owner else self.bindings.get(owner)
+        layout._fill = parent[0]._fill if parent else None
+        if axis == 0:
+            layout._fill = NESTED_COLUMN if layout._fill == COLUMN else COLUMN
+        else:
+            layout._foreground = getattr(self.cache.captures.get(owner), 'foreground', None)
         layout._cursor = None
         layout.children.clear()
         self.changes[0] += 1
@@ -1046,6 +1105,22 @@ class GuiGeometry:
                         or layout.edges[index] in edges or layout.edges[index+1] in edges
                         or layout.cross[0] in cross or layout.cross[1] in cross):
                     stale.add(node)
+        if cache.graphics and (shifted or owner in self.owner_layouts):
+            # A later split can grow a wrapping owner before its capture is committed.
+            keys = self.layouts if shifted else self.owner_layouts[owner]
+            for key in keys:
+                layout = self.layouts[key]
+                if layout._columns is None or layout.owner in self.staged or layout.owner not in cache.backgrounds:
+                    continue
+                if (layout.owner != owner and not any(e in along[0] for e in layout.edges)
+                        and not any(e in along[1] for e in layout.cross)):
+                    continue
+                first, previous = layout._columns
+                rects = layout._rects()
+                if rects != previous:
+                    cache.gpu._place_columns(layout.owner, first, rects)
+                    layout._columns = first, rects
+                    graph.request_composition(layout.owner)
         if not stale:
             return
         waiting = set()
@@ -1298,7 +1373,7 @@ class GuiGeometry:
         if owners and self.cache.request_frame:
             self.cache.request_frame()
 
-    def paint(self,draw_list,origin,portal=None):
+    def paint(self, draw_list, origin, portal=None, line_tint=(1.0, 1.0, 1.0, 0.0)):
         shift=[origin[i]-self.offset[i] for i in range(2)]
         if portal:
             position=self.cache.window_rect(portal)[:2]
@@ -1323,15 +1398,14 @@ class GuiGeometry:
                 try:
                     for key in keys:
                         layout=self.layouts[key]
-                        if layout._header:continue
-                        rx,ry,w,h=self.layout_rect(layout)
-                        rx, ry = rx + delta[0], ry + delta[1]
-                        left,top,right,bottom=(math.floor(v+.5) for v in (rx,ry,rx+w,ry+h))
+                        if layout.axis == 0 or layout._header:
+                            continue
+                        rx, _, w, _ = self.layout_rect(layout)
+                        left, right = (math.floor(v + delta[0] + .5) for v in (rx, rx+w))
                         with layout._foreground(capture, x, y) if layout._foreground else nullcontext():
                             for edge in layout.edges[1:-1]:
-                                at = math.floor(self.axes[layout.axis].position(edge) + delta[layout.axis] + .5)
-                                if layout.axis==0:draw_list.add_rect_filled(at-1,top,at+1,bottom,0xFF777777)
-                                else:draw_list.add_rect_filled(left,at-1,right,at+1,0xFF777777)
+                                at = math.floor(self.axes[1].position(edge) + delta[1] + .5)
+                                draw_list.add_rect_filled(left, at-1, right, at+1, line_tint)
                     tiles = self.tiles.get(node)
                     if tiles is not None:
                         tiles.paint(draw_list, x, y)
@@ -1439,6 +1513,8 @@ def _panes(axis, keys, specs, key, sizes, mins, maxes, fixed, padding):
     layout._remember = storage
     # Reserve even empty panes now. Drawing each one restores the caller's cursor.
     layout._reserve()
+    if axis == 0 and cache.graphics:
+        layout._paint_columns()
     return layout
 
 

@@ -428,6 +428,10 @@ contains open questions. A promising prototype alone does not settle them.
   charging the inherited margin again inside each view and inferring
   ordinary widget spacing from painted rectangles.
 
+- **2026-12-28** — Draw a background rectangle behind each column.
+  Drag the gap between columns to resize them. This supersedes the
+  December 27 foreground divider and decoration decisions for columns.
+  Row dividers and tile grips remain foreground marks.
 - **2026-12-27** — Exclude closed outlines from `decoration`. Their color
   follows the underlying fill. This supersedes treating all strokes as
   decoration in the earlier December 27 decision below.
