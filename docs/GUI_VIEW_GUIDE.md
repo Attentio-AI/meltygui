@@ -121,7 +121,7 @@ Inspect a lambda directly with `draw_any(StylePresets.margin)` to see
 `parameters` and `locals`. Inspecting a function does not call it.
 For a fast callable, `ran, _, form = draw_function(f, return_extras=True)`
 also returns the form's state. Read `form.result` when `ran` is true.
-See [the function example](../examples/gui_function.py).
+The [to-do list](../examples/gui_todo.py) uses the arguments of `add` as its entry form.
 
 ### Error windows
 
@@ -238,8 +238,8 @@ with main:
 
 Nest a layout directly in its parent pane to share edges. Melty connects
 the layout to its window automatically. Try the [split editor](../README.md#try-it)
-or run [`examples/constraint_lab.py`](../examples/constraint_lab.py) to see
-the Python beside each layout.
+or [Panes and tiles](../examples/panes.py) to compare a nested split
+with a layout you can rearrange by dragging tile corners.
 
 ### Starting sizes and limits
 
@@ -362,8 +362,8 @@ or constructed value. Write `draw_state.option = value` to edit the local
 value. For the first parameter you can also return `(True, value)`,
 which delivers the edit to the caller when supplied. Handle empty and
 loading values.
-A type requiring constructor arguments can bring up
-[an argument form](../examples/gui_function.py).
+When a type needs constructor arguments, the view can show an argument
+form in its place until the user creates the value.
 
 ## Input and scrolling
 
@@ -391,8 +391,9 @@ Use `on_scroll=move` on a view call to handle vertical wheel movement.
 False to allow ordinary scrolling. A nested scroller takes its turn first.
 See [linked editors](DIFF_PAIR.md#linked-scrolling).
 
-**Mixing in ImGui.** An app can use [ImGui items](../examples/gui_imgui_widgets.py)
-such as buttons, checkboxes, sliders and text inputs in a cached view.
+**Mixing in ImGui.** Import `imgui` from `meltygui`. Inside a cached view,
+`changed, enabled = imgui.checkbox("Enabled", enabled)` works alongside
+the [stock controls](../examples/gui_todo.py).
 For scrolling, use `@gui(scroll=True)` with child views. Avoid
 `imgui.begin_child` in a cached body. A second capture in one frame has
 caused the process to abort without a Python traceback (open issue
@@ -408,7 +409,7 @@ frame after release, the render thread can request it once with
 Any `@gui` view can be a window. Get `draw_view(value)` working inline,
 then add `melty_window=True` or `os_window=True` to the same call. Keep
 the view code the same. If a bug appears only in a window, fix it in
-the framework. See [the same view inline and in a window](../examples/window_parity.py).
+the framework. See [the same scope inline and in a window](../examples/panes.py).
 
 Use bare `@os_window` for the desktop root. Use `melty_window=True` for a
 floating child inside it. Use
@@ -429,12 +430,13 @@ child. Passing positions or dimensions directly pins those axes.
 A popup takes an opening event via `popup=pressed`. Call it every run
 with `movable=True, resizable=True` and `initial=`. Escape, another press
 on the anchor or an outside press closes it. After a pick it can call
-`cache.focus.close()`. See [popups](../examples/gui_popups.py).
+`cache.focus.close()`. For a standard list or color chip, use
+`draw_dropdown` or `draw_color` and let the control manage its popup.
 
 Put `@context_menu({"Action": function})` above `@gui`. Actions receive
 the view parameters they name. A nested mapping gives a submenu. A right
 release without a drag opens the menu, innermost choices first.
-See [context menus](../examples/gui_context_menu.py).
+See the [task row’s Delete action](../examples/gui_todo.py).
 
 ## What runs a view
 
@@ -474,9 +476,9 @@ drawing function, or pass it directly to a helper. This lets Inspect
 follow a click back to the color you can edit. A cached palette hides
 how the color was made.
 
-Run [the mixer](../examples/inspect_mixer.py). Right-click either colored
-bar and drag its gain or width. Both gains start at the same value.
-The two calls write to different dictionary entries.
+Run [Linked points](../examples/point_pair.py). Right-click a dot and
+drag `yaw` to rotate just its cloud. The [two-bar mixer](DESIGN.md#inspect-a-drawing-while-it-runs)
+shows how equal values can have different owners.
 
 An unclaimed right-click on a drawing opens `draw_inspect` with the
 [editable mapping](SOURCE_BINDINGS.md) from the live drawing scope.
@@ -520,7 +522,7 @@ views. Those callers do work again. Unchanged siblings stay cached.
 Pass `False` to stop, or pass a flag each run, as in
 `cache.with_callers(inspecting)`. Removing the view clears its request.
 
-Run [`examples/live_callers.py`](../examples/live_callers.py).
+Run [`tools/inspection/live_callers.py`](../tools/inspection/live_callers.py).
 Right-click a bar and drag its gain. Compare **Through callers** with
 **Independent**. On Python 3.12 or newer, break in `edited` to see the
 stack as `draw_float` returns. See [how the runtime schedules the call](GUI_PROTOTYPE.md#live-python-callers).

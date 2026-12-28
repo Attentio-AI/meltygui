@@ -340,7 +340,7 @@ def main():
         import shutil
         # A project for the roster: the generated files beside the roster example's.
         project = folder / 'project'
-        shutil.copytree(Path(__file__).parent.parent / 'examples' / 'gui_editor_roster_sample', project)
+        shutil.copytree(Path(__file__).parent.parent / 'tools' / 'editor' / 'gui_editor_roster_sample', project)
         files += [generate(int(count), project) for count in options.lines.split(',')]
     results = {}
     for file in files:

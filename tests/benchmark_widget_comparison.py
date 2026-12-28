@@ -6,8 +6,8 @@ from an idle or duplicate run. Widths are observations, including stock failures
 from inspect import signature
 
 from editor_host import Host
+from widget_comparison import BOUNDS, FIELDS, GROUPS, MODES, TASKS, preview
 
-from examples.widget_comparison import BOUNDS, FIELDS, GROUPS, MODES, TASKS, preview
 from meltygui import rust
 from meltygui.view.common.error_view import _error
 

@@ -376,24 +376,29 @@ def test_error_unwind(cache):
 
 
 def test_graphics_idle_and_drag():
+    """Keep a pin through an orbit. Different projections and link shapes are fine."""
     from editor_host import Host
-    example = run_path(str(Path(__file__).parents[1] / 'examples' / 'follow_points.py'))
-    host = Host(example['draw_pair'], before=example['helix'](3), after=example['helix'](2),
+    example = run_path(str(Path(__file__).parents[1] / 'examples' / 'point_pair.py'))
+    host = Host(example['draw_pair'], before=example['helix'](0), after=example['helix'](1.25),
                 left=0., top=0., width=780., height=390.)
     try:
         cache = host.cache
         left, right = [cache.states[n] for n, r in cache.records.items() if r[2].__name__ == 'draw_cloud']
-        links = next(n for n, r in cache.records.items() if r[2].__name__ == 'draw_links')
+        links = next(n for n, r in cache.records.items() if r[2].__name__ == 'draw_motion')
         before = cache.executor.runs
-        host.frame(left.points[0])
+        point = left.points[0][:2]
+        host.frame(point)
         assert left.nearest == 0 and cache.executor.ran_since(links, before)
-        host.click(*left.points[0])
-        assert left.pin == 0
+        host.click(*point)
+        host.frame((15, 20))
+        assert left.pin == 0 and left.nearest is None
         before = cache.executor.runs
         host.frame((310, 39), True)
         host.frame((390, 50), True)
         host.frame((390, 50), False)
-        assert left.angle != right.angle and cache.executor.ran_since(links, before)
+        assert left.yaw != right.yaw and cache.executor.ran_since(links, before)
+        host.click(*left.points[0][:2])
+        assert left.pin is None
         host.frame()
         runs = cache.executor.runs
         host.frame()

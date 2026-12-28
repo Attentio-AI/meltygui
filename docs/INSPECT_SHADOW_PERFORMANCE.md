@@ -7,7 +7,7 @@ recommendation with seven simpler implementations and two reviews of
 existing framework code.
 ## Recommendation
 
-**Use focused loops as the starting point for integration.** In the [waveform](../examples/scroll_call.py), an inspected redraw fell from 18.75 to 1.67 ms. In the [sorted helix](../examples/point_pair.py), it fell from 5.99 to 1.06 ms. The median stayed under 8 ms on both examples at 16 times the original sample count. The reference behavior survived all the checks below.
+**Use focused loops as the starting point for integration.** In the original waveform demo, an inspected redraw fell from 18.75 to 1.67 ms. In the [sorted helix](../examples/point_pair.py), it fell from 5.99 to 1.06 ms. The median stayed under 8 ms on both examples at 16 times the original sample count. The reference behavior survived all the checks below.
 
 There is still a cost. With the popup closed, the same prototype took 0.21 and 0.17 ms respectively. With it open, the first drawing after the pick took 5.93 and 3.99 ms. The fastest warmed waveform was **path replay** at 1.33 ms, but it spent 30.41 ms on that first drawing and 91.50 ms on the dense helix.
 

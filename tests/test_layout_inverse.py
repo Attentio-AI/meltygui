@@ -101,7 +101,7 @@ def test_equal_cards_and_reversed_measurement_pass(frame, index, bottom, height)
 
 
 def test_equivalent_inputs_keep_the_same_choice_across_row_positions(frame):
-    draw = run_path(str(Path(__file__).parents[1] / "examples/layout_calls.py"))["panel"]
+    draw = run_path(str(Path(__file__).parents[1] / "tools/layout/layout_calls.py"))["panel"]
     plan = prepare(draw, visual=True)
     rows = [{"id": key, "part": 1.} for key in "abc"]
     probe = frame(lambda: plan(rows))

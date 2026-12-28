@@ -33,7 +33,7 @@ check of a projected point's derivative and the cost of inspecting a waveform.
   the drawing requests the menu. Can you see the corresponding call
   in `mixer` and the live locals in `bar` each time? This isolates the
   opening gesture from input discovery, differentiation and editing.
-- **Drag inside the live call.** Use [Live callers](../examples/live_callers.py)
+- **Drag inside the live call.** Use [Live callers](../tools/inspection/live_callers.py)
   to compare [`cache.with_callers()`](GUI_VIEW_GUIDE.md#live-python-callers)
   with independent execution through `melty_window=True`. Look for the new width
   on the next frame, even if the pointer has stopped. Compare a visible
@@ -64,12 +64,12 @@ Check paint, clips, input, the following sibling and scroll extent.
 
 | Run from the project root | Question |
 | --- | --- |
-| [layout_derivatives.py](../examples/layout_derivatives.py) | Which edges move when an opening changes? |
-| [layout_basis.py](../examples/layout_basis.py) | Which measurements remain independent after reflow? |
-| [layout_calls.py](../examples/layout_calls.py) | Can an edit reach a value across a helper call? |
-| [layout_inverse.py](../examples/layout_inverse.py) | Which source change produces the requested edge movement? |
+| [layout_derivatives.py](../tools/layout/layout_derivatives.py) | Which edges move when an opening changes? |
+| [layout_basis.py](../tools/layout/layout_basis.py) | Which measurements remain independent after reflow? |
+| [layout_calls.py](../tools/layout/layout_calls.py) | Can an edit reach a value across a helper call? |
+| [layout_inverse.py](../tools/layout/layout_inverse.py) | Which source change produces the requested edge movement? |
 
-For example run `.venv/bin/python examples/layout_inverse.py`. At 1.25×
+For example run `.venv/bin/python tools/layout/layout_inverse.py`. At 1.25×
 zoom a 15 px gap needs 12 source units. Verify the result in the layout
 before treating it as an edit. See the [current runtime](GUI_PROTOTYPE.md#relative-layout).
 
@@ -110,7 +110,7 @@ binding each interpreter loads. Keep writable data isolated.
   notes and find the first again after filtering. Keep each kit's
   matching dependencies. Prior briefs are in `melty-widget-waves`.
   Try plain list calls and item renderers before settling the list API.
-  The reference controls live in [widget_designs.py](../examples/widget_designs.py).
+  Compare current controls in the [widget playground](../tools/widget_playground.py).
 - **Guidance.** Give independent authors the same everyday task.
   Preserve their first attempts without coaching. Vary one example
   between runs. Check repeated labels, reordered data, two instances,

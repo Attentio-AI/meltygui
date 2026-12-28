@@ -1,30 +1,29 @@
-"""One source in two panes with draw_editor(source) and draw_any(source).
-
-    .venv/bin/python examples/gui_editor_tree.py [file.py]
-
-The example edits a disposable copy of the requested file or gui_editor_sample.py.
-Drag a number in the right pane and watch its literal change on the left.
-Rename a field in the editor and watch the right pane follow.
-"""
-import shutil
+"""Drag SCALE on the right or rename it on the left. Pass a Python path to edit a copy."""
 import sys
-import tempfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from meltygui import Source, columns, os_window
 from meltygui.rust import draw_any, draw_editor
 
-sample = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("gui_editor_sample.py")
-scratch = Path(tempfile.mkdtemp(prefix="melty-editor-tree-")) / sample.name
-shutil.copyfile(sample, scratch)
-source = Source(scratch)
+sample = """STEPS = 12
+SCALE = 1.5
+ACCENT = (0.2, 0.55, 1.2)
 
 
-@os_window(name="Source and its tree", app_id="meltygui-gui-editor-tree", width=1360, height=840)
-def app(draw_state=None):
-    # Use widths saved by earlier versions as starting sizes.
-    widths = draw_state.get("split") or (790, ...)
-    code, properties = columns(*widths)
+def position(step):
+    return step * SCALE / STEPS
+"""
+
+scratch = TemporaryDirectory(prefix="melty-editor-")
+source = Source(Path(scratch.name) / "settings.py")
+source.text = Source(Path(sys.argv[1])).text if len(sys.argv) > 1 else sample
+
+
+@os_window
+def settings(draw_state=None):
+    split = draw_state.get("split") or (2,)
+    code, properties = columns(*split, mins=(220, 200))
     with code:
         draw_editor(source)
     with properties:

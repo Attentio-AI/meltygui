@@ -1,4 +1,4 @@
-"""Window-owned Rust @gui experiment. Run examples/rust_example.py --retained."""
+"""Window-owned Rust @gui experiment. Run tools/rust_example.py --retained."""
 from collections import Counter
 import meltygui_imgui as imgui
 

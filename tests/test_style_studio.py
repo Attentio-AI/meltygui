@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 def test_studio_edits_its_own_nested_presets(tmp_path):
-    path = Path(__file__).resolve().parents[1] / "examples/style_studio.py"
+    path = Path(__file__).resolve().parents[1] / "tools/style_studio.py"
     shutil.copyfile(path, tmp_path / path.name)
     subprocess.run([sys.executable, "-c", """
 from meltygui import effects, embedded_imports

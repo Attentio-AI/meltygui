@@ -39,8 +39,8 @@ configuration, use `.venv/bin/python tools/build_source.py` and
 
 ### The imgui binding
 
-Use `from meltygui import imgui`. Some examples import `os_window` or
-`gui` from MeltyGUI before `import imgui`. That order [routes the import](../meltygui/core/rendering/gui_imgui_import.py)
+Use `from meltygui import imgui`. Importing MeltyGUI before a bare
+`import imgui` also [routes the import](../meltygui/core/rendering/gui_imgui_import.py)
 to the same binding. Loading upstream ImGui first is rejected because
 the native contexts are incompatible. For existing environments inspect
 [link_imgui.py](../tools/link_imgui.py) before sharing the local extension.
@@ -65,6 +65,24 @@ and the [no-copy rendering contract](TENSOR_RENDERING_REQUIREMENTS.md).
 `tools/torch_matrix.py --list` lists isolated wheel checks. Each Torch
 environment can use several GB.
 
+## Developer tools
+
+Start with the [five standalone examples](../README.md#five-examples).
+The December 28, 2026 cleanup moved the development apps to `tools/`
+and the test fixtures to `tests/`. Run `.venv/bin/python tools/style_studio.py`
+from the checkout or substitute one of the paths below.
+
+| Work | Tools |
+| --- | --- |
+| Edit a theme or compare controls | [Style Studio](../tools/style_studio.py), [widget playground](../tools/widget_playground.py) |
+| Inspect values and trace edits | [Live callers, picking and Source bindings](../tools/inspection/) |
+| Diagnose editing and scrolling | [Editor, roster and diff tools](../tools/editor/) |
+| Explore rendering and layout | [Retained rendering](../tools/rust_example.py), [layout and collision probes](../tools/layout/), [glass effects](../tools/effects/) |
+| Host an existing app | [Standalone ImGui inside Melty](../tools/hosting/gui_module_demo.py), [desktop and iOS counter](../tools/portable_counter/) |
+
+Style Studio writes preset edits back to its Python file. The widget
+playground opens the implementation of the selected control. Use a
+private copy for experiments that should leave those files alone.
 ## Run and check
 
 Start with [the closest test](repo-map.md). `tests/run` forwards all
@@ -215,8 +233,8 @@ reports the median number of app draws per moving frame.
 ### Style Studio
 
 The [Studio benchmark](../tests/benchmark_style_studio.py) draws both columns
-of [the example](../examples/style_studio.py) with the patterned background
-on. It uses a temporary copy of the example and its lockfile so the inspector
+of [Style Studio](../tools/style_studio.py) with the patterned background
+on. It uses a temporary copy of the tool and its lockfile so the inspector
 can edit live Python values without touching saved presets or sessions.
 
 ```sh

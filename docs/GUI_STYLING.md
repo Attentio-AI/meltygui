@@ -139,7 +139,7 @@ and outline widths reach zero, alpha is bounded to 0–1, and font lookup
 uses 4–96 points and weights 100–900. The nearest available face may
 serve several weights.
 
-In [Style Studio](../examples/style_studio.py), expand **Studio** or
+In [Style Studio](../tools/style_studio.py), expand **Studio** or
 **Dusk**, then **background**. The `tone` rule takes brightness in stops
 (+1 doubles the light, −1 halves it). Saturation scales the distance
 from neutral gray at the same luminance (−1 is grayscale, +1 doubles it).
@@ -297,13 +297,13 @@ ImGui function cannot.
 
 ## Effects
 
-[Style Studio](../examples/style_studio.py) keeps its presets and preview
+[Style Studio](../tools/style_studio.py) keeps its presets and preview
 in one file. Choose a sample and look using the two tab strips in the
 right column. Shift-click another look to layer it. Toggle **Background**
 below the tabs to see the sample with or without the pattern. Expand **Glass**
 and **effect** on the left and drag **blur**. The preview uses the new
 effect immediately. The preset's `@save(to_code=True)` writes the argument
-back to `examples/style_studio.py` at checkpoint or exit.
+back to `tools/style_studio.py` at checkpoint or exit.
 
 Use a [built-in effect](../meltygui/effects.py) as it is or call it with
 keyword overrides. This draws a glass panel with a shadow over earlier content.
@@ -325,8 +325,8 @@ You can also import each effect directly from `meltygui.effects`.
 
 A `melty_window=True` view or popup can sample retained content underneath
 it, including lower windows and pixels beyond its own edges. This also
-works for an effect inside a child view. Try dragging one [glass window](../examples/glass_windows.py)
-over the other, or move the pointer around the [HDR loupe](../examples/glass_loupe.py).
+works for an effect inside a child view. Try dragging one [glass window](../tools/effects/glass_windows.py)
+over the other, or move the pointer around the [HDR loupe](../tools/effects/glass_loupe.py).
 With automatic caching off, each view sees only its own earlier pixels.
 An `os_window=True` surface cannot sample the desktop or other native windows.
 

@@ -1,12 +1,18 @@
 """A second ordinary app exercises the real shared frame with recorded GPU calls."""
-from pathlib import Path
+import shutil
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 
 def test_portable_app_boots_draws_and_checkpoints_without_pro_or_desktop_graphics(tmp_path):
-    application = Path(__file__).resolve().parents[1] / 'examples/portable_counter'
+    # A desktop run can already have saved Counter.pkl next to the tool.
+    source = Path(__file__).resolve().parents[1] / 'tools/portable_counter'
+    application = tmp_path / 'portable_counter'
+    application.mkdir()
+    for name in ('main.py', 'pyproject.toml'):
+        shutil.copyfile(source / name, application / name)
     program = textwrap.dedent('''
         import importlib.abc
         import json

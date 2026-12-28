@@ -1,6 +1,6 @@
 # Compare two views
 
-Run `.venv/bin/python examples/diff_pair.py`. Type or wheel
+Run `.venv/bin/python tools/editor/diff_pair.py`. Type or wheel
 on either side. Change sides in a green insertion or red deletion and scroll
 back. The shorter side pauses until both have reached the same line.
 
@@ -35,9 +35,15 @@ def mark(kind, old, new):
         print(kind, old.first, new.first)
 ```
 
-For an example that replaces the ribbons, run `.venv/bin/python examples/diff_actions.py`.
-Click **Use >** to copy just that change from left to right. Both documents live in
-memory. Restart the example to return to the original pair.
+To copy one change from left to right, replace the print inside
+`if hit:` with an edit of the destination document.
+
+```python
+before = old.source.text.split("\n")
+after = new.source.text.split("\n")
+after[new.first:new.stop] = before[old.first:old.stop]
+new.source.put("\n".join(after))
+```
 
 ## Use another producer
 
@@ -53,7 +59,7 @@ from meltygui import columns, gui, imgui
 
 @gui
 def draw_pair(before: dict, after: dict):
-    left, right = columns(("before", "after"), padding=0)
+    left, right = columns(("before", "after"), mins=180, padding=0)
     with left:
         _, _, a = draw_cloud(before, return_extras=True)
     with right:
@@ -61,9 +67,9 @@ def draw_pair(before: dict, after: dict):
     draw_motion(a, b, left=0., top=0.)
 ```
 
-Run `.venv/bin/python examples/follow_points.py` for the same pattern with
-ordinary reads. Hover a sample, click to pin its link, then drag a cloud or
-the divider. Click the sample again to unpin it.
+Click a sample to pin its link, then drag a cloud or the divider. Click
+the sample again to unpin it. For a simpler overlay that only follows
+the hovered sample, use the first two coordinates of each point.
 
 ```python
 @gui(listen=(), through=True)
@@ -73,8 +79,8 @@ def draw_links(a, b):
     if left is None or right is None or key is None:
         return
     if key in a.points and key in b.points:
-        start = left(*a.points[key])
-        end = right(*b.points[key])
+        start = left(*a.points[key][:2])
+        end = right(*b.points[key][:2])
         imgui.get_window_draw_list().add_line(*start, *end, (.35, 1.25, .95, 1.), 2.)
 ```
 
@@ -95,7 +101,7 @@ child controls still receive events.
 
 ## Linked scrolling
 
-Run `.venv/bin/python examples/linked_scroll.py` to try linked scrolling.
+Run `.venv/bin/python tools/editor/linked_scroll.py` to try linked scrolling.
 The caller supplies a handler to each view that shares the comparison's
 position. The editor and the overview need no wheel handling of their own.
 
@@ -112,8 +118,15 @@ leaves normal scrolling available, including the parent at a boundary.
 
 The handler belongs to this call only. Omit it to use the decorator default.
 Pass None to remove it. A nested viewport gets a turn before an enclosing viewport.
-`examples/scroll_call.py` uses the same option on a graph and on ordinary
-buttons. Click a button to reset it. Choose **Off** to detach the graph.
+For instance, in [Panes and tiles](../examples/panes.py), attach the
+wheel to just one scope with `scope(on_scroll=adjust)`. The other scope
+follows the same signal without taking the gesture.
+
+```python
+def adjust(dy):
+    Signal.values["Gain"] -= dy / 800
+    return True
+```
 
 A change of source version or displayed row count triggers matching.
 Large comparisons run on the shared worker pool. During a new comparison,

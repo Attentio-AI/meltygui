@@ -6,7 +6,7 @@ from runpy import run_path
 import meltygui_imgui as ui
 import pytest
 
-Inspector = run_path(str(Path(__file__).parents[1] / 'examples/drawing_inspector.py'))['Inspector']
+Inspector = run_path(str(Path(__file__).parents[1] / 'tools/inspection/drawing_inspector.py'))['Inspector']
 
 
 @pytest.fixture

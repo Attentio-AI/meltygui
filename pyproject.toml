@@ -36,7 +36,7 @@ exclude = ["**/.melty"]
 [tool.hatch.build.targets.wheel.hooks.custom]
 
 [tool.hatch.build.targets.sdist]
-include = ["/meltygui", "/tests", "/examples", "/tools/native_wheels", "/tools/release.py", "/tools/build_source.py", "/tools/build_gui_prototype.py", "/hatch_build.py", "/native/source/src", "/native/source/Cargo.toml", "/native/source/Cargo.lock", "/native/gui_prototype/src", "/native/gui_prototype/build.rs", "/native/gui_prototype/Cargo.toml", "/native/gui_prototype/Cargo.lock", "/README.md", "/LICENSE", "/docs/APPS.md", "/docs/INPUT_RECORDING.md", "/docs/DEVELOPMENT.md", "/docs/SUPPORT_WHEELS.md", "/docs/PUBLISHING.md", "/pyproject.toml"]
+include = ["/meltygui", "/tests", "/examples", "/tools/editor", "/tools/layout", "/tools/inspection", "/tools/effects", "/tools/hosting", "/tools/portable_counter", "/tools/style_studio.py", "/tools/widget_playground.py", "/tools/rust_example.py", "/tools/native_wheels", "/tools/release.py", "/tools/build_source.py", "/tools/build_gui_prototype.py", "/hatch_build.py", "/native/source/src", "/native/source/Cargo.toml", "/native/source/Cargo.lock", "/native/gui_prototype/src", "/native/gui_prototype/build.rs", "/native/gui_prototype/Cargo.toml", "/native/gui_prototype/Cargo.lock", "/README.md", "/LICENSE", "/docs/APPS.md", "/docs/INPUT_RECORDING.md", "/docs/DEVELOPMENT.md", "/docs/SUPPORT_WHEELS.md", "/docs/PUBLISHING.md", "/pyproject.toml"]
 exclude = ["**/.melty"]
 
 [tool.pytest.ini_options]
@@ -50,19 +50,35 @@ cmd = "python gui_editor_tree.py"
 cwd = "examples"
 module = "examples/gui_editor_tree.py"
 
-[tool.melty.tasks."Run examples/gui_editor_tree.py".env]
+[tool.melty.tasks."Run examples/gui_todo.py"]
+cmd = "python gui_todo.py"
+cwd = "examples"
+module = "examples/gui_todo.py"
 
-[tool.melty.tasks."Run examples/live_callers.py"]
+[tool.melty.tasks."Run examples/panes.py"]
+cmd = "python panes.py"
+cwd = "examples"
+module = "examples/panes.py"
+
+[tool.melty.tasks."Run examples/theme.py"]
+cmd = "python theme.py"
+cwd = "examples"
+module = "examples/theme.py"
+
+[tool.melty.tasks."Run examples/point_pair.py"]
+cmd = "python point_pair.py"
+cwd = "examples"
+module = "examples/point_pair.py"
+
+[tool.melty.tasks."Run tools/inspection/live_callers.py"]
 cmd = "python live_callers.py"
-cwd = "examples"
-module = "examples/live_callers.py"
+cwd = "tools/inspection"
+module = "tools/inspection/live_callers.py"
 
-[tool.melty.tasks."Run examples/rust_example.py"]
+[tool.melty.tasks."Run tools/rust_example.py"]
 cmd = "python rust_example.py"
-cwd = "examples"
-module = "examples/rust_example.py"
-
-[tool.melty.tasks."Run examples/rust_example.py".env]
+cwd = "tools"
+module = "tools/rust_example.py"
 
 # Checkouts side by side: a project that installs this one from disk gets the imgui binding from
 # disk too, as one editable build shared by every environment (docs/DEVELOPMENT.md, "The imgui

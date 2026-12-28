@@ -604,7 +604,7 @@ def test_stock_float_label_edits_the_callers_literal(tmp_path):
 def test_cover_guard_keeps_h_and_paper(tmp_path, guard):
     # Load just the real drawing. The full studio registers styles and launches a window.
     path = tmp_path / 'cover.py'
-    studio = (EXAMPLES / 'style_studio.py').read_text()
+    studio = (Path(__file__).parents[1] / 'tools/style_studio.py').read_text()
     body = studio[studio.index('@gui(height=None)\ndef cover('):].split('@gui(scroll=True)')[0]
     at = '    h = 128' if guard == 'before' else '    draw.add_rect_filled(0,'
     assert body.count(at) == 1

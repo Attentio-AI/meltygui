@@ -28,7 +28,7 @@ def assert_unbound(fields, **values):
 
 
 def test_plan_reuse_across_files_and_after_write(tmp_path, monkeypatch):
-    demo = Path(__file__).resolve().parents[1] / 'examples' / 'derivatives_plan.py'
+    demo = Path(__file__).resolve().parents[1] / 'tools' / 'inspection' / 'derivatives_plan.py'
     a, b = [copyfile(demo, tmp_path / name) for name in ('a.py', 'b.py')]
     app = run_path(str(a))['app']
     other = run_path(str(b))['app']

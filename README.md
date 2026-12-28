@@ -35,9 +35,18 @@ def settings():
         draw_any(source)
 ```
 
-For a file-backed example, run `.venv/bin/python examples/gui_editor_tree.py`.
-It opens a disposable copy. Edit **STEPS** in the code, drag **SCALE** in
-the property pane and choose an **ACCENT** brighter than white.
+## Five examples
+
+Run `.venv/bin/python examples/gui_editor_tree.py` to start. Each script
+stands alone. Copy any one into your own app folder and run it there.
+
+| Script | Try it |
+| --- | --- |
+| [Code and properties](examples/gui_editor_tree.py) | Edit **STEPS** in the code and drag **SCALE** in the property pane. Pass a Python path to work on a disposable copy. |
+| [To-do list](examples/gui_todo.py) | Add a task, edit its title, filter by **Done** or right-click to delete. Reopen to see what `@save` kept. |
+| [Panes and tiles](examples/panes.py) | Open a second scope and drag **Cycles**. Shift-click **Tiles** to compare layouts. Drag a tile corner to split it. |
+| [Live theme](examples/theme.py) | Change **radius** beside the album preview. Open **Color** and drag above white. |
+| [Linked points](examples/point_pair.py) | Drag either cloud, click a point to pin its partner and right-click to inspect the drawing. |
 
 ## Find what you need
 
@@ -47,7 +56,7 @@ the property pane and choose an **ACCENT** brighter than white.
 | Write or reuse a view | [View guide](docs/GUI_VIEW_GUIDE.md) |
 | Understand Melty's design | [Design principles](docs/DESIGN.md) and [decisions](docs/GUI_REQUIREMENTS.md) |
 | Edit code and inspect values | [Source and the editor](docs/NATIVE_EDITOR.md) |
-| Keep the Python call stack live while dragging a control | [`cache.with_callers()`](docs/GUI_VIEW_GUIDE.md#live-python-callers) and the [interactive example](examples/live_callers.py) |
+| Keep the Python call stack live while dragging a control | [`cache.with_callers()`](docs/GUI_VIEW_GUIDE.md#live-python-callers) and the [interactive tool](tools/inspection/live_callers.py) |
 | Change the look of an existing view | [Relative styles](docs/GUI_STYLING.md) and [HDR](docs/HDR_PORTABILITY.md) |
 | Add glass, shadow or blur to a view | [Style effects](docs/GUI_STYLING.md#effects) |
 | Split a view into resizable panes | [Columns and rows](docs/GUI_VIEW_GUIDE.md#columns-and-rows) |

@@ -1,11 +1,11 @@
-"""Orbit either cloud by dragging. Point to a sample to trace its counterpart. Double-click to reset."""
+"""Drag to orbit. Hover to trace a pair, click to pin or unpin it, and double-click to reset."""
 from math import cos, sin, tau
 
 from meltygui import columns, gui, imgui, os_window
 
 
 @gui(no_save=('points', 'nearest'))
-def draw_cloud(input_value: dict, points: dict, yaw=.32, pitch=.15, nearest=None,
+def draw_cloud(input_value: dict, points: dict, yaw=.32, pitch=.15, nearest=None, pin=None,
                event=None, draw_state=None, width=0., height=0.):
     if event.left_mouse_drag():
         draw_state.yaw = yaw = yaw + event.dx / 90
@@ -31,27 +31,31 @@ def draw_cloud(input_value: dict, points: dict, yaw=.32, pitch=.15, nearest=None
         draw_state.nearest = nearest if distance(nearest) < 35 ** 2 else None
     else:
         draw_state.nearest = None
+    if event.left_mouse_clicked():
+        draw_state.pin = None if draw_state.nearest == pin else draw_state.nearest
 
 
 @gui(listen=(), through=True)
 def draw_motion(before, after):
-    """Ghost each starting position in the other panel and trace the hovered correspondence."""
+    """Show displacement in the right panel and connect hovered and pinned points."""
     a, b = before.here, after.here
     if not a or not b or min(a[2:]) <= 0:
         return
     ink = imgui.get_window_draw_list()
-    focus = before.nearest if before.nearest is not None else after.nearest
+    focus = {before.nearest, after.nearest, before.pin, after.pin} - {None}
+    scale = min(b[2:]) / min(a[2:])
     for key, (x, y, _) in before.points.items():
         if key not in after.points:
             continue
         u, v, _ = after.points[key]
-        x, y, u, v = x + a[0], y + a[1], u + b[0], v + b[1]
-        start = b[0] + b[2] / 2 + (x - a[0] - a[2] / 2) * min(b[2:]) / min(a[2:])
-        top = b[1] + b[3] / 2 + (y - a[1] - a[3] / 2) * min(b[2:]) / min(a[2:])
-        color = (1.3, .56, .14, .9 if focus in (key, None) else .12)
-        if key == focus:
+        start, top = b(b.width / 2 + (x - a.width / 2) * scale,
+                       b.height / 2 + (y - a.height / 2) * scale)
+        x, y = a(x, y)
+        u, v = b(u, v)
+        color = (1.3, .56, .14, .9 if not focus or key in focus else .12)
+        if key in focus:
             ink.add_circle(x, y, 13, color, 24, 2)
-            ink.add_bezier_cubic(x, y, a[0] + a[2], y, b[0], v, u, v, color, 2.)
+            ink.add_bezier_cubic(x, y, a.x + a.width, y, b.x, v, u, v, color, 2.)
             ink.add_circle(u, v, 13, color, 24, 2)
         if (start - u) ** 2 + (top - v) ** 2 > 1:
             ink.add_circle(start, top, 4., color)
@@ -60,7 +64,7 @@ def draw_motion(before, after):
 
 @gui
 def draw_pair(before: dict, after: dict):
-    left, right = columns(("before", "after"), padding=0)
+    left, right = columns(("before", "after"), mins=180, padding=0)
     with left:
         _, _, a = draw_cloud(before, return_extras=True)
     with right:
@@ -76,6 +80,6 @@ def helix(twist):
 if __name__ == '__main__':
     old, new = helix(0), helix(1.25)
 
-    @os_window(name='Point pair', app_id='meltygui-point-pair', width=950, height=510)
-    def points():
+    @os_window
+    def point_pair():
         draw_pair(old, new)

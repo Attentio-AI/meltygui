@@ -12,11 +12,11 @@ from meltygui.core.runtime.background import Background
 from meltygui.rust import draw_button, draw_diff
 from meltygui.view.common.diff_view import draw_ribbon, edits
 
-EXAMPLES = Path(__file__).parents[1] / 'examples'
+EDITOR = Path(__file__).parents[1] / 'tools' / 'editor'
 
 
 def sample():
-    return run_path(str(EXAMPLES / 'diff_pair.py'))['sample']()
+    return run_path(str(EDITOR / 'diff_pair.py'))['sample']()
 
 
 def test_read_exact_copy_and_replay():
@@ -253,7 +253,7 @@ def test_two_pairs_on_the_same_sources_scroll_independently():
 
 
 def test_overview_drives_both_editors_and_follows_the_paused_side_at_idle():
-    demo = run_path(str(EXAMPLES / 'linked_scroll.py'))
+    demo = run_path(str(EDITOR / 'linked_scroll.py'))
     old, new, _ = demo['sample']()
     host = Host(demo['revision'], old=old, new=new, left=0., top=0., width=780., height=390.)
     try:
@@ -276,7 +276,7 @@ def test_overview_drives_both_editors_and_follows_the_paused_side_at_idle():
 
 
 def test_projection_is_local_and_still_at_idle():
-    example = run_path(str(EXAMPLES / 'point_pair.py'))
+    example = run_path(str(Path(__file__).parents[1] / 'examples/point_pair.py'))
     draw_pair, helix = example['draw_pair'], example['helix']
 
     cloud = helix(0)

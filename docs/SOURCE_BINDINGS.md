@@ -18,7 +18,7 @@ def app():
     return bar(some_value, some_value_two)
 ```
 
-Run `.venv/bin/python examples/derivatives_plan.py` to try this on a disposable copy. In that example, `source = app()` gives a width of 50. Setting `source.width = 100` changes `some_value` to 400. The next run computes a right edge of 112.
+Run `.venv/bin/python tools/inspection/derivatives_plan.py` to try this on a disposable copy. In that example, `source = app()` gives a width of 50. Setting `source.width = 100` changes `some_value` to 400. The next run computes a right edge of 112.
 
 Inside a view, use `draw_any(derivatives())` from `meltygui.rust`. The rows for `scale` and `some_value` edit the same literal. The view keeps those bindings during a drag. Existing Python locals keep their values until the edited code runs.
 
@@ -225,7 +225,7 @@ named `metadata` as `fields["metadata"]`.
 
 ## Explicit bindings
 
-Run `.venv/bin/python examples/source_bindings.py`. Click **100 px** and watch the assignment to `some_value_two` change. Click **Reset**, select **Adam**, and try **100 px** again. Both numbers should change. Drag `width` or either caller input. The right pane shows the Python saved to this worktree’s `.venv/width_example.py`. The example never edits itself.
+Run `.venv/bin/python tools/inspection/source_bindings.py`. Click **100 px** and watch the assignment to `some_value_two` change. Click **Reset**, select **Adam**, and try **100 px** again. Both numbers should change. Drag `width` or either caller input. The right pane shows the Python saved to this worktree’s `.venv/width_example.py`. The example never edits itself.
 
 To choose the inputs or optimizer yourself, build the same kind of mapping explicitly. This example uses an in-memory document.
 

@@ -27,7 +27,7 @@ Nits are display information. The tuple stores color relative to white.
 `SRGB_PLUS` shows the smaller square with the wider gamut beside it.
 `SRGB` restricts the field. `PERCEPTUAL` uses Oklch. The experimental
 `DYNAMIC_PERCEPTUAL` field uses JzCzhz and depends on display brightness.
-See [gui_color.py](../examples/gui_color.py) and the
+See the [album color](../examples/theme.py) and the
 [picker](../meltygui/view/common/color_picker_view.py).
 
 ## Presentation and verification

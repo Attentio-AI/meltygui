@@ -40,7 +40,7 @@ view that is passed nothing starts from, is filled up from `START` and returned 
 The channels use `draw_float` and the panel uses `box` from value_view.py.
 The colour maths is hdr_color.py (`srgb_plus_linear`, `wide_square_linear`, `srgb_extension_coords`) and
 model/color_model.py (`_srgb_plus_pick`, `_srgb_plus_marker`).
-Try it: examples/gui_color.py.
+Try it: examples/theme.py.
 """
 import colorsys
 import math
@@ -949,5 +949,5 @@ def draw_color(input_value: tuple, selector=HDR, headroom=PEAK, hardware_max=Non
         # The picker is closed and never ran: the colour is filled up here.
         changed = True
         value = type(input_value)(color)
-    chip(imgui.get_window_draw_list(), 0.0, 0.0, width, height, value)
+    chip(imgui.get_window_draw_list(), 0.47, 0.0, width, height, value)
     return changed, value

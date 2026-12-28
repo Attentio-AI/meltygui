@@ -112,9 +112,9 @@ def load_studio(folder):
     # Studio can edit its own file. Keep both that file and the Tree sample's
     # relative path to uv.lock, without reading the user's saved classes.
     from meltygui import embedded_imports
-    path = folder / 'examples' / 'style_studio.py'
+    path = folder / 'tools' / 'style_studio.py'
     path.parent.mkdir()
-    shutil.copyfile(ROOT / 'examples' / path.name, path)
+    shutil.copyfile(ROOT / 'tools' / path.name, path)
     shutil.copyfile(ROOT / 'uv.lock', folder / 'uv.lock')
     spec = importlib.util.spec_from_file_location('style_studio', path)
     studio = sys.modules[spec.name] = importlib.util.module_from_spec(spec)

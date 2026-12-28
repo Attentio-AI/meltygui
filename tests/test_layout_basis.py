@@ -606,7 +606,7 @@ def test_failure_does_not_leak_seeds_or_leave_the_recorder_entered():
 
 
 def test_entry_points_from_unmodified_draw_body():
-    row = run_path(str(Path(__file__).parents[1] / "examples/layout_derivatives.py"))["row"]
+    row = run_path(str(Path(__file__).parents[1] / "tools/layout/layout_derivatives.py"))["row"]
     probe = trace(row, .5, 80)
     assert {"height": 80, "part": .5, "reserve": 0, "paint": 0}.items() <= probe.inputs.items()
     report = probe.explore({"part": (0, 1)})

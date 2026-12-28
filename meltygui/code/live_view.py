@@ -518,7 +518,7 @@ def rerun_hint(store_obj, key_path):
 
 # Loop sites stack their values (a tensor per iteration, along a new leading
 # dim) only when this is on: a 32-layer stack of hidden states is gigabytes
-# per key. Off, a loop site holds a RerunHint. `examples/gui_editor.py` turns
+# per key. Off, a loop site holds a RerunHint. `tools/editor/gui_editor.py` turns
 # it on before its Run.
 ACCUMULATE_UNWATCHED = False
 

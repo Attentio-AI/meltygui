@@ -126,9 +126,9 @@ Let the person steer the edit through the inputs Melty can reach.
 
 ### Inspect a drawing while it runs
 
-Try the [mixer](../examples/inspect_mixer.py). Right-click either bar
-and drag its gain. Inspect follows the drawing's callers automatically.
-[Live callers](../examples/live_callers.py) demonstrates the separate
+Try [Linked points](../examples/point_pair.py). Right-click a point and
+drag its yaw. Inspect follows the drawing's callers automatically.
+[Live callers](../tools/inspection/live_callers.py) demonstrates the separate
 [manual request](GUI_VIEW_GUIDE.md#live-python-callers) for custom controls.
 
 Imagine right-clicking the lower of two identical bars. The author wrote
