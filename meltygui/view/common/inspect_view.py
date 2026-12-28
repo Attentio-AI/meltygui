@@ -22,59 +22,10 @@ def _expanded(fields):
                             yield (key, name), len(group[name])
 
 
-def _background(fields):
-    if isinstance(fields, Bindings) and 'background' in fields._fields:
-        from meltygui.model.inspect_fill_model import _Background
-        for key, field in fields._fields.items():
-            if isinstance(field, _Background):
-                return key
-
-
-@gui
-def _picker(input_value: Bindings, name_of_fill='', through='', draw_state=None):
-    from meltygui.rust import draw_color_picker, draw_dropdown
-    from meltygui.view.common.value_view import PAD
-
-    field = input_value._fields[name_of_fill]
-    imgui.set_cursor_pos((PAD, PAD))
-    imgui.text('Background')
-    imgui.set_cursor_pos_x(0.)
-    if len(field.choices) > 1:
-        if through not in field.choices and through != 'all':
-            through = field.through or 'all'
-        picked, through = draw_dropdown(through, choices=field.options(), height=None)
-        if picked:
-            draw_state.through = through
-        field.through = through
-    edited, color = draw_color_picker(field.value)
-    if edited:
-        input_value[name_of_fill] = color
-    return edited, input_value
-
-
-@gui
-def _adjust(input_value: Bindings, name_of_fill='', width=0., height=0.):
-    # Keep the picker a single control. Changing the pane axis during a resize drops the drag.
-    if width >= 520.:
-        edited, _ = _picker(input_value, name_of_fill=name_of_fill, width=240.)
-        imgui.same_line()
-    else:
-        edited, _ = _picker(input_value, name_of_fill=name_of_fill, height=height * .62)
-    changed, _ = _parameters(input_value, name_of_fill)
-    return changed or edited, input_value
-
-
 @gui
 def draw_inspect(input_value: object = None):
     """Show the inspected values and route edits through their owners."""
-    key = _background(input_value)
-    if key is not None and input_value._editable(key):
-        return _adjust(input_value, name_of_fill=key)
-    return _parameters(input_value)
-
-
-def _parameters(input_value, omit=None):
-    value = presentation(input_value, omit)
+    value = presentation(input_value)
     paths = [path for path, _ in _expanded(value)]
     if paths:
         from meltygui.view.common.dict_view import Tree

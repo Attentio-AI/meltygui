@@ -175,7 +175,7 @@ def _effect(effect, call, origins, bare):
     return fields
 
 
-def _block(block, call, origins, namespace):
+def _block(block, call, origins):
     fields = {}
     values = {**(block.raw[0] if block.raw else {}), **block.values}
     for key, value in values.items():
@@ -192,10 +192,10 @@ def _block(block, call, origins, namespace):
                     bare = type(value) is effects.Effect and type(getattr(site, 'value', None)) is effects.Effect
                     target = call if bare else site if isinstance(site, _StyleCall) else None
                     _group(fields, 'effect' if not i else f'effect {i+1}', _effect(item, target, origins, bare))
-        elif key not in block.values and (type(value) in _SCALARS or (key == 'background' and type(value) is tuple)):
+        elif key not in block.values and type(value) in _SCALARS:
             cls = block.source
             try:
-                fields[key] = _runtime(_ClassRef(cls, (key,), cls, namespace), value)
+                fields[key] = _ClassRef(cls, (key,), cls, {})
             except (LookupError, TypeError, ValueError):
                 fields[key] = _Observed(value)
         else:
@@ -205,15 +205,11 @@ def _block(block, call, origins, namespace):
 
 def bind_styles(result, trace, origins, dependencies):
     """Keep all the view's blocks for a background pick, only enclosing blocks for a drawing."""
-    offsets = {}
     count = 0
     for owner, block, call in trace.recording.styles:
         if not block.opened and (trace.recording.site is not None or owner is not trace):
             continue
-        entries = _block(block, call, origins, owner.frame.f_globals)
-        if block.opened and 'background' in entries:
-            before, layer = block.opened[-1]
-            offsets[len(before.layers), layer.id] = entries['background']
+        entries = _block(block, call, origins)
         if not entries:
             continue
         count += 1
@@ -228,6 +224,3 @@ def bind_styles(result, trace, origins, dependencies):
                     pending.append(field.value)
                 else:
                     dependencies.follow(field, name)
-    if trace.recording.fill:
-        from meltygui.model.inspect_fill_model import bind_fill
-        bind_fill(result, trace.recording.fill, origins, dependencies, offsets)

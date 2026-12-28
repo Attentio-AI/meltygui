@@ -10,7 +10,7 @@ from json import dumps
 from tokenize import COMMENT, ENDMARKER, NEWLINE, NL, TokenError, generate_tokens
 from types import FunctionType, ModuleType
 from typing import NamedTuple
-from weakref import WeakValueDictionary, ref
+from weakref import WeakValueDictionary
 
 from meltygui import Expression, Source
 from meltygui.core.rendering._gui_native import NativeState
@@ -1003,8 +1003,7 @@ class _Origins:
         sites.refresh()
         self.revisions[sites] = sites.external
         # The running code keeps its instruction positions while our own splices move the text.
-        # A live style edit holds its literal until the defining code retires.
-        key = ref(code), sites, sites.external, origin.start, origin.end, origin.indices
+        key = code, sites, sites.external, origin.start, origin.end, origin.indices
         field = _view_sites.get(key)
         if field is None:
             if origin.indices:
@@ -1317,7 +1316,7 @@ def _recorded(trace):
                 add(trace.code.co_name, name, observed)
     result = runtime.finish(fields, views, lambda frame: _Scope(frame, views), received)
     dependencies = origins.dependencies(trace)
-    if trace.recording.styles or trace.recording.fill:
+    if trace.recording.styles:
         from meltygui.model.inspect_style_model import bind_styles
         bind_styles(result, trace, origins, dependencies)
     runtime.annotate(result, dependencies)
