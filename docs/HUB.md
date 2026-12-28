@@ -22,6 +22,10 @@ and changes. Select a file in Changes to jump to the corresponding editor.
 In Files, pin a result and select another edit of that file to compare
 the recorded excerpts. A multi-hunk edit can also show a single hunk.
 
+In Thread, code and edits fill the conversation pane. Drag the divider
+in a Split or Values view past the editor's minimum to resize the chat
+list or Changes pane. Drag back before releasing to restore the widths.
+
 ## Read the model
 
 Indexes are live. Look up a chat by position, its `source:id` key or a

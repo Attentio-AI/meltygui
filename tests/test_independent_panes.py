@@ -89,6 +89,72 @@ def test_nested_pair_pushes_the_native_edge_and_reverses(cache):
     assert len(drawn) == runs
 
 
+@pytest.mark.parametrize('make,axis', [(columns, 0), (rows, 1)])
+@pytest.mark.parametrize('fill', [False, True])
+def test_moving_pane_carries_an_indirect_split_and_its_hit_area(cache, make, axis, fill):
+    """Any inner ratio works. Its divider should move with the pane and remain draggable."""
+    ids = {}
+    geometry = cache.geometry
+
+    @cache.gui
+    def leaf(input_value):
+        ids[input_value] = cache.current
+
+    @cache.gui
+    def split():
+        for key, pane in zip(('a', 'b'), make(2, padding=0)):
+            with pane:
+                leaf(key, key=key)
+
+    @cache.gui
+    def container(width=0., height=0.):
+        split(left=20., top=20., width=1e8 if fill else width-30, height=1e8 if fill else height-30)
+
+    @cache.gui(width=600, height=600)
+    def root():
+        with make(300, ..., mins=(100, 250), padding=0)[1]:
+            container()
+
+    def hand(at, **buttons):
+        point = (at, 100) if axis == 0 else (100, at)
+        geometry.pointer(point, drag_position=point, **buttons)
+        cache.flush()
+
+    def divider():
+        return cache.position(ids['b'])[axis]
+
+    root()
+    native = attach_native(cache, 600, 600)
+    cache.flush()
+    start = divider()
+    for delta in (140, -140):
+        hand(200, right_pressed=True, right_down=True)
+        before = native.last
+        origin = cache.position(ids['a'])[axis]
+        for move in (delta / 2, delta, delta, 0, delta):
+            hand(200 + move, right_down=True)
+            assert cache.position(ids['a'])[axis] == origin + move
+            if fill:
+                last = ids['b']
+                assert cache.position(last)[axis] + cache.graph.rect(last)[axis+2] == native.last[axis][1] - 100
+            else:
+                assert divider() == start + move
+            if not move:
+                assert divider() == start
+                assert native.last == before
+        hand(200 + delta, right_released=True)
+        moved = divider()
+        for at in {start, moved}:
+            travel = 12 if at == moved else 0
+            hand(at, pressed=True, down=True)
+            hand(at + 12, down=True)
+            assert divider() == moved + travel
+            hand(at, released=True)
+            assert divider() == moved
+        assert native.last[axis][0] == 100
+        start = moved
+
+
 def test_out_of_order_incomplete_wrap_and_expired_handle(cache):
     held = []
     drawn = []

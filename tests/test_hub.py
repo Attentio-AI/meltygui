@@ -418,6 +418,57 @@ def test_right_drag_crosses_both_chat_layout_changes_and_reverses():
         hub.close()
 
 
+def test_thread_split_pushes_chats_and_changes_before_the_window():
+    """Allow different initial split ratios and sidebar sizes. Check the order of motion."""
+    from test_gui_collision_layout import attach_native
+    hub = Hub(_feed=Sample(10))
+    chat = hub.chats['local:glass'].wait()
+    native = None
+
+    def show():
+        width = native.last[0][1] - native.last[0][0] if native else 1080.
+        draw_chat(hub, selected=chat.key, browsing=False, left=0., top=0., width=width, height=610.)
+
+    host = Host(show)
+    cache = host.cache
+    try:
+        native = attach_native(cache, 1080, 610)
+        change = next(n for n, record in cache.records.items() if record[2].__name__ == '_change')
+        cache.states[change].lens = 'Split'
+        host.frame()
+        layouts = {cache.records[l.owner][2].__name__: l for l in cache.geometry.layouts.values()}
+        chats, changes, split = (layouts[name] for name in ('draw_chat', '_conversation', 'draw_diff'))
+        left, _, right = split.sizes()
+        x, y = cache.position(split.owner)
+        x += left * .7
+        y += 30
+        window = native.last
+        widths = chats.sizes()[0], changes.sizes()[-1]
+        host.io.mouse_down[1] = True
+        host.frame((x, y))
+        for side, direction, span in ((0, -1, left), (1, 1, right)):
+            slack = span - split.minima[side * 2]
+            room = widths[side] - (chats.minima[0] if side == 0 else changes.minima[-1])
+            for travel in (slack + room / 2, slack + room + 10, slack + room / 2, 0):
+                host.frame((x + direction * travel, y))
+                now = chats.sizes()[0], changes.sizes()[-1]
+                assert now[1-side] == widths[1-side]
+                if travel > slack + room:
+                    assert direction * (native.last[0][side] - window[0][side]) > 0
+                elif travel:
+                    assert now[side] < widths[side] and native.last == window
+                else:
+                    assert now == widths and native.last == window
+                    assert split.sizes()[::2] == [left, right]
+        host.io.mouse_down[1] = False
+        host.frame((x, y))
+        assert native.last == window
+    finally:
+        host.io.mouse_down[1] = False
+        host.close()
+        hub.close()
+
+
 @pytest.mark.parametrize('width,height', [(1080., 610.), (390., 440.), (None, None)])
 def test_public_browser_renders_only_visible_edits_and_settles(width, height):
     feed = Sample(10)

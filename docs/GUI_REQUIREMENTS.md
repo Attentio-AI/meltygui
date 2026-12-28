@@ -106,6 +106,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-28** — Resize nested columns and rows like tiles. Dragging
+  an inner divider past a minimum pushes the next pane on that side,
+  then the window. Reverse the same drag to restore them. This extends
+  the [window rules](WINDOW_COLLISION_COLUMNS.md#connected-edges) and
+  supersedes connecting a nested fill directly to the window when
+  ordinary views sit between the splits.
+
 - **2026-12-28** — Keep a right-drag resize going as panes appear or
   disappear. Keep each pressed edge while it exists, then follow the
   same side of the enclosing pane or window. This extends the December

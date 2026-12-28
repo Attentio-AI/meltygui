@@ -207,14 +207,14 @@ def _thread(input_value: Chat, layout: Layout, find='', go=(), width=0., height=
         if y > top + height:
             break
         end = layout.tops[i + 1] if i + 1 < len(layout.tops) else layout.end
-        place = dict(key=block.key, left=left, top=y, width=room, height=end - y - GAP)
+        place = dict(key=block.key, top=y, height=end - y - GAP)
         if block.kind == 'edit':
-            _change(block.value, find=find, **place)
+            _change(block.value, find=find, left=0., **place)
         elif block.kind == 'code':
             draw_editor(block.source, editable=False, language=block.value, line_numbers=False,
-                        search=find, fold_defaults=False, **place)
+                        search=find, fold_defaults=False, left=0., **place)
         else:
-            _words(block.text, kind=block.kind, **place)
+            _words(block.text, kind=block.kind, left=left, width=room, **place)
     if not layout.blocks:
         _words('No matches' if find else 'No messages yet', kind='heading', height=40.)
     _words('', key='end', left=0., top=max(layout.end - 1., 0.), width=1., height=1.)

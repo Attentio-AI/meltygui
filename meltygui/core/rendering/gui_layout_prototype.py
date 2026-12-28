@@ -496,6 +496,8 @@ class GuiGeometry:
             edges.update(e for layout in self.layouts.values() if self._frame_owner(layout.owner)==owner
                          for e in graph.owner_edges(layout.serial))
             graph.set_positions({e:graph.position(e)+delta for e in edges})
+        if owner in self.anchored and current[:2]!=desired:
+            self.anchor(owner)
 
     def projection_delta(self, node):
         live=self.position(node);projected=self.projected_position(node)
@@ -741,13 +743,11 @@ class GuiGeometry:
                 raise ValueError('initial sizes must be finite and nonnegative')
             if not missing and sum(widths)>0:
                 widths = [v*(b-a)/sum(widths) for v in widths]
-            # A split returning during reversal starts at its press-time dividers.
-            original = self.gesture and self.gesture.get('dividers', {}).get((identity, keys))
             edges = [pair[0]]
             at = a
             for index, width in enumerate(widths[:-1]):
                 at += width
-                edges.append(graph.edge(serial, f'divider:{index}', original[index] if original else at))
+                edges.append(graph.edge(serial, f'divider:{index}', at))
             edges.append(pair[1])
             layout = Layout(self,owner,identity,serial,axis,keys,edges,cross,float(padding),minima,maxima,
                             children=_Tracked(self.changes), _bounds=bounds)
@@ -786,6 +786,8 @@ class GuiGeometry:
         layout._cursor = None
         layout.children.clear()
         self.changes[0] += 1
+        if self.gesture and (identity,keys) in self.gesture.get('dividers',{}):
+            self.restore_dividers(layout)
         # The drag already solved the shared edges. A window resize redeclares
         # every split, but only a changed or unsatisfied layout needs projection.
         if self.gesture and not changed and graph._satisfied():
@@ -851,18 +853,15 @@ class GuiGeometry:
         self.snug.discard((node,0))
         self.snug.discard((node,1))
 
-    def put(self, node, rect):
-        """Give a view `anchor` constrained the rectangle the solver has for it. It is written
-        as what the call resolved to, not as an authored field (`graph.allocate` authors: right
-        for a window the user moved): its place and size are its caller's, and an authored one
-        would be saved and outrank the flow position or the fill size on a later run, when the
-        caller passes another `left` or `width`, or none. A wrapping axis is the measurement's."""
+    def put(self, node, width, height):
+        """Only the size comes from the solver. Keep the caller's local origin
+        so a moving pane carries its cached descendants exactly once."""
         graph=self.cache.graph
-        if graph.rect(node)==rect:return
-        fields={'left':rect[0],'top':rect[1]}
+        if graph.rect(node)[2:]==(width,height):return
+        fields={}
         wraps=self.wraps(node)
-        if not wraps[0]:fields['width']=rect[2]
-        if not wraps[1]:fields['height']=rect[3]
+        if not wraps[0]:fields['width']=width
+        if not wraps[1]:fields['height']=height
         graph.state(node).configure(fields,fields,{})
 
     def disown(self, node):
@@ -880,11 +879,10 @@ class GuiGeometry:
         self.cache.declared.forget(self.cache.declarations[node].handle)
         graph.invalidate_node(graph.parent(node))
 
-    def gap(self, node, axis):
-        """The cell that holds `node`'s near edge at the gap it has to its window's near edge
-        (`left` / `top` hold), as a list: empty for an edge outside the window."""
+    def gap(self, node, axis, a=None):
+        """Keep the offset to the containing near edge, unless already outside it."""
         graph=self.axes[axis]
-        a=self.bounds(self.holder(node))[axis][0]
+        if a is None:a=self.bounds(self.holder(node))[axis][0]
         c=self.frames[node][1][axis][0]
         near=graph.position(c)-graph.position(a)
         return [(a,c,near,near)] if near>=0. else []
@@ -894,11 +892,31 @@ class GuiGeometry:
         arguments=self.cache.invocations[node][1]
         return arguments.get('width',0.) is None, arguments.get('height',0.) is None
 
+    def enclosing_pane(self,node):
+        """Find the containing cell through ordinary views, stopping at a window."""
+        graph=self.cache.graph
+        while node and not graph.is_portal(node):
+            if node in self.bindings:return self.bindings[node]
+            node=graph.parent(node)
+        return None
+
+    def fill_edges(self,node,index,pane):
+        """Return the actual enclosing edges for a fill, including the pane inset."""
+        if pane:
+            layout,cell=pane
+            a,b=layout.edges[cell:cell+2] if layout.axis==index else layout.cross
+            padding=layout.padding
+        else:
+            a,b=self.frames[self.holder(node)][1][index]
+            padding=0.
+        position=self.axes[index].position
+        far=position(b)-position(self.frames[node][1][index][1])
+        if 0.<=far-padding<FILLS:return a,b,far
+
     def anchor(self, node):
-        """Constrain `node`'s frame to its window's, as its caller placed and sized it. The near
-        edge keeps its gap to the window's near edge (`gap`). The size is one of three, per axis:
-        - fill (the view ends on the window's far edge): the two far edges are one. A divider
-          pushed against it resizes the window, and the window resized takes the view along.
+        """Constrain each axis to the enclosing pane or window.
+        - fill: both edges follow the pane, including its padding. Divider pressure
+          passes through that pane's neighbors before reaching the window.
         - a number: a span that cannot change. To move one of its edges the solver has to move
           the other, and through the gap the window's near edge: a divider pushed against the
           right edge of a view at left=100, width=400 moves the window's left edge.
@@ -915,13 +933,17 @@ class GuiGeometry:
             self.bounds(self.holder(window))        # what `walls` holds a drag in this view with: made now, not mid drag
         serial=self.frames[node][0]
         wraps=self.wraps(node)
-        for index,(axis,(a,b),(c,d)) in enumerate(zip(self.axes,outer,inner)):
-            cells=self.gap(node,index)
-            far=axis.position(b)-axis.position(d)
-            size=axis.position(d)-axis.position(c)
-            if not wraps[index] and 0.<=far<FILLS:cells.append((d,b,far,far))
-            else:cells.append((c,d,size,size))      # of a wrapping axis: the size found last time
-            axis.replace_cells(serial,cells)
+        pane=self.enclosing_pane(node)
+        for index,(axis,(c,d)) in enumerate(zip(self.axes,inner)):
+            fill=None if wraps[index] else self.fill_edges(node,index,pane)
+            if fill:
+                a,b,far=fill
+                span=(d,b,far,far)
+            else:
+                a=outer[index][0]
+                size=axis.position(d)-axis.position(c)
+                span=(c,d,size,size)
+            axis.replace_cells(serial,self.gap(node,index,a)+[span])
         if node not in self.anchored:
             self.disown(node)
             above={node}
@@ -1089,18 +1111,12 @@ class GuiGeometry:
                 cache.graph.allocate(node,rect)
         loose = self.loose
         for node,above in tuple(self.anchored.items()):
-            # Its place is its frame less its parent's origin: new when an edge moved, or when
-            # the committed view is it or an ancestor, which may have placed it or its parent anew.
             if not (shifted or owner in above or node in loose):continue
             if node not in self.frames or not graph.contains(node):
                 self.release(node);continue
             loose.discard(node)
-            x,y,w,h=self.frame_rect(node)
-            parent=graph.parent(node)
-            ox,oy=self.position(parent)
-            sx,sy=graph.state(parent)._peek('scroll_offset')
-            cx,cy=graph.state(node)._peek('content_offset')
-            self.put(node,(x-ox+sx-cx,y-oy+sy-cy,max(1.,w),max(0.,h)))
+            _,_,w,h=self.frame_rect(node)
+            self.put(node,max(1.,w),max(0.,h))
         stale, bindings = self.stale, self.bindings
         if owner is not None:
             if owner in bindings:
@@ -1276,6 +1292,15 @@ class GuiGeometry:
                               'base':tuple(g.values() for g in self.axes),
                               'parents':{node:self.carry_origin(node)
                                          for node in self.windows}}
+                # A fill shares the pane's edges. A fixed split travels as a unit.
+                if paths:
+                    for node,above in self.anchored.items():
+                        for key in self.owner_layouts.get(node,()):
+                            layout=self.layouts[key]
+                            target=targets.get(layout.axis)
+                            if target and target[2]!=node and target[2] in above:
+                                pane=self.enclosing_pane(node)
+                                self.remember_dividers(layout,local=not self.fill_edges(node,layout.axis,pane))
                 if portal:
                     for node in self.cache.graph.windows():
                         if self.descendant(node,portal):self.cache.graph.raise_window(node)
@@ -1312,15 +1337,9 @@ class GuiGeometry:
                     if node!=owner and self.descendant(node,owner):self.contain_carried(node,axis,actual)
             else:
                 graph.drag(gesture['token'],edge,delta,walls,opposite)
-        # A returning split may still be squeezed against a minimum. Let its
-        # dividers recover as room returns, keeping both outer edges fixed.
-        for (identity,keys),positions in gesture.get('dividers',{}).items():
+        for identity,keys in gesture.get('dividers',()):
             layout=self.layouts.get(identity)
-            if layout is None or layout.keys!=keys:continue
-            graph=self.axes[layout.axis]
-            for edge,at in zip(layout.edges[1:-1],positions):
-                if graph.position(edge)!=at:
-                    graph.solve(edge,at,[layout.edges[0],layout.edges[-1]])
+            if layout and layout.keys==keys:self.restore_dividers(layout)
         if not gesture['move']:self.carry_windows(gesture['parents'])
         after=tuple(g.values() for g in self.axes)
         if before!=after:
@@ -1330,6 +1349,23 @@ class GuiGeometry:
         button_up=right_released if gesture['button'] else released
         if button_up or not button_down:self.end_gesture()
         return True
+
+    def remember_dividers(self,layout,local=False):
+        base=self.gesture['base'][layout.axis]
+        if len(layout.edges)<3 or layout.edges[1] not in base:return
+        origin=base.get(layout.edges[0]) if local else None
+        positions=tuple(base[e] for e in layout.edges[1:-1])
+        self.gesture.setdefault('dividers',{}).setdefault((layout.identity,layout.keys),(origin,positions))
+
+    def restore_dividers(self,layout):
+        """Recover the press-time split as its enclosing edges allow."""
+        graph=self.axes[layout.axis]
+        near,far=layout.edges[0],layout.edges[-1]
+        origin,positions=self.gesture['dividers'][layout.identity,layout.keys]
+        shift=0. if origin is None else graph.position(near)-origin
+        for edge,at in zip(layout.edges[1:-1],positions):
+            if abs(graph.position(edge)-(at+shift))>1e-6:
+                graph.solve(edge,at+shift,[near,far])
 
     def resize_path(self,axis,at,layouts,portal,reverse):
         """Capture the pressed cell and its enclosing spans, innermost first."""
@@ -1346,7 +1382,7 @@ class GuiGeometry:
                 spans.append((*layout._bounds[axis],layout.owner))
                 parent=layout._parent
                 if not parent or parent[0].owner!=layout.owner:
-                    parent=self.bindings.get(layout.owner)
+                    parent=self.enclosing_pane(layout.owner)
                 if not parent:break
                 layout,index=parent
                 if layout.axis==axis:
@@ -1373,18 +1409,44 @@ class GuiGeometry:
                 self.end_gesture()
                 return
             live=graph.values()
+            gesture['versions'][axis]=version
+            gesture['start'][axis]=gesture['last'][axis]
             for edge,other,owner in gesture['paths'][axis]:
                 if edge in live and other in live:
+                    if edge==gesture['targets'][axis][0]:
+                        gesture['start'][axis]-=self.replay_push(axis,live,edge,other,owner)
                     gesture['targets'][axis]=(edge,other,owner)
                     break
             else:
                 del gesture['targets'][axis]
-            gesture['versions'][axis]=version
-            gesture['start'][axis]=gesture['last'][axis]
             for node in self.windows:
                 origin=self.carry_origin(node)
                 old=gesture['parents'].get(node,origin)
                 gesture['parents'][node]=(origin[0],old[1]) if axis==0 else (old[0],origin[1])
+
+    def replay_push(self,axis,live,edge,other,owner):
+        """Keep a push reversible when the new constraints can replay it
+        without moving anything under a stationary pointer."""
+        gesture=self.gesture
+        base=gesture['base'][axis]
+        moved={}
+        # Undo pressure from the window inward. A newly added pane can also
+        # move an edge inward on its own. Only replay outward displacement.
+        for a,b,_ in reversed(gesture['paths'][axis][1:]):
+            for e in (a,b):
+                if e in live and (live[e]<base[e] and live[e]<live[edge] or
+                                  live[e]>base[e] and live[e]>live[edge]):
+                    moved[e]=base[e]
+        if not moved:return 0.
+        graph=self.axes[axis]
+        walls=self.walls(axis,owner) if owner else self.native.walls(axis)
+        for e,at in moved.items():graph.solve(e,at,walls)
+        travel=live[edge]-graph.position(edge)
+        graph.drag(gesture['token'],edge,travel,walls,other)
+        if graph.values()==live:return travel
+        graph.end_drag()
+        graph.set_positions(live)
+        return 0.
 
     def descendant(self,node,ancestor):
         while node:
@@ -1476,11 +1538,8 @@ class GuiGeometry:
     def remove_layout(self, identity):
         layout=self.layouts.pop(identity,None)
         if layout is None:return
-        if self.gesture and self.gesture.get('paths') and len(layout.edges)>2:
-            base=self.gesture['base'][layout.axis]
-            if layout.edges[1] in base:
-                self.gesture.setdefault('dividers', {})[identity, layout.keys]=tuple(
-                    base[e] for e in layout.edges[1:-1])
+        if self.gesture and self.gesture.get('paths'):
+            self.remember_dividers(layout)
         self.owner_layouts[layout.owner].discard(identity)
         if not self.owner_layouts[layout.owner]:self.owner_layouts.pop(layout.owner)
         dependents = self.axes[layout.axis].remove(layout.serial)

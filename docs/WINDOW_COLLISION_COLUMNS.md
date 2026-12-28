@@ -59,8 +59,12 @@ disappear. Skipping a cached body alone does not retire the layout.
 
 ## Views placed in a window
 
-- **Fill.** A far edge flush with the containing window shares that
-  edge. A divider pushed past a minimum can resize the window.
+- **Fill.** A split that fills its containing pane shares the pane's
+  edges, including through ordinary views and scroll areas. Preserve
+  padding. When a cell reaches its minimum, the next pane in that
+  direction takes the push. Only after the neighbors run out of room
+  does the corresponding window edge move. With no containing pane,
+  a flush far edge shares the window edge.
 - **Fixed.** A placed view keeps its gap to the near edge and its span.
   For a 400 px layout starting at 100 px, pushing its right edge by 20
   carries its left edge and the window's near edge by 20. No extra margin
@@ -76,7 +80,10 @@ disappear. Skipping a cached body alone does not retire the layout.
 
 Across ordinary views and nested windows compare coordinates in one
 space, including scroll, content origins and chrome. Apply parent motion
-exactly once. A carried child needs the same boundary checks as a
+exactly once. A split placed inside a moving pane keeps its local
+position even when its body stays cached. Hit its dividers at their new
+positions and use the current gap to the window for the next drag.
+A carried child needs the same boundary checks as a
 directly dragged one. Keep cached geometry reads constant-time. Invalidate
 on actual changes, including a parent changing later in the same frame.
 Avoid a walk to the root for every hit test.
