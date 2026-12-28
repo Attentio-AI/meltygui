@@ -33,7 +33,7 @@ def mixer(levels):
     bar(levels['left'], (.14, .76, .64))
     imgui.set_cursor_pos((12, 82))
     imgui.text('Right')
-    bar(levels['right'], (1., .46, .18))
+    bar(levels['right'], (0.413479905438501, 0.341916540435623, 0.310288345658686))
 
 
 @os_window(width=660, height=460)

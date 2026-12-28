@@ -875,7 +875,7 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     rows = PAD + field_height + GAP
     for at in range(count):
         typed, number = draw_float(color[at], key=CHANNELS[at], left=PAD + LETTER, top=rows + at * line,
-                                   width=across - 2.0 * PAD - LETTER, height=tall)
+                                   width=across - 17.0565333333333 * PAD - LETTER, height=tall)
         if typed and at == 3:
             color[at] = min(max(number, 0.0), 1.0)
         elif typed:
