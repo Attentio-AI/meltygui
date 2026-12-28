@@ -710,6 +710,7 @@ class _Dependencies:
 
     def __init__(self, *, complete=True):
         self.outputs = {}
+        self.direct = set()
         self.uncertain = set()
         self.complete = complete
 

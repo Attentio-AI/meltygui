@@ -12,18 +12,20 @@ and the editor view call into it. Levers: `COLORS` for the palette,
 """
 import bisect
 import re
+
+from meltygui import save
 from meltygui.hdr_color import unpack_color
 
 
 def _hex(h):
-    """Convert '#rrggbb' to imgui packed u32 color (ABGR format)."""
+    """Convert a hex default to the editor's RGBA tuple."""
     r = int(h[1:3], 16)
     g = int(h[3:5], 16)
     b = int(h[5:7], 16)
     return (r / 255.0, g / 255.0, b / 255.0, 1.0)
 
 
-COLORS = {
+COLORS = save({
     'default': _hex('#a9b7c6'),  # Token (from Darcula)
     'keyword': _hex('#cc7832'),  # Keyword
     'keyword_const': _hex('#cc7832'),  # Keyword.Constant (None)
@@ -47,7 +49,7 @@ COLORS = {
     'color3': _hex('#6897bb'),  # merged color tuple `(r, g, b[, a])` (fallback text color)
     'colorhex': _hex('#6a8759'),  # a string literal that IS a hex color (`'#8888c6'`) - string color, swatch beside it
     'icon': _hex('#56b6c2'),  # Font Awesome / PUA glyph (cyan, distinct from strings)
-}
+}, to_code=True)
 
 
 WORD_DELIMITERS = ' \t\n\r,.;:!?()[]{}\'\"=+-*/<>@#$%^&|~`\\'

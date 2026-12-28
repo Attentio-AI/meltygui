@@ -115,8 +115,10 @@ contains open questions. A promising prototype alone does not settle them.
 - **2026-12-28** — Right-clicking `print` in `draw_editor` should show
   the purple picker for the syntax color that drew it. Inspect should
   find the setting through the ordinary Python drawing code, without
-  the editor naming an inspection target. This extends the 27 December
-  path and tuple decisions to the [selected palette entry](INSPECT_EDITOR.md#from-print-to-purple).
+  the editor naming an inspection target. Stop at the live palette
+  entry and let its owner handle persistence. This extends the 27
+  December path and tuple decisions and supersedes the proposal to
+  [trace the palette initializer](INSPECT_EDITOR.md#where-the-palette-edit-belongs).
 - **2026-12-28** — An unresolved step in a drawing makes only its
   possible inputs uncertain. A confirmed use of the same input takes
   precedence. On empty space, show which inputs the view read this run.
@@ -291,6 +293,12 @@ contains open questions. A promising prototype alone does not settle them.
   shared edges, containment, reversal and backend limits.
 
 ## State and source
+
+- **2026-12-28** — Use `colors = save({...}, to_code=True)` for the
+  editor's syntax palette. A module dictionary can also use `save({...})`
+  to stay on this computer. Both remain ordinary dictionaries.
+  This extends the December 23 persistence decision and supersedes
+  requiring a class solely to save a dictionary.
 
 - **2026-12-18** — Most `@gui` views should need no cache of their own.
   [LiveDict](APPS.md#share-a-computed-result) owns the data and shares

@@ -85,6 +85,14 @@ A standalone `derivatives()` call follows straight-line arithmetic, numeric modu
 
 ## Inspecting a drawing
 
+Right-click `print` in `draw_editor`. Open the purple swatch beside
+`colors["builtin"]` to recolor Python builtins, including `len`. A string
+on the same line selects its own color. The recorder follows
+`colors.get(kind, PLAIN)` to the chosen entry or, for a missing key,
+the fallback. [The palette](../meltygui/editor/python.py) saves edits
+to its defining file at checkpoint or clean exit. The displayed program
+stays untouched.
+
 On Python 3.12 and later, [right-click inspection](GUI_VIEW_GUIDE.md#right-click-inspection) can record the selected drawing's actual execution when a monitoring slot is available. The next run follows the branch taken and the assignments that produced the selected values. This can distinguish equal inputs, follow dynamic keys in ordinary dictionaries and recover a projected point through a depth sort. The same Source bindings handle edits. A literal edit changes its defining file. A live dictionary edit changes its existing owner.
 
 Right-click a vertical scope guide in `draw_editor` to edit `scope_guide_alpha` and `scope_guide_thickness` on `Toggles.TextEditor`. Clicking a tinted definition's background or the highlight behind a use can reach `def_block_alpha` or `def_symbol_alpha`. These edits update the live editor and the corresponding definitions in `toggles.py`. They leave the document being displayed alone.

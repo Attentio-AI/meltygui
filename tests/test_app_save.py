@@ -297,6 +297,68 @@ def test_save_takes_a_class_with_a_file_to_live_beside(tmp_path):
     assert save(tmp_path / 'Homeless.pkl')(homeless) is homeless    # an absolute path needs no module
 
 
+def test_saved_dictionaries(tmp_path, monkeypatch):
+    """Any literal spelling works. Only the chosen expression may change."""
+    text = """from meltygui import save
+
+
+def ink():
+    return (.5, .5, .8, 1.)
+
+
+local = save({})
+colors = save({
+    'builtin': ink(),  # shared by print and len
+    'string': ink(),
+}, to_code=True)
+other = save({}, to_code=True)
+"""
+    mod, path = module(tmp_path, monkeypatch, text)
+    assert type(mod.colors) is dict and mod.local == mod.other == {}
+    mod.local['open'] = True
+    mod.other['rows'] = [1, 2]
+    mod.colors['builtin'] = (1.5, -.25, .75, .4)
+    assert app_save.write()
+    changed = path.read_text()
+    assert "local = save({})" in changed and "'string': ink()" in changed
+    assert '# shared by print and len' in changed
+    app_save._kept.clear()
+    again, _ = module(tmp_path, monkeypatch, changed)
+    assert again.local == mod.local and again.other == mod.other
+    assert again.colors == mod.colors and again.colors['string'] == (.5, .5, .8, 1.)
+    again.colors['builtin'] = (.1, .2, .3, 1.)
+    assert app_save.write()
+    app_save._kept.clear()
+    last, _ = module(tmp_path, monkeypatch, path.read_text())
+    assert last.colors == again.colors
+
+
+def test_reloading_saved_dictionary_keeps_the_live_edit(tmp_path, monkeypatch):
+    """A different spelling of the same defaults can keep a pending edit too."""
+    text = "import meltygui as gui\ncolors = gui.save({'ink': (.5, .5, .8)}, to_code=True)\n"
+    mod, path = module(tmp_path, monkeypatch, text)
+    live = mod.colors
+    live['ink'] = (.125, 1., -.5)
+    again, _ = module(tmp_path, monkeypatch, text + '# unrelated edit\n')
+    assert again.colors is live and live['ink'] == (.125, 1., -.5)
+    assert app_save.write()
+    app_save._kept.clear()
+    saved, _ = module(tmp_path, monkeypatch, path.read_text())
+    assert saved.colors == live
+
+
+@pytest.mark.parametrize('replacement', ["{'n': 4}", "save({'n': 9}, to_code=True)", "other({'n': 4}, to_code=True)"])
+def test_saved_dictionary_respects_source_edits(tmp_path, monkeypatch, replacement):
+    """A changed default or owner can be reported or skipped. Preserve the newer code."""
+    text = "from meltygui import save\nsettings = save({'n': 4}, to_code=True)\n"
+    mod, path = module(tmp_path, monkeypatch, text)
+    mod.settings['n'] = 5
+    updated = text.partition('settings = ')[0] + 'settings = ' + replacement + '\n'
+    path.write_text(updated)
+    app_save.write()
+    assert path.read_text() == updated
+
+
 # --- the source -------------------------------------------------------------------
 LOOK = '''"""A module with settings."""
 from meltygui import save

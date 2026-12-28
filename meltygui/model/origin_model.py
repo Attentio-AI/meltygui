@@ -369,6 +369,14 @@ def _attribute_owner(obj, name):
 
 def _load_attr(self, t, inst):
     base = t.pop()
+    if inst.argval == 'get' and (type(base) is Map or isinstance(base, Live) and type(base.value) in (dict, LiveDict)):
+        method = Live(dict.get)
+        method.root = base
+        method.links = (base,)
+        if inst.arg & 1:
+            t.stack.append(None)
+        t.stack.append(method)
+        return
     if isinstance(base, Live) and type(base.value) is NativeState:
         value = base.value._peek(inst.argval, MISSING)
         origin = None
@@ -522,13 +530,34 @@ def _call_ex(self, t, inst):
 
 def _subscript(self, t, inst):
     index, base = t.pop(), t.pop()
-    found = self.entry(base, _constant_key(index))
+    found = _indexed(self, base, index)
+    t.stack.append(found if found is not None else _Opaque(base, index))
+
+
+def _indexed(self, base, index, default=MISSING):
+    key = _constant_key(index)
+    if key is MISSING:
+        return None
+    if default is not MISSING:
+        # Repeating a lookup must never call a user key's comparison.
+        owner = base.value
+        if type(owner) is dict and any(type(k) not in (str, int) for k in owner):
+            return None
+        if owner is MISSING:
+            owner = base.parts
+        if key not in owner:
+            if default is None:
+                return None
+            found = copy(default)
+            found.links = (default, index, base) if isinstance(base, Live) else (default, index)
+            return found
+    found = self.entry(base, key)
     if found is not None:
         if type(found) is not Live or found.owner is None:
             original, found = found, copy(found)
             found.links = (original,)
         found.links += (index, base) if isinstance(base, Live) else (index,)
-    t.stack.append(found if found is not None else _Opaque(base, index))
+    return found
 
 
 def _store_subscript(self, t, inst):
@@ -584,6 +613,13 @@ def _invoke(self, t, inst, callee, args, kw):
     if isinstance(callee, Live) and callee.bound is None and len(args) == 1 and type(args[0]) in (Calc, Pack):
         t.pending.append(('item', callee.value, -1, args[0]))
     function = callee.value if isinstance(callee, Live) else None
+    if function is dict.get and callee.root is not None and not kw and len(args) in (1, 2):
+        found = _indexed(self, callee.root, args[0], args[1] if len(args) == 2 else Live(None))
+        if found is not None:
+            t.stack.append(found)
+            if t.reads is not None:
+                t.note_read(found, (t.code, inst.offset))
+            return
     if function is style or type(function) is Effect:
         t.stack.append(_StyleCall(t.code, inst, callee, args, kw))
         return
@@ -1162,6 +1198,10 @@ class Recording:
                     if name in given:
                         source = given[name]
                         origin.links = (source if type(source) is _Opaque else _Opaque(source),)
+            if type(origin) is Live and origin.owner is None and type(value) in (dict, LiveDict) and not t.direct:
+                # A module dictionary passed into a view also has a row for that view's argument.
+                source, origin = origin, Arg(t, name, value)
+                origin.links = (source,)
             if type(origin) is Live and origin.name is None:
                 origin.name = name
             t.names[name] = origin

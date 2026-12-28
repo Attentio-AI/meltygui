@@ -1,6 +1,8 @@
-"""`@save`: a class whose attributes the app keeps between runs.
+"""Keep a class's attributes or a module dictionary between runs.
 
     from meltygui import os_window, save
+
+    colors = save({'ink': (0.5, 0.5, 0.8)}, to_code=True)
 
     @save
     class Tiles:
@@ -76,19 +78,79 @@ import math
 import os
 import sys
 import time
+from types import ModuleType
 
 from meltygui.core.runtime.app import _embedded_app_state
 from meltygui.core.runtime.paths import module_file
 
-_kept = {}            # 'module.Class' -> Pickled or Coded, in decoration order
+_kept = {}            # Qualified name -> Pickled or Coded, in declaration order
 
 
 def save(file=None, *, to_code=False):
     """`@save`, `@save('file.pkl')` or `@save(to_code=True)` above a class: keep its attributes
-    between runs, in a pickle beside its module or in its own source."""
+    between runs, in a pickle beside its module or in its own source.
+    For a module dictionary use settings = save({...}) or colors = save({...}, to_code=True)."""
+    if type(file) is dict:
+        if _embedded_app_state.get() is not None:
+            return file
+        return _dictionary(file, to_code, sys._getframe(1))
     if isinstance(file, type):
         return keep(file, None, to_code)
     return lambda cls: keep(cls, file, to_code)
+
+
+class _Dictionary:
+    """The assignment owns one field. The caller receives the ordinary dictionary."""
+    def __init__(self, name, scope, value):
+        self.name, self.scope, self.value = name, scope, value
+        self.path = os.path.abspath(scope['__file__'])
+
+    def argument(self, top):
+        call = top.get(self.name)
+        if (getattr(call, 'kind', None) != 'call' or f'{self.name}#1' in top
+                or call.get('to_code') is not True or getattr(call.get(0), 'kind', None) != 'dict'):
+            return None
+        # Check the current wrapper without running it again at checkpoint.
+        name, *attrs = call.text.partition('(')[0].strip().split('.')
+        function = self.scope.get(name)
+        for attr in attrs:
+            if type(function) is not ModuleType:
+                return None
+            function = vars(function).get(attr)
+        return call if function is save else None
+
+
+def _dictionary(value, to_code, frame):
+    from dis import get_instructions
+
+    scope = frame.f_globals
+    store = next((i for i in get_instructions(frame.f_code)
+                  if i.offset > frame.f_lasti and i.opname != 'EXTENDED_ARG'), None)
+    if (frame.f_locals is not scope or not scope.get('__file__') or store is None
+            or store.opname not in ('STORE_NAME', 'STORE_GLOBAL')):
+        raise TypeError('Assign a saved dictionary to one name at module level')
+    name = store.argval
+    owner = _Dictionary(name, scope, value)
+    key = f'{scope["__name__"]}.{name}'
+    previous = _kept.get(key)
+    if (previous and isinstance(previous.cls, _Dictionary) and previous.cls.path == owner.path
+            and to_code == isinstance(previous, Coded)):
+        # A reload keeps existing readers attached to the same dictionary.
+        live = previous.cls
+        live.scope = scope
+        if to_code and (defaults := spelled(value)) != previous.held[name]:
+            live.value.clear()
+            live.value.update(value)
+            previous.held[name] = defaults
+        return live.value
+    if to_code:
+        _kept[key] = Coded(owner)
+    else:
+        path = os.path.join(os.path.dirname(owner.path), name + '.pkl')
+        if any(saved.path == path for saved in _kept.values()):
+            raise ValueError(f'Another value is saved in {path}')
+        _kept[key] = Pickled(owner, path)
+    return owner.value
 
 
 def keep(cls, file, to_code):
@@ -127,6 +189,9 @@ def named(cls, file=None):
 
 def fields(cls, label=''):
     """(owner, name, label) of every field of `cls` and of the classes in its body."""
+    if isinstance(cls, _Dictionary):
+        yield cls, 'value', cls.name
+        return
     for name, value in vars(cls).items():
         if name.startswith('_'):
             continue
@@ -263,6 +328,8 @@ class Kept(str):
 
 def given(text, owner, target=None):
     """Evaluate a class assignment before its target shadows a global such as effect."""
+    if isinstance(owner, _Dictionary):
+        return eval(text, owner.scope)
     namespace = dict(vars(owner))
     namespace.pop(target, None)
     return eval(text, vars(sys.modules[owner.__module__]), namespace)
@@ -362,7 +429,7 @@ def _tree_edit(file, keys, name, text):
         return
     owners = {}
     for kept in _kept.values():
-        if not isinstance(kept, Coded) or kept.realpath != file.path:
+        if not isinstance(kept, Coded) or kept.realpath != file.path or isinstance(kept.cls, _Dictionary):
             continue
         for owner, field, label in kept.fields:
             if field == name and tuple(owner.__qualname__.split('.')) == keys:
@@ -402,8 +469,8 @@ class Coded:
         self.cls = cls
         self.fields = list(fields(cls))
         self.calls = {}
-        self.path = module_file(cls)
-        if self.path is None or '<locals>' in cls.__qualname__:
+        self.path = cls.path if isinstance(cls, _Dictionary) else module_file(cls)
+        if self.path is None or (isinstance(cls, type) and '<locals>' in cls.__qualname__):
             raise TypeError(f'@save(to_code=True) needs a class at the top of a file: {cls.__qualname__}')
         self.realpath = os.path.realpath(self.path)
         self.held = {}
@@ -414,7 +481,8 @@ class Coded:
             except TypeError:
                 # A container of calls can have no Python literal for its results.
                 from meltygui.model.class_model import _definitions
-                if type(value) not in (list, tuple, dict, set) or name not in _definitions(owner)[0]:
+                if (isinstance(owner, _Dictionary) or type(value) not in (list, tuple, dict, set)
+                        or name not in _definitions(owner)[0]):
                     raise
         self.fields = [field for field in self.fields if field[2] in self.held]
 
@@ -462,12 +530,17 @@ class Coded:
                 top = source.tree
             wrote = {}                 # label -> [(branch, key, the text written there)]
             for label, text in changed.items():
-                # (Where a class stands in its file's tree is the lookup `Source(cls)` uses: tree_model.py, `keys_of`.)
-                *path, name = keys_of(f'{self.cls.__qualname__}.{label}')
-                body = top.down(path)
-                if body is None or name not in body or f'{name}#1' in body:
-                    notes.append(f'{label} needs one plain assignment at the top of its class')
-                    continue
+                if isinstance(self.cls, _Dictionary):
+                    body, name = self.cls.argument(top), 0
+                    if body is None:
+                        notes.append(f'{label} needs one module assignment to save({{...}}, to_code=True)')
+                        continue
+                else:
+                    *path, name = keys_of(f'{self.cls.__qualname__}.{label}')
+                    body = top.down(path)
+                    if body is None or name not in body or f'{name}#1' in body:
+                        notes.append(f'{label} needs one plain assignment at the top of its class')
+                        continue
                 if label in calls:
                     # Compare the original spelling, including the layout inside a container.
                     _, low, high = tree.spot(body, name)
@@ -590,7 +663,7 @@ def write():
     False when a file could not be written; a to_code field left as it is by the rules above is
     only said."""
     written = True
-    for key, kept in _kept.items():
+    for key, kept in tuple(_kept.items()):
         try:
             notes = kept.write()
         except Exception as error:

@@ -49,6 +49,20 @@ the author's choice when adding another view, including no decorator.
 
 Try [all three in one inspector](DESIGN.md#start-with-the-interfaces).
 
+For a dictionary at module level, give the assignment a name and edit its entries in place.
+
+```python
+from meltygui import save
+
+layout = save({})
+colors = save({'accent': (.36, .82, .72, 1.)}, to_code=True)
+```
+
+Both return ordinary dictionaries. At checkpoint or clean exit, `layout`
+goes into `layout.pkl` beside the module and `colors` updates the dictionary
+inside its `save` call. A changed computed default can become a literal.
+[Inspect](SOURCE_BINDINGS.md#inspecting-a-drawing) uses the same owner.
+
 | Other state | Owner |
 | --- | --- |
 | One view's selection, search or scroll | Its [injected state](GUI_VIEW_GUIDE.md#state) |

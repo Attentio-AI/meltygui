@@ -125,7 +125,8 @@ as code. `source.tree` exposes branch details such as `kind`, `span` and
 | Inspect or `derivatives()` edit of a numeric, Boolean or string class or module constant | `Source` writes the definition and the live value updates immediately, including without `@save`. |
 | `draw_any(f)` on a Python function | Edits the running function in memory. Pass `Source(f)` explicitly to edit the text on disk. |
 | `draw_any(Dusk)` or direct Python assignment | Changes the [live class](DESIGN.md#start-with-the-interfaces). Undecorated classes stay in memory. |
-| `@save(to_code=True)` | Checkpoint or clean exit writes changed literals over their previous locations. A competing edit to the same default is left alone and reported. |
+| `@save(to_code=True)` or `colors = save({...}, to_code=True)` | Checkpoint or clean exit writes changed literals over their previous locations. A competing edit to the same default is left alone and reported. |
+| `colors = save({...})` | The dictionary is saved in `colors.pkl` beside the defining module. |
 | Ordinary `@save` | Class values go into a pickle beside the module, or the path supplied to `@save`. A new field keeps its default. A broken store is set aside. |
 
 `draw_any(Dusk)` shows inline expressions and nested calls just like

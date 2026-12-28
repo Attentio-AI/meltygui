@@ -463,17 +463,24 @@ def presentation(fields):
     """Keep the selected inputs together and put long tails of intermediate values behind a branch."""
     if not isinstance(fields, Bindings) or fields._host is None or len(fields) < 16:
         return fields
-    main, more = {}, {}
+    direct = fields._dependencies.direct.copy() if fields._dependencies else set()
+    first, main, more = {}, {}, {}
     for key, field in fields._fields.items():
-        if key.startswith(('@', 'input.')) and key not in fields._actions:
+        if field in direct:
+            first[key] = field
+            direct.remove(field)  # Leave aliases in the full list.
+        elif key.startswith(('@', 'input.')) and key not in fields._actions:
             more[key] = field
         else:
             main[key] = field
-    if not more:
+    if not first and not more:
         return fields
-    nested = _group(main, 'operands', more)
-    result = Bindings(main)
-    for target in (result, nested):
-        for attr in ('_host', '_revisions', '_types', '_actions', '_dependencies'):
-            object.__setattr__(target, attr, getattr(fields, attr))
+    first.update(main)
+    nested = _group(first, 'operands', more)
+    result = Bindings(first)
+    for attr in ('_host', '_revisions', '_types', '_actions', '_dependencies'):
+        value = getattr(fields, attr)
+        object.__setattr__(result, attr, value)
+        if nested is not None:
+            object.__setattr__(nested, attr, value)
     return result

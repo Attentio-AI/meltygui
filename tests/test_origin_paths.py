@@ -47,6 +47,100 @@ def changed(path, before):
             if old != new]
 
 
+def test_editor_palette_lookup(monkeypatch):
+    """Any visible position for the picked chip works, including beside the text."""
+    from meltygui.editor import syntax
+    from meltygui.rust import draw_editor
+    from meltygui.state.editor_state import EditorState
+
+    colors = syntax.tools().COLORS.copy()
+    colors['string'] = colors['builtin'] = (.5, .5, .8, 1.)
+    before = colors.copy()
+    monkeypatch.setattr(syntax.tools(), 'COLORS', colors)
+    state = EditorState()
+    doc = Source('\ndef function():\n\n    print("hello")\n')
+    original = doc.text
+
+    @gui(width=510, height=280)
+    def app():
+        draw_editor(doc, state=state, fold_defaults=False)
+
+    host = Host(app)
+    cache = host.cache
+
+    def center(node):
+        x, y = cache.position(node)
+        w, h = cache.graph.rect(node)[2:]
+        return x + w / 2, y + h / 2
+
+    try:
+        ed = state.editor
+        fields = inspect(host, 'draw_editor', ed.gutter + ed.cw * 5.5, ed.lh * 3.5)
+        assert fields.piece == 'print' and fields.kind == 'builtin'
+        key, = [k for k in fields if 'col' in fields.metadata(k).affects and fields[k] == colors['builtin']]
+        assert fields._editable(key) and 'col' in fields.metadata('kind').affects
+        chip = host.field('draw_color', key)
+        assert cache.invocations[chip][0] == colors['builtin']
+        host.click(*center(chip))
+        host.frame()
+        area, = nodes(cache, 'field')
+        host.click(*center(area))
+        host.frame()
+        assert colors['builtin'] != before['builtin']
+        assert colors == {**before, 'builtin': colors['builtin']} and doc.text == original
+        assert fields[key] == colors['builtin']
+    finally:
+        host.close()
+
+
+def test_lookup_through_a_view_argument(tmp_path):
+    """The dictionary and chosen key feed the drawing, even if the view renames the argument."""
+    app = scene(tmp_path / 'paint.py', """
+        from meltygui import gui, imgui
+
+        @gui
+        def preview(palette, name='accent'):
+            imgui.get_window_draw_list().add_rect_filled(0., 0., 72., 48., palette.get(name, (.2, .3, .4)))
+
+        @gui(width=420, height=200)
+        def app():
+            preview(colors)
+    """, colors={'accent': (.5, .3, .4), 'other': (.5, .3, .4)})['app']
+    host = Host(app)
+    try:
+        fields = inspect(host, 'preview', 15, 18)
+        assert 'col' in fields.metadata('palette').affects
+        assert 'col' in fields.metadata('palette', 'accent').affects
+        assert fields.metadata('palette', 'other').usage == 'unused'
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('kind', ['ink', 'missing'])
+def test_lookup_choice(kind):
+    """The key and winning value contribute, regardless of input order or aliases."""
+    from meltygui import imgui
+
+    @gui(width=420, height=200)
+    def app(settings, kind=''):
+        fallback = settings['plain']
+        width = settings.get(kind, fallback)
+        imgui.get_window_draw_list().add_rect_filled(0., 0., width, 50., (.1, .2, .3))
+
+    settings = {'ink': 80., 'plain': 80.}
+    host = Host(app, settings=settings, kind=kind)
+    try:
+        fields = inspect(host, 'app', 35, 20)
+        assert 'lower_right_x' in fields.metadata('kind').affects
+        selected = 'plain' if kind == 'missing' else 'ink'
+        assert fields.metadata('settings', selected).usage == 'used'
+        assert fields.metadata('fallback').usage == ('used' if kind == 'missing' else 'unused')
+        fields.width = 95.
+        assert settings[selected] == 95. and sum(settings.values()) == 175.
+    finally:
+        host.close()
+
+
 @pytest.mark.parametrize('tint', [None, (.2, .4, .6)])
 def test_scope_guide_in_a_warm_editor(tint):
     from meltygui.core.runtime.toggles import Toggles

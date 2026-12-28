@@ -1101,6 +1101,11 @@ class _Origins:
     def dependencies(self, trace):
         """Trace one drawing back to its inputs, or report the reads of a whole view."""
         deps = _Dependencies()
+        for origin, name in self.outputs:
+            if origin is not None and name != 'receiver':
+                field = self.fields.get(self.key(origin))
+                if field is not None:
+                    deps.direct.add(field)
         if trace.reads is not None:
             self.outputs.extend((item, 'view') for item in trace.reads.values())
         elif not self.outputs:

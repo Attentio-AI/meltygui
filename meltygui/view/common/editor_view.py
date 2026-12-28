@@ -349,6 +349,8 @@ def paint(ed, block, first, top, width, numbers, show_scopes):
     value sites and the click spots."""
     dl = imgui.get_window_draw_list()
     doc, rows, colors, look = ed.doc, ed.rows, palette(), ed.look
+    if colors:
+        _window.get().cache.associate(colors)
     cw, lh, gutter = ed.cw, ed.lh, ed.gutter
     texts, states = doc.rows(first, block.count), ed.syntax.states(first, block.count)
     lines = [line for line in range(first, first + block.count) if not rows.hidden(line)] if rows.runs \
