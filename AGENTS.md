@@ -114,6 +114,15 @@ AST is banned from this project. *Do not add it as a dependency*
 
 ## Verify and report
 
+For a control that moves, write one pointer regression on the same live
+view. Move it, then reverse the change. In each layout, press or drag
+where the control now draws and in the space it vacated. Check the
+intended owner's value after the next frame. Track it by stable key.
+
+In each regression, name a different correct result it must accept.
+For a priority, check that one group precedes the other. Leave ties
+free unless the request specifies their order.
+
 When changing behavior, search across the suite for tests and fixtures that assume the old
 result. If an expectation conflicts with Lukas’s instructions or a documented decision,
 repair it in the same change without asking. Remove the incorrect requirement wherever it
