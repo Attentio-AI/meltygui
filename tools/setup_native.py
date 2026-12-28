@@ -23,7 +23,7 @@ def copy(source, destination):
 
 def install(crate, destination, compiler):
     folder = Path('native') / crate
-    script = Path('tools') / f'build_{crate}.py'
+    script = Path('tools/build_native.py')
     key = hashlib.sha256(compiler)
     flags = {k: v for k, v in os.environ.items() if k.startswith(('RUST', 'PYO3_', 'CARGO_PROFILE_'))}
     key.update(str((destination, sys.version, sorted(flags.items()))).encode())
@@ -37,7 +37,7 @@ def install(crate, destination, compiler):
             copy(artifact, destination)
     else:
         args = ['--locked'] if crate == 'source' else []
-        subprocess.run([sys.executable, script, '--jobs', '2', *args], check=True)
+        subprocess.run([sys.executable, script, crate, '--jobs', '2', *args], check=True, close_fds=False)
         artifact.parent.mkdir(exist_ok=True)
         copy(destination, artifact)
 

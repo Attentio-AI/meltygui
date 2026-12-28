@@ -62,16 +62,17 @@ change the relationship. A zero derivative does not prove independence.
 Probe both directions and compare against an actual finite edit.
 Check paint, clips, input, the following sibling and scroll extent.
 
-| Run from the project root | Question |
-| --- | --- |
-| [layout_derivatives.py](../tools/layout/layout_derivatives.py) | Which edges move when an opening changes? |
-| [layout_basis.py](../tools/layout/layout_basis.py) | Which measurements remain independent after reflow? |
-| [layout_calls.py](../tools/layout/layout_calls.py) | Can an edit reach a value across a helper call? |
-| [layout_inverse.py](../tools/layout/layout_inverse.py) | Which source change produces the requested edge movement? |
+Run `.venv/bin/python tools/layout/probe.py inverse` to try a 15 px
+change at 1.25× zoom. The [probe](../tools/layout/probe.py) should find
+a 12-unit change. Verify the result in the layout before treating it
+as an edit. See the [current runtime](GUI_PROTOTYPE.md#relative-layout).
 
-For example run `.venv/bin/python tools/layout/layout_inverse.py`. At 1.25×
-zoom a 15 px gap needs 12 source units. Verify the result in the layout
-before treating it as an edit. See the [current runtime](GUI_PROTOTYPE.md#relative-layout).
+| Mode | Question |
+| --- | --- |
+| `derivatives` | Which edges move when an opening changes? |
+| `basis` | Which measurements remain independent after reflow? |
+| `calls` | Can an edit reach a value across a helper call? |
+| `inverse` | Which source change produces the requested edge movement? |
 
 ## More questions from earlier trials
 

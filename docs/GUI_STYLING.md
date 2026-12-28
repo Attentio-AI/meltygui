@@ -325,8 +325,9 @@ You can also import each effect directly from `meltygui.effects`.
 
 A `melty_window=True` view or popup can sample retained content underneath
 it, including lower windows and pixels beyond its own edges. This also
-works for an effect inside a child view. Try dragging one [glass window](../tools/effects/glass_windows.py)
-over the other, or move the pointer around the [HDR loupe](../tools/effects/glass_loupe.py).
+works for an effect inside a child view. In [Glass](../tools/glass.py),
+drag Frost over Prism, then turn on **HDR loupe** and move the pointer
+across the overlap. Stripes mark pixels brighter than reference white.
 With automatic caching off, each view sees only its own earlier pixels.
 An `os_window=True` surface cannot sample the desktop or other native windows.
 

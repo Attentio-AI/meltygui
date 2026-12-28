@@ -16,7 +16,16 @@ EDITOR = Path(__file__).parents[1] / 'tools' / 'editor'
 
 
 def sample():
-    return run_path(str(EDITOR / 'diff_pair.py'))['sample']()
+    def ramp(name, count):
+        return ''.join(f'{name}_{i:02} = {i / count:.4f}\n' for i in range(count))
+
+    shared = ramp('shadow', 26)
+    common = ramp('mid', 35)
+    tail = ramp('highlight', 49)
+    old = '"""Camera response"""\nEXPOSURE = 1.0\n\ndef expose(x):\n    return x * EXPOSURE\n\n'
+    new = '"""Camera response"""\nEXPOSURE = 1.5\n\ndef expose(x):\n    y = x * EXPOSURE\n    return max(0, y) ** 1.2\n\n'
+    return (Source(old + shared + common + ramp('legacy', 47) + tail, 'before.py'),
+            Source(new + shared + ramp('toe', 72) + common + tail, 'after.py'))
 
 
 def test_read_exact_copy_and_replay():

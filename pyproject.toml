@@ -36,8 +36,8 @@ exclude = ["**/.melty"]
 [tool.hatch.build.targets.wheel.hooks.custom]
 
 [tool.hatch.build.targets.sdist]
-include = ["/meltygui", "/tests", "/examples", "/tools/editor", "/tools/layout", "/tools/inspection", "/tools/effects", "/tools/hosting", "/tools/portable_counter", "/tools/style_studio.py", "/tools/widget_playground.py", "/tools/rust_example.py", "/tools/native_wheels", "/tools/release.py", "/tools/build_source.py", "/tools/build_gui_prototype.py", "/hatch_build.py", "/native/source/src", "/native/source/Cargo.toml", "/native/source/Cargo.lock", "/native/gui_prototype/src", "/native/gui_prototype/build.rs", "/native/gui_prototype/Cargo.toml", "/native/gui_prototype/Cargo.lock", "/README.md", "/LICENSE", "/docs/APPS.md", "/docs/INPUT_RECORDING.md", "/docs/DEVELOPMENT.md", "/docs/SUPPORT_WHEELS.md", "/docs/PUBLISHING.md", "/pyproject.toml"]
-exclude = ["**/.melty"]
+include = ["/meltygui", "/tests", "/examples", "/tools", "/.github/workflows/release.yml", "/hatch_build.py", "/native/source/src", "/native/source/Cargo.toml", "/native/source/Cargo.lock", "/native/gui_prototype/src", "/native/gui_prototype/build.rs", "/native/gui_prototype/Cargo.toml", "/native/gui_prototype/Cargo.lock", "/README.md", "/LICENSE", "/docs/APPS.md", "/docs/HUB.md", "/docs/INPUT_RECORDING.md", "/docs/DEVELOPMENT.md", "/docs/SUPPORT_WHEELS.md", "/docs/PUBLISHING.md", "/pyproject.toml"]
+exclude = ["**/.melty", "**/*.pkl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -64,6 +64,11 @@ module = "examples/panes.py"
 cmd = "python theme.py"
 cwd = "examples"
 module = "examples/theme.py"
+
+[tool.melty.tasks."Run examples/hub_demo.py"]
+cmd = "python hub_demo.py"
+cwd = "examples"
+module = "examples/hub_demo.py"
 
 [tool.melty.tasks."Run examples/point_pair.py"]
 cmd = "python point_pair.py"

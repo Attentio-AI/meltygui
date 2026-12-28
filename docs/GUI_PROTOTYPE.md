@@ -153,3 +153,14 @@ frame. An internal compositor draw is a different endpoint from a panel
 flip. Record the refresh rate, backend, presentation feedback, scene and
 device. The 120 Hz target gives 8.33 ms per frame. Check latency over a
 session as well as during a burst. See [measurements](DEVELOPMENT.md#measure-the-workload).
+
+On native Wayland run `.venv/bin/python tools/frame_pacing.py` for a
+20-second trace, or add `--plain` to disable late starts. The trace counts
+frames that missed their target. **Asked** and **handed** give the time
+from the compositor callback and buffer swap to the following refresh.
+
+Use `--calibrate` to sweep fixed guards. A miss here means the display
+skipped one refresh between consecutive frames. **Off grid** measures
+how far presentation intervals stray from whole refresh periods. The
+optional seconds argument sets the length of a trace or each calibration
+step. Compare an idle pointer with a moving one.

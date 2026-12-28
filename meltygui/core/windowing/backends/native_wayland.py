@@ -72,7 +72,7 @@ FINISH = True
 # and what it returns to (at most 54% of a period, 4.5 ms at 120 Hz). Base and lift stay within `LONG` (a
 # share of the period: 5.5 ms at 120 Hz. Longer bought nothing when measured, 0.4 % misses at 6 ms
 # against 0.9 % at 5.5, and from about 6 ms on frames start aiming at every second refresh). Measured 2026-11-12 on a Hyprland desktop shown through a 120 Hz panel
-# with tools/pace_calibrate.py (small window): 4 ms before missed none of 480 frames, 3.5 ms 0.2 %
+# with tools/frame_pacing.py --calibrate (small window): 4 ms before missed none of 480 frames, 3.5 ms 0.2 %
 # (the compositor's own), 3 ms 1.1 %, 2.5 ms 2.8 %. A 2130x1763 window there needs about 4.5 ms.
 # `ADAPT` False keeps the guard at `GUARD` (the calibration tool steps it by hand).
 GUARD = 0.0045

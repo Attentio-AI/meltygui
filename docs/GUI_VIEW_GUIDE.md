@@ -95,6 +95,7 @@ expressions within an app.
 | Choose a preset | `draw_tabs(preset, options=presets)` |
 | Pick a file or folder | `changed, path = draw_file_browser(path)` |
 | Inspect values | `draw_any(value)`, `draw_collection(mapping)` |
+| Browse live [Hub conversations](HUB.md) | [Run the chat example](../examples/hub_demo.py) with `draw_chat(hub)` or pass one chat to `draw_chat(chat)` |
 | Inspect and edit code | `draw_any(source)`, `draw_editor(source)` on the same [Source](NATIVE_EDITOR.md) |
 | Compare editable revisions | [`draw_diff(before, after)`](DIFF_PAIR.md) with two Source objects |
 | Pick a color | `draw_color(rgb)` for a chip, `draw_color_picker(rgb)` for the field |

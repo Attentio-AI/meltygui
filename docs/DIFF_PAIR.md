@@ -1,6 +1,6 @@
 # Compare two views
 
-Run `.venv/bin/python tools/editor/diff_pair.py`. Type or wheel
+Run `.venv/bin/python tools/editor/linked_scroll.py`. Type or wheel
 on either side. Change sides in a green insertion or red deletion and scroll
 back. The shorter side pauses until both have reached the same line.
 

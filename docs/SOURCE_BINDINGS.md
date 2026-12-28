@@ -18,7 +18,7 @@ def app():
     return bar(some_value, some_value_two)
 ```
 
-Run `.venv/bin/python tools/inspection/derivatives_plan.py` to try this on a disposable copy. In that example, `source = app()` gives a width of 50. Setting `source.width = 100` changes `some_value` to 400. The next run computes a right edge of 112.
+Save this snippet in a disposable file. In that file, `source = app()` gives a width of 50. Setting `source.width = 100` changes `some_value` to 400. The next run computes a right edge of 112.
 
 Inside a view, use `draw_any(derivatives())` from `meltygui.rust`. The rows for `scale` and `some_value` edit the same literal. The view keeps those bindings during a drag. Existing Python locals keep their values until the edited code runs.
 

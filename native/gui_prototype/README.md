@@ -2,7 +2,7 @@
 
 This crate builds the CPython-specific `_gui_native` module for desktop
 `@gui`. From the repository root run
-`.venv/bin/python tools/build_gui_prototype.py` with the interpreter
+`.venv/bin/python tools/build_native.py gui_prototype` with the interpreter
 that runs the app. Restart after rebuilding the extension. See
 [setup](../../docs/DEVELOPMENT.md#setup) and the [frame lifecycle](../../docs/GUI_PROTOTYPE.md).
 

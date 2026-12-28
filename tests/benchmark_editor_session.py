@@ -338,9 +338,9 @@ def main():
         sys.path.insert(0, str(Path(__file__).parent))
         from benchmark_editor import generate
         import shutil
-        # A project for the roster: the generated files beside the roster example's.
+        # Give the generated files a small project with cross-file imports.
         project = folder / 'project'
-        shutil.copytree(Path(__file__).parent.parent / 'tools' / 'editor' / 'gui_editor_roster_sample', project)
+        shutil.copytree(Path(__file__).parent / 'fixtures' / 'editor_project', project)
         files += [generate(int(count), project) for count in options.lines.split(',')]
     results = {}
     for file in files:

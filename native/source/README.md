@@ -1,7 +1,7 @@
 # The Rust Source reader
 
 [Using Source](../../docs/NATIVE_EDITOR.md) covers the public interface.
-From the project root run `.venv/bin/python tools/build_source.py` after
+From the project root run `.venv/bin/python tools/build_native.py source` after
 native edits and restart the consuming process. The extension uses
 Python's stable ABI from 3.11. See [setup](../../docs/DEVELOPMENT.md#setup).
 

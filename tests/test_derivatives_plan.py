@@ -1,7 +1,5 @@
 """Discover from live frames, write only to temporary modules."""
-from pathlib import Path
 from runpy import run_path
-from shutil import copyfile
 from textwrap import dedent
 from types import SimpleNamespace
 
@@ -28,10 +26,22 @@ def assert_unbound(fields, **values):
 
 
 def test_plan_reuse_across_files_and_after_write(tmp_path, monkeypatch):
-    demo = Path(__file__).resolve().parents[1] / 'tools' / 'inspection' / 'derivatives_plan.py'
-    a, b = [copyfile(demo, tmp_path / name) for name in ('a.py', 'b.py')]
-    app = run_path(str(a))['app']
-    other = run_path(str(b))['app']
+    demo = """
+        from meltygui.model.derivatives_model import derivatives
+
+        def app():
+            some_value = 200.0
+            some_value_two = 0.5
+            return bar(some_value, some_value_two)
+
+        def bar(scale, gain):
+            width = scale * gain * gain
+            right = width + 12
+            return derivatives()
+    """
+    a, b = tmp_path / 'a.py', tmp_path / 'b.py'
+    app = scene(a, demo)['app']
+    other = scene(b, demo)['app']
     Source({})
     _plan.cache_clear()
 
@@ -56,7 +66,7 @@ def test_plan_reuse_across_files_and_after_write(tmp_path, monkeypatch):
         assert_unbound(app(), width=50.)
     flush()
     assert run_path(str(a))['app']().width == 100
-    assert b.read_text() == demo.read_text()
+    assert b.read_text() == dedent(demo)
 
 
 def test_call_sites_keep_equal_values_separate_and_aliases_together(tmp_path):

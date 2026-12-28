@@ -7,8 +7,8 @@ pinned torch. The checks are the CUDA/tensor test files, run against the
 installed wheel. `--window-smoke` also runs the README example to its first
 frame; it opens windows, so use it from a reserved agent desktop.
 
-    python3 tools/torch_matrix.py --find-links /path/to/support-wheels
-    python3 tools/torch_matrix.py --only py312-torch2.5 --window-smoke
+    python3 tests/torch_matrix.py --find-links /path/to/support-wheels
+    python3 tests/torch_matrix.py --only py312-torch2.5 --window-smoke
 
 Needs uv, an NVIDIA driver and a CUDA toolkit with nvcc on PATH. Torch wheels
 are large: every entry downloads a few GB the first time (uv caches them).
@@ -16,13 +16,13 @@ are large: every entry downloads a few GB the first time (uv caches them).
 import argparse
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TORCH_INDEX = "https://download.pytorch.org/whl/"
@@ -60,7 +60,7 @@ def run(command, log, env=None):
     """Run one step, appending its output to the entry's log. Returns (ok, output)."""
     started = time.time()
     result = subprocess.run(command, env=env, close_fds=False, capture_output=True, text=True,
-                            timeout=STEP_TIMEOUT_SECONDS)
+                            timeout=STEP_TIMEOUT_SECONDS, check=False)
     output = result.stdout + result.stderr
     with open(log, "a") as handle:
         handle.write(f"$ {' '.join(map(str, command))}\n{output}\n[exit {result.returncode}, "
@@ -69,7 +69,7 @@ def run(command, log, env=None):
 
 
 def readme_example():
-    blocks = re.findall(r"```python\n(.*?)```", (ROOT / "README.md").read_text(), re.S)
+    blocks = re.findall(r"```python\n(.*?)```", (ROOT / "README.md").read_text(), re.DOTALL)
     return blocks[0]
 
 

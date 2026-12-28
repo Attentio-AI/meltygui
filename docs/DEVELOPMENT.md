@@ -34,8 +34,9 @@ Others copy matching binaries under a lock from
 `$XDG_CACHE_HOME/meltygui/native` (default `~/.cache/meltygui/native`).
 Each crate uses its own source, build script, lockfile, compiler and
 Python version as cache inputs. For a manual build or custom Cargo
-configuration, use `.venv/bin/python tools/build_source.py` and
-`.venv/bin/python tools/build_gui_prototype.py`.
+configuration, run `.venv/bin/python tools/build_native.py` to build both.
+Select just `source` or `gui_prototype` to rebuild one extension. Place
+Cargo flags after the target, such as `source --offline`.
 
 ### The imgui binding
 
@@ -62,27 +63,29 @@ Choose Torch for the project. The optional Linux CUDA path needs the
 NVIDIA driver, toolkit, `nvcc` and a compatible host compiler. A prebuilt
 binding still compiles kernels at runtime. See [native dependencies](SUPPORT_WHEELS.md)
 and the [no-copy rendering contract](TENSOR_RENDERING_REQUIREMENTS.md).
-`tools/torch_matrix.py --list` lists isolated wheel checks. Each Torch
+`tests/torch_matrix.py --list` lists isolated wheel checks. Each Torch
 environment can use several GB.
 
 ## Developer tools
 
-Start with the [five standalone examples](../README.md#five-examples).
-The December 28, 2026 cleanup moved the development apps to `tools/`
-and the test fixtures to `tests/`. Run `.venv/bin/python tools/style_studio.py`
-from the checkout or substitute one of the paths below.
+Start with the [standalone examples](../README.md#examples) for app code.
+For the development tools, run `.venv/bin/python tools/style_studio.py`
+or substitute a script below.
 
-| Work | Tools |
+| Task | Tool |
 | --- | --- |
-| Edit a theme or compare controls | [Style Studio](../tools/style_studio.py), [widget playground](../tools/widget_playground.py) |
-| Inspect values and trace edits | [Live callers, picking and Source bindings](../tools/inspection/) |
-| Diagnose editing and scrolling | [Editor, roster and diff tools](../tools/editor/) |
-| Explore rendering and layout | [Retained rendering](../tools/rust_example.py), [layout and collision probes](../tools/layout/), [glass effects](../tools/effects/) |
-| Host an existing app | [Standalone ImGui inside Melty](../tools/hosting/gui_module_demo.py), [desktop and iOS counter](../tools/portable_counter/) |
+| Compare looks | [Style Studio](../tools/style_studio.py) edits the selected presets in its own file. |
+| Inspect a widget | [Widget playground](../tools/widget_playground.py) compares size, style and return values and opens the implementation. |
+| Inspect glass and highlights | [Glass](../tools/glass.py) shows two overlapping lenses with an optional HDR loupe. |
+| Try editor features | [Editor](../tools/editor/gui_editor.py) runs a scratch copy. [Linked scrolling](../tools/editor/linked_scroll.py) compares revisions. |
+| Follow an edit | [Live callers](../tools/inspection/live_callers.py) records the stack. [Source bindings](../tools/inspection/source_bindings.py) compares optimizers. |
 
-Style Studio writes preset edits back to its Python file. The widget
-playground opens the implementation of the selected control. Use a
-private copy for experiments that should leave those files alone.
+For layout work try the [collision lab](../tools/layout/gui_collision_lab.py),
+[layout probe](EXPERIMENT_IDEAS.md) and [retained rendering counters](../tools/rust_example.py).
+For timing use the [Rust benchmark report](../tools/run_rust_benchmarks.py)
+or [Wayland frame pacing](GUI_PROTOTYPE.md#frame-pacing). The
+[portable counter](../tools/portable_counter/) exercises the iOS app host.
+
 ## Run and check
 
 Start with [the closest test](repo-map.md). `tests/run` forwards all

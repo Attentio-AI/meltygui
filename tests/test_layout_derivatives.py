@@ -9,7 +9,7 @@ from meltygui import imgui
 
 pytestmark = pytest.mark.style_internal  # Recorder tapes are this engine's differentiation
 
-example = run_path(str(Path(__file__).parents[1] / "tools/layout/layout_derivatives.py"))
+example = run_path(str(Path(__file__).parents[1] / "tools/layout/probe.py"))
 
 
 @pytest.mark.parametrize("part", [0.0, 0.5, 1.0])

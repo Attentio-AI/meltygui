@@ -1,4 +1,4 @@
-"""Sample for tools/editor/gui_editor_roster.py: open on the left. Change a tint here: the right editor follows."""
+"""Share shapes and their tints across modules."""
 from palette import Ground, sky
 
 

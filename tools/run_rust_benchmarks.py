@@ -36,7 +36,7 @@ def main():
     env['PATH'] = str(Path.home() / '.cargo/bin') + os.pathsep + env.get('PATH', '')
     env['PYTHONUNBUFFERED'] = '1'
     jobs = [
-        ('Build release extension', ROOT / 'tools/build_gui_prototype.py', []),
+        ('Build release extension', ROOT / 'tools/build_native.py', ['gui_prototype']),
         ('Python versus Rust CPU', ROOT / 'tests/benchmark_gui_prototype.py',
          ['--json-out', str(folder / 'cpu.json')]),
         ('Rust retained OpenGL', ROOT / 'tests/benchmark_gui_retained.py',

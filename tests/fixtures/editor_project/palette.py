@@ -1,4 +1,4 @@
-"""Sample for tools/editor/gui_editor_roster.py: colours. On disk only: the toolbar pushes another sky tint."""
+"""Provide the project’s base colors."""
 
 
 def styled(tint):

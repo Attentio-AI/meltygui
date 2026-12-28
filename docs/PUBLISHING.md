@@ -23,12 +23,12 @@ and artifacts when validating a release.
 
 For a local artifact check, start with a clean output directory. The
 [collector](../tools/release.py) verifies package boundaries, version,
-license and metadata. Its combined-package defaults refer to earlier
-support versions. Use core-only verification here.
+license and metadata for MeltyGUI. Each [support package](SUPPORT_WHEELS.md)
+has its own build and verification tools.
 
 ```sh
 uv build --no-sources
-python3 tools/release.py collect --core-only --require-license
+python3 tools/release.py collect --require-license
 uvx --from twine==7.0.0 twine check --strict dist/release/*.whl dist/release/*.tar.gz
 ```
 

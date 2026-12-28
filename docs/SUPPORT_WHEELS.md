@@ -35,8 +35,9 @@ python3 tools/verify.py dist
 Keep the source revision, pinned build image, artifact checksums,
 upstream licenses and any required notices for bundled libraries
 together. Check the source fallback and the installed namespace.
-The older [local GL experiment](../tools/pycuda_wheels/README.md)
-builds a different package.
+Run [the CUDA and OpenGL check](../tests/verify_cuda_gl.py) in an
+environment with the installed MeltyGUI binding. It exercises a kernel
+on each GPU and checks a buffer round trip on a compatible EGL device.
 
 ## Local release-candidate install
 

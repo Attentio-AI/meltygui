@@ -8,7 +8,7 @@
         source.hits, source.defs
 
 The text and the reading live in Rust (native/source; build it with
-`tools/build_source.py`). An edit costs its own chunk of lines whatever the
+`tools/build_native.py source`). An edit costs its own chunk of lines whatever the
 file size; facts are read on a thread that never holds the interpreter lock,
 not even to say they wait: it wakes each session's view through a handle
 of the frame loop (`waker`: `RetainedCache.waker(node)`). Landing them costs
@@ -61,7 +61,7 @@ try:
     from meltygui.model._source_native import Source as Native, Rows, runs, LINES   # noqa: F401  (`Rows`: see editor/rows.py)
 except ImportError as error:
     raise ImportError('The Rust `Source` extension is not built. Installing the checkout builds it '
-                      '(`uv pip install -e .`); `python tools/build_source.py` builds it in place.') from error
+                      '(`uv pip install -e .`); `python tools/build_native.py source` builds it in place.') from error
 
 # What every module sees without binding it: never an undefined name.
 _source_native.known(dir(builtins) + ['__file__', '__name__', '__doc__', '__package__', '__spec__', '__loader__', '__builtins__',

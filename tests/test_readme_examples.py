@@ -16,7 +16,7 @@ import pytest
 README = pathlib.Path(__file__).resolve().parents[1] / 'README.md'
 SMOKE_TIMEOUT_SECONDS = 12
 
-# Tests copied away from the checkout (tools/torch_matrix.py) have no README beside them.
+# Tests copied away from the checkout (tests/torch_matrix.py) have no README beside them.
 pytestmark = pytest.mark.skipif(not README.is_file(), reason='no README.md beside the tests')
 
 

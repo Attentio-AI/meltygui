@@ -1,47 +1,29 @@
-"""The native `@gui` code editor on a real Python file.
+"""Run demo() with live values, step through its lines or split the editor.
 
     .venv/bin/python tools/editor/gui_editor.py [file.py]
 
-Without a file it opens a scratch copy of gui_editor_sample.py. The toolbar
-drives the parts that need a caller: Run executes the sample's `demo` with
-live value capture, Step moves the debugger line. Ctrl+F in the editor opens
-its own find bar (Enter and Shift+Enter step, Escape closes); the toolbar's
-Search is the other way, a caller's own field: its term goes in as `search=`,
-the arrows step with `state.pane.find`, the count is `state.pane.search`.
-The text is a `Source`: the editor edits it in place and its undefined names
-are read with it. Split shows the same source in a second pane: each has its
-own caret, folds and scroll, and follows what is typed in the other. Syntax errors, call checks, import fixes and tints come
-from the background `Analysis` model. Ctrl+B goes from a use to its definition and from a
-definition's name to its uses in this text (the picker lists several); it needs no caller part
-for one file (tools/editor/gui_editor_roster.py gives the editors a project).
-Typing edits the in-memory text. Run demo() writes that text to the selected file
-before loading it, even if the demo then fails.
+The editor works on a scratch copy. Run executes the current text.
 """
 import importlib.util
-import shutil
 import sys
-import tempfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from meltygui import os_window, imgui
-from meltygui.model.editor_model import Analysis
-from meltygui.model.source_model import Source
-from meltygui.state.editor_state import EditorState
-from meltygui.view.common.editor_view import draw_editor
+from meltygui import Source, columns, imgui, os_window
 from meltygui.editor.inline import inline
+from meltygui.rust import draw_editor
+from meltygui.state.editor_state import EditorState
 
-if len(sys.argv) > 1:
-    PATH = Path(sys.argv[1])
-else:
-    PATH = Path(tempfile.mkdtemp(prefix='melty-editor-')) / 'sample.py'
-    shutil.copy(Path(__file__).with_name('gui_editor_sample.py'), PATH)
+sample = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name('gui_editor_sample.py')
+scratch = TemporaryDirectory(prefix='melty-editor-')
+PATH = Path(scratch.name) / sample.name
 
 
 class Model:
     """What the app owns: the text and the caller side of each feature."""
     def __init__(self):
-        self.source = Source(PATH.read_text(), str(PATH))     # the text: the editor edits it in place
-        self.analysis = Analysis(self.source)
+        self.source = Source(PATH)
+        self.source.text = Source(sample).text
         self.state = EditorState()      # the caller's handle on the editor: `state.pane`
         self.second = EditorState()     # the second pane on the same source (Split)
         self.split = False
@@ -57,16 +39,16 @@ class Model:
         """Run `demo` from the current text and keep its live values."""
         from meltygui.code import live_view
         from meltygui.code.live_instrument import run_instrumented
-        PATH.write_text(self.source.text)
         try:
             spec = importlib.util.spec_from_file_location('editor_sample', PATH)
             module = importlib.util.module_from_spec(spec)
             sys.modules['editor_sample'] = module
-            spec.loader.exec_module(module)
+            code = compile(self.source.text, str(PATH), 'exec')
+            exec(code, module.__dict__)  # noqa: S102 - Run executes the buffer on request.
             live_view.ACCUMULATE_UNWATCHED = True
             self.status = f'demo() returned {run_instrumented(module.demo)!r}'
             self.live = module.demo
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - Keep the editor open on a demo failure.
             self.status = f'{type(error).__name__}: {error}'
 
     def step(self):
@@ -93,9 +75,8 @@ def lamp(input_value, width=0., height=0.):
     dl.add_text(height, 2, color, 'on' if input_value else 'off')
 
 
-@os_window(name='Native code editor', app_id='meltygui-gui-editor', width=1100, height=820, use_cache=False)
-def app(width=None, height=None):
-    # The toolbar is ImGui's own flow, which starts under the title bar. Lever: its inset.
+@os_window(name='Native code editor', app_id='meltygui-gui-editor', width=1100, height=820)
+def app():
     imgui.set_cursor_pos((8., imgui.get_cursor_pos_y() + 10.))
     if imgui.button('Run demo()'):
         model.run()
@@ -122,19 +103,14 @@ def app(width=None, height=None):
     imgui.same_line()
     found = pane.search if pane is not None and model.search else None
     imgui.text(f'{found.index} of {found.count}  ' if found is not None else '')
-    imgui.same_line()
-    analysis = model.analysis
-    imgui.text(f'{len(analysis.errors)} findings   {model.status}')
-    # Lever: the first pane's share of the width when split.
-    first = width * .5 if model.split else width
-    draw_editor(
-        model.source, name='source', state=model.state, left=0., top=40., width=first, height=height - 40., path=str(PATH),
-        editable=not model.read_only, search=model.search, errors=analysis.errors, imports=analysis.imports,
-        tints=analysis.tints, live=model.live, breakpoints=model.breakpoints,
-        paused=model.paused, ghost='  # Tab accepts this ghost text' if model.ghost else '')
+    if model.status:
+        imgui.text_wrapped(model.status)
+    panes = columns(2 if model.split else 1)
+    with panes[0]:
+        draw_editor(model.source, name='source', state=model.state, editable=not model.read_only,
+                    search=model.search, live=model.live, breakpoints=model.breakpoints,
+                    paused=model.paused, ghost='  # Tab accepts this ghost text' if model.ghost else '')
     if model.split:
-        # The same source in another session: nothing is copied, each edit reaches both.
-        draw_editor(
-            model.source, name='second', state=model.second, left=first + 4., top=40., width=width - first - 4.,
-            height=height - 40., path=str(PATH), editable=not model.read_only, errors=analysis.errors,
-            imports=analysis.imports, tints=analysis.tints, breakpoints=model.breakpoints)
+        with panes[1]:
+            draw_editor(model.source, name='second', state=model.second, editable=not model.read_only,
+                        breakpoints=model.breakpoints)

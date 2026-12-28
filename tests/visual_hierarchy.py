@@ -1,6 +1,6 @@
 """Offline candidate for evaluate.py and temporal.py in visual-hierarchy-benchmark.zip.
 
-    .venv/bin/python tools/visual_hierarchy.py inputs.json predictions.json
+    .venv/bin/python tests/visual_hierarchy.py inputs.json predictions.json
 
 IDs live for one sequence. Each delta adds or replaces a rectangle, or removes it
 with None. Keep previous snapshots usable for the evaluator's independent probes.
@@ -36,7 +36,7 @@ def update(state, delta):
     tree, members = imgui.core._visual_groups(live.values(), state.get('tree'))
     keys = list(live)
     groups = tuple(tuple(keys[i] for i in group) for group in members if 1 < len(group) < len(keys))
-    return dict(live=live, serial=serial, tree=tree, groups=groups), groups
+    return {'live': live, 'serial': serial, 'tree': tree, 'groups': groups}, groups
 
 
 def main():

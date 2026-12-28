@@ -1,14 +1,14 @@
-#!/usr/bin/env python3
 """Verify an installed wheel: CUDA kernels on every GPU and a real CUDA/GL buffer transfer."""
 import ctypes
 import json
 import os
+
 os.environ['PYOPENGL_PLATFORM'] = 'egl'
+import meltygui_pycuda as pycuda
+import meltygui_pycuda.driver as cuda
+import meltygui_pycuda.gl as cuda_gl
 import numpy as np
-import pycuda
-import pycuda.driver as cuda
-import pycuda.gl as cuda_gl
-from pycuda.compiler import SourceModule
+from meltygui_pycuda.compiler import SourceModule
 from OpenGL import EGL, GL
 
 
@@ -75,7 +75,7 @@ def main():
             results['opengl'] = {'renderer': GL.glGetString(GL.GL_RENDERER).decode(),
                                  'cuda_device': cuda_devices[0], 'buffer_roundtrip': 'passed'}
             break
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - Try every EGL device and report each failure.
             failures.append(str(error))
         finally:
             if registration is not None:

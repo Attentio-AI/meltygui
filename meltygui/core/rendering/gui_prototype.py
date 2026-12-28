@@ -323,7 +323,7 @@ def _new_native(*, graphics=True, identities=None):
     try:
         from meltygui.core.rendering._gui_native import Runtime
     except ImportError as error:
-        raise RuntimeError('Build the experiment with .venv/bin/python tools/build_gui_prototype.py') from error
+        raise RuntimeError('Build the experiment with .venv/bin/python tools/build_native.py gui_prototype') from error
     if graphics:
         import meltygui_imgui as imgui
     else:

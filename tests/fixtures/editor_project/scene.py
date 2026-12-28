@@ -1,4 +1,4 @@
-"""Sample for tools/editor/gui_editor_roster.py: open on the right. It states no tint: every wash is another file's."""
+"""Use the project’s imported shapes and colors."""
 import shapes
 from palette import *
 from shapes import Circle, square as box

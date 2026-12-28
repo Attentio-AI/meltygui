@@ -1,7 +1,6 @@
-"""Run .venv/bin/python tools/effects/glass_windows.py and drag the two lenses together."""
+"""Drag Frost over Prism. Turn on the HDR loupe to inspect the pixels under the pointer."""
 from meltygui import effect, gui, imgui, os_window, style, toggles
 from meltygui.effects import glass, shadow
-
 
 SILK = effect("""
     vec2 uv = p / size;
@@ -46,9 +45,52 @@ def lens(input_value: str, width=0., height=0., blur=0., bend=28., zoom=1., draw
     imgui.pop_item_width()
 
 
+LOUPE = effect("""
+    vec2 centre = size * 0.5;
+    vec2 delta = p - centre;
+    vec2 target = any(greaterThan(abs(mouse), vec2(10000.))) ? centre : mouse;
+    vec2 q = floor(target + delta / zoom) + 0.5;
+    vec3 pixel = behind(q).rgb;
+    vec3 exposed = pixel * exp2(ev);
+    // Zebra stripes identify values above reference white before exposure.
+    float peak = max(pixel.r, max(pixel.g, pixel.b));
+    if (zebra > 0. && peak > 1. && fract((p.x + p.y) / 12.) < 0.38)
+        exposed = mix(exposed, vec3(1., 0.62, 0.02), 0.7);
+    float d = abs(length(delta) - 14.);
+    exposed = mix(exposed, vec3(0.01), 1. - smoothstep(1., 2., d));
+    exposed = mix(exposed, vec3(1.), 1. - smoothstep(0., 1., d));
+    if (shape(p) > -1.5) exposed = vec3(0.7);
+    return vec4(exposed, 1.);
+""", zoom=5., ev=-1., zebra=1.)
+
+
+@gui(min_width=318, min_height=236)
+def loupe(input_value: str, width=0., height=0., zoom=5., ev=-1., zebra=True, draw_state=None):
+    dl = imgui.get_window_draw_list()
+    with style(effect=LOUPE(zoom=zoom, ev=ev, zebra=float(zebra))):
+        dl.add_rect_filled(0, 0, width, height, WHITE, 22.)
+    dl.add_rect_filled(12, 12, width - 12, 46, INK, 14.)
+    dl.add_text(24, 19, WHITE, input_value)
+    imgui.set_cursor_pos((width - 136, 19))
+    changed, value = imgui.checkbox('HDR stripes', zebra)
+    if changed:
+        draw_state.zebra = value
+    dl.add_rect_filled(12, height - 79, width - 12, height - 12, INK, 14.)
+    imgui.push_item_width(width - 102)
+    imgui.set_cursor_pos((24, height - 70))
+    changed, value = imgui.slider_float('Zoom', zoom, 1., 24., '%.1fx')
+    if changed:
+        draw_state.zoom = value
+    imgui.set_cursor_pos((24, height - 44))
+    changed, value = imgui.slider_float('EV', ev, -6., 6., '%+.2f')
+    if changed:
+        draw_state.ev = value
+    imgui.pop_item_width()
+
+
 if __name__ == '__main__':
     @os_window(name='Glass windows', width=1080, height=704, app_id='meltygui-glass-windows')
-    def glass_windows(width=0., height=0., phase=0., original=False, draw_state=None):
+    def glass_windows(width=0., height=0., phase=0., original=False, magnify=False, draw_state=None):
         dl = imgui.get_window_draw_list()
         with style(effect=SILK(phase=phase)):
             dl.add_rect_filled(0, 0, width, height, WHITE)
@@ -62,14 +104,18 @@ if __name__ == '__main__':
         imgui.pop_item_width()
         if changed:
             draw_state.phase = phase
-        imgui.set_cursor_pos((326, 18))
+        imgui.same_line()
+        _, draw_state.magnify = imgui.checkbox("HDR loupe", magnify)
+        imgui.same_line()
         changed, original = imgui.checkbox('Isolated windows', original)
         if changed:
             draw_state.original = original
         # This demo has its own process. Compare the original per-view textures live.
         toggles.Rust.auto_cache = not original
-        dl.add_text(max(520, width - 350), 18, WHITE, 'Left drag to move    Right drag to resize')
         lens('01   Frost', key='frost', melty_window=True, content_offset=(0, 0),
-             initial=dict(left=110, top=119, width=430, height=326, blur=14., bend=8.))
+             initial={'left': 110, 'top': 119, 'width': 430, 'height': 326, 'blur': 14., 'bend': 8.})
         lens('02   Prism', key='prism', melty_window=True, content_offset=(0, 0),
-             initial=dict(left=530, top=235, width=430, height=350, zoom=1.45))
+             initial={'left': 530, 'top': 235, 'width': 430, 'height': 350, 'zoom': 1.45})
+        if draw_state.magnify:
+            loupe('03   Loupe', key='loupe', melty_window=True, content_offset=(0, 0),
+                  initial={'left': 348, 'top': 112, 'width': 414, 'height': 356})

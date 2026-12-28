@@ -1,5 +1,4 @@
 """Run .venv/bin/python tools/style_studio.py to edit a look beside one live preview."""
-import os
 import tomllib
 from contextlib import ExitStack
 from pathlib import Path
@@ -158,7 +157,8 @@ class SampleData:
 
 STYLE_SOURCE = Source(StylePresets)
 PRESETS = tuple(name for name, value in vars(StylePresets).items() if isinstance(value, type))
-SAMPLES = ("imgui.text", "Data", "Tree", "Cards", "Form", "Entry Points")
+SAMPLES = ("imgui.text", "Data", "Tree", "Cards", "Form")
+WITH_ENTRY_POINTS = (*SAMPLES, "Entry Points")
 entry_points_path = Path.home() / "Desktop/entry-points/main.py"
 draw_entry_points = meltygui.gui_module(entry_points_path, height=None) if entry_points_path.is_file() else None
 
@@ -189,31 +189,32 @@ def style_studio(width, height):
 
 @gui
 def draw_preview():
-    if Studio.view not in SAMPLES:
+    samples = WITH_ENTRY_POINTS if draw_entry_points is not None else SAMPLES
+    if Studio.view not in samples:
         Studio.view = "Data"
 
-    _, Studio.view = draw_tabs(Studio.view, options=SAMPLES)
+    _, Studio.view = draw_tabs(Studio.view, options=samples)
     _, Studio.layers = draw_tabs(Studio.layers, options=PRESETS, name="looks")
     _, Studio.background = imgui.checkbox("Background", Studio.background)
 
     with ExitStack() as stack:
         for name in Studio.layers:
             if name in PRESETS:
-                with style(getattr(StylePresets, name)):
-                    if Studio.view == "imgui.text":
-                        imgui.text("Hello, world!")
-                    if Studio.view == "Data":
-                        draw_any(SampleData.nested_data)
-                    elif Studio.view == "Tree":
-                        if SampleData.tree is None:
-                            SampleData.tree = dependencies()
-                        draw_any(SampleData.tree, expand=6, name="tree")
-                    elif Studio.view == "Cards":
-                        cards(SampleData.albums)
-                    elif Studio.view == "Form":
-                        form(SampleData.albums)
-                    elif Studio.view == "Entry Points":
-                        draw_entry_points(name="entrypoints")
+                stack.enter_context(style(getattr(StylePresets, name)))
+        if Studio.view == "imgui.text":
+            imgui.text("Hello, world!")
+        elif Studio.view == "Data":
+            draw_any(SampleData.nested_data)
+        elif Studio.view == "Tree":
+            if SampleData.tree is None:
+                SampleData.tree = dependencies()
+            draw_any(SampleData.tree, expand=6, name="tree")
+        elif Studio.view == "Cards":
+            cards(SampleData.albums)
+        elif Studio.view == "Form":
+            form(SampleData.albums)
+        elif Studio.view == "Entry Points":
+            draw_entry_points(name="entrypoints")
 
 
 @gui(scroll=True)
