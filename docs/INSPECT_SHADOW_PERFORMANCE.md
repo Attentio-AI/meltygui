@@ -2,6 +2,9 @@
 
 27 December 2026. This follows the [path discovery comparison](INSPECT_PATH_DISCOVERY.md). Eight agents built independent variants, four using Fable 5.2 and four using GPT-6.3 Astra. The lead built two more. All started with the same shadow stack. These are experiments. The application's normal Inspect behavior is unchanged.
 
+The [recorder design comparison](INSPECT_RECORDER_DESIGN.md) revisits this
+recommendation with seven simpler implementations and two reviews of
+existing framework code.
 ## Recommendation
 
 **Use focused loops as the starting point for integration.** In the [waveform](../examples/scroll_call.py), an inspected redraw fell from 18.75 to 1.67 ms. In the [sorted helix](../examples/point_pair.py), it fell from 5.99 to 1.06 ms. The median stayed under 8 ms on both examples at 16 times the original sample count. The reference behavior survived all the checks below.
