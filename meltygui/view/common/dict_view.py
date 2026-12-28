@@ -52,7 +52,7 @@ from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import Keyed, KeyPath, LiveKeys, keyed
-from meltygui.core.styling.relative_style import perimeter
+from meltygui.core.styling.relative_style import NO_SIDES, perimeter
 from meltygui.model.inspect_state_model import _Children, display, usage_label
 from meltygui.model.source_binding_model import Bindings
 from meltygui.view.common.class_view import draw_class, fields
@@ -63,7 +63,6 @@ from meltygui.view.common.value_view import row as field
 
 GAP = 2.                         # space above and below a row's value
 ROW = FIELD + 2. * GAP           # what `pitch()` is at the UI font (18): a body asks `pitch()`, which follows the font
-INDENT = 0.                     # pixels a level is indented by
 ARROW = 14.                      # width kept for a branch's chevron
 SPLIT = .42                      # the label column's share of the width
 NARROW = 90.                     # the label column's least width
@@ -381,14 +380,51 @@ def box(draw_list, left, top, right, bottom):
 @is_default_for(Keyed)
 @gui(scroll=True)
 def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=True, width=0.0, height=0.0,
-                    scroll_offset=(0.0, 0.0), event=None, cache=None):
+                    scroll_offset=(0.0, 0.0), event=None, cache=None, max_width=None, max_height=None):
     """Draw and edit a dict, or any value that is read by keys (core/rendering/keyed.py). `expand` is
     how many levels are open before the user opens or closes any; `editable=False` shows the values
     read only."""
-    return _collection(input_value, tree, expand, editable, width, height, scroll_offset, event, cache)
+    return _collection(input_value, tree, expand, editable, width, height, scroll_offset, event, cache,
+                       max_width, max_height)
 
 
-def _collection(input_value, tree, expand, editable, width, height, scroll_offset, event, cache, scopes=None):
+class _Scopes:
+    """Keep the open path to the visible row, including ancestors above the viewport."""
+
+    def __init__(self, width, sides):
+        self.parents = []
+        self.start, self.end, self.sides = 0., width, sides
+
+    def enter(self, node):
+        imgui.push_id(node.name)
+        self.parents.append((self.start, self.end, self.sides))
+        left, _, right, _ = self.sides
+        self.start += left
+        self.end -= right
+        self.sides = perimeter()
+
+    def leave_to(self, depth):
+        while len(self.parents) > depth:
+            imgui.pop_id()
+            self.start, self.end, self.sides = self.parents.pop()
+
+
+def _collection(input_value, tree, expand, editable, width, height, scroll_offset, event, cache, max_width, max_height):
+    # Wrapped axes receive the available space before the panel's limits.
+    if max_width is not None:
+        width = min(width, max_width)
+    if max_height is not None:
+        height = min(height, max_height)
+    sides = perimeter()
+    scopes = None if sides is NO_SIDES else _Scopes(width, sides)
+    try:
+        return _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset, event, cache, scopes)
+    finally:
+        if scopes is not None:
+            scopes.leave_to(0)
+
+
+def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset, event, cache, scopes):
     # Asked on every run: a scroll then runs this view, which declares the rows that came into sight.
     scrolled = event.scrolled()
     rows = tree.rows
@@ -409,8 +445,9 @@ def _collection(input_value, tree, expand, editable, width, height, scroll_offse
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
     # Keys are drawn here. The field and chevron get the same offset
     # from their view calls. Only the distance between rows changes.
-    left, above, _, below_row = perimeter() if scopes is None else scopes.sides
-    column, leading, edge = split, above, width
+    left, above, _, below_row = NO_SIDES if scopes is None else scopes.sides
+    column, edge = split, width
+    start = near = 0.
     body = _pitch(rows.top.deepest)
     line = max(1., body + above + below_row)
     tall = body - 2. * GAP
@@ -428,9 +465,7 @@ def _collection(input_value, tree, expand, editable, width, height, scroll_offse
     save_flips = len(rows.flipped) != len(tree.flipped)
     # The dicts that began above the first row in view; one whose row is in view is boxed at that row.
     for row, node in rows.above(first):
-        if scopes is None:
-            near = (node.depth - 1) * INDENT
-        else:
+        if scopes is not None:
             scopes.enter(node)
             near, edge = scopes.start, scopes.end
         box(draw_list, near, row * line - top, edge, (row + 1 + node.rows) * line - top)
@@ -444,12 +479,12 @@ def _collection(input_value, tree, expand, editable, width, height, scroll_offse
         view = default_for(value, key)
         inner = branch_keys(value, view)
         label, name = str(key)[:LABEL], named(node.name, key)
-        if scopes is None:
-            start = near = node.depth * INDENT
-        else:
-            # Placed controls already get the current margin. Add only the enclosing insets.
+        row_top = row * line
+        if scopes is not None:
             scopes.leave_to(node.depth)
-            left, above, right, _ = scopes.sides
+            left, inset, right, _ = scopes.sides
+            # Placement adds the current sides. Keep the whole tree on one vertical pitch.
+            row_top += above - inset
             start = scopes.start
             near, edge = start + left, scopes.end - right
             split = start + column
@@ -464,7 +499,7 @@ def _collection(input_value, tree, expand, editable, width, height, scroll_offse
             size = imgui.core._box_text(label, node.depth + 2)
             text_y = (body - size.y) * .5
             wide_key = min(arrow + size.x + PAD, max(label_right - left - x, 1.))
-            flipped, _ = branch(index in node.open, key=name, left=x, top=row * line, width=wide_key, height=body)
+            flipped, _ = branch(index in node.open, key=name, left=x, top=row_top, width=wide_key, height=body)
             if flipped:
                 # A flip moves only the rows below this one: they are read again, and this same
                 # run declares them where they are now.
@@ -517,7 +552,7 @@ def _collection(input_value, tree, expand, editable, width, height, scroll_offse
                 size = min(100., wide * .46)
                 room = max(1., wide - size - GAP)
                 picked, selected = draw_dropdown(selected, choices=('Auto', *inputs), key=('through', name),
-                                                 left=split + wide - size, top=row * line + GAP, width=size, height=tall)
+                                                 left=split + wide - size, top=row_top + GAP, width=size, height=tall)
                 if picked:
                     if not hasattr(tree, 'through'):
                         tree.through = {}
@@ -530,7 +565,7 @@ def _collection(input_value, tree, expand, editable, width, height, scroll_offse
                 size = min(wide * .42, imgui.core._box_text(action).x + 2 * PAD)
                 room = max(1., wide - size - GAP)
                 pressed, _ = draw_button(action, key=('local', name), left=split + wide - size,
-                                         top=row * line + GAP, width=size, height=tall)
+                                         top=row_top + GAP, width=size, height=tall)
                 if pressed:
                     if local:
                         slot.reset()
@@ -549,7 +584,7 @@ def _collection(input_value, tree, expand, editable, width, height, scroll_offse
             if parent is not None and isinstance(parent.value, Bindings):
                 path = node.path[parent.depth:] + (key,)
                 writable = parent.value._editable(path[0], path[1:])
-        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row * line + GAP, width=room, height=tall,
+        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row_top + GAP, width=room, height=tall,
                              **({} if writable else LOCKED))
         if edited and writable:
             if via is not None:
@@ -564,7 +599,7 @@ def _collection(input_value, tree, expand, editable, width, height, scroll_offse
     last = max(rows.count - 1, 0) * line
     extent = body + max(0., below_row)
     end(None, name='end', left=0., top=last, width=1., height=extent)
-    reach = last + leading + extent - height
+    reach = last + above + extent - height
     if reach > 0:
         # The scroll thumb: where the rows in view are among all of them.
         size = max(height * height / (reach + height), 24.)

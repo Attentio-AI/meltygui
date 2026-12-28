@@ -222,12 +222,13 @@ With a 4 px gap, `margin=lambda: 4` gives a 4 px outer margin and an
 returns the new share and can use the resolved `parent` and incoming
 `delta` to compound through the hierarchy.
 
-For a collection with a layout scope inside each open branch, use
-`draw_any_nested` from `meltygui.rust`. With `margin=[5, (6, 0, 0, 0)]`
-the collection starts 5 px in and each level of rows adds 6 px on the
-left. Siblings line up again when a branch ends. `draw_any` keeps its
-single layout for the rows. Both use the same editors and draw only
-visible rows.
+`draw_any` and `draw_collection` give each open branch its own layout
+scope. With `margin=[5, (6, 0, 0, 0)]` the collection starts 5 px in
+and each level of rows adds 6 px on the left. Siblings line up again
+when a branch ends. Use `[5, (6, 0, 0, 0), 0]` to stop after the first
+inset. Top and bottom spacing follow the first row level so the whole
+tree keeps a common row height for scrolling. Earlier `draw_any_nested`
+calls continue to work.
 
 A new margin moves explicitly positioned content once. For example,
 `left=20, top=20, width=100, height=40` under `margin=10` draws a

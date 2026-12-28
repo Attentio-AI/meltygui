@@ -42,6 +42,7 @@ What is where:
 """
 import inspect
 import math
+import operator
 import sys
 import types
 import weakref
@@ -459,10 +460,10 @@ class Sides(tuple):
     def _with(self, other, how):
         if number(other):
             other = (other,) * 4
-        return Sides(how(a, b) for a, b in zip(self, other))
+        return Sides(map(how, self, other))
 
-    def __add__(self, other): return self._with(other, lambda a, b: a + b)
-    def __sub__(self, other): return self._with(other, lambda a, b: a - b)
+    def __add__(self, other): return self._with(other, operator.add)
+    def __sub__(self, other): return self._with(other, operator.sub)
     def __rsub__(self, other): return self._with(other, lambda a, b: b - a)
     def __mul__(self, other): return self._with(other, lambda a, b: a * b)
     def __truediv__(self, other): return self._with(other, lambda a, b: a / b)
@@ -506,7 +507,8 @@ def fold(entries, below, own, ask):
             shared, under = False, below.styled
         parent = below.values[at] if shared else under
         taken = below.taken[at] if shared else 0
-        got = ask(entry, parent, own - under, own, taken)
+        delta = NO_SIDES if own is under else own - under
+        got = ask(entry, parent, delta, own, taken)
         ids.append(serial)
         counts.append(taken if got is None else taken + 1)
         if got is not None:
@@ -553,7 +555,9 @@ def space(entry, parent, delta, own, depth, kind='view'):
     """One layer's answer for a view, widget, group or explicitly selected drawing."""
     how = entry[0]
     if how == 'add':
-        return None if kind in MARKS else own + entry[1]
+        if kind in MARKS:
+            return None
+        return entry[1] if own is NO_SIDES else own + entry[1]
     if how == 'stops':
         stops, level = entry[1], entry[2]
         at = depth
@@ -704,10 +708,27 @@ def position_context(context, name):
 
 def perimeter():
     """Start a measured layout. Its labels and placed cells share the same four sides."""
+    if not NOW[0].spaces:
+        return NO_SIDES
     ran = running()
-    if ran is not None and ran[1] is not None:
-        ran[1].allocating = True
+    if ran is not None and ran[1] is not None and ran[1].perimeters is None:
+        ran[1].perimeters = {}
     return placement(NOW[0])
+
+
+def _margin_at(above, spaces, gap, depth):
+    """Rows share a path for this draw. Positioned cells and sibling spacing start at different gaps."""
+    outer = above.trail if above is not None else NO_TRAIL
+    if above is not None and above.perimeters is not None and above.context.spaces is spaces:
+        levels = above.perimeters.get(gap)
+        if levels is None:
+            levels = above.perimeters[gap] = []
+        while len(levels) <= depth:
+            levels.append(fold(spaces, levels[-1] if levels else outer, gap, space))
+        return levels[depth]
+    for _ in range(depth):
+        outer = fold(spaces, outer, gap, space)
+    return fold(spaces, outer, gap, space)
 
 
 def placement(context):
@@ -717,16 +738,13 @@ def placement(context):
         return NO_SIDES
     ran = running()
     above = ran[1] if ran else None
-    inherited = 0 if above is None or above.allocating else len(above.context.spaces)
+    inherited = 0 if above is None or above.perimeters is not None else len(above.context.spaces)
     if inherited == len(spaces):
         return NO_SIDES
     made = context.fixed_margin
     if made is None:
-        outer = above.trail if above is not None else NO_TRAIL
         depth = getattr(ran[0].owner.imgui.core, '_margin_depth', None) if ran else None
-        for _ in range(depth() if depth else 0):
-            outer = fold(spaces, outer, NO_SIDES, space)
-        made = fold(spaces, outer, NO_SIDES, space)
+        made = _margin_at(above, spaces, NO_SIDES, depth() if depth else 0)
     # Compare at the same depth. A change of stop alone creates no new origin.
     return made.styled - made.values[inherited - 1] if inherited else made.styled
 
@@ -1473,7 +1491,7 @@ def recorder(base):
         running = False     # its body is running
         before = None       # the context in force as its run began
         trail = NO_TRAIL    # its margin, for the views and items in it
-        allocating = False  # this body requested a fresh perimeter for its rows
+        perimeters = None   # measured layout, by written gap and group depth for this run
         spacing = NO_SIDES  # the margin as written of the items of its body
         opened = ()         # the blocks open in the run that is drawing, each with what it changed
 
@@ -1541,9 +1559,7 @@ def recorder(base):
                 else:
                     saved = styles.gaps.get(node, (NO_SIDES, 0))
                     gap, depth = (saved, 0) if len(saved) == 4 else saved
-                    for _ in range(depth):
-                        around = fold(spaces, around, gap, space)
-                    self.trail = fold(spaces, around, gap, space)
+                    self.trail = _margin_at(above, spaces, gap, depth)
                     self.spacing = halves(owner.imgui)
                 items = self.inner(context)
                 margin = items if context.fixed_margin is not None else told(self.trail)
@@ -1661,7 +1677,7 @@ def recorder(base):
                     RUNNING.pop()
                 switch(self.before)
                 self.before = None
-                self.allocating = False
+                self.perimeters = None
 
         def end(self):
             # (A body that raised ends here, with no `end_view`.)

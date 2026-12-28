@@ -420,10 +420,10 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Color and styling
 
-- **2026-12-28** — Offer `draw_any_nested` alongside `draw_any` so a left
-  margin can follow each open collection. Keep the existing single
-  layout in `draw_any`. This extends the measured layout decision below
-  without changing the spacing of ordinary wrappers.
+- **2026-12-28** — Make nested layout the default for `draw_any` once it
+  preserves the existing editors and matches their performance. A left
+  margin follows each open collection. This supersedes the earlier
+  December 28 decision to reserve nesting for `draw_any_nested`.
 
 - **2026-12-28** — Move a run of content once per margin layer. An
   explicitly positioned child shares its parent's local coordinates.

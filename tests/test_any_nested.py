@@ -1,4 +1,4 @@
-"""Exercise the alternate dispatcher through the same public calls as an app."""
+"""Collections preserve their hierarchy through the public dispatchers."""
 from editor_host import Host
 
 from meltygui import style
@@ -16,7 +16,7 @@ def test_branch_inset_moves_the_click_and_reverses():
 
     def app(offset):
         with style(margin=[0, (12, 0, 0, 0), (offset, 0, 0, 0), (8, 0, 0, 0)]):
-            return draw_any_nested(data, tree=tree, expand=4, left=0, top=0, width=480, height=200)
+            return draw_any(data, tree=tree, expand=4, left=0, top=0, width=480, height=200)
 
     host = Host(app, offset=0)
     try:
@@ -42,7 +42,7 @@ def test_branch_inset_moves_the_click_and_reverses():
         host.close()
 
 
-def test_only_nested_layout_compounds_the_last_stop():
+def test_default_and_explicit_nested_layout_compound_the_last_stop():
     """Keep the same relative steps with any base padding or value column."""
     data = {'root': False, 'Child': {'middle': False, 'Child': {'inner': False}}, 'end': False}
 
@@ -57,8 +57,58 @@ def test_only_nested_layout_compounds_the_last_stop():
                            for x, y in [host.cache.graph.origin(n)])
         xs = [x for _, x in positions]
         assert len(xs) == 8
-        assert xs[:4] == [xs[0]] * 4
-        assert xs[4:] == [xs[4], xs[4] + 6, xs[4] + 12, xs[4]]
+        for root, middle, inner, end in (xs[:4], xs[4:]):
+            assert (middle - root, inner - middle, end - root) == (6, 6, 0)
+    finally:
+        host.close()
+
+
+def test_class_keeps_its_wrapped_height_and_nested_rows():
+    """A different height is fine as long as both values fit without filling the window."""
+    class Settings:
+        enabled = True
+        options = (False,)
+
+    def app():
+        with style(margin=[5, (6, 0, 0, 0)]):
+            return draw_any(Settings, expand=2, left=0, top=0, width=340)
+
+    host = Host(app)
+    try:
+        host.frame()
+        cache = host.cache
+        root, = cache.root_ids
+        height = cache.graph.rect(root)[3]
+        first, second = sorted((y, x) for n, (_, _, fn) in cache.records.items() if fn.__name__ == 'draw_bool'
+                               for x, y in [cache.graph.origin(n)])
+        assert second[1] == first[1] + 6
+        assert second[0] + 8 <= cache.graph.origin(root)[1] + height < host.io.display_size[1]
+    finally:
+        host.close()
+
+
+def test_margin_rule_is_fresh_when_a_tree_changes_its_style():
+    """Any initial inset works. Resolve each level against its parent on the current draw."""
+    data = {'Outer': False, 'Nest': {'Inner': True}, 'Last': False}
+    step = 3
+
+    def margin(parent, delta):
+        return parent + delta + (step, 0, 0, 0)
+
+    def app():
+        with style(margin=margin):
+            return draw_any(data, expand=2, width=460, height=200, left=0, top=0)
+
+    host = Host(app)
+    try:
+        for step in (3, 8, 3):
+            host.frame()
+            host.frame()
+            positions = sorted((y, x) for n, (_, _, fn) in host.cache.records.items() if fn.__name__ == 'draw_bool'
+                               for x, y in [host.cache.graph.origin(n)])
+            (_, outer), (_, inner), (_, last) = positions
+            assert outer == last
+            assert inner - outer == step * 3
     finally:
         host.close()
 
@@ -69,7 +119,7 @@ def test_wrapped_tree_keeps_the_editor_inside_its_width_limit():
 
     def app():
         with style(margin=[5, (6, 0, 0, 0)]):
-            return draw_any_nested(data, expand=2, left=0, top=0, width=None, height=None,
+            return draw_any(data, expand=2, left=0, top=0, width=None, height=None,
                                    min_width=210, max_width=300, min_height=90)
 
     host = Host(app)
@@ -88,6 +138,28 @@ def test_wrapped_tree_keeps_the_editor_inside_its_width_limit():
         host.close()
 
 
+def test_deeper_top_stop_cannot_lay_a_field_over_its_sibling():
+    """Any non-overlapping row placement works if each toggle edits its own value."""
+    data = {'head': {'child': False}, 'tail': True}
+
+    def app():
+        with style(margin=[0, (6, 0, 0, 0), (6, ROW, 0, 0)]):
+            return draw_any(data, expand=2, left=0, top=0, width=360, height=150)
+
+    host = Host(app)
+    try:
+        child = host.field('draw_bool', 'head', 'child')
+        tail = host.field('draw_bool', 'tail')
+        graph = host.cache.graph
+        x, y = graph.origin(child)
+        assert y + graph.rect(child)[3] <= graph.origin(tail)[1]
+        host.click(x + 8, y + 6)
+        host.frame()
+        assert data == {'head': {'child': True}, 'tail': True}
+    finally:
+        host.close()
+
+
 def test_scrolling_retains_the_margins_of_ancestors_and_edits_the_visible_item():
     """A different overscan or row cache is fine. Only the pointed-at value changes."""
     values = [False] * 10000
@@ -95,7 +167,7 @@ def test_scrolling_retains_the_margins_of_ancestors_and_edits_the_visible_item()
 
     def app():
         with style(margin=[0, (6, 0, 0, 0)]):
-            return draw_any_nested(data, expand=3, left=0, top=0, width=480, height=160)
+            return draw_any(data, expand=3, left=0, top=0, width=480, height=160)
 
     host = Host(app)
     try:

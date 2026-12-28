@@ -29,8 +29,7 @@ def draw_any(input_value=None, *, name: str = ..., key: str | int | tuple | None
 
 
 def draw_any_nested(input_value=None, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., on_scroll: Callable[[float], bool] | None = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ..., **arguments) -> tuple:
-    """Like draw_any, with a layout scope for each collection's children.
-    For example, margin=[5, (6, 0, 0, 0)] adds six pixels on the left at each level."""
+    """Draw the same nested layout as draw_any, preserving earlier collection state."""
 
 
 def draw_bool(input_value: bool = ..., editable=True, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., on_scroll: Callable[[float], bool] | None = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
