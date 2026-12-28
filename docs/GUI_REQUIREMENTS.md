@@ -92,6 +92,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-27** — Inspect and `derivatives()` include booleans and
+  strings. Edit a switch or text directly through its owner, including
+  source-defined settings such as `Toggles.developer_mode` and
+  `Toggles.HDR.output`. Use the existing Boolean and string controls.
+  This supersedes the numeric-only restriction on editable inputs.
+  Only numbers participate in the arithmetic solver.
 - **2026-12-27** — Editing a source-defined class constant through Inspect
   writes through [Source](NATIVE_EDITOR.md#what-gets-written) to its
   defining file and updates the live class. For example, dragging

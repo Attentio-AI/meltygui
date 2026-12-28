@@ -1,4 +1,4 @@
-"""Numeric Source references and editable selections. See docs/SOURCE_BINDINGS.md."""
+"""Scalar Source references and editable selections. See docs/SOURCE_BINDINGS.md."""
 import math
 import sys
 from bisect import bisect_left
@@ -18,6 +18,21 @@ from meltygui.model.source_expression_model import (
 from meltygui.model.source_file_model import File, opened
 from meltygui.model.source_model import Source
 from meltygui.model.tree_model import keys_of, spell
+
+_SCALARS = (int, float, bool, str)
+_VALUES = (*_SCALARS, tuple)
+
+
+def _scalar(value):
+    return value if type(value) in (bool, str) else _number(value)
+
+
+def _target(old, value):
+    if type(old) in (bool, str):
+        if type(value) is not type(old):
+            raise ValueError(f'Expected a {type(old).__name__} value')
+        return value
+    return _number(value)
 
 
 def _number(value):
@@ -73,9 +88,9 @@ def _field(sites, branch, key):
 def _location(branch, key):
     tree = branch.tree
     _, low, high = tree.spot(branch, key)
-    value = _number(branch[key])
+    value = _scalar(branch[key])
     if tree.version != tree.source.head:
-        value = _numeric_text(tree.source.native.slice(low, high))
+        value = _literal_text(tree.source.native.slice(low, high))
     return low, high, value
 
 
@@ -129,7 +144,13 @@ def _arguments(document, version, line, name):
     return found
 
 
-def _numeric_text(token):
+@lru_cache(maxsize=128)
+def _literal_text(token):
+    if token in ('True', 'False'):
+        return token == 'True'
+    if token.lstrip('rRuU').startswith(("'", '"')):
+        # Decode escapes with the same parser that reads named assignments.
+        return _scalar(Source('value = ' + token)['value'])
     if token.startswith(('+', '-')):
         token = token[0] + token[1:].lstrip()
     try:
@@ -141,11 +162,11 @@ def _numeric_text(token):
 
 def literal(owner, start, end, value):
     """Positions use the one-based lines and UTF-8 byte columns of co_positions()."""
-    _number(value)
+    _scalar(value)
     line, low = start
     last, high = end
-    if line < 1 or line != last or not 0 <= low < high:
-        raise ValueError('Expected a single-line numeric range')
+    if line < 1 or low < 0 or end <= start or (last != line and type(value) is not str):
+        raise ValueError('Expected a literal range')
     if isinstance(owner, CodeType):
         if owner.co_filename.startswith('<'):
             raise ValueError('A code object needs a source file')
@@ -159,20 +180,20 @@ def literal(owner, start, end, value):
         file.ready()
         if not file.loaded:
             raise LookupError('Source is still loading')
-    rows = file.native.texts(line - 1, 1)
-    if not rows or high > len(row := rows[0].encode()):
+    rows = file.native.texts(line - 1, last - line + 1)
+    if len(rows) != last - line + 1 or low >= len(first := rows[0].encode()) or high > len(rows[-1].encode()):
         raise ValueError('The literal is outside the document')
-    if (low and row[low-1:low] in b'0123456789_.') or (
-            high < len(row) and row[high:high+1] in b'0123456789_.eEjJ'):
+    if type(value) in (int, float) and ((low and first[low-1:low] in b'0123456789_.') or (
+            high < len(first) and first[high:high+1] in b'0123456789_.eEjJ')):
         raise ValueError('The source location covers only part of a number')
-    token = row[low:high].decode()
-    current = _numeric_text(token)
+    offset = file.native.start(line - 1) + len(first[:low].decode())
+    stop = file.native.start(last - 1) + len(rows[-1].encode()[:high].decode())
+    current = _literal_text(file.native.slice(offset, stop))
     if type(current) is not type(value) or current != value:
         raise ValueError('The literal has changed since the calculation')
-    offset = file.native.start(line - 1) + len(row[:low].decode())
     sites = _sites(file)
     sites.refresh()
-    return sites.bind(offset, offset + len(token), value)
+    return sites.bind(offset, stop, value)
 
 
 def _sites(file):
@@ -286,14 +307,15 @@ class _Sites:
         edits, parts = [], []
         for ref, value in sorted(fields, key=lambda item: item[0].low):
             low, high = ref.low, ref.high
-            current = _numeric_text(self.file.native.slice(low, high))
+            old = self.file.native.slice(low, high)
+            current = _literal_text(old)
             if type(current) is not type(ref._value) or current != ref._value:
                 raise ValueError('The literal changed before the edit')
             if edits:
                 if low < edits[-1][1]:
                     raise ValueError('Overlapping literal edits')
                 parts.append(self.file.native.slice(edits[-1][1], low))
-            text = spell(value)
+            text = spell(value, old)
             # Match the tree's 15-digit float spelling before adding parentheses.
             if type(value) is float:
                 value = float(text)
@@ -372,10 +394,21 @@ class _Tuple:
             if isinstance(part, _Tuple):
                 yield from part._rows(item)
             else:
-                yield part, _number(item)
+                yield part, item
 
     def solve(self, target, optimizer):
-        return _solve_components(self._rows(target), optimizer)
+        direct, numeric = {}, []
+        for part, item in self._rows(target):
+            if isinstance(part, _Observed):
+                continue
+            if type(item) in (bool, str):
+                old = part.value
+                if _target(old, item) != old:
+                    direct[part] = item
+            else:
+                numeric.append((part, _number(item)))
+        direct.update(_solve_components(numeric, optimizer))
+        return direct
 
     @property
     def code(self):
@@ -404,7 +437,7 @@ class _Member:
 def _runtime(entry, value, indices=()):
     if type(value) is tuple:
         return _Tuple(_runtime(entry, part, (*indices, i)) for i, part in enumerate(value))
-    _number(value)
+    _scalar(value)
     return _Member(entry, indices) if indices else entry
 
 
@@ -416,7 +449,7 @@ def _replace(value, indices, new):
 
 
 class _ItemRef:
-    """A number owned by a live dictionary, including normal @save state."""
+    """A value owned by a live dictionary, including normal @save state."""
     definition = None
 
     def ready(self):
@@ -443,7 +476,7 @@ class _ItemRef:
             if value is not self.original:
                 raise ValueError('The dictionary tuple changed')
             return value
-        return _number(value)
+        return _target(self.original, value)
 
     def put(self, value):
         self.owner[self.keys[-1]] = value
@@ -460,7 +493,7 @@ class _ItemRef:
 
 
 def _definition(document, path, value):
-    """Share the same numeric sites as a direct Source edit, including tuple members."""
+    """Share the same literal sites as a direct Source edit, including tuple members."""
     try:
         ref = Source(document, path)
     except LookupError as exc:
@@ -476,7 +509,9 @@ def _definition(document, path, value):
 
     def matches(field, item):
         if not isinstance(field, _Tuple):
-            return type(item) in (int, float)
+            if type(item) in (bool, str):
+                return type(item) is type(field.value)
+            return type(item) in (int, float) and type(field.value) in (int, float)
         return (type(item) is tuple and len(item) == len(field.parts)
                 and all(matches(part, v) for part, v in zip(field.parts, item)))
 
@@ -536,7 +571,7 @@ class _ModuleRef(_ItemRef):
 
 
 class _AttributeRef(_ItemRef):
-    """The state of an omitted view argument or a numeric instance field."""
+    """The state of an omitted view argument or an instance field."""
 
     def __init__(self, owner, name, value):
         self.owner = self.root = owner
@@ -563,8 +598,8 @@ class _ClassRef(_ItemRef):
         self.readers = Readers()
         self.readers.note()
         self.original = self.read()
-        if type(self.original) not in (int, float, tuple):
-            raise ValueError('Expected a numeric class field')
+        if type(self.original) not in _VALUES:
+            raise ValueError('Expected a scalar or tuple class field')
         name = keys[-1]
         self.base = next(base for base in owner.__mro__ if name in vars(base))
         try:
@@ -619,7 +654,7 @@ def _write(values):
     grouped, runtime = {}, {}
     for ref, value in values.items():
         old = ref.value
-        if _number(value) != old or type(value) is not type(old):
+        if _target(old, value) != old or type(value) is not type(old):
             if isinstance(ref, (_Member, _ItemRef)):
                 entry, indices = (ref.entry, ref.indices) if isinstance(ref, _Member) else (ref, ())
                 if not entry.ready():
@@ -647,7 +682,7 @@ class Bindings(Mapping):
 
     def __init__(self, fields, *, optimizer=Deepest):
         if not all(isinstance(v, (_Literal, _ItemRef, _Member, _Tuple, Expression, _Observed)) for v in fields.values()):
-            raise TypeError('Each field must be a Source number, tuple or Expression')
+            raise TypeError('Each field must be a Source scalar, tuple or Expression')
         object.__setattr__(self, '_fields', fields.copy())
         object.__setattr__(self, '_optimizer', optimizer)
         object.__setattr__(self, '_revisions', {})

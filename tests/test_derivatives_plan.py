@@ -117,7 +117,35 @@ def test_chain_across_files_and_keyword_order(tmp_path):
     assert 'côté = 40.0' in (tmp_path / 'app.py').read_text()
 
 
-def test_omitted_inputs_use_numeric_defaults_only(tmp_path):
+def test_string_and_bool_arguments_locals_and_defaults(tmp_path):
+    path = tmp_path / 'labels.py'
+    app = scene(path, """
+        def entry(label, active=True, *, note=''):
+            copy = label
+            enabled = False
+            suffix = '!'
+            return derivatives()
+
+        def app():
+            return entry("old"), entry('old', False, note="old")
+    """)['app']
+    default, explicit = app()
+    assert default.active is True and default.note == ''
+    explicit.copy = "it's snowing"
+    explicit.active = True
+    explicit.note = '雪'
+    default.active = False
+    default.note = 'title'
+    default.enabled = True
+    assert explicit.enabled is True and default.label == 'old'
+    flush()
+    text = path.read_text()
+    assert "active=False, *, note='title'" in text
+    assert 'entry("old"), entry("it\'s snowing", True, note="雪")' in text
+    assert 'enabled = True' in text
+
+
+def test_omitted_inputs_use_literal_defaults(tmp_path):
     path = tmp_path / 'defaults.py'
     calls = scene(path, """
         def measure(amount=2.0, /, *, gain=-3.0):
@@ -602,7 +630,7 @@ def test_nested_unpacking_and_unparenthesized_tuples(tmp_path):
     assert path.read_text() == before.replace('((1, 2), (3, 4))', '((5, 2), (3, 8))')
 
 
-def test_held_tuple_follows_its_name_and_skips_unsupported_siblings(tmp_path):
+def test_held_tuple_follows_its_name_beside_a_string_tuple(tmp_path):
     path = tmp_path / 'moving_colors.py'
     app = scene(path, """
         def app():
@@ -612,7 +640,7 @@ def test_held_tuple_follows_its_name_and_skips_unsupported_siblings(tmp_path):
             return derivatives()
     """)['app']
     fields = app()
-    assert dict(fields) == {'ink': (.5, .5, .5), 'empty': ()}
+    assert dict(fields) == {'ink': (.5, .5, .5), 'label': ('green', .5), 'empty': ()}
     doc = Source(path).file
     moved = doc.text.replace('ink =', 'sky = (.5, .5, .5)\n    ink =')
     doc.text = moved

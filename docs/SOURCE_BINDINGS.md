@@ -22,9 +22,23 @@ Run `.venv/bin/python examples/derivatives_plan.py` to try this on a disposable 
 
 Inside a view, use `draw_any(derivatives())` from `meltygui.rust`. The rows for `scale` and `some_value` edit the same literal. The view keeps those bindings during a drag. Existing Python locals keep their values until the edited code runs.
 
-An omitted numeric argument can be edited at its literal default in the function signature. A supplied argument takes precedence even when it has the same value. An input taken from saved view state has no default to edit through this mapping.
+An omitted scalar argument can be edited at its literal default in the function signature. A supplied argument takes precedence even when it has the same value. An input taken from saved view state has no default to edit through this mapping.
 
 The nearest scope keeps the short name. If both the inspected function and its caller `editor_window` use `some_input`, use `source.some_input` for the local and `source["editor_window.some_input"]` for the caller. Only caller names used by the calculation appear.
+
+### Booleans and strings
+
+Use `fields.enabled = False` or `fields.label = "Open"` to edit a
+Boolean or a string. The popup uses the same controls as `draw_bool`
+and `draw_str`. Inspect can follow a switch or a string comparison in
+the drawing’s executed conditions. A label can come directly from an
+`add_text` argument or from a field used inside an f-string. Inspect
+keeps the original formatting expression.
+
+These are direct assignments. They keep their Python type, and Source
+quotes and escapes the text. In a mixed tuple, strings and booleans
+are edited directly while numeric components can still be fitted.
+Changing a condition can change the drawing on the next run.
 
 ### Tuples and colors
 
@@ -40,7 +54,7 @@ def design():
 
 `fields = design()` returns the same editable mapping. `fields.point = (120, 210)` edits both coordinates in one splice, and `fields.x = 150` edits the first. `draw_any(fields)` uses the normal tuple rows and the HDR picker for numeric RGB and RGBA tuples containing a float.
 
-Tuples can nest, pass through calls and dictionary entries, and contain scalar calculations. Use constant integer indices, including negative ones, or unpack a tuple into names. A replacement needs the same shape and finite numeric leaves. A live dictionary receives a replacement tuple at its original key.
+Tuples can nest, pass through calls and dictionary entries, and contain scalar calculations. Use constant integer indices, including negative ones, or unpack a tuple into names. A replacement needs the same shape and matching leaf types. Numbers must be finite. A live dictionary receives a replacement tuple at its original key.
 
 Each component has its own inputs. An edit of several components sharing inputs fits the requested values together, including any channels left unchanged. For example, `fields.gray = (1., 0., 0.)` writes a gain of one third and leaves the three uses of `gain` intact. Read the tuple back to see the achieved result. Nonlinear fits use a bounded search and may find only a local approximation.
 
@@ -65,7 +79,7 @@ With `left, right = app()`, setting `right.gain = 0.6` edits the literal under `
 
 A plain dictionary supplied as runtime state, such as `mixer(Mixer.levels)` with an `@save` class, receives the change in place. Its usual persistence policy applies. Discovery follows constant string and integer keys through nested dictionaries and aliases. It skips custom lookups and dynamic keys. A missing input can leave other arguments editable.
 
-A read such as `size = Theme.Editor.width` can expose both `size` and `Theme.Editor.width`. Editing either writes the numeric definition through `Source` and updates the live class. This works without a decorator. Inherited values follow the class that defines them. A replacement class with the same value cannot take over an existing edit. Editing the live class with `draw_any(Theme)` still follows its [save policy](APPS.md#where-state-lives).
+A read such as `size = Theme.Editor.width` can expose both `size` and `Theme.Editor.width`. Editing either writes the definition through `Source` and updates the live class. This works without a decorator. Inherited values follow the class that defines them. A replacement class with the same value cannot take over an existing edit. Editing the live class with `draw_any(Theme)` still follows its [save policy](APPS.md#where-state-lives).
 
 A standalone `derivatives()` call follows straight-line arithmetic, numeric module values, tuples and direct calls in Python bytecode, including the built-in `min` and `max`. Without a recording it cannot recover a class owner across a completed helper call or a potentially mutating write. It omits that earlier setting while keeping fresh reads and independent inputs. It can also omit calculations after a branch. While a file loads, some or all rows can be absent.
 
@@ -90,7 +104,7 @@ tries individual inputs first, then a combined step if needed. A
 measurement without a writable owner remains visible and contributes
 to the calculation. Unsupported native operations can still leave
 parts of an expression unknown. An omitted view value with local
-state can be edited there. Numeric module constants update the defining
+state can be edited there. Scalar module constants update the defining
 file and the live namespace. Two explicit imports of the same number in
 a calculation share one solver input. Reading a class constant through
 an instance follows the class until the instance has its own value.
@@ -124,7 +138,7 @@ print(dict(joint))
 
 The solver evaluates only the arithmetic in each `Expression`. Keep drawing and I/O outside that calculation.
 
-- `Source(document, "color")` binds a numeric field or tuple through the native tree. A tuple of keys follows a path. For example, `Source(document, ("color", 0))` binds red and `Source(document, ("app", "locals", "point", -1))` binds the final coordinate. References expose `.value` and `.code`.
+- `Source(document, "color")` binds a number, Boolean, string or tuple through the native tree. A tuple of keys follows a path. For example, `Source(document, ("color", 0))` binds red and `Source(document, ("app", "locals", "point", -1))` binds the final coordinate. References expose `.value` and `.code`.
 - `Source(code, start, end, value)` binds an inline literal in a code object or document. Each endpoint is a pair of one-based line and zero-based UTF-8 byte column. The end is exclusive. For `gain = 0.5` on line 1, use `Source(document, (1, 7), (1, 10), 0.5)`. Include the sign when binding a negative number.
 - `Expression(function, **inputs)` binds named references or nested expressions. The calculation must be pure. The small scalar evaluator supports addition, subtraction, multiplication, division and powers with variable exponents. For a positive base it differentiates both operands. An undefined real slope is reported as NaN. `width(gain=1.0)` tries an input without writing. `width.gradient` gives the partials by immediate argument. `width.evaluate({scale: 200.0, gain: 0.5})` returns the value and gradient by distinct origin.
 - `Source(fields)` exposes values by key and attribute. Use item access for keys such as `items` that name mapping methods. Aliases share the original literal. A direct edit changes only that literal.
@@ -136,6 +150,6 @@ Candidate evaluations run in memory. When a step crosses the target, the solver 
 
 A successful solve prepares the changes for every affected document and uses one splice per changed document. A shared input has one gradient and one written location. The file worker handles persistence. There is no cross-file disk transaction. The next execution of the edited Python sees the new inputs. Already running Python locals keep their values.
 
-A named numeric reference follows its Source path when statements or keys move. A missing key or a changed number invalidates it. An Inspector calculation also depends on its calls and operators. After an outside edit, call `derivatives()` again before assigning a result. A view doing this as it draws already gets the new mapping. If an operand or repeated call no longer matches, the affected calculation can disappear until the edited Python runs.
+A named reference follows its Source path when statements or keys move. A missing key or a changed literal invalidates it. An Inspector calculation also depends on its calls and operators. After an outside edit, call `derivatives()` again before assigning a result. A view doing this as it draws already gets the new mapping. If an operand or repeated call no longer matches, the affected calculation can disappear until the edited Python runs.
 
-Use positions from the current document and keep the resulting references. An edit before a bound literal shifts its location. An outside edit touching the literal invalidates it. Bind again after such an edit. A range checks the expected numeric type and value. The caller supplies the correct document and location when two numbers are identical. Create bindings once the document is available.
+Use positions from the current document and keep the resulting references. An edit before a bound literal shifts its location. An outside edit touching the literal invalidates it. Bind again after such an edit. A range checks the expected literal type and value. The caller supplies the correct document and location when two numbers are identical. Create bindings once the document is available.

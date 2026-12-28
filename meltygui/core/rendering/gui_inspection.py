@@ -69,6 +69,7 @@ class Inspection:
         if picking and target is not None:
             # From the next run on, record the selected call chain: its path here and the live callers above.
             codes = [target] if isinstance(target, CodeType) else [code for code, _ in target[0][1]]
+            self.recording.view = codes[-1]
             if not isinstance(target, CodeType):
                 self.recording.site = target[0][1][0]
                 self.recording.parameters = _parameters(target[0][0])

@@ -23,6 +23,7 @@ from types import (
 )
 
 from meltygui.core.runtime import dispatch
+from meltygui.model.source_binding_model import _SCALARS, _VALUES
 
 MISSING = object()
 _NUMBER = (int, float)
@@ -69,7 +70,7 @@ class _Partial(Origin):
     def __init__(self, operands):
         super().__init__(MISSING)
         self.operands = tuple(arg for arg in operands if arg is not None and
-                              (type(arg.value) in _NUMBER or type(arg) is _Partial))
+                              (type(arg.value) in _SCALARS or type(arg) is _Partial))
 
 
 class Pack(Origin):
@@ -147,7 +148,7 @@ class Arg(Live):
 
 class Trace:
     """One running frame: its shadow operand stack and the origin of each local."""
-    __slots__ = ('call', 'caller', 'code', 'direct', 'done', 'frame', 'fresh', 'globals', 'handlers',
+    __slots__ = ('call', 'caller', 'code', 'conditions', 'direct', 'done', 'frame', 'fresh', 'globals', 'handlers',
                  'kw', 'labels', 'loop', 'names', 'pending', 'recording', 'result', 'stack', 'table', 'values')
 
     def __init__(self, recording, frame, code):
@@ -157,6 +158,7 @@ class Trace:
         self.globals = frame.f_globals
         self.loop = None
         self.stack, self.names, self.labels = [], {}, {}
+        self.conditions = {}
         self.call, self.kw, self.pending = None, (), []
         self.result, self.done, self.caller, self.direct = None, False, None, False
 
@@ -197,7 +199,7 @@ def _folded(code, positions, value, indices=()):
     for i, item in enumerate(value):
         if type(item) is tuple:
             parts.append(_folded(code, positions, item, (*indices, i)))
-        elif type(item) in _NUMBER:
+        elif type(item) in _SCALARS:
             parts.append(Site(code, positions, item, (*indices, i)))
         else:
             parts.append(Live(item))
@@ -206,7 +208,8 @@ def _folded(code, positions, value, indices=()):
 
 def _load_const(self, t, inst):
     value, p = inst.argval, inst.positions
-    if type(value) in _NUMBER and p.lineno is not None and p.lineno == p.end_lineno and p.col_offset is not None:
+    if (type(value) in _SCALARS and p.lineno is not None and p.col_offset is not None
+            and (p.lineno == p.end_lineno or type(value) is str)):
         t.stack.append(Site(t.code, p, value))
     elif type(value) is tuple and p.lineno is not None and p.col_offset is not None:
         t.stack.append(_folded(t.code, p, value))
@@ -257,7 +260,7 @@ def _load_global(self, t, inst):
         builtins = t.frame.f_builtins
         value = builtins.get(inst.argval, MISSING)
     origin = None if value is MISSING else Live(value)
-    if type(value) in (int, float, tuple) and inst.argval in t.frame.f_globals:
+    if type(value) in _VALUES and inst.argval in t.frame.f_globals:
         owner = t.frame.f_globals
         origin.root, origin.keys, origin.owner = Live(owner), (inst.argval,), owner
         origin.name, origin.namespace = inst.argval, owner
@@ -279,7 +282,7 @@ def _attribute(obj, name):
         return held if _namedtuple(type(held)) else MISSING
     if type(value) is type:
         return value if kind in (type, ModuleType) else MISSING
-    if value is MISSING or type(value) in (int, float, tuple, FunctionType, BuiltinFunctionType):
+    if value is MISSING or type(value) in (*_VALUES, FunctionType, BuiltinFunctionType):
         return value
     if type(type(value)) is not type or getattr_static(type(value), '__get__', MISSING) is not MISSING:
         return MISSING
@@ -316,7 +319,7 @@ def _load_attr(self, t, inst):
                 origin.root, origin.keys = base, key
     elif type(found) is FunctionType:
         origin.bound = not isinstance(base.value, (ModuleType, type))
-    elif type(found) in (type, int, float, tuple) and type(base.value) is type:
+    elif type(found) in (type, *_VALUES) and type(base.value) is type:
         # Preserve the class path through aliases. The last receiver owns the edit.
         if type(base.owner) is type:
             origin.root, origin.keys = base.root, (*base.keys, inst.argval)
@@ -324,11 +327,11 @@ def _load_attr(self, t, inst):
             origin.root, origin.keys = base, (inst.argval,)
         origin.owner, origin.original = base.value, found
         origin.namespace = t.frame.f_globals
-    elif type(found) in (int, float, tuple) and type(base.value) is ModuleType:
+    elif type(found) in _VALUES and type(base.value) is ModuleType:
         namespace = vars(base.value)
         origin.root, origin.keys, origin.owner = Live(namespace), (inst.argval,), namespace
         origin.name, origin.namespace = inst.argval, namespace
-    elif type(found) in (int, float, tuple):
+    elif type(found) in _VALUES:
         owner = _attribute_owner(base.value, inst.argval)
         if owner is not None:
             origin.root, origin.keys, origin.owner = Live(owner), (inst.argval,), owner
@@ -509,6 +512,35 @@ def _call_kw(self, t, inst):
     _call(self, t, inst, names.value if names is not None and type(names.value) is tuple else ())
 
 
+def _compare(self, t, inst):
+    # The interpreter decides the comparison. Keep text and switches without repeating it.
+    right, left = t.pop(), t.pop()
+    if ((left is not None and type(left.value) in (bool, str))
+            or (right is not None and type(right.value) in (bool, str))):
+        t.stack.append(_Partial((left, right)))
+    else:
+        t.stack.append(None)
+
+
+def _formatted(self, t, inst):
+    if inst.opname == 'FORMAT_WITH_SPEC' or (inst.opname == 'FORMAT_VALUE' and inst.arg & 4):
+        t.pop()
+    t.stack.append(_Partial((t.pop(),)))
+
+
+def _build_string(self, t, inst):
+    # The literal pieces are fragments of the f-string, not standalone quoted tokens.
+    t.stack.append(_Partial(arg for arg in t.take(inst.arg) if type(arg) is _Partial))
+
+
+def _condition(self, t, inst):
+    condition = t.pop()
+    parts = condition.operands if type(condition) is _Partial else (condition,)
+    choices = tuple(p for p in parts if p is not None and type(p.value) in (bool, str))
+    if choices:
+        t.conditions[inst.offset] = choices
+
+
 def _for_iter(self, t, inst):
     t.pending.append(('iter', t.table[inst.offset][2]))
 
@@ -533,21 +565,23 @@ _OPS = {
     'COPY': _copy, 'SWAP': _swap, 'KW_NAMES': _kw_names, 'CALL': _call, 'CALL_KW': _call_kw,
     'FOR_ITER': _for_iter, 'RETURN_VALUE': _return_value, 'RETURN_CONST': _return_const,
     'MAP_ADD': _map_add, 'CALL_FUNCTION_EX': _call_ex, 'DICT_MERGE': _merge, 'DICT_UPDATE': _merge,
+    'COMPARE_OP': _compare, 'IS_OP': _compare, 'CONTAINS_OP': _compare,
+    'POP_JUMP_IF_TRUE': _condition, 'POP_JUMP_IF_FALSE': _condition,
+    'UNARY_NOT': _formatted, 'FORMAT_VALUE': _formatted, 'FORMAT_SIMPLE': _formatted,
+    'FORMAT_WITH_SPEC': _formatted, 'BUILD_STRING': _build_string,
 }
 # Exact (pops, pushes) of opcodes that carry no origin. A callable takes the argument.
 _EFFECTS = {
     'RESUME': (0, 0), 'NOP': (0, 0), 'EXTENDED_ARG': (0, 0), 'MAKE_CELL': (0, 0), 'COPY_FREE_VARS': (0, 0),
     'JUMP_FORWARD': (0, 0), 'JUMP_BACKWARD': (0, 0), 'JUMP_BACKWARD_NO_INTERRUPT': (0, 0),
     'PUSH_NULL': (0, 1), 'POP_TOP': (1, 0), 'END_FOR': (2, 0), 'GET_ITER': (1, 1), 'GET_LEN': (0, 1),
-    'UNARY_NOT': (1, 1), 'UNARY_INVERT': (1, 1), 'TO_BOOL': (1, 1), 'COMPARE_OP': (2, 1), 'IS_OP': (2, 1),
-    'CONTAINS_OP': (2, 1), 'POP_JUMP_IF_TRUE': (1, 0), 'POP_JUMP_IF_FALSE': (1, 0), 'POP_JUMP_IF_NONE': (1, 0),
+    'UNARY_INVERT': (1, 1), 'TO_BOOL': (0, 0), 'POP_JUMP_IF_NONE': (1, 0),
     'POP_JUMP_IF_NOT_NONE': (1, 0), 'BINARY_SLICE': (3, 1), 'STORE_SLICE': (4, 0), 'DELETE_SUBSCR': (2, 0),
     'STORE_ATTR': (2, 0), 'DELETE_ATTR': (1, 0), 'STORE_GLOBAL': (1, 0), 'LIST_APPEND': (1, 0), 'SET_ADD': (1, 0),
     'LIST_EXTEND': (1, 0), 'SET_UPDATE': (1, 0),
     'LIST_TO_TUPLE': (1, 1), 'CALL_INTRINSIC_1': (1, 1), 'CALL_INTRINSIC_2': (2, 1), 'BEFORE_WITH': (1, 2),
-    'LOAD_BUILD_CLASS': (0, 1), 'FORMAT_SIMPLE': (1, 1), 'CONVERT_VALUE': (1, 1), 'FORMAT_WITH_SPEC': (2, 1),
-    'BUILD_LIST': lambda n: (n, 1), 'BUILD_SET': lambda n: (n, 1), 'BUILD_STRING': lambda n: (n, 1),
-    'BUILD_SLICE': lambda n: (n, 1), 'FORMAT_VALUE': lambda flags: (2 if flags & 4 else 1, 1),
+    'LOAD_BUILD_CLASS': (0, 1), 'CONVERT_VALUE': (0, 0),
+    'BUILD_LIST': lambda n: (n, 1), 'BUILD_SET': lambda n: (n, 1), 'BUILD_SLICE': lambda n: (n, 1),
     'UNPACK_EX': lambda n: (1, (n & 0xff) + (n >> 8) + 1),
     'MAKE_FUNCTION': (lambda flags: (1 + flags.bit_count(), 1)) if sys.version_info < (3, 13) else (1, 1),
     'SET_FUNCTION_ATTRIBUTE': (2, 1),
@@ -711,7 +745,7 @@ class _Loop:
                 return False
         elif self.t.code is not self.t.recording.site[0] or self.draw[-1][1].offset != self.t.recording.site[1]:
             return False
-        return all(type(v) in _NUMBER or type(v) is BuiltinFunctionType and v in MATH
+        return all(type(v) in _SCALARS or type(v) is BuiltinFunctionType and v in MATH
                    for v in self.globals.values())
 
     def checkpoint(self):
@@ -756,6 +790,7 @@ class _Loop:
                 for _, inst, _ in self.draw:
                     t.recording.instruction(row, inst.offset)
                 t.call = row.call
+                t.conditions.update(row.conditions)
             t.names.update(row.names)
             t.values = None
             self.shown = True
@@ -820,7 +855,7 @@ class Recording:
         self.watching, self.helpers = set(), set()
         self.parameters = ()
         self.objects = {}  # Hold fresh objects until the next outermost call.
-        self.thread = self.site = self.paused = None
+        self.thread = self.site = self.view = self.paused = None
         self.events = 0
 
     def arm(self, codes):

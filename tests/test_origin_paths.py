@@ -774,6 +774,125 @@ def app():
     assert path.read_text() == 'PAD = 6.0\n'
 
 
+@pytest.mark.parametrize('recorded', [False, True])
+def test_switches_and_text_across_owners(tmp_path, monkeypatch, recorded):
+    from test_app_save import module
+
+    mod, path = module(tmp_path, monkeypatch, """from meltygui.model.derivatives_model import derivatives
+MODE = "auto"
+class Settings:
+    class Editor:
+        enabled = False
+        label = ''
+        other = False
+def app():
+    active = Settings.Editor.enabled
+    caption = Settings.Editor.label
+    mode = MODE
+    flag = data['active']
+    name = data['title']
+    return derivatives()
+""")
+    mod.data = {'active': False, 'title': ''}
+    fields = _capture(mod.app) if recorded else mod.app()
+    assert fields.active is False and fields.caption == fields.name == ''
+    fields.active = True
+    fields.caption = '雪 "label"'
+    fields.mode = 'manual'
+    fields.flag = True
+    fields.name = 'live'
+    assert mod.data == {'active': True, 'title': 'live'}
+    assert fields['Settings.Editor.enabled'] is True and mod.MODE == 'manual'
+    assert mod.Settings.Editor.label == fields.caption
+    flush()
+    again = run_path(str(path))
+    assert again['MODE'] == 'manual'
+    editor = again['Settings'].Editor
+    assert editor.enabled is True and editor.other is False and editor.label == '雪 "label"'
+    assert 'live' not in path.read_text()
+
+
+def test_switch_and_text_in_drawing_conditions_and_direct_calls(tmp_path, monkeypatch):
+    from test_app_save import module
+
+    mod, path = module(tmp_path, monkeypatch, """from meltygui import gui, imgui
+class Settings:
+    visible = True
+    mode = 'simple'
+    unused = False
+
+@gui(width=570, height=370)
+def app():
+    if Settings.visible and Settings.mode == 'simple':
+        imgui.get_window_draw_list().add_text(10., 10., (.9, .7, .2), 'Open')
+""")
+    _ = Source(path).tree
+    host = Host(mod.app)
+    try:
+        fields = inspect(host, 'app', 15, 17)
+        assert fields.visible is True and fields.mode == 'simple' and fields.text == 'Open'
+        assert 'unused' not in fields
+        assert nodes(host.cache, 'draw_bool') and nodes(host.cache, 'draw_str')
+        fields.text = "L'été"
+        fields.visible = False
+        flush()
+        assert mod.Settings.visible is False and '"L\'été"' in path.read_text()
+        assert run_path(str(path))['Settings'].visible is False
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('view, argument', [('draw_button', '"Apply"'), ('draw_str', '"Apply"'), ('draw_bool', 'False')])
+@pytest.mark.parametrize('floating', [False, True])
+def test_switch_and_text_on_control_background(tmp_path, view, argument, floating):
+    path = tmp_path / 'ui.py'
+    app = scene(path, f"""
+        from meltygui import gui
+        from meltygui.rust import {view}
+        @gui(width=550, height=320)
+        def app():
+            {view}({argument}, width=150, height=36, melty_window=floating)
+    """, floating=floating)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, view, 4, 8)
+        assert host.cache.inspection.drawing.target[0][0] == 'add_rect_filled'
+        assert fields.input_value == (False if view == 'draw_bool' else 'Apply')
+        fields.input_value = True if view == 'draw_bool' else 'Save'
+        flush()
+        changed_arg = 'True' if view == 'draw_bool' else '"Save"'
+        assert f'{view}({changed_arg}, width=150' in path.read_text()
+    finally:
+        host.close()
+
+
+def test_switch_and_text_inside_formatted_label(tmp_path):
+    path = tmp_path / 'status.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+        class Options:
+            name = "Gain"
+            muted = False
+        @gui(width=500, height=300)
+        def app():
+            imgui.text(f"{Options.name} {not Options.muted}")
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 6, 7)
+        assert fields.name == 'Gain' and fields.muted is False
+        fields.name = 'Volume'
+        fields.muted = True
+        flush()
+        text = path.read_text()
+        assert 'name = "Volume"' in text and 'muted = True' in text
+        assert 'f"{Options.name} {not Options.muted}"' in text
+    finally:
+        host.close()
+
+
 def test_held_inspect_rows_use_source_when_its_first_read_lands(tmp_path, monkeypatch):
     from test_app_save import module
 

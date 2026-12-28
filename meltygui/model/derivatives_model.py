@@ -1,4 +1,4 @@
-"""Prepare ordinary scalar arithmetic once, then bind each live call to Source."""
+"""Bind ordinary Python values and arithmetic to Source at the live call."""
 import dis
 import operator
 import sys
@@ -29,13 +29,15 @@ from meltygui.model.origin_model import (
     recorded,
 )
 from meltygui.model.source_binding_model import (
+    _SCALARS,
+    _VALUES,
     _arguments,
     _AttributeRef,
     _branch,
     _ClassRef,
     _ItemRef,
+    _literal_text,
     _ModuleRef,
-    _numeric_text,
     _runtime,
     _sites,
     _Tuple,
@@ -54,7 +56,7 @@ _MEASURED = object()  # One assignment with a known result, e.g. native text mea
 class _Literal(NamedTuple):
     start: tuple
     end: tuple
-    value: int | float
+    value: int | float | bool | str
 
 
 class _Item(NamedTuple):
@@ -67,7 +69,7 @@ class _Item(NamedTuple):
 
 
 class _Keys(NamedTuple):
-    value: str | tuple
+    value: tuple
     site: tuple
 
 
@@ -85,7 +87,7 @@ def _parts(term):
         return term
     # CPython folds a constant tuple into one instruction. Keep each
     # component distinct even when several use the same numeric constant.
-    return tuple(_Literal((*term.site, i), (), value) if type(value) in (int, float)
+    return tuple(_Literal((*term.site, i), (), value) if type(value) in _SCALARS
                  else _Keys(value, (*term.site, i)) if type(value) is tuple else None
                  for i, value in enumerate(term.value))
 
@@ -262,9 +264,9 @@ def _plan(code, here):
             store(arg[1])
         elif op == 'LOAD_CONST':
             p = inst.positions
-            if type(arg) in (float, int) and p.lineno == p.end_lineno and p.col_offset is not None:
+            if type(arg) in _SCALARS and (p.lineno == p.end_lineno or type(arg) is str) and p.col_offset is not None:
                 stack.append(_Literal((p.lineno, p.col_offset), (p.end_lineno, p.end_col_offset), arg))
-            elif type(arg) in (str, tuple):
+            elif type(arg) is tuple:
                 stack.append(_Keys(arg, (p.lineno, p.col_offset)))
             else:
                 stack.append(None)
@@ -329,7 +331,7 @@ def _plan(code, here):
 
 
 # Match a Source expression to the operations Python actually executed. Only
-# numeric operands of that expression can supply editable offsets.
+# literal operands of that expression can supply editable offsets.
 @lru_cache(maxsize=256)
 def _operands(syntax, text):
     tokens = [t for t in generate_tokens(StringIO(text).readline)
@@ -363,7 +365,7 @@ def _operands(syntax, text):
             first, last = parts[0].start, parts[-1].end
             low = offsets[first[0] - 1] + first[1]
             high = offsets[last[0] - 1] + last[1]
-            value = _numeric_text(text[low:high])
+            value = _literal_text(text[low:high])
             spans[term] = (low, high, value)
             return True
         if term[0] in ('min', 'max') and parts[0].string == term[0]:
@@ -533,12 +535,9 @@ class _Scope:
                 if key == owner.key:
                     continue
                 text = args[key][1]
-                if isinstance(other, _Keys) and isinstance(other.value, str):
-                    if text not in (repr(other.value), dumps(other.value, ensure_ascii=False)):
-                        raise ValueError('The channel changed')
-                elif isinstance(other, (_Item, str)):
+                if isinstance(other, (_Item, str)):
                     _operands(other, text)
-                elif isinstance(other, _Literal) and _numeric_text(text) != other.value:
+                elif isinstance(other, _Literal) and not _same(_literal_text(text), other.value):
                     raise ValueError('The call argument changed')
         return args[owner.key]
 
@@ -672,7 +671,7 @@ class _Scope:
             value = owner.get(key)
             if i < len(keys) - 1:
                 owner = value
-        if type(value) not in (int, float, tuple):
+        if type(value) not in _VALUES:
             return None, None
         if name in self.stores:
             term = self.stores[name]
@@ -744,7 +743,7 @@ class _Scope:
         if name in self.fields:
             return self.fields[name]
         value = self.locals.get(name)
-        if type(value) not in (int, float, tuple):
+        if type(value) not in _VALUES:
             return None
         self.fields[name] = None
         try:
@@ -794,7 +793,7 @@ class _Scope:
             if term not in self.locals and term in self.frame.f_globals:
                 namespace = self.frame.f_globals
                 value = namespace[term]
-                if type(value) in (int, float, tuple):
+                if type(value) in _VALUES:
                     if term not in self.fields:
                         self.fields[term] = _ModuleRef.bind(self.items, namespace, term)
                     return self.fields[term], value
@@ -819,7 +818,7 @@ class _Scope:
                     inputs[key], values[key] = self.bind(item)
                 if inputs[key] is None and type(values[key]) in (int, float) and self.stores.get(key) is _MEASURED:
                     inputs[key] = _Observed(values[key])
-                if inputs[key] is None or isinstance(inputs[key], _Tuple):
+                if inputs[key] is None or type(values[key]) not in (int, float):
                     return None, None
             return Expression(term, **inputs), term.run(values)
         return None, None
@@ -890,7 +889,7 @@ class _Origins:
     def operand(self, origin, label=None):
         """Keep measured numbers in the graph even if their owners cannot take edits."""
         field = self.bind(origin)
-        if field is None and origin is not None and type(origin.value) in (int, float):
+        if field is None and origin is not None and type(origin.value) in _SCALARS:
             field = self.fields[self.key(origin)] = _Observed(origin.value)
         if field is not None and self.extra.get(field) in (None, '@'):
             self.extra[field] = label or origin.name or self.label(origin)
@@ -945,7 +944,7 @@ class _Origins:
 
     @staticmethod
     def element(doc, sites, origin):
-        """One number of a tuple that CPython folded into a single constant."""
+        """One element of a tuple that CPython folded into a single constant."""
         (line, low), (last, high) = origin.start, origin.end
         native = doc.native
         rows = native.texts(line - 1, last - line + 1)
@@ -955,7 +954,7 @@ class _Origins:
         for index in origin.indices:
             a, b = _elements(text)[index]
             start, text = start + a, text[a:b]
-        value = _numeric_text(text)
+        value = _literal_text(text)
         if not _same(value, origin.value):
             raise ValueError('The literal changed')
         return sites.bind(start, start + len(text), value)
@@ -1102,12 +1101,27 @@ def _recorded(trace):
 
     scope = trace
     while scope is not None:
+        if scope.code is trace.recording.view and scope is not trace:
+            # A click on a shared box still belongs to the control whose label it frames.
+            count = scope.code.co_argcount + scope.code.co_kwonlyargcount
+            for name in scope.code.co_varnames[:count]:
+                if type(scope.local(name)) in (bool, str):
+                    origins.bind(scope.origin(name))
+        for choices in scope.conditions.values():
+            for choice in choices:
+                field = origins.bind(choice)
+                if field is not None:
+                    origins.extra.setdefault(field, origins.label(choice))
+        scope = scope.caller
+
+    scope = trace
+    while scope is not None:
         owner = scope.code.co_name
         code, values = scope.code, scope.frame.f_locals
         # In declaration order. The live mapping lists names as they were first read.
         for name in (*code.co_varnames, *code.co_cellvars, *code.co_freevars):
             value = values.get(name)
-            if type(value) not in (int, float, tuple):
+            if type(value) not in _VALUES:
                 continue
             origin = scope.origin(name)
             if origin is None or not _same(origin.value, value):

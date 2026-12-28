@@ -46,6 +46,24 @@ def test_move_away_from_zero(optimizer):
     assert source.width == pytest.approx(100)
 
 
+def test_boolean_and_string_sites_keep_spelling_types_and_offsets():
+    doc = Source('enabled = False\nlabel = "雪"\nitems = (True, "snow", 3.)\n')
+    enabled = Source(doc, 'enabled')
+    label = Source(doc, 'label')
+    items = Source(doc, 'items')
+    fields = Source({'enabled': enabled, 'label': label, 'items': items})
+    fields.enabled = True
+    fields.label = ''
+    assert doc['enabled'] is True and doc['label'] == '' and 'label = ""' in doc.text
+    fields.label = 'λ "ice"\\cold\nline two'
+    fields['items'] = (False, 'rain', 4.)
+    assert Source(doc.text).tree.plain() == dict(fields)
+    assert 'items = (False, "rain", 4.0)' in doc.text
+    for key, value in [('enabled', 1), ('label', False), ('items', (0, 'snow', 2.))]:
+        with pytest.raises(ValueError):
+            fields[key] = value
+
+
 def test_never_bind_a_prefix_of_a_changed_number():
     document = Source('gain = 0.58')
     with pytest.raises(ValueError):

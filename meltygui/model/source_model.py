@@ -125,7 +125,7 @@ class Source(_SourceMapping):
     Source(text, path) keeps a private buffer. Source(path), Source(cls) and
     Source(function) give a Scope on disk. Both support source['gain'] = 0.75
     and expose the same editable keys through source.tree.
-    Source(document, key) binds a numeric field in the native tree.
+    Source(document, key) binds a scalar or tuple field in the native tree.
     Source(code, start, end, value) binds a literal at an execution site.
     Source({name: field, ...}) exposes one editable mapping.
     """
