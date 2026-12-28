@@ -92,6 +92,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-27** — Show all inputs to the inspected drawing and view,
+  including runtime state. Edit live state through the same controls
+  as source values. Keep the owner’s existing persistence rules.
+  This extends the input visibility decision below and supersedes
+  using a source binding, derivative or saved-state entry as a condition
+  for appearing in Inspect. See the [implementation plan](INSPECT_RUNTIME_STATE.md).
+
 - **2026-12-27** — Inspect and `derivatives()` include booleans and
   strings. Edit a switch or text directly through its owner, including
   source-defined settings such as `Toggles.developer_mode` and
