@@ -2,6 +2,7 @@
 from meltygui.view.common.diff_view import Alignment
 from collections.abc import Callable
 from meltygui.view.common.history_view import Changes
+from meltygui.model.hub_model import Chat
 from meltygui.model.directory_model import Directory
 from meltygui.model.display_model import Display
 from meltygui.state.editor_state import EditorState
@@ -10,6 +11,7 @@ from meltygui.model.error_model import Failure
 from meltygui.model.error_model import Frame
 from types import FunctionType
 from meltygui.model.source_history_model import History
+from meltygui import Hub
 from meltygui.view.common.frame_view import Inspection
 from pathlib import Path
 from meltygui.model.source_scope_model import Scope
@@ -34,6 +36,10 @@ def draw_button(input_value: str = ..., *, name: str = ..., key: str | int | tup
     """Return (True, label) on left press. Width fills by default. Use width=None
     to wrap the styled label with padding. Height wraps by default. For a row,
     call imgui.same_line() between buttons."""
+
+
+def draw_chat(input_value: Hub | Chat = None, selected='', query='', browsing=True, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., on_scroll: Callable[[float], bool] | None = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:
+    """Browse a Hub or show a single Chat. Editing an excerpt changes only its in-memory Source."""
 
 
 def draw_class(input_value: type | None = None, expand=1, editable=True, *, name: str = ..., key: str | int | tuple | None = ..., left: float | None = ..., top: float | None = ..., width: float | None = ..., height: float | None = ..., min_width: float = ..., max_width: float = ..., min_height: float = ..., max_height: float = ..., initial: dict = ..., popup: bool = ..., melty_window: bool = ..., os_window: bool = ..., open_requested: bool = ..., on_close: Callable | None = ..., movable: bool = ..., resizable: bool = ..., scroll: bool = ..., on_scroll: Callable[[float], bool] | None = ..., scroll_offset: tuple[float, float] = ..., content_offset: tuple[float, float] = ..., tint: tuple = ..., return_extras: bool = ...) -> tuple:

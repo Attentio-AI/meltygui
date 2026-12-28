@@ -36,6 +36,7 @@ _LAZY_EXPORTS = {
     'columns': ('meltygui.core.rendering.gui_layout_prototype', 'columns'),
     'rows': ('meltygui.core.rendering.gui_layout_prototype', 'rows'),
     'Source': ('meltygui.model.source_model', 'Source'),
+    'Hub': ('meltygui.model.hub_model', 'Hub'),
     'Expression': ('meltygui.model.source_expression_model', 'Expression'),
     'Adam': ('meltygui.model.source_expression_model', 'Adam'),
     'LiveDict': ('meltygui.model.live_dict_model', 'LiveDict'),

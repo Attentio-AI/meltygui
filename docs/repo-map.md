@@ -21,6 +21,7 @@ the frame sequence and [Contributing](../CONTRIBUTING.md) for ownership.
 | Colour and HDR | `hdr_color.py`, `view/common/color_picker_view.py`, `model/display_model.py`, `core/graphics/wayland_color.py` |
 | Tensors and volumes | `core/graphics/tensor_core.py`, `core/graphics/cuda_march_core.py`, `model/tensor_model.py`, `model/cuda_texture_model.py` |
 | Textures | `model/texture_model.py`, `view/common/texture_view.py`, `graphics/` |
+| [Hub chats](HUB.md) | `model/hub_model.py`, `model/hub_live.py`, `model/hub_edits.py`, `view/common/chat_view.py` |
 | Input recording and agent access | `model/input_recording_model.py`, `core/automation/` |
 | Windows and platforms | `core/windowing/`, `core/windowing/backends/`, `core/runtime/native_app.py`, `platforms/ios/` |
 

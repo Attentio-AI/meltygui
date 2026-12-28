@@ -7,6 +7,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
+- **2026-12-28** — Consolidate the Hub experiments in MeltyGUI.
+  Use [Hub](HUB.md) as the entry point for live chats, projects and
+  computers. Show recorded code changes inline as Source objects.
+  This supersedes keeping the six December 20 prototypes separate.
+
 - **2026-12-27** — Build the file browser as a plain `@gui` view.
   Its Favorites sidebar reads the bookmarks shared by Nautilus and Nemo.
   Click a file or folder once to select it. This supersedes file-only

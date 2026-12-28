@@ -42,6 +42,7 @@ from meltygui.hdr_color import SRGB_PLUS as SRGB_PLUS
 from meltygui.core.rendering.gui_layout_prototype import columns as columns
 from meltygui.core.rendering.gui_layout_prototype import rows as rows
 from meltygui.model.source_model import Source as Source
+from meltygui.model.hub_model import Hub as Hub
 from meltygui.model.source_expression_model import Expression as Expression
 from meltygui.model.source_expression_model import Adam as Adam
 from meltygui.model.live_dict_model import LiveDict as LiveDict
