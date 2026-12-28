@@ -6,9 +6,10 @@ from collections.abc import Mapping
 from functools import lru_cache
 from importlib.util import resolve_name
 from inspect import getattr_static
-from types import CodeType, ModuleType
+from types import CodeType, MemberDescriptorType, ModuleType
 from weakref import WeakSet, WeakValueDictionary
 
+from meltygui.model.live_dict_model import LiveDict
 from meltygui.model.source_expression_model import (
     Deepest,
     Expression,
@@ -466,12 +467,15 @@ class _ItemRef:
     def value(self):
         owner = self.root
         for key in self.keys[:-1]:
-            if type(owner) is not dict:
-                raise ValueError('The dictionary changed')
-            owner = owner.get(key)
+            if type(owner) in (dict, LiveDict):
+                owner = owner.get(key)
+            elif type(owner) is list and type(key) is int and 0 <= key < len(owner):
+                owner = owner[key]
+            else:
+                raise ValueError('The collection changed')
         if owner is not self.owner:
             raise ValueError('The dictionary changed')
-        value = owner.get(self.keys[-1])
+        value = owner[self.keys[-1]] if type(owner) is list else owner.get(self.keys[-1])
         if type(self.original) is tuple:
             if value is not self.original:
                 raise ValueError('The dictionary tuple changed')
@@ -579,7 +583,8 @@ class _AttributeRef(_ItemRef):
 
     @property
     def value(self):
-        return self.original
+        value = getattr_static(self.owner, self.keys[0])
+        return value.__get__(self.owner) if type(value) is MemberDescriptorType else value
 
     def put(self, value):
         setattr(self.owner, self.keys[0], value)
@@ -678,7 +683,7 @@ def _write(values):
 
 class Bindings(Mapping):
     """A fixed set of keys. Attribute and item assignment share the same write path."""
-    __slots__ = ('_fields', '_optimizer', '_revisions')
+    __slots__ = ('_actions', '_fields', '_host', '_optimizer', '_revisions', '_types')
 
     def __init__(self, fields, *, optimizer=Deepest):
         if not all(isinstance(v, (_Literal, _ItemRef, _Member, _Tuple, Expression, _Observed)) for v in fields.values()):
@@ -686,6 +691,9 @@ class Bindings(Mapping):
         object.__setattr__(self, '_fields', fields.copy())
         object.__setattr__(self, '_optimizer', optimizer)
         object.__setattr__(self, '_revisions', {})
+        object.__setattr__(self, '_actions', {})
+        object.__setattr__(self, '_types', {})
+        object.__setattr__(self, '_host', None)
 
     def __iter__(self):
         return iter(self._fields)
@@ -699,6 +707,8 @@ class Bindings(Mapping):
     def _editable(self, key, indices=()):
         field = self._fields[key]
         for index in indices:
+            if not isinstance(field, _Tuple):
+                break
             field = field.parts[index]
         if isinstance(field, _Tuple):
             return any(self._editable(key, (*indices, i)) for i in range(len(field.parts)))
@@ -711,7 +721,29 @@ class Bindings(Mapping):
                 return False
         return bool(inputs)
 
+    def __delitem__(self, key):
+        self._actions[key].reset()
+
     def __setitem__(self, key, target):
+        self._assign(key, target)
+
+    def _inputs(self, key):
+        field = self._fields[key]
+        if not isinstance(field, Expression) or len(field._order) < 2:
+            return {}
+        names = {}
+        for name, item in self._fields.items():
+            if item in field._depths:
+                names.setdefault(item, name)
+            elif isinstance(item, _Observed) and isinstance(item.value, Bindings):
+                for label, inner in item.value._fields.items():
+                    if inner in field._depths:
+                        names.setdefault(inner, label)
+        return {names[item]: item for item in field._order if item in names}
+
+    def _assign(self, key, target, through=None):
+        if self._host is not None:
+            self._host.check()
         if not self._editable(key):
             raise ValueError(f'{key} has no writable input')
         field = self._fields[key]
@@ -725,10 +757,22 @@ class Bindings(Mapping):
                     raise ValueError('The inspected calculation changed. Inspect it again.')
         if isinstance(field, _Tuple):
             _write(field.solve(target, self._optimizer))
+        elif isinstance(field, _ItemRef) and type(field.value) not in _SCALARS:
+            field.write(target)
         elif isinstance(field, (_Literal, _ItemRef, _Member)):
             _write({field: target})
+        elif through is not None:
+            start = {item: item.value for item in field._order}
+            try:
+                values = field._attempt(_number(target), start, (through,), self._optimizer())
+            except (ArithmeticError, ValueError):
+                values = None
+            if values is not None:
+                _write({through: values[through]})
         else:
             _write(field.solve(_number(target), self._optimizer))
+        if self._host is not None:
+            self._host.wake(getattr(field, 'owner', None))
 
     def __getattr__(self, name):
         try:

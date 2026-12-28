@@ -59,6 +59,13 @@ On an unclaimed right-button release, [context_menu.click](../meltygui/core/inpu
 
 The recorder follows direct Python helper calls and keeps the selected drawing’s positional and keyword operands. It traces both sides of a limit, follows numeric module and class attributes, and recognizes namedtuple fields kept by a guarded cache update. A skipped assignment links the new inputs only to the compared attribute. After reaching the selected call, an unshared painter outside a checkpointed loop can stop recording until the next pass. See [editor settings](INSPECT_EDITOR.md) for the experiments and [Source bindings](SOURCE_BINDINGS.md#inspecting-a-drawing) for editing behavior.
 
+When Inspect asks, the [native renderer](../native/gui_prototype/src/lib.rs)
+provides the active invocations, their entry arguments and where each
+parameter came from. [Runtime state bindings](../meltygui/model/inspect_state_model.py)
+pair those calls with the Python stack, including immediate views. They use
+the same state for edits, reset and inverse calculations. Saving is
+independent of discovery. See [runtime state](SOURCE_BINDINGS.md#runtime-state).
+
 ## State lifetime
 
 The [native host](../native/gui_prototype/README.md) keeps one state

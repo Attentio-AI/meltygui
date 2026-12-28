@@ -112,6 +112,38 @@ Runtime dictionary entries and instance overrides stay with their
 owners. A computed value without a literal definition can still be
 edited in memory.
 
+## Runtime state
+
+Inspect shows a view’s resolved parameters, including omitted and unused
+inputs. Open `local` for the view’s own values, `defaults` for shadowed
+signature literals, `callers` for enclosing views, and `context` for
+framework values. Large drawings group additional terms under `operands`
+in the default popup. A custom renderer still receives the flat names.
+A helper can overwrite a parameter. In that case `input.gain` names the
+original argument and `gain` the current calculation.
+
+An input can have two editable destinations. Drag a signature default to
+edit its source, or click **Local** first to edit just this view. Drag a
+local value to update it. **Reset** removes the override. The next call
+resolves its argument normally. `initial=` only seeds the slot once.
+Use **Set** for a missing typed scalar. A supplied argument outranks
+local state while present. An unbound primary edit goes back to its
+caller through the view’s normal return value.
+
+For example, orbit the right cloud in [Point Pair](../examples/point_pair.py).
+Right-click a dot. Drag `yaw` to change the right cloud’s current angle,
+or choose `yaw` beside `x` and drag the coordinate. **Auto** lets the
+solver choose. `points` and `nearest` remain visible even though the view
+excludes them from saved state. Values calculated again by the view can
+change on its next run.
+
+In a custom inspector, `fields.local.yaw = .6` creates a local override.
+After the view runs again, `fields.yaw` is that override and
+`fields.defaults.yaw` edits the shared definition. Use
+`del fields['yaw']` to clear the local value. Existing state persistence,
+including `no_save`, applies. Runtime objects are expanded on demand.
+Inputs without a controllable owner remain visible as observations.
+
 ## Explicit bindings
 
 Run `.venv/bin/python examples/source_bindings.py`. Click **100 px** and watch the assignment to `some_value_two` change. Click **Reset**, select **Adam**, and try **100 px** again. Both numbers should change. Drag `width` or either caller input. The right pane shows the Python saved to this worktree’s `.venv/width_example.py`. The example never edits itself.

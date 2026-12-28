@@ -249,7 +249,10 @@ def test_view_background_inspects_the_live_wrapped_view(tmp_path, floating):
         x, y = cache.position(panel)
         right_click(host, (x + 310, y + 80))
         assert cache.focus.stack and cache.focus.stack[-1].parent == panel
-        assert seen[-1] == (True, {'tint': (.1, .1, .1, 1.), 'radius': 143, 'some_constant': 5})
+        live, fields = seen[-1]
+        assert live and fields['tint'] == (.1, .1, .1, 1.)
+        assert fields['radius'] == fields['local'].radius == 143
+        assert fields['some_constant'] == 5 and 'app' in fields['callers']
         host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
         right_click(host, (x + 72, y + 80))
         assert cache.inspection.drawing.target[0][0] == 'add_rect_filled'

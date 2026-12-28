@@ -1,0 +1,423 @@
+"""Live Inspect inputs keep the selected invocation's owner."""
+import shutil
+from runpy import run_path
+
+import pytest
+from editor_host import Host
+from test_derivatives_plan import scene
+from test_origin_paths import EXAMPLES, inspect, nodes
+
+from meltygui import Source
+from meltygui.model.source_file_model import flush
+
+
+def test_orbited_cloud_edit_and_reset(tmp_path):
+    path = shutil.copyfile(EXAMPLES / 'point_pair.py', tmp_path / 'pair.py')
+    before = path.read_text()
+    app = run_path(str(path))
+    _ = Source(path).tree
+    cloud = app['helix'](0)
+    host = Host(app['draw_pair'], before=cloud, after=cloud, left=0., top=0., width=780., height=390.)
+    try:
+        host.frame()
+        cache = host.cache
+        left, right = nodes(cache, 'draw_cloud')
+        a, b = cache.states[left], cache.states[right]
+        x, y = cache.position(right)
+        host.frame((x + 150, y + 140), True)
+        host.frame((x + 174, y + 140), True)
+        host.frame((x + 174, y + 140), False)
+        assert b.yaw != a.yaw == .32
+        px, py, _ = max(b.points.values(), key=lambda p: p[2])
+        fields = inspect(host, 'draw_cloud', px, py, 1)
+        assert fields.yaw == b.yaw and fields.defaults.yaw == .32
+        assert fields.points is b.points and 'nearest' in fields
+        target = fields.x + 1.
+        fields._assign('x', target, fields._inputs('x')['yaw'])
+        assert fields.x == pytest.approx(target)
+        fields.yaw = .72
+        host.frame()
+        assert b.yaw == .72 and a.yaw == .32
+        del fields['yaw']
+        host.frame()
+        assert a.yaw == b.yaw == .32
+        flush()
+        assert path.read_text() == before
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('cached, floating', [(True, False), (True, True), (False, False)])
+def test_local_override_and_equal_caller(tmp_path, cached, floating):
+    frames = []
+    path = tmp_path / 'local.py'
+    root = scene(path, """
+        from meltygui import gui
+
+        @gui(use_cache=cached, no_save=('gain',))
+        def meter(gain=.5, other=None, draw_state=None):
+            width = gain * 400
+            frames.append((draw_state, derivatives()))
+
+        @gui(width=480, height=300)
+        def root(supplied=False):
+            if supplied:
+                meter(gain=.6, melty_window=floating)
+            else:
+                meter(melty_window=floating)
+    """, cached=cached, floating=floating, frames=frames)['root']
+    before = path.read_text()
+    _ = Source(path).tree
+    host = Host(root)
+    try:
+        state, fields = frames[-1]
+        assert fields.gain == .5 and fields.other is None
+        fields.local.gain = .6
+        host.frame()
+        state, fields = frames[-1]
+        assert fields.gain == .6 and fields.defaults.gain == .5
+        assert 'gain' not in state.save_state()[2]
+        host.frame(supplied=True)
+        fields = frames[-1][1]
+        assert fields.gain == fields.local.gain == .6
+        fields.local.gain = .7
+        assert fields.gain == .6
+        host.frame(supplied=False)
+        fields = frames[-1][1]
+        assert fields.gain == .7
+        fields.width = 320.
+        host.frame()
+        assert frames[-1][1].gain == pytest.approx(.8)
+        del frames[-1][1]['gain']
+        host.frame()
+        assert frames[-1][1].gain == .5
+        flush()
+        assert path.read_text() == before
+    finally:
+        host.close()
+
+
+def test_typed_state_and_draw_state_share_inputs(tmp_path):
+    path = tmp_path / 'state.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        class Settings:
+            def __init__(self):
+                self.gain = 12.
+                self.palette = [{'rgb': (.1, .2, .3)}]
+                self.loop = self
+
+        @gui(width=540, height=350)
+        def app(settings: Settings, amount: float, draw_state=None, unused='quiet', hidden=False):
+            if not hasattr(draw_state, 'offset'):
+                draw_state.offset = 4.
+            width = settings.gain + draw_state.offset + amount + draw_state.amount
+            imgui.get_window_draw_list().add_rect_filled(0., 0., width, 50., (.2, .4, .6))
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 10, 20)
+        node, = nodes(host.cache, 'app')
+        state = host.cache.states[node]
+        assert fields.unused == 'quiet' and fields.hidden is False
+        assert fields.settings is state.settings
+        assert fields['draw_state.offset'] == 4.
+        fields['settings.gain'] = 25.
+        fields.amount = 5.
+        assert state.settings.gain == 25. and fields.width == 39.
+        fields['draw_state.offset'] = 7.
+        assert state.offset == 7. and fields.width == 42.
+        assert fields._fields['width']._order.count(fields._fields['amount']) == 1
+        host.frame()
+        runs = host.cache.executor.runs
+        host.frame()
+        assert host.cache.executor.runs == runs
+    finally:
+        host.close()
+
+
+def test_supplied_primary_returns_edit_and_caller_wins(tmp_path):
+    path = tmp_path / 'primary.py'
+    app = scene(path, """
+        from meltygui import gui
+        @gui(width=320, height=180)
+        def app(input_value: float):
+            fields = derivatives()
+            if input_value == 3.:
+                fields.input_value = 7.
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app, input_value=3.)
+    try:
+        assert host.result == (True, 7.)
+        host.frame()
+        assert host.arguments['input_value'] == 7.
+    finally:
+        host.close()
+
+
+def test_local_layer_after_initial_and_saved_restore(tmp_path):
+    from meltygui.core.conversion.load_save_v2 import dumps, loads
+    from meltygui.core.rendering.retained_gui_prototype import RetainedGui
+    from meltygui.core.runtime.app_session import AppSession, prune
+
+    path = tmp_path / 'persist.py'
+    session = AppSession()
+    seen = []
+    names = scene(path, """
+        def meter(gain=.5, scratch=0., draw_state=None):
+            seen.append((draw_state, derivatives()))
+    """, seen=seen)
+    _ = Source(path).tree
+    before = path.read_text()
+    cache = RetainedGui(graphics=False, state_registry=session.draw_state_registry)
+    meter = cache.gui(no_save=('scratch',))(names['meter'])
+    with cache.frame():
+        meter(initial={'gain': .5})
+    state, fields = seen[-1]
+    fields.gain = .7
+    fields.local.scratch = 9.
+    assert state.gain == .7 and state.scratch == 9.
+    cache.close()
+    session = loads(dumps(session), run_on_load=False)
+    prune(session)
+    cache = RetainedGui(graphics=False, state_registry=session.draw_state_registry)
+    meter = cache.gui(no_save=('scratch',))(names['meter'])
+    try:
+        with cache.frame():
+            meter(initial={'gain': .3})
+        state, fields = seen[-1]
+        assert fields.gain == .7 and fields.scratch == 0.
+        del fields['gain']
+        with cache.frame():
+            meter(initial={'gain': .3})
+        assert seen[-1][1] is not fields and seen[-1][1].gain == .5
+        flush()
+        assert path.read_text() == before
+    finally:
+        cache.close()
+
+
+def test_held_nested_rows_and_cycles(tmp_path):
+    from meltygui.model.inspect_state_model import display
+    from meltygui.view.common.dict_view import Rows
+
+    frames = []
+    app = scene(tmp_path / 'objects.py', """
+        from meltygui import gui
+        class State:
+            def __init__(self):
+                self.options = [{'text': 'abc', 'xy': (5., 2.)}]
+                self.link = self
+
+        @gui(width=440, height=220)
+        def app(state: State, draw_state=None):
+            frames.append((draw_state, derivatives()))
+    """, frames=frames)['app']
+    host = Host(app)
+    try:
+        state, fields = frames[-1]
+        rows = Rows(fields, 8, [])
+        assert rows.count < 80
+        obj = display(fields, 'state')
+        first = obj['options'][0]
+        first['text'] = 'changed'
+        first['xy'] = (2., 4.)
+        assert state.state.options == [{'text': 'changed', 'xy': (2., 4.)}]
+        host.frame()
+        assert len(frames) == 2
+        state.state = type(state.state)()
+        with pytest.raises(ValueError):
+            first['text'] = 'stale'
+        assert state.state.options[0]['text'] == 'abc'
+    finally:
+        host.close()
+
+
+def test_recursive_instances_and_selected_inverse_input(tmp_path):
+    frames = []
+    path = tmp_path / 'recursive.py'
+    app = scene(path, """
+        from meltygui import gui
+        @gui(width=370, height=180)
+        def view(depth_left=1, gain=.5):
+            if depth_left:
+                view(0, key='child', initial={'gain': .75})
+            frames.append(derivatives())
+    """, frames=frames)['view']
+    before = path.read_text()
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        inner, outer = frames
+        assert inner.gain == .75 and outer.gain == .5
+        inner.gain = .625
+        host.frame()
+        assert frames[-2].gain == .625 and frames[-1].gain == .5
+        flush()
+        assert path.read_text() == before
+    finally:
+        host.close()
+
+
+def test_decorator_and_masked_default_have_different_destinations(tmp_path):
+    frames = []
+    path = tmp_path / 'layers.py'
+    app = scene(path, """
+        from meltygui import gui
+        @gui(width=460., height=220., gain=4.)
+        def app(gain=4., width=0.):
+            frames.append(derivatives())
+    """, frames=frames)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = frames[-1]
+        assert fields.gain == fields.defaults.gain == 4.
+        fields.gain = 5.
+        fields.defaults.gain = 6.
+        flush()
+        text = path.read_text()
+        assert 'height=220., gain=5.0)' in text and 'app(gain=6.0,' in text
+    finally:
+        host.close()
+
+
+def test_empty_and_retired_inputs(tmp_path):
+    seen = []
+    path = tmp_path / 'optional.py'
+    root = scene(path, """
+        from meltygui import gui
+        @gui
+        def body(amount: float | None = None):
+            seen.append(derivatives())
+        @gui
+        def root(visible=True):
+            if visible:
+                body()
+    """, seen=seen)['root']
+    _ = Source(path).tree
+    host = Host(root, width=540, height=300)
+    try:
+        fields = seen[-1]
+        assert fields.amount is None
+        fields.local.amount = 2.
+        host.frame()
+        assert seen[-1].amount == 2.
+        host.frame(visible=False)
+        with pytest.raises(ValueError):
+            fields.local.amount = 4.
+    finally:
+        host.close()
+
+
+def test_live_list_input_keeps_alias_and_invalidates(tmp_path):
+    seen = []
+    path = tmp_path / 'list.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+        @gui(width=520, height=260)
+        def app(items):
+            total = items[1] + items[1]
+            seen.append(total)
+            imgui.get_window_draw_list().add_rect_filled(0., 0., total, 60., (.2, .7, .8))
+    """, seen=seen)['app']
+    value = [40., 40.]
+    host = Host(app, items=value)
+    try:
+        fields = inspect(host, 'app', 21, 22)
+        fields.total = 100.
+        host.frame()
+        assert value == [40., 50.] and seen[-1] == 100.
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('popup', [False, True])
+def test_runtime_collection_calculation_and_event_context(tmp_path, popup):
+    from meltygui.model.live_dict_model import LiveDict
+
+    frames = []
+    path = tmp_path / 'live.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        @gui(width=400, height=320)
+        def app(model, event=None, canvas=None):
+            size = model['settings']['size'] * 2.
+            if_popup = derivatives()
+            frames.append(if_popup)
+            imgui.get_window_draw_list().add_rect_filled(0., 0., size, 60., (.2, .5, .8))
+    """, frames=frames)['app']
+    _ = Source(path).tree
+    model = LiveDict({'settings': {'size': 30.}})
+    host = Host(app, model=model)
+    try:
+        fields = inspect(host, 'app', 30, 20) if popup else frames[-1]
+        assert fields.size == 60.
+        assert fields.context.canvas.width == 400.
+        assert 'x' in fields.context.event
+        fields['model["settings"]["size"]'] = 42.
+        assert model['settings']['size'] == 42. and fields.size == 84.
+        host.frame()
+        assert frames[-1].size == 84.
+    finally:
+        host.close()
+
+
+def test_extras_from_another_view_edit_the_producer(tmp_path):
+    frames = []
+    path = tmp_path / 'extras.py'
+    app = scene(path, """
+        from meltygui import gui
+
+        @gui(height=80)
+        def producer(gain=.5):
+            values.append(gain)
+
+        @gui(height=90)
+        def consumer(link):
+            width = link.gain * 100.
+            frames.append(derivatives())
+
+        @gui(width=430, height=300)
+        def app():
+            _, _, link = producer(initial={'gain': .7}, return_extras=True)
+            consumer(link)
+    """, frames=frames, values=[])['app']
+    before = path.read_text()
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = frames[-1]
+        assert fields['link.gain'] == .7 and fields.width == 70.
+        fields['link.gain'] = .9
+        host.frame()
+        owner = host.cache.states[nodes(host.cache, 'producer')[0]]
+        assert owner.gain == .9 and fields.width == 90.
+        flush()
+        assert path.read_text() == before
+    finally:
+        host.close()
+
+
+def test_entry_inputs_survive_reassignment_and_kwargs(tmp_path):
+    frames = []
+    path = tmp_path / 'arguments.py'
+    app = scene(path, """
+        from meltygui import gui
+        @gui(width=480, height=200)
+        def app(gain=1., **options):
+            gain = 2.
+            frames.append(derivatives())
+    """, frames=frames)['app']
+    _ = Source(path).tree
+    host = Host(app, gain=3., title='title', empty=None)
+    try:
+        fields = frames[-1]
+        assert fields['input.gain'] == 3. and fields.gain == 2.
+        assert fields.title == 'title' and fields.empty is None
+    finally:
+        host.close()

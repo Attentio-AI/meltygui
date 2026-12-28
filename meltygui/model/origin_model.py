@@ -22,7 +22,9 @@ from types import (
     ModuleType,
 )
 
+from meltygui.core.rendering._gui_native import NativeState
 from meltygui.core.runtime import dispatch
+from meltygui.model.live_dict_model import LiveDict
 from meltygui.model.source_binding_model import _SCALARS, _VALUES
 
 MISSING = object()
@@ -148,7 +150,7 @@ class Arg(Live):
 
 class Trace:
     """One running frame: its shadow operand stack and the origin of each local."""
-    __slots__ = ('call', 'caller', 'code', 'conditions', 'direct', 'done', 'frame', 'fresh', 'globals', 'handlers',
+    __slots__ = ('call', 'caller', 'code', 'conditions', 'direct', 'done', 'entry', 'frame', 'fresh', 'globals', 'handlers',
                  'kw', 'labels', 'loop', 'names', 'pending', 'recording', 'result', 'stack', 'table', 'values')
 
     def __init__(self, recording, frame, code):
@@ -159,6 +161,7 @@ class Trace:
         self.loop = None
         self.stack, self.names, self.labels = [], {}, {}
         self.conditions = {}
+        self.entry = {}
         self.call, self.kw, self.pending = None, (), []
         self.result, self.done, self.caller, self.direct = None, False, None, False
 
@@ -279,7 +282,7 @@ def _attribute(obj, name):
             held = value.__get__(obj)
         except (AttributeError, TypeError):
             return MISSING
-        return held if _namedtuple(type(held)) else MISSING
+        return held if type(held) in _VALUES or _namedtuple(type(held)) else MISSING
     if type(value) is type:
         return value if kind in (type, ModuleType) else MISSING
     if value is MISSING or type(value) in (*_VALUES, FunctionType, BuiltinFunctionType):
@@ -299,11 +302,22 @@ def _attribute_owner(obj, name):
         own = object.__getattribute__(obj, '__dict__')
     except AttributeError:
         own = {}
-    return obj if name in own else cls
+    return obj if name in own or type(getattr_static(cls, name, None)) is MemberDescriptorType else cls
 
 
 def _load_attr(self, t, inst):
     base = t.pop()
+    if isinstance(base, Live) and type(base.value) is NativeState:
+        value = base.value._peek(inst.argval, MISSING)
+        origin = None
+        if value is not MISSING:
+            origin = Live(value)
+            origin.root, origin.keys, origin.owner = base, (inst.argval,), base.value
+            origin.name = f'draw_state.{inst.argval}'
+        if inst.arg & 1:
+            t.stack.append(None)
+        t.stack.append(origin)
+        return
     found = _attribute(base.value, inst.argval) if isinstance(base, Live) and base.value is not MISSING else MISSING
     origin = None if found is MISSING else Live(found)
     if type(base) is _Record:
@@ -334,7 +348,7 @@ def _load_attr(self, t, inst):
     elif type(found) in _VALUES:
         owner = _attribute_owner(base.value, inst.argval)
         if owner is not None:
-            origin.root, origin.keys, origin.owner = Live(owner), (inst.argval,), owner
+            origin.root, origin.keys, origin.owner = base if owner is base.value else Live(owner), (inst.argval,), owner
             origin.name, origin.original = inst.argval, found
             if type(owner) is type:
                 origin.namespace = t.frame.f_globals
@@ -1008,6 +1022,9 @@ class Recording:
         if rest and rest not in t.names:
             packed = t.names[rest] = Live(values.get(rest, MISSING))
             packed.name, packed.scratch = rest, True
+        t.entry = t.names.copy()
+        if rest and type(t.names[rest]) is Map:
+            t.entry.update(t.names[rest].parts)
 
     def live(self, value):
         """The origin of an object seen again, or a constant."""
@@ -1111,7 +1128,7 @@ class Recording:
         if not isinstance(base, Live):
             return None
         owner = base.value
-        if type(owner) is dict:
+        if type(owner) in (dict, LiveDict):
             if key not in owner:
                 return None
             found = self.live(owner[key])
@@ -1124,6 +1141,8 @@ class Recording:
                 found.root, found.omitted = base.root or base, base.omitted
                 found.indices = (*base.indices, key % len(owner))
                 return found
+            if type(found) is Live and type(owner) is list and not base.scratch:
+                found.root, found.keys, found.owner = base, (key % len(owner),), owner
             if type(found) is Live and type(owner) is tuple and base.owner is not None:
                 found.root, found.keys, found.owner = base.root, base.keys, base.owner
                 found.original, found.namespace = base.original, base.namespace

@@ -104,8 +104,10 @@ def test_independent_redraw_retirement_rename_and_error_unwind():
         return False, input_value
 
     with cache.frame(): parent('visible')
+    cache.flush()  # Finish the first host frame before requesting an independent redraw.
     cache.invalidate(child)
     cache.flush()
+    assert len(seen) == 2
     with cache.frame(): parent(None)
     child.__wrapped__.__name__ = 'renamed'
     with cache.frame(): parent('visible')

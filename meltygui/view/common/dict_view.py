@@ -53,6 +53,7 @@ from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.keyed import Keyed, KeyPath, LiveKeys, keyed
 from meltygui.core.styling.relative_style import perimeter
+from meltygui.model.inspect_state_model import _Children, display
 from meltygui.model.source_binding_model import Bindings
 from meltygui.view.common.class_view import draw_class, fields
 from meltygui.view.common.function_locals_view import coded, draw_function_locals
@@ -88,14 +89,23 @@ def _pitch(deepest):
     return max(box_row(n) for n in range(1, deepest + 3)) + 2 * GAP
 
 
+def _row_key(key):
+    # Python salts text hashes at launch. Preserve the hashes of already stable keys.
+    if type(key) is str:
+        return int.from_bytes(key.encode('utf-8', 'surrogatepass'), 'big')
+    if type(key) is bytes:
+        return int.from_bytes(key, 'big')
+    if type(key) is tuple:
+        return tuple(map(_row_key, key))
+    return key
+
+
 def named(name, key):
-    """The view identity of the row `key` in the dict whose rows begin with `name`: the keys from the
-    top. A str or an int is told by its repr; any other key by its hash too, as two keys of one dict
-    may print alike."""
-    kind = key.__class__
-    if kind is str or kind is int:
+    """Keep the path readable and distinguish keys with identical representations."""
+    if type(key) in (str, int):
         return f'{name}{SEPARATOR}{key!r}'
-    return f'{name}{SEPARATOR}{key!r}{SEPARATOR}{hash(key)}'
+    identity = _row_key(key) if type(key) is tuple else key
+    return f'{name}{SEPARATOR}{key!r}{SEPARATOR}{hash(identity)}'
 
 
 def branch_keys(value, view):
@@ -171,6 +181,8 @@ class Node:
     def item(self, key):
         """The value under `key`, or MISSING when the key is gone."""
         try:
+            if isinstance(self.value, Bindings):
+                return display(self.value, key)
             return self.keyed.get(self.value, key)
         except (LookupError, AttributeError):
             return MISSING
@@ -451,13 +463,66 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         draw_list.pop_clip_rect()
         # (The identity as it always was, with the keys that lead to the value: keyed.py, KeyPath.)
         writable = editable and node.writable
-        if writable and isinstance(input_value, Bindings):
-            path = node.path + (key,)
-            writable = input_value._editable(path[0], path[1:])
-        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row * line + GAP, width=wide, height=tall,
+        room, via = wide, None
+        if isinstance(node.value, Bindings):
+            from meltygui.view.common.button_view import draw_button
+            fields = node.value
+            writable = writable and fields._editable(key)
+            slot = fields._actions.get(key)
+            kind = fields._types.get(key)
+            inputs = fields._inputs(key) if writable and fields._host is not None else {}
+            if editable and not writable and value is not None:
+                size = imgui.core._box_text('Read only').x + 2 * PAD
+                if wide > 2 * size:
+                    room = wide - size
+                    draw_list.add_text(split + room + PAD, y + text_y, table.dim, 'Read only')
+            elif len(inputs) > 1 and editable:
+                from meltygui.view.common.choice_view import draw_dropdown
+                selected = getattr(tree, 'through', {}).get(name)
+                if selected not in inputs:
+                    selected = 'Auto'
+                size = min(100., wide * .46)
+                room = max(1., wide - size - GAP)
+                picked, selected = draw_dropdown(selected, choices=('Auto', *inputs), key=('through', name),
+                                                 left=split + wide - size, top=row * line + GAP, width=size, height=tall)
+                if picked:
+                    if not hasattr(tree, 'through'):
+                        tree.through = {}
+                    tree.through[name] = selected
+                via = inputs.get(selected)
+            elif editable and ((slot is not None and (value is not None or slot.name in slot.owner._overrides()))
+                               or (value is None and kind is not None and writable)):
+                local = slot is not None and slot.name in slot.owner._overrides()
+                action = 'Reset' if local else 'Set' if value is None else 'Local'
+                size = min(wide * .42, imgui.core._box_text(action).x + 2 * PAD)
+                room = max(1., wide - size - GAP)
+                pressed, _ = draw_button(action, key=('local', name), left=split + wide - size,
+                                         top=row * line + GAP, width=size, height=tall)
+                if pressed:
+                    if local:
+                        slot.reset()
+                    elif slot is None:
+                        fields[key] = kind()
+                    else:
+                        slot.write(kind() if value is None else value)
+                    changed = True
+                    continue
+        elif isinstance(node.value, _Children):
+            writable = writable and node.value.writable()
+        elif writable and isinstance(node.value, tuple):
+            parent = node.parent
+            while parent is not None and isinstance(parent.value, tuple):
+                parent = parent.parent
+            if parent is not None and isinstance(parent.value, Bindings):
+                path = node.path[parent.depth:] + (key,)
+                writable = parent.value._editable(path[0], path[1:])
+        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row * line + GAP, width=room, height=tall,
                              **({} if writable else LOCKED))
         if edited and writable:
-            node.put(key, value)
+            if via is not None:
+                node.value._assign(key, value, via)
+            else:
+                node.put(key, value)
             changed = True
     if save_flips:
         tree.flipped = sorted(rows.flipped, key=repr)

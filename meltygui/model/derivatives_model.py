@@ -13,8 +13,11 @@ from typing import NamedTuple
 from weakref import WeakValueDictionary
 
 from meltygui import Expression, Source
-from meltygui.core.rendering.gui_prototype import ABSENT, _window
+from meltygui.core.rendering._gui_native import NativeState
+from meltygui.core.rendering.gui_prototype import _window
 from meltygui.core.runtime import dispatch
+from meltygui.model import inspect_state_model as runtime
+from meltygui.model.live_dict_model import LiveDict
 from meltygui.model.origin_model import (
     MATH,
     Arg,
@@ -234,7 +237,7 @@ def _plan(code, here):
         assigned.add(name)
         term = stack.pop() if stack else None
         if stores is not None:
-            if name in stores or name in params:
+            if name in stores or (name in params and not isinstance(term, _Literal)):
                 stores[name] = None
             else:
                 stores[name] = _MEASURED if term is None else term
@@ -423,7 +426,9 @@ def _calls(code, name):
 
 
 class _Scope:
-    def __init__(self, frame):
+    def __init__(self, frame, views=None):
+        self.views = views
+        self.view = views.get(frame) if views else None
         self.frame = frame
         self.code = frame.f_code
         self.locals = frame.f_locals
@@ -438,7 +443,7 @@ class _Scope:
 
     def arguments(self):
         self.inputs = {}
-        caller = _caller(self.frame.f_back, self.code)
+        caller = _caller(self.frame.f_back, self.code, self.views)
         if caller is None:
             return
         name, positional, keywords, position = caller.call
@@ -454,38 +459,49 @@ class _Scope:
             for key in code.co_varnames[code.co_posonlyargcount:end]:
                 if key in keywords:
                     self.inputs[key] = keywords[key], _Argument(name, site, key)
+            if code.co_flags & 8:
+                for key, term in keywords.items():
+                    self.inputs.setdefault(key, (term, _Argument(name, site, key)))
 
-    def omitted(self, name):
-        """A window can receive a value or keep its own override without a Python call site."""
-        code = self.code
-        if name not in code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]:
-            return False
-        window = _window.get()
-        if window is None:
-            return self.caller is not None
-        cache = window.cache
-        for node in reversed(cache.stack):
-            if dispatch.code(cache.records[node][2]) is code:
-                _, _, overrides = cache.states[node].save_state()
-                if name in overrides:
-                    return False
-                first, arguments = cache.invocations[node]
-                break
-        else:
-            # Immediate views have no retained invocation. Their wrapper is still active.
-            frame = self.frame.f_back
-            if frame is None or frame.f_globals.get('__name__') != 'meltygui.core.rendering.gui_prototype':
-                return self.caller is not None
-            call = frame.f_locals
-            if 'input_value' not in call or 'kwargs' not in call:
-                return False
-            first, arguments = call['input_value'], call['kwargs']
-            # The first call enters the native wrapper through _GuiWindow.call.
-            view = call.get('view') or frame.f_back.f_locals.get('view')
-            options = getattr(view, '__gui_definition__', (None, {}))[1]
-            if name in options or name in (arguments.get('initial') or options.get('initial') or {}):
-                return False
-        return name not in arguments and (name != code.co_varnames[0] or first is ABSENT)
+    def default(self, name, value):
+        if type(value) not in _VALUES:
+            return None
+        try:
+            _, path = self.source()
+            return self.literal(_Literal((), (), value), (*path[:-1], 'parameters', name))
+        except (LookupError, TypeError, ValueError):
+            return None
+
+    def decoration(self, name, value):
+        """Follow a literal passed to the decorator, separately from the signature."""
+        if type(value) not in _VALUES:
+            return None
+        try:
+            doc, path = self.source()
+            first = self.code.co_firstlineno - 1
+            last = doc.tree.down(path[:-1]).span[0] - 1
+            if first > last:
+                return None
+            for start, end in doc.statements(first, last):
+                at = doc.native.start(start)
+                text = doc.native.slice(at, doc.native.start(end + 1))
+                if not text.lstrip().startswith('@'):
+                    continue
+                prefix = 'def _():\n    '
+                skip = text.index('@') + 1
+                body = prefix + text[skip:]
+                for _, _, _, callee, arguments, _ in Source._layout(body, partial=True)[2]:
+                    if callee.rsplit('.', 1)[-1] not in ('gui', 'os_window'):
+                        continue
+                    for key, low, high in arguments:
+                        if key == name:
+                            raw = body.encode()
+                            location = at + skip + len(raw[:low].decode()) - len(prefix), raw[low:high].decode()
+                            term = _Keys(value, (start, low)) if type(value) is tuple else _Literal((start, low), (), value)
+                            return self.bind(term, written=location)[0]
+        except (LookupError, TypeError, ValueError, TokenError, IndentationError):
+            return None
+        return None
 
     def source(self):
         if self.origin is not None:
@@ -666,9 +682,14 @@ class _Scope:
                 if field is not None:
                     self.fields[parent.label] = field
                 return _component(field, value, keys[i:])
-            if type(owner) is not dict:
+            if type(owner) in (dict, LiveDict):
+                value = owner.get(key)
+            elif type(owner) is list and type(key) is int and -len(owner) <= key < len(owner):
+                key %= len(owner)
+                keys = (*keys[:i], key, *keys[i + 1:])
+                value = owner[key]
+            else:
                 return None, None
-            value = owner.get(key)
             if i < len(keys) - 1:
                 owner = value
         if type(value) not in _VALUES:
@@ -716,9 +737,20 @@ class _Scope:
     def setting(self, path):
         """Bind a dotted read only while its original class is still known."""
         name, *keys = path.split('.')
+        if self.view and name == 'draw_state' and len(keys) == 1:
+            key = keys[0]
+            value = self.view.state._peek(key)
+            field = self.received(key, value)[0] if key in self.view.args else self.view.slot(key, value)
+            self.fields[path] = field
+            return field, value
         if not self.allow_settings or name in self.stores:
             return None, None
         root = self.locals.get(name, self.frame.f_globals.get(name))
+        if type(root) is NativeState and self.view and len(keys) == 1:
+            source = runtime.link(self.view.host, root)
+            if source is not None:
+                field = self.fields[path] = source._fields[keys[0]]
+                return field, field.value
         while type(root) is ModuleType and len(keys) > 1:
             root = vars(root).get(keys.pop(0))
         key = keys[-1]
@@ -767,15 +799,34 @@ class _Scope:
         return self.fields[name]
 
     def received(self, name, value):
-        """A parameter as it arrived: the caller's argument, or the default written in the signature."""
+        """Resolve the active layer first. A matching value cannot identify its owner."""
+        view = self.view
+        if view is not None and name in view.resolved:
+            return view.resolved[name], value
         if self.inputs is None:
             self.arguments()
+        field = None
         if name in self.inputs:
-            return self.caller.bind(*self.inputs[name])
-        if self.omitted(name):
-            _, path = self.source()
-            return self.literal(_Literal((), (), value), (*path[:-1], 'parameters', name)), value
-        return None, None
+            try:
+                field, original = self.caller.bind(*self.inputs[name])
+                if view is None:
+                    return field, original
+                if original is not value and not _same(original, value):
+                    field = None
+            except (LookupError, TypeError, ValueError, TokenError, IndentationError):
+                if view is None:
+                    raise
+        elif view is None:
+            params = self.code.co_varnames[:self.code.co_argcount + self.code.co_kwonlyargcount]
+            if self.caller is not None and name in params:
+                field = self.default(name, value)
+        elif view.kinds.get(name) == 'default':
+            field = self.default(name, value)
+        elif view.kinds.get(name) in ('option', 'layout') and name not in view.overrides:
+            field = self.decoration(name, value)
+        if view is not None and name in view.args:
+            field = view.resolve(name, value, field)
+        return field, value
 
     def bind(self, term, owner=None, written=None):
         """Match the running calculation to its original operands. The editor sees the live ones."""
@@ -824,7 +875,7 @@ class _Scope:
         return None, None
 
 
-def _caller(frame, code):
+def _caller(frame, code, views=None):
     """The live Python call that is running `code`, as a scope."""
     # A retained view runs inside the renderer. Its arguments live at the
     # enclosing Python call to the decorated view.
@@ -832,7 +883,7 @@ def _caller(frame, code):
         frame = frame.f_back
     if frame is None:
         return None
-    caller = _Scope(frame)
+    caller = _Scope(frame, views)
     if not caller.call or not isinstance(caller.call[0], str):
         return None
     name = caller.call[0]
@@ -861,7 +912,8 @@ _SLOPES = {function.__name__: (function, slope) for function, slope in MATH.item
 class _Origins:
     """Bind the recorded operands and preserve observations without writable owners."""
 
-    def __init__(self):
+    def __init__(self, views):
+        self.views = views
         self.fields, self.rows, self.items = {}, {}, {}
         self.scopes, self.revisions = {}, {}
         self.extra = {}
@@ -966,7 +1018,7 @@ class _Origins:
             return _component(field, origin.root.value, origin.indices)[0]
         scope = self.scopes.get(trace)
         if scope is None:
-            scope = self.scopes[trace] = _Scope(trace.frame)
+            scope = self.scopes[trace] = _Scope(trace.frame, self.views)
         name, value = origin.key, origin.value
         # Returned helpers have lost f_back. The recorder saw which arguments they received.
         try:
@@ -978,20 +1030,26 @@ class _Origins:
                 return field
         except (LookupError, TypeError, ValueError):
             pass
-        window = _window.get()
-        if window is not None:
-            cache = window.cache
-            for node in reversed(cache.stack):
-                if dispatch.code(cache.records[node][2]) is trace.code:
-                    first, arguments = cache.invocations[node]
-                    if name not in arguments and (name != trace.code.co_varnames[0] or first is ABSENT):
-                        state = cache.states[node]
-                        return _runtime(_AttributeRef(state, name, value), value)
-                    break
         return None
 
     def item(self, origin):
         owner, key = origin.owner, origin.keys[-1]
+        if type(owner) is NativeState:
+            for frame, view in reversed(self.views.items()):
+                if view.state is owner:
+                    value = owner._peek(key)
+                    if key in view.args:
+                        field, _ = _Scope(frame, self.views).received(key, value)
+                    else:
+                        field = view.slot(key, value)
+                    self.rows[f'draw_state.{key}'] = field
+                    return _component(field, value, origin.indices)[0]
+            if self.views:
+                source = runtime.link(next(reversed(self.views.values())).host, owner)
+                if source is not None:
+                    field = self.rows[f'{origin.root.name}.{key}'] = source._fields[key]
+                    return _component(field, field.value, origin.indices)[0]
+            return None
         identity = id(owner), key, id(origin.original)
         entry = self.items.get(identity)
         if entry is None:
@@ -1000,7 +1058,7 @@ class _Origins:
             else:
                 if type(owner) is type:
                     ref = _ClassRef(origin.root.value, origin.keys, owner, origin.namespace)
-                elif type(owner) is dict:
+                elif type(owner) in (dict, list, LiveDict):
                     ref = _ItemRef(origin.root.value, origin.keys, owner)
                 else:
                     ref = _AttributeRef(owner, key, origin.original)
@@ -1021,7 +1079,9 @@ class _Origins:
         if type(origin.owner) is type:
             name = origin.owner.__qualname__.rpartition('<locals>.')[2]
             return f'{name}.{origin.keys[-1]}'
-        if type(origin.owner) is not dict or not origin.root.name:
+        if type(origin.owner) not in (type, dict, list, LiveDict) and origin.root.name:
+            return f'{origin.root.name}.{origin.keys[-1]}'
+        if type(origin.owner) not in (dict, list, LiveDict) or not origin.root.name:
             return str(origin.keys[-1])
         return _Item(origin.root.name, origin.keys).label
 
@@ -1084,7 +1144,8 @@ class _Origins:
 
 def _recorded(trace):
     """Fields of the path Python actually ran: the selected frame's locals, then the caller names they use."""
-    origins = _Origins()
+    views = runtime.active(trace.frame)
+    origins = _Origins(views)
     fields, placed = {}, set()
 
     def add(owner, name, field):
@@ -1101,12 +1162,10 @@ def _recorded(trace):
 
     scope = trace
     while scope is not None:
-        if scope.code is trace.recording.view and scope is not trace:
-            # A click on a shared box still belongs to the control whose label it frames.
-            count = scope.code.co_argcount + scope.code.co_kwonlyargcount
-            for name in scope.code.co_varnames[:count]:
-                if type(scope.local(name)) in (bool, str):
-                    origins.bind(scope.origin(name))
+        if scope.frame in views and scope.code is trace.recording.view:
+            for origin in scope.entry.values():
+                if origin is not None and type(origin.value) in _VALUES:
+                    origins.bind(origin)
         for choices in scope.conditions.values():
             for choice in choices:
                 field = origins.bind(choice)
@@ -1161,7 +1220,24 @@ def _recorded(trace):
         if field not in shown:
             add('input', 'component' if label == '@' else label, field)
             shown.add(field)
-    result = Source(fields)
+
+    def received(frame):
+        current = recorded(frame)
+        if current is not None:
+            return lambda name: origins.bind(current.entry.get(name))
+        return None
+
+    if views and trace.frame not in views:
+        # The emitting helper may take an opaque object or an unused input.
+        for name, origin in trace.entry.items():
+            if name in fields or origin is None:
+                continue
+            field = origins.bind(origin)
+            if field is not None:
+                add(trace.code.co_name, name, field)
+            elif name in trace.frame.f_locals:
+                add(trace.code.co_name, name, _Observed(trace.frame.f_locals[name]))
+    result = runtime.finish(fields, views, lambda frame: _Scope(frame, views), received)
     object.__setattr__(result, '_revisions', revisions)
     return result
 
@@ -1179,11 +1255,14 @@ def _derivatives(frame):
     trace = recorded(frame)
     if trace is not None:
         return _recorded(trace)
-    scope = _Scope(frame)
+    views = runtime.active(frame)
+    scopes = {}
+    scope = _Scope(frame, views)
     for name in scope.locals:
         scope.named(name)
     fields, revisions = {}, {}
     while scope:
+        scopes[scope.frame] = scope
         if scope.document is not None:
             sites = _sites(scope.document)
             revisions[sites] = sites.external
@@ -1208,6 +1287,6 @@ def _derivatives(frame):
                         key = f'{name}#{index}'
                         index += 1
                     fields[key] = operand
-    result = Source(fields)
+    result = runtime.finish(fields, views, lambda f: scopes.get(f) or _Scope(f, views))
     object.__setattr__(result, '_revisions', revisions)
     return result

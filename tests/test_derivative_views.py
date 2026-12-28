@@ -40,7 +40,8 @@ def test_draw_any_in_decorated_view_keeps_the_callers_inputs(tmp_path, floating)
             file.land()
             host.frame()
         first = frames[-1]
-        assert {k: v for k, v in first.items() if not k.startswith('@')} == {
+        assert first['local'].left == 4 and first['local'].top == 4
+        assert {k: v for k, v in first.items() if not k.startswith('@') and k not in ('local', 'defaults', 'callers')} == {
             'scaler_one': 2.7555, 'scaler_two': 3.1283064288,
             'factor_one': 102.01 * 2.7555, 'factor_two': 198.950103 * 3.1283064288,
             'some_value': 2.7555, 'some_value_two': 3.1283064288,
@@ -99,7 +100,7 @@ def test_window_default_and_shadowed_names_stay_editable(tmp_path, cached, float
     host = Host(app, width=640., height=300.)
     try:
         first = frames[-1]
-        assert {k: v for k, v in first.items() if not k.startswith('@')} == {
+        assert {k: v for k, v in first.items() if not k.startswith('@') and k not in ('defaults', 'callers')} == {
             'some_input': 116.2914,
             'factor_one': 116.2914 * 116.2914,
             'factor_two': 358.582317868431 * 116.2914,
@@ -314,7 +315,9 @@ def test_overridden_tint_does_not_bind_equal_default(tmp_path, cached, owner):
     arguments = {'caller': options, 'initial': {'initial': options}, 'decorator': {}}[owner]
     host = Host(app, width=320., height=100., **arguments)
     try:
-        assert frames == [{}]
+        fields, = frames
+        assert fields['tint'] == fields['defaults'].tint == options['tint']
+        assert path.read_text().count('tint=(0.1, 0.2, 0.3)') == 1
     finally:
         host.close()
 
@@ -335,6 +338,12 @@ def test_supplied_or_saved_input_does_not_bind_an_equal_default(tmp_path, argume
     _ = Source(path).tree
     host = Host(app, width=320., height=100., **arguments)
     try:
-        assert frames == [{'bias': 2.0}]
+        fields, = frames
+        assert (fields['gain'], fields['bias'], fields['total']) == (1., 2., 3.)
+        assert fields['defaults'].gain == 1.0
+        if 'initial' in arguments:
+            fields['local'].gain = 2.
+            assert host.cache.states[next(iter(host.cache.root_ids))].gain == 2.
+        assert 'def panel(gain=1.0)' in path.read_text()
     finally:
         host.close()

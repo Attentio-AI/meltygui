@@ -1018,8 +1018,10 @@ class RetainedGui:
                 new_input = old_input is not input_value
                 # Identity/scalar checks only; an unchanged memoized declaration
                 # passes the very same arguments dictionary.
+                # Inspect distinguishes an omitted primary from an equal caller value.
                 if ((new_input and not _same(old_input, input_value)
-                     and not _same(graph.result(node, False)[1], input_value))
+                     and (not _same(graph.result(node, False)[1], input_value)
+                          or (old_input is ABSENT and self._inspected is not None and self._needs_callers(node))))
                         or (old_args is not arguments and (old_args.keys() != arguments.keys()
                             or any(not _same(old_args[k], v) for k, v in arguments.items()
                                    if k not in PLACED)))):

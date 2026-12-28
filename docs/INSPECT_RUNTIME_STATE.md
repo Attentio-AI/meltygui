@@ -1,6 +1,6 @@
 # Runtime state in Inspect
 
-Proposed implementation for MeltyGUI, 27 December 2026. The [decision](GUI_REQUIREMENTS.md#inputs-identity-and-edits) covers visibility and editing. The interaction and implementation below are proposals.
+Design plan for MeltyGUI, 27 December 2026. See the [decision](GUI_REQUIREMENTS.md#inputs-identity-and-edits) and [runtime state controls](SOURCE_BINDINGS.md#runtime-state) for the working interaction.
 
 ## Start with two views
 

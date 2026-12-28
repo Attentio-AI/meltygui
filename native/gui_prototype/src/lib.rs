@@ -387,6 +387,31 @@ impl NativeState {
         slf.field_value(slf.py(), name).ok().flatten()
             .unwrap_or_else(|| default.unwrap_or_else(|| slf.py().None()))
     }
+    /// Local data even when a caller is temporarily supplying the same parameter.
+    fn _local(&self, py: Python<'_>, name: &str, fallback: Py<PyAny>) -> Py<PyAny> {
+        let Some(slot) = self.shape.borrow().slots.get(name).copied() else { return fallback };
+        self.overrides.get(&slot).map(|v| v.to_py(py))
+            .or_else(|| self.owned.get(&slot).map(|v| v.clone_ref(py))).unwrap_or(fallback)
+    }
+    fn _reset_local(&mut self, name: &str) {
+        // Leave the slot initialized. Clearing its value would apply initial= a second time.
+        if let Some(slot) = self.shape.borrow().slots.get(name) {
+            if self.overrides.remove(slot).is_some() { self.revision += 1; }
+        }
+    }
+    fn _overrides(&self) -> Vec<String> {
+        self.shape.borrow().slots.iter().filter(|(_, slot)| self.overrides.contains_key(slot))
+            .map(|(name, _)| name.clone()).collect()
+    }
+    fn _return_edit(slf: PyRef<'_, Self>, value: Py<PyAny>) -> PyResult<()> {
+        ACTIVE.with(|calls| {
+            let mut calls = calls.borrow_mut();
+            let call = calls.iter_mut().rev().find(|c| c.state.as_ptr() == slf.as_ptr() && c.passed)
+                .ok_or_else(|| PyRuntimeError::new_err("The caller has returned"))?;
+            call.edit = Some(value);
+            Ok(())
+        })
+    }
     fn as_dict(slf: PyRef<'_, Self>) -> PyResult<Py<PyDict>> {
         let py = slf.py();
         let result = PyDict::new(py);
@@ -435,6 +460,42 @@ impl NativeState {
         self.owned.clear();
         self.overrides.clear();
     }
+}
+
+// One short-lived record per active call. Keep the argument dict Python already
+// receives. Materialize the name-to-owner mapping only when Inspect asks for it.
+type Origins = Vec<(usize, &'static str)>;
+struct Invocation {
+    function: Py<PyAny>,
+    state: Py<NativeState>,
+    args: Py<PyDict>,
+    cache: Option<Py<PyAny>>,
+    origins: Origins,
+    primary: Option<usize>,
+    passed: bool,
+    edit: Option<Py<PyAny>>,
+}
+
+thread_local! {
+    static ACTIVE: RefCell<Vec<Invocation>> = const { RefCell::new(Vec::new()) };
+}
+
+#[pyfunction]
+fn _active_views(py: Python<'_>) -> PyResult<Vec<Py<PyAny>>> {
+    ACTIVE.with(|calls| calls.borrow().iter().map(|call| {
+        let owners = PyDict::new(py);
+        let state = call.state.borrow(py);
+        let shape = state.shape.borrow();
+        let mut primary = None;
+        for (name, slot) in &shape.slots {
+            if Some(*slot) == call.primary { primary = Some(name); }
+            if let Some((_, owner)) = call.origins.iter().find(|(at, _)| at == slot) {
+                owners.set_item(name, owner)?;
+            }
+        }
+        Ok((&call.function, &call.state, call.args.bind(py).copy()?, owners, primary, &call.cache)
+            .into_pyobject(py)?.into_any().unbind())
+    }).collect())
 }
 
 struct Frame {
@@ -722,6 +783,7 @@ pub(crate) struct Renderer {
     code: Option<Py<PyAny>>,
     defaults: Py<PyDict>,
     parameters: Vec<Parameter>,
+    origins: RefCell<Origins>,
     // The slot targeted by (changed, value), if the view takes a value.
     primary: Option<usize>,
     // FRAMEWORK_FIELDS that are declared parameters, as WANT_* bits.
@@ -1001,6 +1063,8 @@ impl Renderer {
         let mut passed = false;
         let immediate = matches!(state.borrow(py).caller, Caller::Immediate(_));
         if immediate { state.borrow_mut(py).arguments.clear(); }
+        let mut origins = self.origins.take();
+        origins.clear();
         for parameter in &self.parameters {
             let key = parameter.key.bind(py);
             let first = self.primary == Some(parameter.slot);
@@ -1025,14 +1089,14 @@ impl Renderer {
                     .filter(|v| parameter.kind.is_none() || !matches!(v, Value::None))
                     .map(|v| v.to_py(py))
             };
-            let value = if position {
-                args.get(key)?.unwrap().unbind()
+            let (value, origin) = if position {
+                (args.get(key)?.unwrap().unbind(), "layout")
             } else if let Some(value) = explicit {
-                value.unbind()
+                (value.unbind(), "caller")
             } else if let Some(value) = authored {
-                value
+                (value, "local")
             } else if let Some(value) = args.get(key)? {
-                value.unbind()
+                (value.unbind(), "option")
             } else if let Some(factory) = &parameter.factory {
                 let previous = state
                     .borrow(py)
@@ -1045,7 +1109,7 @@ impl Renderer {
                     (Some(kind), Some(value)) if !value.bind(py).is_instance(kind.bind(py))? => None,
                     (_, previous) => previous,
                 };
-                if let Some(value) = previous {
+                let built = if let Some(value) = previous {
                     value
                 } else {
                     // Never hold a Rust borrow while invoking arbitrary Python.
@@ -1056,15 +1120,17 @@ impl Renderer {
                         .owned
                         .insert(parameter.slot, value.clone_ref(py));
                     value
-                }
+                };
+                (built, "owned")
             } else if let Some(value) = &parameter.default {
-                value.clone_ref(py)
+                (value.clone_ref(py), "default")
             } else {
                 return Err(PyTypeError::new_err(format!(
                     "missing gui argument: {}",
                     parameter.name
                 )));
             };
+            origins.push((parameter.slot, origin));
             clean.set_item(key, &value)?;
             if first {
                 current = Some(value.clone_ref(py));
@@ -1093,6 +1159,11 @@ impl Renderer {
         }
         if immediate { state.borrow_mut(py).caller = Caller::Immediate(Some(clean.clone().unbind())); }
         self.runtime.borrow_mut(py).stack.push(Frame { width, child_ns: 0 });
+        ACTIVE.with(|calls| calls.borrow_mut().push(Invocation {
+            function: self.func.clone_ref(py), state: state.clone_ref(py), args: clean.clone().unbind(),
+            cache: capture.as_ref().map(|c| c.cache.clone().unbind()),
+            origins, primary: self.primary, passed, edit: None,
+        }));
         let identities = self.runtime.borrow(py).identities.clone_ref(py);
         identities.borrow_mut(py).enter(unique);
         let body_start = Instant::now();
@@ -1109,6 +1180,8 @@ impl Renderer {
             }
             Err(error)
         });
+        let invocation = ACTIVE.with(|calls| calls.borrow_mut().pop().unwrap());
+        self.origins.replace(invocation.origins);
         identities.borrow_mut(py).leave(result.is_ok());
         let body_ns = body_start.elapsed().as_nanos() as u64;
         if immediate { state.borrow_mut(py).caller = Caller::Immediate(None); }
@@ -1150,7 +1223,9 @@ impl Renderer {
         cleanup?;
         // Drawing-only functions need neither a value parameter nor a return.
         // Preserve the value so they compose with editable views.
-        let result = if result.is_none(py) {
+        let result = if let Some(edit) = invocation.edit {
+            (true, edit).into_pyobject(py)?.into_any().unbind()
+        } else if result.is_none(py) {
             (false, current.unwrap_or_else(|| py.None())).into_pyobject(py)?.into_any().unbind()
         } else {
             if self.primary.is_some() && !passed {
@@ -1263,6 +1338,7 @@ impl Renderer {
             wants: wanted(&plan),
             primary: plan.first().filter(|p| p.data).map(|p| p.slot),
             parameters: plan,
+            origins: RefCell::default(),
             events,
             var_kwargs,
             excluded,
@@ -1359,6 +1435,7 @@ fn _gui_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<declare::Declarations>()?;
     m.add_class::<executor::Executor>()?;
     m.add_class::<wake::Wakes>()?;
+    m.add_function(wrap_pyfunction!(_active_views, m)?)?;
     m.add_function(wrap_pyfunction!(same_arguments, m)?)?;
     Ok(())
 }
