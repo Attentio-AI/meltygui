@@ -10,7 +10,7 @@ from meltygui.model.source_model import Source
 from meltygui.model.source_scope_model import Scope
 from meltygui.rust import draw_button, draw_diff, draw_str, draw_tab, draw_tabs
 from meltygui.view.common.diff_view import Alignment
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, look
+from meltygui.view.common.value_view import PAD, ROUND
 
 MODES = ('Commit', 'Compare with disk', 'Message')
 GROUPS = ('Branches', 'Tags', 'Worktrees')
@@ -63,16 +63,18 @@ def _fit(text, width):
 @gui(cursor=mouse_cursor.HAND)
 def _entry(input_value: Commit, selected=False, event=None, width=0., height=0.):
     commit = input_value
-    colors = look(SLATE)
+    title_color = (.66578434, .99905338, 1.30455, 1.)
+    detail_color = (.418625, .699125, .95625, .78)
     ink = imgui.get_window_draw_list()
     hot = event.is_hovered()
     if hot or selected:
-        ink.add_rect_filled(0., 0., width, height, colors.select if selected else colors.on, ROUND)
+        fill = (.19734667, .40742667, .6, .4) if selected else (.026244, .037908, .0486, 1.)
+        ink.add_rect_filled(0., 0., width, height, fill, ROUND)
     line = imgui.get_text_line_height()
     subject = commit.message.partition('\n')[0] or '(no message)'
     details = f'{commit.id[:7]}   {commit.date:%Y-%m-%d}   {commit.author}'
-    ink.add_text(PAD, PAD, colors.caret, _fit(subject, width - PAD * 2))
-    ink.add_text(PAD, PAD + line + 2, (*colors.text[:3], .78), _fit(details, width - PAD * 2))
+    ink.add_text(PAD, PAD, title_color, _fit(subject, width - PAD * 2))
+    ink.add_text(PAD, PAD + line + 2, detail_color, _fit(details, width - PAD * 2))
     return event.left_mouse_clicked(), commit
 
 

@@ -5,17 +5,12 @@
         ...
 
     draw_button('Run', name='run', width=None, height=None)     # as large as its label
-
-The colours are `look(tint)` of the value views (value_view.py): pass `tint=` on the call for
-another family. The sizes are that file's levers too.
 """
 import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common.value_view import PAD, SLATE, box, box_row, look
-
-TINT = SLATE                    # the tint a button's colours are made from
+from meltygui.view.common.value_view import PAD, box, box_row
 
 
 @gui(cursor=mouse_cursor.HAND, height=None)
@@ -31,14 +26,12 @@ def draw_button(input_value: str, width=0.0, height=0.0, canvas=None, event=None
     if canvas.height is None:
         height = min(height, box_row())
     imgui.dummy(width, height)          # the box is a draw list shape: this is what a wrapping size measures
-    table = look(TINT)
-    fill = table.field
-    if event.is_hovered():
-        fill = table.on
+    fill = (.026244, .037908, .0486, 1.) if event.is_hovered() else None
+    ink = (.418625, .699125, .95625, 1.)
     draw_list = imgui.get_window_draw_list()
-    y = box(draw_list, table, width, height, fill)
+    y = box(draw_list, width, height, fill)
     x = max((width - label) * 0.5, PAD)
     draw_list.push_clip_rect(0.0, 0.0, width, height, True)
-    draw_list.add_text(x, y, table.text, input_value)
+    draw_list.add_text(x, y, ink, input_value)
     draw_list.pop_clip_rect()
     return pressed, input_value

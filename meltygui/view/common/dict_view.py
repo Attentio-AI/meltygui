@@ -57,7 +57,7 @@ from meltygui.model.inspect_state_model import _Children, display, usage_label
 from meltygui.model.source_binding_model import Bindings
 from meltygui.view.common.class_view import draw_class, fields
 from meltygui.view.common.function_locals_view import coded, draw_function_locals
-from meltygui.view.common.value_view import PAD, SLATE, box_row, look
+from meltygui.view.common.value_view import PAD, box_row
 from meltygui.view.common.value_view import ROW as FIELD
 from meltygui.view.common.value_view import row as field
 
@@ -69,8 +69,6 @@ NARROW = 90.                     # the label column's least width
 BAR = 8.                         # width of the scroll thumb's lane
 LABEL = 96                       # characters of a key that are drawn
 SEPARATOR = '\x1f'               # between the keys of a row's identity
-BACK = (0., 0., 0.)    # the fill behind every collection
-EDGE = (.2, .2, .2)    # its outline
 LOCKED = {'editable': False}      # what the values of a dict that cannot be written are drawn with
 MISSING = object()
 
@@ -353,28 +351,28 @@ def end(input_value):
 
 
 @gui(cursor=mouse_cursor.HAND)
-def branch(input_value: bool, height=0.0, event=None):
-    """The chevron of a dict's row, over its key. `input_value` is whether the dict is open; a
-    press flips it. It is as wide as the chevron and the key, which the collection paints under
-    it with the keys of the other rows: beside it the row is the window's to be moved by. The
-    chevron is as large as the row makes it (`ROW` high: as drawn here)."""
+def branch(input_value: bool, label='', height=0.0, event=None):
+    """Keep the chevron and label in the same view as their click target."""
     pressed = event.left_mouse_down()
     opened = input_value
     if pressed:
         opened = not opened
     draw_list = imgui.get_window_draw_list()
-    middle, unit = height * 0.5, height / ROW
+    middle, unit = height * .5, height / ROW
+    arrow = (.270788, .368516, .4581, .45)
     if opened:
-        draw_list.add_triangle_filled(0.0, middle - 3.0 * unit, 9.0 * unit, middle - 3.0 * unit, 4.5 * unit, middle + 4.0 * unit, look(SLATE).dim)
+        draw_list.add_triangle_filled(0., middle - 3 * unit, 9 * unit, middle - 3 * unit, 4.5 * unit, middle + 4 * unit, arrow)
     else:
-        draw_list.add_triangle_filled(unit, middle - 5.0 * unit, 8.0 * unit, middle, unit, middle + 5.0 * unit, look(SLATE).dim)
+        draw_list.add_triangle_filled(unit, middle - 5 * unit, 8 * unit, middle, unit, middle + 5 * unit, arrow)
+    ink = (.418625, .699125, .95625, 1.)
+    draw_list.add_text(ARROW * unit, middle - imgui.core._box_text('', 0).y * .5, ink, label)
     return pressed, opened
 
 
 def box(draw_list, left, top, right, bottom):
     """The background of one dict: the collection's own, and that of every dict among its rows."""
-    draw_list.add_rect_filled(left, top, right, bottom, BACK)
-    draw_list.add_rect(left, top, right, bottom, EDGE)
+    draw_list.add_rect_filled(left, top, right, bottom, (0., 0., 0.))
+    draw_list.add_rect(left, top, right, bottom, (.2, .2, .2))
 
 
 @is_default_for(Keyed)
@@ -434,17 +432,17 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
         # Live keys can change under a scroll, including while the first reading arrives.
         rows.top = rows.check(rows.top)
     top = scroll_offset[1]
-    table, draw_list = look(SLATE), imgui.get_window_draw_list()
+    ink = (.418625, .699125, .95625, 1.)
+    dim = (.270788, .368516, .4581, .45)
+    draw_list = imgui.get_window_draw_list()
     box(draw_list, 0., 0., width, height)
     split = max(width * SPLIT, NARROW)
-    status = table.dim
+    status = dim
     if isinstance(input_value, Bindings) and input_value._dependencies is not None:
         split = max(split, min(width / 2, 2 * NARROW + ARROW))
-        status = (*table.dim[:3], .78)
+        status = (.270788, .368516, .4581, .78)
     wide = max(width - split - BAR - PAD, 1.)
-    # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
-    # Keys are drawn here. The field and chevron get the same offset
-    # from their view calls. Only the distance between rows changes.
+    # Keep branch controls, leaf keys and fields on the same vertical pitch.
     left, above, _, below_row = NO_SIDES if scopes is None else scopes.sides
     column, edge = split, width
     start = near = 0.
@@ -495,11 +493,11 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
         if usage:
             label_right -= imgui.core._box_text(usage).x + PAD
         if inner is not None:
-            # A branch: its chevron is a view over its key that a press flips, no wider than they are.
             size = imgui.core._box_text(label, node.depth + 2)
             text_y = (body - size.y) * .5
             wide_key = min(arrow + size.x + PAD, max(label_right - left - x, 1.))
-            flipped, _ = branch(index in node.open, key=name, left=x, top=row_top, width=wide_key, height=body)
+            flipped, _ = branch(index in node.open, label=label, key=name, left=x, top=row_top,
+                                width=wide_key, height=body)
             if flipped:
                 # A flip moves only the rows below this one: they are read again, and this same
                 # run declares them where they are now.
@@ -514,11 +512,8 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
             box(draw_list, near, y - above, edge, y - above + (1 + below) * line)
             if usage:
                 draw_list.add_text(label_right + PAD, y + text_y, status, usage)
-            draw_list.push_clip_rect(0., y, x + left + wide_key, y + body, True)
-            draw_list.add_text(x + left + arrow, y + text_y, table.text, label)
-            draw_list.pop_clip_rect()
             held = inner.count(value)
-            draw_list.add_text(split + left + PAD, y + text_y, table.dim, f'{held} item{"s" * (held != 1)}')
+            draw_list.add_text(split + left + PAD, y + text_y, dim, f'{held} item{"s" * (held != 1)}')
             if scopes is not None and below and at < len(shown):
                 scopes.enter(child)
             continue
@@ -527,7 +522,7 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
         if usage:
             draw_list.add_text(label_right + PAD, y + text_y, status, usage)
         draw_list.push_clip_rect(0., y, label_right, y + body, True)
-        draw_list.add_text(x + left + arrow, y + text_y, table.text, label)
+        draw_list.add_text(x + left + arrow, y + text_y, ink, label)
         draw_list.pop_clip_rect()
         # (The identity as it always was, with the keys that lead to the value: keyed.py, KeyPath.)
         writable = editable and node.writable
@@ -543,7 +538,7 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
                 size = imgui.core._box_text('Read only').x + 2 * PAD
                 if wide > 2 * size:
                     room = wide - size
-                    draw_list.add_text(split + room + PAD, y + text_y, table.dim, 'Read only')
+                    draw_list.add_text(split + room + PAD, y + text_y, dim, 'Read only')
             elif len(inputs) > 1 and editable:
                 from meltygui.view.common.choice_view import draw_dropdown
                 selected = getattr(tree, 'through', {}).get(name)
@@ -604,6 +599,6 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
         # The scroll thumb: where the rows in view are among all of them.
         size = max(height * height / (reach + height), 24.)
         at = (height - size) * min(top / reach, 1.)
-        draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, table.outline, 3.)
+        draw_list.add_rect_filled(width - BAR + 2, at, width - 2, at + size, (-.000348, -.000636, -.0009, 1.), 3.)
     rows.value = rows.top.value
     return changed, rows.value

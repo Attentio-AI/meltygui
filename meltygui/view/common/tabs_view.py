@@ -8,11 +8,11 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_layout_prototype import _page, columns
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common.choice_view import entries
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box_row, look
+from meltygui.view.common.value_view import PAD, ROUND, box_row
 
 GAP = 2.0
 INSET = 1.5 * PAD
-EXTRA_HEIGHT = 4.0
+EXTRA_HEIGHT = 6.0
 
 
 @gui(width=None, height=None, cursor=mouse_cursor.HAND, no_save=('shift',))
@@ -30,15 +30,14 @@ def draw_tab(input_value: str, selected=False, width=0.0, height=0.0, canvas=Non
         height = min(height, box_row() + EXTRA_HEIGHT)
     imgui.dummy(width, height)
 
-    colors = look(SLATE)
+    label = (.66578434, .99905338, 1.30455, 1.)
     ink = imgui.get_window_draw_list()
-    hot = event.is_hovered()
-    fill = colors.on if hot else colors.field
+    fill = (.026244, .037908, .0486, 1.) if event.is_hovered() else (.013396, .022372, .0306, 1.)
     if selected:
-        fill = colors.select
+        fill = (.19734667, .40742667, .6, .4)
     ink.push_clip_rect(0.0, 0.0, width, height, True)
     ink.add_rect_filled(0.0, 0.0, width, height, fill, ROUND, imgui.DRAW_ROUND_CORNERS_TOP)
-    ink.add_text(max(INSET, (width - text.x) * 0.5), (height - text.y) * 0.5, colors.caret, input_value)
+    ink.add_text(max(INSET, (width - text.x) * 0.5), (height - text.y) * 0.5, label, input_value)
     ink.pop_clip_rect()
     return pressed, input_value
 

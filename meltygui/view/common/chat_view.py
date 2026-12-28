@@ -1,16 +1,24 @@
 """Browse Hub conversations and inspect recorded changes in the same editors as local code."""
+import re
 from bisect import bisect_right
 from contextlib import nullcontext
 from functools import cached_property
-import re
 
 from meltygui import Hub, Source, columns, gui, imgui, rows
 from meltygui.core.input import mouse_cursor
 from meltygui.model.hub_edits import Edit, language
 from meltygui.model.hub_model import Chat, Message, local_time
-from meltygui.rust import draw_any, draw_button, draw_diff, draw_dropdown, draw_editor, draw_str, draw_tabs
+from meltygui.rust import (
+    draw_any,
+    draw_button,
+    draw_diff,
+    draw_dropdown,
+    draw_editor,
+    draw_str,
+    draw_tabs,
+)
 from meltygui.view.common.history_view import _fit
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, look
+from meltygui.view.common.value_view import PAD, ROUND
 
 MODES = ('Thread', 'Files', 'Source', 'Inspect')
 LENSES = ('Diff', 'Split', 'Before', 'After', 'Values')
@@ -21,13 +29,15 @@ BAR = 30.
 
 @gui(cursor=mouse_cursor.HAND)
 def _entry(input_value: str, detail='', selected=False, event=None, width=0., height=0.):
-    colors = look(SLATE)
+    title_color = (.66578434, .99905338, 1.30455, 1.)
+    detail_color = (.418625, .699125, .95625, .78)
     ink = imgui.get_window_draw_list()
     hot = event.is_hovered()
     if hot or selected:
-        ink.add_rect_filled(0., 0., width, height, colors.select if selected else colors.on, ROUND)
-    ink.add_text(PAD, PAD, colors.caret, _fit(input_value, width - PAD * 2))
-    ink.add_text(PAD, PAD + imgui.get_text_line_height() + 2, (*colors.text[:3], .78), _fit(detail, width - PAD * 2))
+        fill = (.19734667, .40742667, .6, .4) if selected else (.026244, .037908, .0486, 1.)
+        ink.add_rect_filled(0., 0., width, height, fill, ROUND)
+    ink.add_text(PAD, PAD, title_color, _fit(input_value, width - PAD * 2))
+    ink.add_text(PAD, PAD + imgui.get_text_line_height() + 2, detail_color, _fit(detail, width - PAD * 2))
     return event.left_mouse_clicked(), input_value
 
 
@@ -173,7 +183,7 @@ class Layout:
 def _words(input_value: str, kind='', width=0., height=0.):
     if kind == 'mine':
         ink = imgui.get_window_draw_list()
-        ink.add_rect_filled(0., 0., width, height, look(SLATE).select, ROUND)
+        ink.add_rect_filled(0., 0., width, height, (.19734667, .40742667, .6, .4), ROUND)
     imgui.set_cursor_pos((GAP, GAP))
     if kind == 'heading':
         imgui.text_disabled(input_value)

@@ -7,8 +7,7 @@ clicked, then those of each view around it, a line between two views' options.
   choice_view.py), opened beside its row. Its keys, its chevron and its width are that view's.
 - `call`: runs a picked option, and is where its arguments are found.
 - `rows`, `extent`: the layout and the size of the menu.
-The levers are the constants below, and the menu's narrowest and widest in choice_view.py. The
-colours are `look(tint)` of the value views (value_view.py).
+The levers are the constants below, and the menu's narrowest and widest in choice_view.py.
 """
 import inspect
 import traceback
@@ -20,9 +19,8 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common import choice_view
 from meltygui.view.common.choice_view import MORE, options
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, look
+from meltygui.view.common.value_view import PAD, ROUND, box, box_row
 
-TINT = SLATE                    # the tint the menu's colours are made from
 GAP = 7.0                       # height of the line between two views' options
 
 
@@ -129,25 +127,27 @@ def draw_context_menu(input_value: list, index=None, width=0.0, height=0.0, draw
         elif chosen:
             picked = True
             action = option
-    table = look(TINT)
+    ink = (.418625, .699125, .95625, 1.)
+    dim = (.270788, .368516, .4581, .45)
+    highlight = (.19734667, .40742667, .6, .4)
     draw_list = imgui.get_window_draw_list()
-    box(draw_list, table, width, height)
+    box(draw_list, width, height)
     line = box_row()
     text_y = (line - imgui.core._box_text().y) * 0.5
     last = None
     for at, (y, node, _, _) in enumerate(found):
         if last is not None and node != last:
             line = y - GAP * 0.5
-            draw_list.add_rect_filled(PAD, line, width - PAD, line + 1.0, table.dim, 0.0)
+            draw_list.add_rect_filled(PAD, line, width - PAD, line + 1.0, dim, 0.0)
         last = node
         if at == index:
-            draw_list.add_rect_filled(0.0, y, width, y + line, table.select, ROUND)
+            draw_list.add_rect_filled(0.0, y, width, y + line, highlight, ROUND)
     more = width - PAD - imgui.core._box_text(MORE).x
     draw_list.push_clip_rect(0.0, 0.0, width - PAD, height, True)
     for y, _, label, option in found:
-        draw_list.add_text(PAD, y + text_y, table.text, label)
+        draw_list.add_text(PAD, y + text_y, ink, label)
         if isinstance(option, dict):
-            draw_list.add_text(more, y + text_y, table.dim, MORE)
+            draw_list.add_text(more, y + text_y, dim, MORE)
     draw_list.pop_clip_rect()
     if not picked:
         return

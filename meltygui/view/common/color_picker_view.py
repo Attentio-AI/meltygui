@@ -37,7 +37,7 @@ view that is passed nothing starts from, is filled up from `START` and returned 
 - `whole`, `scale` (a `Room`), `white`, `caption`, `chip`, `extent`: a colour with all its channels, the
   band's range, the desktop's white, the text under the channels, a swatch, the picker's size.
 
-The channels are `draw_float` (value_view.py), and the colours of the boxes are its `look(tint)`.
+The channels use `draw_float` and the panel uses `box` from value_view.py.
 The colour maths is hdr_color.py (`srgb_plus_linear`, `wide_square_linear`, `srgb_extension_coords`) and
 model/color_model.py (`_srgb_plus_pick`, `_srgb_plus_marker`).
 Try it: examples/gui_color.py.
@@ -54,11 +54,18 @@ from meltygui.core.rendering.gui_any import is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.shaped import Shaped
 from meltygui.hdr_color import DYNAMIC_PERCEPTUAL, HDR, PERCEPTUAL, SRGB, SRGB_PLUS
-from meltygui.model.color_model import _srgb_plus_marker
-from meltygui.model.color_model import _srgb_plus_pick
 from meltygui.model import display_model
+from meltygui.model.color_model import _srgb_plus_marker, _srgb_plus_pick
 from meltygui.model.display_model import Display
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, draw_float, high, look, row
+from meltygui.view.common.value_view import (
+    PAD,
+    ROUND,
+    box,
+    box_row,
+    draw_float,
+    high,
+    row,
+)
 
 # Levers: sizes in logical pixels.
 PEAK = 32.0                     # the brightest colour a picker can show, in multiples of white: 5 stops
@@ -88,15 +95,8 @@ CHECK = 6.0                     # side of a chip's checker squares, seen through
 LOWEST = -1.0                   # the least a colour channel can be dragged or typed to
 CHANNELS = 'RGBA'
 START = (1.0, 1.0, 1.0)         # the channels a colour that has fewer than three is filled up with
-TINT = SLATE                    # the tint the boxes' colours are made from
-# Levers: colours.
-SEAM = (1.0, 1.0, 1.0, 0.9)           # the lines over a field: the seams of its parts, the edge of sRGB
-UNDER = (0.0, 0.0, 0.0, 0.55)         # the wider line under each, which shows it on a bright part
 SEAM_WIDTH = 1.0
 UNDER_WIDTH = 3.0
-LIGHT = (1.0, 1.0, 1.0)               # the markers, and a chip's light checker squares
-DARK = (0.0, 0.0, 0.0)                # the markers' outer ring
-GREY = (0.6, 0.6, 0.6)                # a chip's dark checker squares
 SHADES = 24                     # segments of the hue bar; more follow the gamut's edge more closely
 
 
@@ -632,21 +632,22 @@ def caption(color, nits=None):
     return f'{peak:.1f}x  {peak * nits:.0f} nits  {gamut}'
 
 
-def chip(draw_list, left, top, right, bottom, color, outline):
+def chip(draw_list, left, top, right, bottom, color):
     """A swatch of `color` with a checker under it where the colour is clear."""
     alpha = 1.0
     if len(color) > 3:
         alpha = min(max(color[3], 0.0), 1.0)
     if alpha < 1.0:
         draw_list.push_clip_rect(left, top, right, bottom, True)
-        draw_list.add_rect_filled(left, top, right, bottom, LIGHT, ROUND)
+        draw_list.add_rect_filled(left, top, right, bottom, (1., 1., 1.), ROUND)
         for row in range(int((bottom - top) / CHECK) + 1):
             for column in range(row % 2, int((right - left) / CHECK) + 1, 2):
                 x = left + column * CHECK
                 y = top + row * CHECK
-                draw_list.add_rect_filled(x, y, x + CHECK, y + CHECK, GREY)
+                draw_list.add_rect_filled(x, y, x + CHECK, y + CHECK, (.6, .6, .6))
         draw_list.pop_clip_rect()
     draw_list.add_rect_filled(left, top, right, bottom, (color[0], color[1], color[2], alpha), ROUND)
+    outline = (-.000348, -.000636, -.0009, 1.)
     draw_list.add_rect(left + 0.5, top + 0.5, right - 0.5, bottom - 0.5, outline, ROUND, 0, 1.0)
 
 
@@ -722,7 +723,9 @@ def field(input_value: tuple, picture: Picture, room: Room = None, selector=HDR,
     # What the selector drew over its picture: the seams of its parts, the edge of sRGB.
     # Each twice: a wide dark line, then the light one on it, so it shows on white and on black.
     draw_list.push_clip_rect(0.0, 0.0, width, height, True)
-    for color, thickness in ((UNDER, UNDER_WIDTH), (SEAM, SEAM_WIDTH)):
+    under = (0., 0., 0., .55)
+    seam = (1., 1., 1., .9)
+    for color, thickness in ((under, UNDER_WIDTH), (seam, SEAM_WIDTH)):
         for line in picture.lines:
             for at in range(len(line) - 1):
                 left, top = line[at]
@@ -733,8 +736,8 @@ def field(input_value: tuple, picture: Picture, room: Room = None, selector=HDR,
     across, down = kind.mark(spot, room)
     across = min(max(across / own_width * width, 0.0), width)       # a colour outside the field: at its edge
     down = min(max(down / own_height * height, 0.0), height)
-    draw_list.add_circle(across, down, 6.0, DARK, thickness=1.0)
-    draw_list.add_circle(across, down, 5.0, LIGHT, thickness=1.5)
+    draw_list.add_circle(across, down, 6.0, (0., 0., 0.), thickness=1.0)
+    draw_list.add_circle(across, down, 5.0, (1., 1., 1.), thickness=1.5)
     return spot != input_value, spot
 
 
@@ -756,7 +759,7 @@ def bar(input_value: float, selector=HDR, width=0.0, height=0.0, event=None):
         draw_list.add_rect_filled_multicolor(0.0, at * step, width, (at + 1) * step, above, above, below, below)
         above = below
     mark = hue * height
-    draw_list.add_rect(0.5, mark - 2.0, width - 0.5, mark + 2.0, LIGHT, 0.0, 0, 1.5)
+    draw_list.add_rect(0.5, mark - 2.0, width - 0.5, mark + 2.0, (1., 1., 1.), 0.0, 0, 1.5)
     return hue != input_value, hue
 
 
@@ -866,12 +869,11 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     down = height
     if wraps_height:
         down = PAD + field_height + under + PAD
-    table = look(TINT)
     draw_list = imgui.get_window_draw_list()
     # The swatch and the text under the channels are draw list shapes, which a wrapping size does
     # not measure: this reserves the picker's whole extent.
     imgui.dummy(across, down)
-    box(draw_list, table, across, down)                 # first: the parts are drawn over it
+    box(draw_list, across, down)                 # first: the parts are drawn over it
     rows = PAD + field_height + GAP
     for at in range(count):
         typed, number = draw_float(color[at], key=CHANNELS[at], left=PAD + LETTER, top=rows + at * line,
@@ -908,12 +910,14 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     draw_state.spot = spot
     draw_state.shown = (selector, rgb, room)
     middle = (tall - imgui.core._box_text().y) * 0.5
+    dim = (.270788, .368516, .4581, .45)
+    ink = (.418625, .699125, .95625, 1.)
     for at in range(count):
-        draw_list.add_text(PAD, rows + at * line + middle, table.dim, CHANNELS[at])
+        draw_list.add_text(PAD, rows + at * line + middle, dim, CHANNELS[at])
     last = rows + count * line
     draw_list.push_clip_rect(0.0, 0.0, across - PAD, down, True)
-    chip(draw_list, PAD, last, PAD + 2.0 * tall, last + tall, color, table.outline)
-    draw_list.add_text(PAD + 2.0 * tall + GAP, last + middle, table.text, caption(color, full_white))
+    chip(draw_list, PAD, last, PAD + 2.0 * tall, last + tall, color)
+    draw_list.add_text(PAD + 2.0 * tall + GAP, last + middle, ink, caption(color, full_white))
     draw_list.pop_clip_rect()
     changed = color != list(input_value)
     if not changed:
@@ -934,7 +938,7 @@ def draw_color(input_value: tuple, selector=HDR, headroom=PEAK, hardware_max=Non
     color = whole(input_value)
     event.reach(0.0, 0.0, width if editable else 0.0, height)
     if not editable:
-        chip(imgui.get_window_draw_list(), 0.0, 0.0, width, height, color, look(TINT).outline)
+        chip(imgui.get_window_draw_list(), 0.0, 0.0, width, height, color)
         return False, input_value
     pressed = event.left_mouse_down()
     across, down = extent(len(color), headroom, selector)
@@ -945,5 +949,5 @@ def draw_color(input_value: tuple, selector=HDR, headroom=PEAK, hardware_max=Non
         # The picker is closed and never ran: the colour is filled up here.
         changed = True
         value = type(input_value)(color)
-    chip(imgui.get_window_draw_list(), 0.0, 0.0, width, height, value, look(TINT).outline)
+    chip(imgui.get_window_draw_list(), 0.0, 0.0, width, height, value)
     return changed, value

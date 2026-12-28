@@ -10,8 +10,7 @@ otherwise go to the views of `int` and `str`, and an edit would lose the type).
 - Members that do not fit the width are a dropdown instead (choice_view.py), read only a label.
 - A `Flag` is a set of its members: each one that is in the value is lit, a press flips it.
 
-The levers: `label` is what a member is called, `lit` and `pick` what a press means, `TINT` the
-colours (`look(tint)` of value_view.py), and the sizes are that file's.
+Change `label` for member names and `lit` and `pick` for selection.
 """
 from enum import Enum, Flag, IntEnum, IntFlag, StrEnum
 
@@ -21,9 +20,8 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_any import is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common.choice_view import draw_dropdown
-from meltygui.view.common.value_view import PAD, RING, ROUND, box_row, look
+from meltygui.view.common.value_view import PAD, RING, ROUND, box_row
 
-TINT = (0.45, 0.33, 0.85)       # the tint an enum's colours are made from
 MEMBERS = {}                    # enum class -> its members: one tuple per class, so the dropdown's `choices` never change
 
 
@@ -74,7 +72,6 @@ def draw_enum(input_value: Enum, editable=True, width=0.0, height=0.0, canvas=No
     event.reach(0.0, 0.0, wide if editable and fits else 0.0, height)
     pressed = editable and fits and event.left_mouse_down()
     value = input_value
-    table = look(TINT)
     draw_list = imgui.get_window_draw_list()
     if not fits and editable:
         picked, member = draw_dropdown(input_value, name='list', choices=members, label=label, left=0.0, top=0.0,
@@ -83,17 +80,20 @@ def draw_enum(input_value: Enum, editable=True, width=0.0, height=0.0, canvas=No
             value = pick(input_value, member)
         return value != input_value, value
     imgui.dummy(width, height)          # the row is draw list shapes: this is what a wrapping width measures
+    dim = (.53954, .441812, .8653, .45)
     if not fits:
         draw_list.push_clip_rect(0.0, 0.0, width, height, True)
         y = max(0., (height - imgui.core._box_text('', 0).y) * .5)
-        draw_list.add_text(PAD, y, table.dim, label(input_value))
+        draw_list.add_text(PAD, y, dim, label(input_value))
         draw_list.pop_clip_rect()
         return False, input_value
     if pressed:
         for at, member in enumerate(members):
             if edges[at] <= event.x < edges[at + 1]:
                 value = pick(input_value, member)
-    draw_list.add_rect_filled(0.0, 0.0, wide, height, table.field, ROUND)
+    ink = (.87125, .59075, 1.80625, 1.)
+    outline = (-.00074, -.000452, -.0017, 1.)
+    draw_list.add_rect_filled(0.0, 0.0, wide, height, (.02788, .018904, .0578, 1.), ROUND)
     last = len(members) - 1
     for at, member in enumerate(members):
         on = lit(value, member)
@@ -105,11 +105,11 @@ def draw_enum(input_value: Enum, editable=True, width=0.0, height=0.0, canvas=No
                 corners = imgui.DRAW_ROUND_CORNERS_RIGHT
             if last == 0:
                 corners = imgui.DRAW_ROUND_CORNERS_ALL
-            draw_list.add_rect_filled(edges[at], 0.0, edges[at + 1], height, table.on, ROUND, corners)
+            draw_list.add_rect_filled(edges[at], 0.0, edges[at + 1], height, (.05292, .041256, .0918, 1.), ROUND, corners)
         if at > 0:
-            draw_list.add_rect_filled(edges[at] - 0.5, 0.0, edges[at] + 0.5, height, table.outline)
+            draw_list.add_rect_filled(edges[at] - 0.5, 0.0, edges[at] + 0.5, height, outline)
         text, plain, selected = labels[at]
         y = (height - (selected if on else plain)) * .5
-        draw_list.add_text(edges[at] + PAD, y, table.text if on else table.dim, text)
-    draw_list.add_rect(0.5, 0.5, wide - 0.5, height - 0.5, table.outline, ROUND, 0, RING)
+        draw_list.add_text(edges[at] + PAD, y, ink if on else dim, text)
+    draw_list.add_rect(0.5, 0.5, wide - 0.5, height - 0.5, outline, ROUND, 0, RING)
     return value != input_value, value

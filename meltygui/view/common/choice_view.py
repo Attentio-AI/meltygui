@@ -19,17 +19,15 @@ beside the list, to any depth. The value is always a leaf, whichever list it was
   large it is, and the label of a value. The context menu uses them too (context_menu_view.py).
 Keep `choices` as a module constant: a tuple built in the caller's body is a new argument on every
 run. Choices in a sequence that are not text (functions, objects) are named by `label=`, a function
-of one choice that is a module constant too. The colours are `look(tint)` of the value views
-(value_view.py).
+of one choice that is a module constant too.
 """
 import meltygui_imgui as imgui
 
 import meltygui.core.windowing.window_constants as glfw
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.view.common.value_view import PAD, ROUND, SLATE, box, box_row, high, look, row
+from meltygui.view.common.value_view import PAD, ROUND, box, box_row, high, row
 
-TINT = SLATE                    # the tint the box's and the list's colours are made from
 GAP = 2.0                       # between the box and the list
 ARROW = ''                     # Font Awesome's chevron, at the box's right end
 MORE = ''                      # and the one at the right end of a row that opens a submenu
@@ -133,17 +131,19 @@ def options(input_value, choices=(), label=str, index=None, width=0.0, height=0.
         elif chosen:
             picked = True
             value = choice
-    table = look(TINT)
+    ink = (.418625, .699125, .95625, 1.)
+    dim = (.270788, .368516, .4581, .45)
+    highlight = (.19734667, .40742667, .6, .4)
     draw_list = imgui.get_window_draw_list()
-    box(draw_list, table, width, height)
+    box(draw_list, width, height)
     y = (line - imgui.core._box_text().y) * .5
     more = width - PAD - imgui.core._box_text(MORE).x
     for at, (text, choice) in enumerate(found):
         if at == index:
-            draw_list.add_rect_filled(0.0, at * line, width, (at + 1) * line, table.select, ROUND)
-        draw_list.add_text(PAD, at * line + y, table.text, text)
+            draw_list.add_rect_filled(0.0, at * line, width, (at + 1) * line, highlight, ROUND)
+        draw_list.add_text(PAD, at * line + y, ink, text)
         if submenu(choices, choice):
-            draw_list.add_text(more, at * line + y, table.dim, MORE)
+            draw_list.add_text(more, at * line + y, dim, MORE)
     if picked or back:
         cache.focus.close()         # the keyboard returns to whoever had it
     return picked, value
@@ -158,15 +158,14 @@ def draw_dropdown(input_value, choices=(), label=str, width=0.0, height=0.0, can
     hot = event.is_hovered()
     picked, value = options(input_value, name='options', popup=pressed, choices=choices, label=label,
                             left=0.0, top=height + GAP, width=width, height=len(choices) * max(row(1), box_row()))
-    table = look(TINT)
-    fill = table.field
-    if hot:
-        fill = table.on
+    fill = (.026244, .037908, .0486, 1.) if hot else None
+    ink = (.418625, .699125, .95625, 1.)
+    dim = (.270788, .368516, .4581, .45)
     draw_list = imgui.get_window_draw_list()
-    y = box(draw_list, table, width, height, fill)
+    y = box(draw_list, width, height, fill)
     arrow = width - PAD - imgui.core._box_text(ARROW).x
     draw_list.push_clip_rect(0.0, 0.0, arrow - PAD, height, True)
-    draw_list.add_text(PAD, y, table.text, shown(choices, value, label))
+    draw_list.add_text(PAD, y, ink, shown(choices, value, label))
     draw_list.pop_clip_rect()
-    draw_list.add_text(arrow, y, table.dim, ARROW)
+    draw_list.add_text(arrow, y, dim, ARROW)
     return picked, value

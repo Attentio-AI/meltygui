@@ -6,7 +6,7 @@ from meltygui.core.rendering.gui_readers import Readers
 from meltygui.model.inspect_state_model import presentation
 from meltygui.model.source_binding_model import Bindings
 from meltygui.rust import draw_any
-from meltygui.view.common.value_view import SLATE, box, look
+from meltygui.view.common.value_view import box
 
 
 def _expanded(fields):
@@ -61,5 +61,5 @@ def _popup(input_value, event, cache, width=0., height=0.):
         cache.with_callers()
     event.keys()  # Keep focus inside the popup when a drag moves from a field to the background.
     _readers.note()
-    box(imgui.get_window_draw_list(), look(SLATE), width, height)
+    box(imgui.get_window_draw_list(), width, height)
     _renderer(input_value)

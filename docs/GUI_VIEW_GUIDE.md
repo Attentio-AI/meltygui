@@ -469,6 +469,11 @@ See [connecting two views](DIFF_PAIR.md#use-another-producer).
 
 ### Right-click inspection
 
+**Colors should live on the stack.** Put the RGB or RGBA tuple in the
+drawing function, or pass it directly to a helper. This lets Inspect
+follow a click back to the color you can edit. A cached palette hides
+how the color was made.
+
 Run [the mixer](../examples/inspect_mixer.py). Right-click either colored
 bar and drag its gain or width. Both gains start at the same value.
 The two calls write to different dictionary entries.

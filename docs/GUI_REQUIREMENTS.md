@@ -432,6 +432,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Color and styling
 
+- **2026-12-28** — Keep view colors on the live drawing stack so
+  [Inspect](GUI_VIEW_GUIDE.md#right-click-inspection) can reach the tuple
+  behind a drawing. This supersedes the November 12 value controls'
+  shared `look(tint)` table and its cache.
+
 - **2026-12-28** — Make nested layout the default for `draw_any` once it
   preserves the existing editors and matches their performance. A left
   margin follows each open collection. This supersedes the earlier

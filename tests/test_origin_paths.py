@@ -47,6 +47,32 @@ def changed(path, before):
             if old != new]
 
 
+@pytest.mark.parametrize('row, x', [(0, 28), (1, 28), (0, 190)])
+def test_inspect_collection_colors(row, x):
+    """The key, nested leaf and count can use any editable RGB or RGBA row."""
+    from meltygui.rust import draw_any
+
+    data = {'Details': {'Title': 'Hello', 'Project': 'local'}}
+
+    @gui(width=440, height=320)
+    def app():
+        draw_any(data, expand=2)
+
+    host = Host(app)
+    try:
+        node, = nodes(host.cache, 'branch')
+        height = host.cache.graph.rect(node)[3]
+        fields = inspect(host, 'branch', x, (row + .5) * height)
+        target = host.top_inspection.drawing.target
+        assert isinstance(target, tuple) and target[0][0] == 'add_text'
+        name = next(k for k in fields if 'col' in fields.metadata(k).affects and fields._editable(k)
+                    and isinstance(fields[k], tuple) and len(fields[k]) in (3, 4))
+        chip = host.field('draw_color', name)
+        assert host.cache.invocations[chip][0] == fields[name]
+    finally:
+        host.close()
+
+
 def test_editor_palette_lookup(monkeypatch):
     """Any visible position for the picked chip works, including beside the text."""
     from meltygui.editor import syntax
@@ -428,6 +454,8 @@ def test_stock_float_label_edits_the_callers_literal(tmp_path):
         # number(value) <- draw_float(input_value) <- app's else arm, through the @gui call.
         assert fields.value == fields.input_value == fields.size == 2.5
         assert fields.PAD == 6.
+        assert any('col' in fields.metadata(k).affects and fields._editable(k) and isinstance(fields[k], tuple)
+                   for k in fields)
         recording = host.top_inspection.recording
         assert {'number', 'draw_float', 'app', 'high'} <= {code.co_name for code in recording.codes}
         runs, events = cache.executor.runs, recording.events

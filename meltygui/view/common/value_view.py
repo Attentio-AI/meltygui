@@ -19,10 +19,9 @@ boolean, the field of a number or a text that can be edited. Everywhere else, an
 that is read only, a left drag moves the window the value is in (docs/WINDOW_COLLISION_COLUMNS.md,
 "Gestures").
 
-To add a view for another type, write it and put `@is_default_for(type)` above `@gui`. A view's
-colours are `look(tint)`: the `Tint` palette of the legacy value views, made from the view's own
-tint (the constants below). The sizes are the levers below. Typing is a single line session of the
-editor (`Field`), made when a field is first clicked.
+To add a view for another type, put `@is_default_for(type)` above `@gui`.
+Keep colours in the drawing function. Typing uses a single line editor session
+(`Field`), made when a field is first clicked.
 
 A value view is as high as its text (`row()`: the line of the font in force and `LEAD` around it)
 unless its caller gives a height, so it follows a font rule (`style(font_size=...)`). A view that lays
@@ -31,16 +30,13 @@ font, for code with no frame to measure in.
 """
 import reprlib
 import threading
-from collections import namedtuple
 
 import meltygui_imgui as imgui
 
 import meltygui.core.windowing.window_constants as glfw
 from meltygui.core.input import mouse_cursor
-from meltygui.core.rendering.core_decoration import Core
 from meltygui.core.rendering.gui_any import is_default_for
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.core.runtime.toggles import Tint
 
 LEAD = 2.                        # space above and below the text of a value view that is as high as its text
 ROW = 22.                        # what `row()` is at the UI font (18): a body asks `row()`, which follows the font
@@ -52,14 +48,6 @@ FINE = .01                       # a float's step, as a share of the value the d
 DIGITS = '.6g'                   # how a float is shown while it is not being typed
 SHOWN = 240                      # characters of a text that are drawn while it is not being typed
 LONG = 4096                      # a text longer than this is read only
-NONE = (.164, .389, .197, .8)                  # the word None
-# The tint each view's colours are made from: those of the legacy views, and a slate for text and the rest.
-BOOL = (0., .527, .817)
-INT = (0., .45, .85)
-FLOAT = (0., .62, .72)
-SLATE = (.22, .34, .45)
-Look = namedtuple('Look', 'field on outline text dim select caret')
-LOOKS = {}                       # (tint, the code of `look`) -> its table
 WARM = []                        # the thread that loads the editor's session code, once started
 REPR = reprlib.Repr()
 REPR.maxstring = REPR.maxother = 80
@@ -97,34 +85,14 @@ def high(height, canvas, fills=1):
     return height
 
 
-def look(tint):
-    """The colour table of a view tinted `tint`. To restyle the views, change a row. A table is kept
-    per tint and per version of this function, so an edit here shows at once; one to a `Tint`
-    formula shows after `LOOKS.clear()`."""
-    key = (tint, look.__code__)
-    table = LOOKS.get(key)
-    if table is None:
-        # The field-only push: `Tint` reads the style manager's tint, no ImGui style is touched.
-        manager = Core.melty.style_manager
-        held = manager.push_tint_fields(*tint)
-        try:
-            table = LOOKS[key] = Look(
-                field=(*Tint.checkbox_bg(), 1.),               # a field's fill
-                on=(*Tint.checkbox_bg_selected(), 1.),         # the fill of a True chip
-                outline=(*Tint.checkbox_outline(), 1.),
-                text=(*Tint.checkbox_text_true(), 1.),         # a value, a key
-                dim=(*Tint.checkbox_text(), .45),              # False, and what is read only
-                select=(*Tint.text_selection(), .4),
-                caret=(*Tint.cursor_tint(), 1.))
-        finally:
-            manager.pop_tint_fields(held)
-    return table
-
-
-def box(draw_list, table, width, height, fill=None):
-    """A field's box, which every editable value starts with. Returns the y its text goes at."""
-    draw_list.add_rect_filled(0., 0., width, height, fill or table.field, ROUND)
-    draw_list.add_rect(.5, .5, width - .5, height - .5, table.outline, ROUND, 0, RING)
+def box(draw_list, width, height, fill=None, outline=None):
+    """Draw a field and return the top of its text."""
+    if fill is None:
+        fill = (.013396, .022372, .0306, 1.)
+    if outline is None:
+        outline = (-.000348, -.000636, -.0009, 1.)
+    draw_list.add_rect_filled(0., 0., width, height, fill, ROUND)
+    draw_list.add_rect(.5, .5, width - .5, height - .5, outline, ROUND, 0, RING)
     return max(0., (height - imgui.core._box_text().y) * .5)
 
 
@@ -219,7 +187,7 @@ class Field:
             doc.replace(*doc.selection, pending.split('\n')[0])
         return None
 
-    def paint(self, draw_list, table, width, height, y):
+    def paint(self, draw_list, width, height, y, ink, selection, cursor):
         """The text, its selection and the caret, scrolled so that the caret is in the box."""
         doc = self.session.doc
         text, (low, high) = self.text, doc.selection
@@ -229,9 +197,9 @@ class Field:
         left = PAD - self.shift
         draw_list.push_clip_rect(PAD - 1., 0., width - PAD + 2., height, True)
         if low < high:
-            draw_list.add_rect_filled(left + across(low), 2., left + across(high), height - 2., table.select, 2.)
-        draw_list.add_text(left, y, table.text, text)
-        draw_list.add_rect_filled(left + caret, 3., left + caret + 1.5, height - 3., table.caret)
+            draw_list.add_rect_filled(left + across(low), 2., left + across(high), height - 2., selection, 2.)
+        draw_list.add_text(left, y, ink, text)
+        draw_list.add_rect_filled(left + caret, 3., left + caret + 1.5, height - 3., cursor)
         draw_list.pop_clip_rect()
 
 
@@ -240,7 +208,8 @@ class Field:
 @gui(listen=(), height=None)
 def draw_none(input_value: type(None) = None, height=0., canvas=None):
     height = high(height, canvas, 0)
-    imgui.get_window_draw_list().add_text(PAD, (height - imgui.core._box_text('', 0).y) * .5, NONE, 'None')
+    ink = (.164, .389, .197, .8)
+    imgui.get_window_draw_list().add_text(PAD, (height - imgui.core._box_text('', 0).y) * .5, ink, 'None')
 
 
 @is_default_for(object)
@@ -250,7 +219,8 @@ def draw_value(input_value: object = None, width=0., height=0., canvas=None):
     height = high(height, canvas, 0)
     draw_list = imgui.get_window_draw_list()
     draw_list.push_clip_rect(0., 0., width, height, True)
-    draw_list.add_text(PAD, (height - imgui.core._box_text('', 0).y) * .5, look(SLATE).dim, REPR.repr(input_value))
+    dim = (.270788, .368516, .4581, .45)
+    draw_list.add_text(PAD, (height - imgui.core._box_text('', 0).y) * .5, dim, REPR.repr(input_value))
     draw_list.pop_clip_rect()
 
 
@@ -259,7 +229,6 @@ def draw_value(input_value: object = None, width=0., height=0., canvas=None):
 def draw_bool(input_value: bool, editable=True, width=0.0, height=0.0, canvas=None, event=None):
     """A chip as wide as its label; a press on it flips the value."""
     height = high(height, canvas)
-    table = look(BOOL)
     draw_list = imgui.get_window_draw_list()
     on = f" True"
     off = f" False"
@@ -271,16 +240,15 @@ def draw_bool(input_value: bool, editable=True, width=0.0, height=0.0, canvas=No
     value = input_value
     if flipped:
         value = not value
-    y = box(draw_list, table, wide, height, table.on if value else table.field)
-    draw_list.add_text(PAD, y, table.text if value else table.dim, on if value else off)
+    fill = (.0088236, .060048, .088236, 1.) if value else (0., .035836, .055556, 1.)
+    ink = (0., 1.119875, 1.736125, 1.) if value else (.1663412, .59553, .831706, .45)
+    y = box(draw_list, wide, height, fill, (0., -.001054, -.001634, 1.))
+    draw_list.add_text(PAD, y, ink, on if value else off)
     return flipped, value
 
 
-def number(value, tint, shown, step, editable, width, height, cache, draw_state, field, start, event):
-    """The body `draw_int` and `draw_float` share: returns the value after this run's input, of the
-    type it came in. `shown(value)` is its text, `step(start)` what one notch of a drag adds to a
-    value that started at `start`. `field` is the typing session, `start` the value a held press
-    began at."""
+def number(value, integer, editable, width, height, cache, draw_state, field, start, event):
+    """Drag or type a number, preserving its Python type."""
     kind = type(value)
     was = field
     began = start
@@ -309,7 +277,8 @@ def number(value, tint, shown, step, editable, width, height, cache, draw_state,
         if event.left_mouse_down():
             start = value
         if event.left_mouse_drag() and start is not None:
-            value = kind(start + int(event.total_dx / NOTCH) * step(start))
+            step = 1 if integer else max(abs(start), 1.) * FINE
+            value = kind(start + int(event.total_dx / NOTCH) * step)
         if event.left_mouse_clicked():
             field = Field(repr(value), node)    # a click: type the number
         if event.left_mouse_up():
@@ -324,14 +293,25 @@ def number(value, tint, shown, step, editable, width, height, cache, draw_state,
         draw_state.field = field
     if start is not began:
         draw_state.start = start
-    table = look(tint)
+    if integer:
+        fill = (0., .0306, .0578, 1.)
+        outline = (0., -.0009, -.0017, 1.)
+        ink = (0., .95625, 1.80625, 1.)
+        selection = (0., .31764706, .6, .4)
+        cursor = (.1034943, 1.3532532, 2.46415, 1.)
+    else:
+        fill = (0., .04216, .04896, 1.)
+        outline = (0., -.00124, -.00144, 1.)
+        ink = (0., 1.3175, 1.53, 1.)
+        selection = (0., .51666667, .6, .4)
+        cursor = (.08766576, 1.8095558, 2.08728, 1.)
     draw_list = imgui.get_window_draw_list()
-    y = box(draw_list, table, width, height)
+    y = box(draw_list, width, height, fill, outline)
     if field is not None:
-        field.paint(draw_list, table, width, height, y)
+        field.paint(draw_list, width, height, y, ink, selection, cursor)
     else:
         draw_list.push_clip_rect(0.0, 0.0, width - PAD, height, True)
-        draw_list.add_text(PAD, y, table.text, shown(value))
+        draw_list.add_text(PAD, y, ink, str(value) if integer else format(value, DIGITS))
         draw_list.pop_clip_rect()
     return value
 
@@ -343,8 +323,7 @@ def draw_int(input_value: int, editable=True, field=None, start=None, width=0.0,
     """A whole number: drag sideways to change it, click to type it."""
     warm()
     height = high(height, canvas)
-    value = number(input_value, INT, str, lambda start: 1, editable, width, height, cache, draw_state, field, start,
-                   event)
+    value = number(input_value, True, editable, width, height, cache, draw_state, field, start, event)
     return value != input_value, value
 
 
@@ -355,8 +334,7 @@ def draw_float(input_value: float, editable=True, field=None, start=None, width=
     """A number: drag sideways to change it by hundredths of what it was, click to type it."""
     warm()
     height = high(height, canvas)
-    value = number(input_value, FLOAT, lambda value: format(value, DIGITS), lambda start: max(abs(start), 1.0) * FINE,
-                   editable, width, height, cache, draw_state, field, start, event)
+    value = number(input_value, False, editable, width, height, cache, draw_state, field, start, event)
     return value != input_value, value
 
 
@@ -396,11 +374,13 @@ def draw_str(input_value: str, editable=True, field=None, width=0.0, height=0.0,
             field = None
     if field is not was:
         draw_state.field = field
-    table = look(SLATE)
+    ink = (.418625, .699125, .95625, 1.)
     draw_list = imgui.get_window_draw_list()
-    y = box(draw_list, table, width, height)
+    y = box(draw_list, width, height)
     if field is not None:
-        field.paint(draw_list, table, width, height, y)
+        selection = (.19734667, .40742667, .6, .4)
+        cursor = (.66578434, .99905338, 1.30455, 1.)
+        field.paint(draw_list, width, height, y, ink, selection, cursor)
     else:
         first = value[:SHOWN].split(chr(10))[0]
         if lines == 1:
@@ -410,6 +390,8 @@ def draw_str(input_value: str, editable=True, field=None, width=0.0, height=0.0,
         else:
             shown = f'{first}   ({len(value)} characters)'
         draw_list.push_clip_rect(0.0, 0.0, width - PAD, height, True)
-        draw_list.add_text(PAD, y, table.text if lines == 1 else table.dim, shown)
+        if lines != 1:
+            ink = (.270788, .368516, .4581, .45)
+        draw_list.add_text(PAD, y, ink, shown)
         draw_list.pop_clip_rect()
     return value != input_value, value
