@@ -45,7 +45,7 @@ use std::time::{Duration, Instant};
 use pyo3::prelude::*;
 use pyo3::types::PyString;
 
-use crate::facts::{hash, mix, Facts, Keyed, Plain};
+use crate::facts::{hash, mix, Facts, Keyed, Plain, Tint, TintRows};
 use crate::store::Store;
 use crate::Source;
 
@@ -84,6 +84,8 @@ const RESERVED: [&str; 37] = [
 /// Every roster's thread state, to end the threads when the interpreter exits.
 static LIVE: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
 
+// A guessed colour may be drawn, but only a resolved import has an edit destination.
+type TintSites = (TintRows, Vec<(Tint, Option<(String, u32, u32, String)>)>);
 /// One entry of a file's table, as `Facts::table` gives it; `kind` 0 class, 1 def, 2 var.
 pub struct Entry {
     pub dotted: Box<str>,
@@ -95,7 +97,7 @@ pub struct Entry {
     pub column: u32,
     pub parent: i32,
     pub shown: Box<str>,
-    pub tint: Option<[f64; 3]>,
+    pub tint: Option<Box<Tint>>,
 }
 
 /// A dotted chain used: where it stands, and what its first name is (see `SYMBOL`).
@@ -149,7 +151,7 @@ pub struct Table {
     pub lines: u32,
     /// The reading it was made from, (which, its version): (0, 0) for a text read here.
     from: (usize, u64),
-    /// What other files see of it, hashed: names, kinds, tints, imports. Not lines.
+    /// Names, kinds, imports and tints with the locations needed to edit them.
     print: u64,
     /// Sorted hashes: its module level names, its other names, the names it uses.
     tops: Vec<u64>,
@@ -165,7 +167,11 @@ impl Table {
             table.index.entry(hash(&entry.dotted)).or_insert(at as u32);
             if entry.parent < 0 { table.tops.push(hash(&entry.name)); } else { table.inner.push(hash(&entry.name)); }
             table.print = mix(mix(table.print, hash(&entry.dotted)), entry.kind as u64);
-            for part in entry.tint.iter().flatten() { table.print = mix(table.print, part.to_bits()); }
+            if let Some(tint) = entry.tint.as_deref() {
+                let (first, low, last, high) = tint.1;
+                for n in [entry.line, entry.column, first, low, last, high] { table.print = mix(table.print, n as u64); }
+                for part in tint.0 { table.print = mix(table.print, part.to_bits()); }
+            }
         }
         for (alias, module, name) in &table.imports {
             table.print = mix(mix(mix(table.print, hash(alias)), hash(module)), name.as_deref().map_or(1, hash));
@@ -219,7 +225,7 @@ impl Table {
 
     /// Bytes it holds, about.
     fn weight(&self) -> usize {
-        let entries: usize = self.entries.iter().map(|entry| std::mem::size_of::<Entry>() + entry.dotted.len() + entry.name.len() + entry.shown.len()).sum();
+        let entries: usize = self.entries.iter().map(|entry| std::mem::size_of::<Entry>() + entry.tint.is_some() as usize * std::mem::size_of::<Tint>() + entry.dotted.len() + entry.name.len() + entry.shown.len()).sum();
         let imports: usize = self.imports.iter().map(|row| 72 + row.0.len() + row.1.len() + row.2.as_ref().map_or(0, String::len)).sum();
         entries + imports + self.index.capacity() * 16 + self.uses.capacity() * std::mem::size_of::<Use>() + self.chains.text.capacity()
             + (self.tops.capacity() + self.inner.capacity() + self.words.capacity()) * 8
@@ -561,25 +567,34 @@ impl<'a> Ask<'a> {
     /// chain that names a tinted entry through an import, a star import or
     /// the guess. `scale` is the strength the Python roster gives a wash: 1
     /// for a use of the symbol itself.
-    fn tints(&mut self, file: u32) -> Vec<(u32, u32, u32, f64, f64, f64, f64)> {
-        let Some(table) = self.table(file) else { return vec![] };
-        let mut rows = vec![];
-        // (The same chain is used many times: followed once. Onto the parts that name a tinted entry, and its tint.)
-        type Tinted = Vec<(usize, [f64; 3])>;
+    fn tint_sites(&mut self, file: u32) -> TintSites {
+        let Some(table) = self.table(file) else { return Default::default() };
+        let (mut rows, mut origins) = (vec![], vec![]);
+        let mut ids = HashMap::new();
+        type Tinted = Vec<(usize, usize)>;
         let mut known: HashMap<(u32, u8), Tinted> = HashMap::new();
         for used in table.uses.iter().filter(|used| matches!(used.kind, IMPORTED | FREE)) {
             let chain = table.chain(used);
             let tinted = known.entry((used.at, used.kind)).or_insert_with(|| {
                 let parts: Vec<&str> = chain.split('.').collect();
-                let hits = self.follow(file, table, used, &parts).0;
-                hits.into_iter().filter_map(|(other, entry, count)| Some((count, self.table(other)?.entries[entry as usize].tint?))).collect()
+                let (hits, guess) = self.follow(file, table, used, &parts);
+                hits.into_iter().filter_map(|(other, entry, count)| {
+                    let target = &self.table(other)?.entries[entry as usize];
+                    let tint = *target.tint.as_deref()?;
+                    let id = *ids.entry((other, entry, guess)).or_insert_with(|| {
+                        let owner = (!guess).then(|| (self.path(other).to_string(), target.line, target.column, target.name.to_string()));
+                        origins.push((tint, owner));
+                        origins.len() - 1
+                    });
+                    Some((count, id))
+                }).collect()
             });
-            for &(count, [red, green, blue]) in tinted.iter() {
+            for &(count, id) in tinted.iter() {
                 let (column, chars) = part(chain, count - 1);
-                rows.push((used.line, used.column + column, chars, red, green, blue, 1.));
+                rows.push((used.line, used.column + column, chars, id));
             }
         }
-        rows
+        (rows, origins)
     }
 
     /// The uses of entry `entry` of `file` in the project: every chain
@@ -1006,11 +1021,19 @@ impl Roster {
     /// and the strength of the wash. May read files: ask off the render thread.
     #[allow(clippy::type_complexity)]
     fn tints(&self, py: Python<'_>, source: PyRef<'_, Source>, path: String) -> (Vec<(u32, u32, u32, f64, f64, f64, f64)>, Needs) {
+        let ((rows, sites), needs) = self._tint_sites(py, source, path);
+        (rows.into_iter().map(|(line, column, chars, id)| {
+            let [r, g, b] = sites[id].0.0;
+            (line, column, chars, r, g, b, 1.)
+        }).collect(), needs)
+    }
+
+    fn _tint_sites(&self, py: Python<'_>, source: PyRef<'_, Source>, path: String) -> (TintSites, Needs) {
         let facts = source.landed.as_ref().map(|found| found.facts.clone());
         // (Not borrowed while the interpreter is let go: the writer may edit meanwhile.)
         drop(source);
         let shared = self.shared.clone();
-        py.allow_threads(move || facts.map_or_else(Default::default, |facts| shared.answer(&path, Some(&facts), |ask, file| ask.tints(file))))
+        py.allow_threads(move || facts.map_or_else(Default::default, |facts| shared.answer(&path, Some(&facts), |ask, file| ask.tint_sites(file))))
     }
 
     /// What the name at `column` of `line` leads to in the project, for
@@ -1063,7 +1086,7 @@ impl Roster {
         let from = table.entries.partition_point(|entry| entry.line < first);
         table.entries[from..].iter().take_while(|entry| entry.line <= last).map(|entry| {
             (entry.dotted.to_string(), entry.name.to_string(), ["class", "def", "var"][entry.kind as usize], entry.line, entry.end, entry.indent, entry.column,
-             entry.parent, entry.shown.to_string(), entry.tint.map_or(vec![], |tint| tint.to_vec()))
+             entry.parent, entry.shown.to_string(), entry.tint.as_deref().map_or_else(Vec::new, |tint| tint.0.to_vec()))
         }).collect()
     }
 
@@ -1077,7 +1100,7 @@ impl Roster {
         files.dedup();
         files.iter().filter_map(|&id| Some((&index.files[id as usize].path, index.files[id as usize].table.as_ref()?))).flat_map(|(path, table)| {
             table.entries.iter().filter(|entry| &*entry.name == name).map(move |entry| {
-                (path.clone(), entry.dotted.to_string(), ["class", "def", "var"][entry.kind as usize], entry.line, entry.column, entry.tint.map_or(vec![], |tint| tint.to_vec()))
+                (path.clone(), entry.dotted.to_string(), ["class", "def", "var"][entry.kind as usize], entry.line, entry.column, entry.tint.as_deref().map_or_else(Vec::new, |tint| tint.0.to_vec()))
             })
         }).collect()
     }

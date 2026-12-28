@@ -57,7 +57,7 @@ VIEWS = {
 
 EXPORTS = CORE | VIEWS
 
-
+# [tint=(0.82, 0.273, 0.336, 1.0)]
 def __getattr__(name):
     module = EXPORTS.get(name)
     if module is None:

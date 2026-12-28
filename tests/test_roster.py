@@ -257,6 +257,36 @@ def test_a_buffer_washes_what_it_uses_of_other_files_tints(made):
     app.close()
 
 
+def test_imported_tint_edits_its_definition(made):
+    """The defining file may be open before Inspect or first loaded on demand."""
+    from test_origin_paths import _capture
+
+    from meltygui.model.derivatives_model import derivatives
+    from meltygui.model.editor_model import Analysis
+    from meltygui.model.source_file_model import flush
+
+    roster, folder = made
+    app = opened(folder / 'app.py')
+    roster.join(app)
+    analysis = Analysis(app, roster)
+    try:
+        analysis.tint()
+        marker = analysis.tints.on(9)[0][1]
+
+        def view():
+            color = marker.color
+            return derivatives()
+
+        fields = _capture(view)
+        assert fields.color == SKY
+        fields.color = (1.25, -.5, .9)
+        flush()
+        assert (folder / 'palette.py').read_text() == FILES['palette.py'].replace('0.1, 0.2, 0.3', '1.25, -0.5, 0.9')
+        assert app.text == FILES['app.py']
+    finally:
+        analysis.close()
+        app.close()
+
 def test_analysis_shows_the_tints_of_other_files_and_follows_them(made):
     from meltygui.editor.marks import Mark
     from meltygui.model import editor_model

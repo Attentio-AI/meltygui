@@ -514,13 +514,14 @@ struct Entry {
     column: u32,
     parent: i32,
     shown: String,
-    tint: Vec<f64>,
+    tint: Option<usize>,
 }
 
 /// The symbol table: its entries, the entry of each definition (-1: none),
 /// and the first entry of each name in each entry (-1: the module).
 struct Symbols {
     entries: Vec<Entry>,
+    tints: Vec<Tint>,
     of: Vec<i32>,
     index: HashMap<(i32, String), usize>,
     /// The lines that mention a tint: nothing else is looked at for one.
@@ -533,19 +534,67 @@ impl Symbols {
     }
 }
 
-/// The colour a `tint=(r, g, b)` or `tint=(r, g, b, a)` in `text` states: its red, green and blue.
-fn tint_in(text: &str) -> Option<Vec<f64>> {
+/// A tuple's opening and closing positions in the original UTF-8 lines.
+pub type Span = (u32, u32, u32, u32);
+pub type Tint = ([f64; 3], Span);
+pub type TintRows = Vec<(u32, u32, u32, usize)>;
+
+fn tint_value(value: &str) -> Option<([f64; 3], usize)> {
+    let end = value.find(')')?;
+    let mut parts = value.strip_prefix('(')?[..end-1].split(',').map(str::trim).collect::<Vec<_>>();
+    if parts.last() == Some(&"") { parts.pop(); }
+    if !(3..=4).contains(&parts.len()) { return None; }
+    let mut rgb = [0.; 3];
+    for (i, part) in parts.into_iter().enumerate() {
+        let value = part.replace('_', "").parse::<f64>().ok()?;
+        if i < 3 { rgb[i] = value; }
+    }
+    Some((rgb, end+1))
+}
+
+fn tint_in(text: &str) -> Option<([f64; 3], usize, usize)> {
     let mut from = 0;
     while let Some(at) = text[from..].find("tint").map(|at| from + at) {
         from = at + 4;
         if text[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') { continue; }
-        let Some(rest) = text[from..].trim_start().strip_prefix('=').and_then(|rest| rest.trim_start().strip_prefix('(')) else { continue };
-        let mut parts: Vec<&str> = rest[..rest.find(')')?].split(',').map(str::trim).collect();
-        if parts.last() == Some(&"") { parts.pop(); }
-        let numbers: Option<Vec<f64>> = parts.iter().map(|part| part.replace('_', "").parse().ok()).collect();
-        return numbers.filter(|numbers| (3..=4).contains(&numbers.len())).map(|numbers| numbers[..3].to_vec());
+        let Some(rest) = text[from..].trim_start().strip_prefix('=').map(str::trim_start) else { continue };
+        if !rest.starts_with('(') { continue; }
+        let start = text.len() - rest.len();
+        let (rgb, size) = tint_value(rest)?;
+        return Some((rgb, start, start + size));
     }
     None
+}
+
+/// Undo the trimming and joining used to read a multiline decorator or comment.
+fn tint_lines(lines: &[(u32, &str)], comment: bool) -> Option<Tint> {
+    let pieces: Vec<_> = lines.iter().map(|&(_, s)| if comment {
+        s.split_once('#').map_or("", |(_, rest)| rest.trim_start_matches('#').trim())
+    } else { s.trim() }).collect();
+    let joined = pieces.join(" ");
+    if comment && !(joined.starts_with('[') && joined.ends_with(']')) { return None; }
+    let (rgb, start, end) = tint_in(&joined)?;
+    let locate = |mut byte: usize| {
+        for (&(row, raw), piece) in lines.iter().zip(&pieces) {
+            if byte < piece.len() {
+                let pad = piece.as_ptr() as usize - raw.as_ptr() as usize;
+                return Some((row, (pad + byte) as u32));
+            }
+            byte = byte.checked_sub(piece.len() + 1)?;
+        }
+        None
+    };
+    let (first, low) = locate(start)?;
+    let (last, high) = locate(end - 1)?;
+    Some((rgb, (first, low, last, high + 1)))
+}
+
+fn tint_assignment(row: u32, text: &str) -> Option<Tint> {
+    let value = text[text.find('=')? + 1..].trim_start();
+    let start = (text.len() - value.len()) as u32;
+    let (rgb, len) = tint_value(value)?;
+    let after = value[len..].trim();
+    (after.is_empty() || after.starts_with('#')).then_some((rgb, (row, start, row, start + len as u32)))
 }
 
 /// The scopes the line last looked at sees, innermost first.
@@ -1489,8 +1538,9 @@ impl Facts {
     /// 160 characters, the tint its source gives it or nothing). See `symbols`.
     #[allow(clippy::type_complexity)]
     pub fn table(&self) -> (Vec<(String, String, &'static str, u32, u32, u32, u32, i32, String, Vec<f64>)>, Vec<(String, String, Option<String>)>, Vec<String>) {
-        let entries = self.symbols().entries.into_iter().map(|entry| {
-            (entry.dotted, entry.name, ["class", "def", "var"][entry.kind as usize], entry.line, entry.end, entry.indent, entry.column, entry.parent, entry.shown, entry.tint)
+        let Symbols { entries, tints, .. } = self.symbols();
+        let entries = entries.into_iter().map(|entry| {
+            (entry.dotted, entry.name, ["class", "def", "var"][entry.kind as usize], entry.line, entry.end, entry.indent, entry.column, entry.parent, entry.shown, entry.tint.map_or_else(Vec::new, |i| tints[i].0.to_vec()))
         }).collect();
         let (imports, stars) = self.imports();
         (entries, imports, stars)
@@ -1536,7 +1586,7 @@ impl Facts {
             if self.heads(bound) { found.push((bound.line, -1, self.toks(bound.line).1[0], bound.scope)); }
         }
         found.sort_by_key(|item| (item.0, item.1 < 0));
-        let mut symbols = Symbols { entries: vec![], of: vec![-1; self.defs.len()], index: HashMap::new(), hints };
+        let mut symbols = Symbols { entries: vec![], tints: vec![], of: vec![-1; self.defs.len()], index: HashMap::new(), hints };
         for (line, def, tok, scope) in found {
             let (chunk, _) = row(line);
             let name = word(&chunk.text, &tok).to_string();
@@ -1553,20 +1603,24 @@ impl Facts {
                 let closer = (last + 1..lines).find(|&below| code(below));
                 (!self.defs[def as usize].class as u8, closer.map_or(tail.max(line), |closer| closer - 1))
             };
-            let mut tint = if symbols.hinted(line.saturating_sub(64), line + if kind == 2 { 0 } else { 40 }) { self.tint(line, kind != 2, lines) } else { vec![] };
-            if tint.is_empty() && kind == 0 && symbols.hinted(line + 1, end) {
+            let mut tint = if symbols.hinted(line.saturating_sub(64), line + if kind == 2 { 0 } else { 40 }) { self.tint(line, kind != 2, lines) } else { None };
+            if tint.is_none() && kind == 0 && symbols.hinted(line + 1, end) {
                 // A class's own `tint = (..)` or `tint: type = (..)`, wherever its body has it (what the
                 // editor showed for a class before; the roster's resolver stops at the first method).
                 let inset = (line + 1..=end).map(|below| text(&self.chunks, &self.line0, below)).find(|text| !text.trim().is_empty()).map(|text| text.len() - text.trim_start().len());
-                tint = (line + 1..=end).map(|below| text(&self.chunks, &self.line0, below))
-                    .filter(|text| Some(text.len() - text.trim_start().len()) == inset && text.trim_start().strip_prefix("tint").is_some_and(|rest| rest.trim_start().starts_with([':', '='])))
-                    .find_map(|text| {
-                        let value = text[text.find('=')? + 1..].trim();
-                        let after = value.strip_prefix('(').and_then(|rest| rest.find(')').map(|close| rest[close + 1..].trim()))?;
-                        (after.is_empty() || after.starts_with('#')).then(|| tint_in(&format!("tint={value}"))).flatten()
-                    }).unwrap_or_default();
+                tint = (line + 1..=end).find_map(|row| {
+                    let raw = text(&self.chunks, &self.line0, row);
+                    if Some(raw.len() - raw.trim_start().len()) != inset { return None; }
+                    let rest = raw.trim_start().strip_prefix("tint")?.trim_start();
+                    if !rest.starts_with([':', '=']) { return None; }
+                    tint_assignment(row, raw)
+                });
             }
             symbols.index.entry((parent, name.clone())).or_insert(symbols.entries.len());
+            let tint = tint.map(|site| {
+                symbols.tints.push(site);
+                symbols.tints.len() - 1
+            });
             symbols.entries.push(Entry { dotted, name, kind, line, end, indent: lead(line), column: column(line, &tok), parent, shown: shown(line), tint });
         }
         symbols
@@ -1586,25 +1640,24 @@ impl Facts {
     /// `# [tint=(r, g, b)]` comment at the line's end or in the comments
     /// right above, a `tint=(..)` argument of a decorator above a
     /// definition, a `tint = (..)` in the first lines of its body. Empty: none.
-    fn tint(&self, line: u32, definition: bool, lines: u32) -> Vec<f64> {
+    fn tint(&self, line: u32, definition: bool, lines: u32) -> Option<Tint> {
         let at = |line: u32| text(&self.chunks, &self.line0, line);
         let heads = |text: &str| ["class", "def"].iter().any(|word| text.trim_start().strip_prefix(word).is_some_and(|rest| rest.starts_with(char::is_whitespace)));
-        // A comment that is all one `[key=value, ..]` list.
-        let stated = |comments: &[&str]| {
-            let body = comments.iter().map(|comment| comment.trim().trim_start_matches('#').trim()).collect::<Vec<_>>().join(" ");
-            if body.starts_with('[') && body.ends_with(']') { tint_in(&body) } else { None }
-        };
         let own = at(line);
-        if let Some(found) = own.find('#').and_then(|hash| stated(&[&own[hash..]])) { return found; }
+        if own.contains('#') {
+            if let Some(found) = tint_lines(&[(line, own)], true) { return Some(found); }
+        }
         let (mut run, mut above) = (vec![], line as i64 - 1);
         while above >= 0 {
             let text = at(above as u32).trim();
             if text.starts_with('#') {
-                run.push(text);
+                run.push((above as u32, at(above as u32)));
                 above -= 1;
             } else if text.starts_with('@') {
                 if !definition { break; }
-                if let Some(found) = tint_in(text) { return found; }
+                if let Some((rgb, start, end)) = tint_in(at(above as u32)) {
+                    return Some((rgb, (above as u32, start as u32, above as u32, end as u32)));
+                }
                 above -= 1;
             } else if heads(text) {
                 break;
@@ -1619,13 +1672,13 @@ impl Facts {
                     first -= 1;
                 }
                 if first < 0 || !at(first as u32).trim().starts_with('@') || !definition { break; }
-                let joined = (first..=above).map(|line| at(line as u32).trim()).collect::<Vec<_>>().join(" ");
-                if let Some(found) = tint_in(&joined) { return found; }
+                let parts: Vec<_> = (first as u32..=above as u32).map(|row| (row, at(row))).collect();
+                if let Some(found) = tint_lines(&parts, false) { return Some(found); }
                 above = first - 1;
             }
         }
         run.reverse();
-        if let Some(found) = (0..run.len()).find_map(|from| stated(&run[from..])) { return found; }
+        if let Some(found) = (0..run.len()).find_map(|from| tint_lines(&run[from..], true)) { return Some(found); }
         if definition {
             let indent = |text: &str| text.len() - text.trim_start().len();
             for below in line + 1..(line + 40).min(lines) {
@@ -1633,14 +1686,13 @@ impl Facts {
                 if text.trim().is_empty() { continue; }
                 if indent(text) <= indent(own) { break; }
                 // `tint = (..)` and nothing after it but a comment.
-                let value = text.trim_start().strip_prefix("tint").and_then(|rest| rest.trim_start().strip_prefix('=')).map(str::trim_start);
-                if let Some(close) = value.filter(|value| value.starts_with('(')).and_then(|value| value.find(')').map(|close| &value[close + 1..])) {
-                    if close.trim().is_empty() || close.trim_start().starts_with('#') { return tint_in(text.trim_start()).unwrap_or_default(); }
+                if text.trim_start().strip_prefix("tint").is_some_and(|s| s.trim_start().starts_with('=')) {
+                    if let Some(found) = tint_assignment(below, text) { return Some(found); }
                 }
                 if heads(text) { break; }
             }
         }
-        vec![]
+        None
     }
 
     /// The names used that are symbols of this text, part by part: for
@@ -1684,23 +1736,32 @@ impl Facts {
     /// assignment states a tint (no entry of the table: it is local),
     /// wherever the function and those inside it use it.
     pub fn tints(&self) -> Vec<(u32, u32, u32, f64, f64, f64)> {
-        let symbols = self.symbols();
-        let colour = |entry: &Entry| (entry.tint.len() >= 3).then(|| (entry.tint[0], entry.tint[1], entry.tint[2]));
-        if symbols.hints.is_empty() { return vec![]; }
+        let (rows, tints) = self.tint_sites();
+        rows.into_iter().map(|(line, col, n, site)| {
+            let [r, g, b] = tints[site].0;
+            (line, col, n, r, g, b)
+        }).collect()
+    }
+
+    /// One location per declaration, shared by its scope and every use.
+    pub fn tint_sites(&self) -> (TintRows, Vec<Tint>) {
+        let mut symbols = self.symbols();
+        if symbols.hints.is_empty() { return Default::default(); }
         let lines = *self.line0.last().unwrap_or(&0);
-        let mut found: Vec<(u32, u32, u32, f64, f64, f64)> = symbols.entries.iter().filter(|entry| entry.kind != 2)
-            .filter_map(|entry| colour(entry).map(|(red, green, blue)| (entry.line, 0, 0, red, green, blue))).collect();
-        if found.iter().len() > 0 || symbols.entries.iter().any(|entry| colour(entry).is_some()) {
+        let mut found: TintRows = symbols.entries.iter().filter(|entry| entry.kind != 2)
+            .filter_map(|entry| Some((entry.line, 0, 0, entry.tint?))).collect();
+        if !symbols.tints.is_empty() {
             found.extend(self.used(&symbols, 0, u32::MAX - 1).filter_map(|(entry, line, column, chars)| {
-                colour(&symbols.entries[entry]).map(|(red, green, blue)| (line, column, chars, red, green, blue))
+                Some((line, column, chars, symbols.entries[entry].tint?))
             }));
         }
-        // The variables of functions: (function, name) onto the tint its first assignment states.
-        let mut locals: HashMap<(i32, u64), (f64, f64, f64)> = HashMap::new();
+        let mut locals: HashMap<(i32, u64), usize> = HashMap::new();
         for bound in self.binds.iter().filter(|bound| bound.kind == bind::ASSIGN && bound.scope >= 0 && !self.defs[bound.scope as usize].class) {
             if symbols.hinted(bound.line.saturating_sub(64), bound.line) && self.heads(bound) && !locals.contains_key(&(bound.scope, bound.hash)) {
-                let tint = self.tint(bound.line, false, lines);
-                if tint.len() >= 3 { locals.insert((bound.scope, bound.hash), (tint[0], tint[1], tint[2])); }
+                if let Some(tint) = self.tint(bound.line, false, lines) {
+                    locals.insert((bound.scope, bound.hash), symbols.tints.len());
+                    symbols.tints.push(tint);
+                }
             }
         }
         if !locals.is_empty() {
@@ -1711,14 +1772,14 @@ impl Facts {
                     let name = chain.split(|c: char| c == '.' || c.is_whitespace()).next().unwrap_or(chain);
                     let (row, key) = (self.line0[at] + used.line, hash(name));
                     let scope = sight.at(self, row).iter().copied().find(|&scope| self.bound.contains_key(&mix(key, scope as u64)));
-                    if let Some(&(red, green, blue)) = scope.and_then(|scope| locals.get(&(scope, key))) {
-                        found.push((row, self.chars(at, used.line as usize, used.start), name.chars().count() as u32, red, green, blue));
+                    if let Some(&site) = scope.and_then(|scope| locals.get(&(scope, key))) {
+                        found.push((row, self.chars(at, used.line as usize, used.start), name.chars().count() as u32, site));
                     }
                 }
             }
         }
         found.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
-        found
+        (found, symbols.tints)
     }
 
     /// What the name at `column` of `line` leads to: (it is a definition,
@@ -1803,11 +1864,11 @@ impl Facts {
     /// function declares `global` is the module's.
     pub(crate) fn roster(&self, uses: bool) -> crate::roster::Table {
         use crate::roster::{Entry as Row, Table, Use, FREE, IMPORTED, LOCAL, MEMBER, SYMBOL};
-        let Symbols { entries, of, .. } = self.symbols();
+        let Symbols { entries, of, tints, .. } = self.symbols();
         let (imports, stars) = self.imports();
         let entries = entries.into_iter().map(|entry| Row {
             dotted: entry.dotted.into(), name: entry.name.into(), kind: entry.kind, line: entry.line, end: entry.end, indent: entry.indent,
-            column: entry.column, parent: entry.parent, shown: entry.shown.into(), tint: (entry.tint.len() >= 3).then(|| [entry.tint[0], entry.tint[1], entry.tint[2]]),
+            column: entry.column, parent: entry.parent, shown: entry.shown.into(), tint: entry.tint.map(|i| Box::new(tints[i])),
         }).collect();
         let mut table = Table::new(entries, imports, stars, *self.line0.last().unwrap_or(&0), self.version);
         if !uses { return table; }

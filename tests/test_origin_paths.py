@@ -201,6 +201,47 @@ def test_scope_guide_in_a_warm_editor(tint):
         host.close()
 
 
+@pytest.mark.parametrize('use', [False, True])
+def test_inspect_definition_and_use_share_source(use):
+    """Both drawings can use any label for the same editable RGB input."""
+    from meltygui.editor import syntax
+    from meltygui.model.editor_model import Analysis
+    from meltygui.rust import draw_editor
+    from meltygui.state.editor_state import EditorState
+
+    syntax.tools()
+    state = EditorState()
+    red = '# [tint=(0.82, 0.273, 0.336, 1.0)]'
+    doc = Source(f'{red}\ndef demo():\n    pass\n\ndemo()\n\n{red}\ndef other():\n    pass\n')
+    doc.ask(now=True)
+    doc.land()
+    analysis = Analysis(doc)
+    analysis.tint()
+
+    @gui(width=510, height=280)
+    def app():
+        draw_editor(doc, state=state, tints=analysis.tints, fold_defaults=False)
+
+    host = Host(app)
+    try:
+        ed = state.editor
+        x, y = (ed.gutter + 5., 4 * ed.lh + 1.) if use else (310., ed.lh * 2.5)
+        fields = inspect(host, 'draw_editor', x, y)
+        key = next(k for k in fields if fields[k] == (.82, .273, .336) and 'col' in fields.metadata(k).affects)
+        assert fields.metadata(key).owner == 'source' and fields._editable(key)
+        assert host.field('draw_color', key)
+        alpha = 'def_symbol_alpha' if use else 'def_block_alpha'
+        assert 'col' in fields.metadata(alpha).affects
+        old = doc.text
+        fields[key] = (1.25, -.3, .4)
+        assert doc.text == old.replace('0.82, 0.273, 0.336', '1.25, -0.3, 0.4', 1)
+        fields[key] = (.82, .273, .336)
+        assert doc.text == old
+    finally:
+        host.close()
+        analysis.close()
+        doc.close()
+
 @pytest.mark.parametrize('kind,expected', [
     ('definition', 'def_block_alpha'),
     ('use', 'def_symbol_alpha'),

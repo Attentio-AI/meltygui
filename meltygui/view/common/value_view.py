@@ -374,7 +374,7 @@ def draw_str(input_value: str, editable=True, field=None, width=0.0, height=0.0,
             field = None
     if field is not was:
         draw_state.field = field
-    ink = (.418625, .699125, .95625, 1.)
+    ink = (0.561530523291071, 0.610978413053554, 0.663697136248947, 1.)
     draw_list = imgui.get_window_draw_list()
     y = box(draw_list, width, height)
     if field is not None:

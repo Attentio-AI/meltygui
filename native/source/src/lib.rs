@@ -703,6 +703,11 @@ impl Source {
         py.allow_threads(|| facts.map_or(vec![], |facts| facts.tints()))
     }
 
+    fn _tint_sites(slf: PyRef<'_, Self>, py: Python<'_>) -> (facts::TintRows, Vec<facts::Tint>) {
+        let facts = slf.landed.as_ref().map(|found| found.facts.clone());
+        drop(slf);
+        py.allow_threads(|| facts.map_or_else(Default::default, |facts| facts.tint_sites()))
+    }
     /// What the name at `column` of `line` leads to in the landed reading:
     /// (it is a definition, [(line, column, characters)]): the definition
     /// of a symbol used there, or the uses of the one defined there.

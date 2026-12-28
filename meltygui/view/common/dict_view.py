@@ -359,19 +359,19 @@ def branch(input_value: bool, label='', height=0.0, event=None):
         opened = not opened
     draw_list = imgui.get_window_draw_list()
     middle, unit = height * .5, height / ROW
-    arrow = (.270788, .368516, .4581, .45)
+    arrow = (0.2953011711148, 0.319214324862019, 0.342824433301488, .45)
     if opened:
         draw_list.add_triangle_filled(0., middle - 3 * unit, 9 * unit, middle - 3 * unit, 4.5 * unit, middle + 4 * unit, arrow)
     else:
         draw_list.add_triangle_filled(unit, middle - 5 * unit, 8 * unit, middle, unit, middle + 5 * unit, arrow)
-    ink = (.418625, .699125, .95625, 1.)
+    ink = (0.709852430555556, 0.709852430555556, 0.709852430555556, 1.)
     draw_list.add_text(ARROW * unit, middle - imgui.core._box_text('', 0).y * .5, ink, label)
     return pressed, opened
 
 
 def box(draw_list, left, top, right, bottom):
     """The background of one dict: the collection's own, and that of every dict among its rows."""
-    draw_list.add_rect_filled(left, top, right, bottom, (0., 0., 0.))
+    draw_list.add_rect_filled(left, top, right, bottom, (0.0, 0.0, 0.0))
     draw_list.add_rect(left, top, right, bottom, (.2, .2, .2))
 
 
@@ -432,7 +432,7 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
         # Live keys can change under a scroll, including while the first reading arrives.
         rows.top = rows.check(rows.top)
     top = scroll_offset[1]
-    ink = (.418625, .699125, .95625, 1.)
+    ink = (0.338671284468076, 0.518608859055178, 0.680463712195426, 1.)
     dim = (.270788, .368516, .4581, .45)
     draw_list = imgui.get_window_draw_list()
     box(draw_list, 0., 0., width, height)
