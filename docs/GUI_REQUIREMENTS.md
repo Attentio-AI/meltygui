@@ -140,6 +140,10 @@ contains open questions. A promising prototype alone does not settle them.
   Independent loop iterations can keep their inputs until needed. This
   extends the live-call decision below and supersedes discarding all
   local calculations at the first jump in an inspected drawing.
+- **2026-12-27** — Inspection belongs to the view under the pointer.
+  Right-clicking inside Inspect can inspect that view in turn. Closing
+  the child leaves the parent's inspection live. This extends the
+  ordinary child decision and supersedes the single selection per window.
 - **2026-12-27** — Inspect the live drawing function even when it belongs
   to MeltyGUI itself. This supersedes the prototype's rule of skipping
   framework functions to reach an application caller.
@@ -324,6 +328,10 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Runtime
 
+- **2026-12-27** — Let the Inspect popup redraw without requesting
+  live callers. This supersedes the popup’s automatic request on every
+  interaction in the 26 December decision. The inspected drawing and
+  views that request live callers still keep them.
 - **2026-12-27** — Support [live Python callers](GUI_VIEW_GUIDE.md#live-python-callers)
   for inspection through cached views and nested Melty windows.
   This extends the 26 December inspector decision and supersedes

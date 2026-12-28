@@ -33,8 +33,7 @@ def inspect_gui(renderer):
 
 
 @gui
-def _popup(input_value, cache, event, width=0., height=0.):
-    cache.with_callers()
+def _popup(input_value, event, width=0., height=0.):
     event.keys()  # Keep focus inside the popup when a drag moves from a field to the background.
     _readers.note()
     box(imgui.get_window_draw_list(), look(SLATE), width, height)
