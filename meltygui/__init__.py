@@ -41,6 +41,7 @@ _LAZY_EXPORTS = {
     'LiveDict': ('meltygui.model.live_dict_model', 'LiveDict'),
     'gui': ('meltygui.core.rendering.gui_prototype', 'gui'),
     'on_error': ('meltygui.view.common.error_view', 'on_error'),
+    'inspect_gui': ('meltygui.view.common.inspect_view', 'inspect_gui'),
     'Failure': ('meltygui.model.error_model', 'Failure'),
     'Frame': ('meltygui.model.error_model', 'Frame'),
     'os_window': ('meltygui.core.rendering.gui_prototype', 'os_window'),

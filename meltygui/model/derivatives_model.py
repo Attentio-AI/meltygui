@@ -15,6 +15,7 @@ from weakref import WeakValueDictionary
 from meltygui import Expression, Source
 from meltygui.core.rendering.gui_prototype import ABSENT, _window
 from meltygui.core.runtime import dispatch
+from meltygui.model.origin_model import MATH, Arg, Calc, Live, Pack, Site, recorded
 from meltygui.model.source_binding_model import (
     _arguments,
     _branch,
@@ -24,8 +25,10 @@ from meltygui.model.source_binding_model import (
     _sites,
     _Tuple,
     _unpack_line,
+    literal,
 )
-from meltygui.model.source_file_model import opened
+from meltygui.model.source_expression_model import _Dual
+from meltygui.model.source_file_model import File, opened
 from meltygui.model.tree_model import keys_of
 
 _document = lru_cache(maxsize=128)(opened)
@@ -396,25 +399,10 @@ class _Scope:
 
     def arguments(self):
         self.inputs = {}
-        # A retained view runs inside the renderer. Its arguments live at the
-        # enclosing Python call to the decorated view.
-        frame = self.frame.f_back
-        while frame and frame.f_globals.get('__package__') == 'meltygui.core.rendering':
-            frame = frame.f_back
-        if frame is None:
-            return
-        caller = _Scope(frame)
-        if not caller.call:
+        caller = _caller(self.frame.f_back, self.code)
+        if caller is None:
             return
         name, positional, keywords, position = caller.call
-        if not isinstance(name, str):
-            return
-        function = caller.locals.get(name, caller.frame.f_globals.get(name))
-        if type(function) is not FunctionType:
-            return
-        definition = getattr(function, '__gui_definition__', None)
-        if dispatch.code(definition[0] if definition else function) is not self.code:
-            return
         self.caller = caller
         code = self.code
         site = position.lineno, position.col_offset
@@ -534,8 +522,8 @@ class _Scope:
         syntax = term.syntax if isinstance(term, _Calculation) else term
         spans = _operands(syntax, text)
         if isinstance(term, _Calculation):
-            for literal, (_, _, number) in spans.items():
-                if literal not in term.inputs.values() and number != literal.value:
+            for operand, (_, _, number) in spans.items():
+                if operand not in term.inputs.values() and number != operand.value:
                     raise ValueError('The fixed exponent changed')
         return offset, spans
 
@@ -712,21 +700,23 @@ class _Scope:
                 else:
                     field, original = self.bind(term, name)
             else:
-                if self.inputs is None:
-                    self.arguments()
-                if name in self.inputs:
-                    field, original = self.caller.bind(*self.inputs[name])
-                elif self.omitted(name):
-                    _, path = self.source()
-                    field = self.literal(_Literal((), (), value), (*path[:-1], 'parameters', name))
-                    original = value
-                else:
-                    return None
-            if _same(original, value):
+                field, original = self.received(name, value)
+            if field is not None and _same(original, value):
                 self.fields[name] = field
         except (LookupError, TypeError, ValueError, TokenError, IndentationError):
             pass  # Missing, still loading or no longer the calculation Python ran.
         return self.fields[name]
+
+    def received(self, name, value):
+        """A parameter as it arrived: the caller's argument, or the default written in the signature."""
+        if self.inputs is None:
+            self.arguments()
+        if name in self.inputs:
+            return self.caller.bind(*self.inputs[name])
+        if self.omitted(name):
+            _, path = self.source()
+            return self.literal(_Literal((), (), value), (*path[:-1], 'parameters', name)), value
+        return None, None
 
     def bind(self, term, owner=None, written=None):
         """Match the running calculation to its original operands. The editor sees the live ones."""
@@ -760,12 +750,264 @@ class _Scope:
         return None, None
 
 
+def _caller(frame, code):
+    """The live Python call that is running `code`, as a scope."""
+    # A retained view runs inside the renderer. Its arguments live at the
+    # enclosing Python call to the decorated view.
+    while frame and frame.f_globals.get('__package__') == 'meltygui.core.rendering':
+        frame = frame.f_back
+    if frame is None:
+        return None
+    caller = _Scope(frame)
+    if not caller.call or not isinstance(caller.call[0], str):
+        return None
+    name = caller.call[0]
+    function = caller.locals.get(name, frame.f_globals.get(name))
+    if type(function) is not FunctionType:
+        return None
+    definition = getattr(function, '__gui_definition__', None)
+    if dispatch.code(definition[0] if definition else function) is not code:
+        return None
+    return caller
+
+
+def _callers(frame, code):
+    """Code objects of the live calls leading into `code`, innermost first. Inspect records these."""
+    found = []
+    caller = _caller(frame, code)
+    while caller is not None:
+        found.append(caller.code)
+        caller = _caller(caller.frame.f_back, caller.code)
+    return found
+
+
+_SLOPES = {function.__name__: (function, slope) for function, slope in MATH.items()}
+
+
+class _Origins:
+    """Bind recorded origins to Source: one field per literal occurrence, dictionary entry
+    and stored calculation. An operand without a field stays a constant of the calculation."""
+
+    def __init__(self):
+        self.fields, self.rows, self.items = {}, {}, {}
+        self.scopes, self.revisions = {}, {}
+
+    @staticmethod
+    def key(origin):
+        if type(origin) is Site:
+            return origin.code, origin.start, origin.end, origin.indices
+        if isinstance(origin, Live) and origin.owner is not None:
+            return id(origin.owner), origin.keys[-1], origin.indices
+        return id(origin)
+
+    def bind(self, origin):
+        if origin is None:
+            return None
+        key = self.key(origin)
+        if key not in self.fields:
+            self.fields[key] = None
+            try:
+                self.fields[key] = self.field(origin)
+            except (LookupError, TypeError, ValueError, TokenError, IndentationError):
+                pass  # Missing, still loading or no longer the calculation Python ran.
+        return self.fields[key]
+
+    def field(self, origin):
+        kind = type(origin)
+        if kind is Site:
+            return self.site(origin)
+        if kind is Calc:
+            return self.expression(origin)
+        if kind is Pack:
+            parts = [self.bind(part) for part in origin.parts]
+            return _Tuple(parts) if parts and None not in parts else None
+        if kind is Arg:
+            return self.received(origin)
+        if kind is Live and origin.owner is not None:
+            return self.item(origin)
+        return None
+
+    def site(self, origin):
+        code = origin.code
+        if code.co_filename.startswith('<'):
+            raise LookupError('No source file')
+        doc = _document(code.co_filename)
+        if isinstance(doc, File):
+            doc.ready()
+            if not doc.loaded:
+                raise LookupError('Source is still loading')
+        sites = _sites(doc)
+        sites.refresh()
+        self.revisions[sites] = sites.external
+        # The running code keeps its instruction positions while our own splices move the text.
+        key = code, sites, sites.external, origin.start, origin.end, origin.indices
+        field = _view_sites.get(key)
+        if field is None:
+            if origin.indices:
+                field = self.element(doc, sites, origin)
+            else:
+                field = literal(code, origin.start, origin.end, origin.value)
+            _view_sites[key] = field
+        _ = field.value
+        return field
+
+    @staticmethod
+    def element(doc, sites, origin):
+        """One number of a tuple that CPython folded into a single constant."""
+        (line, low), (last, high) = origin.start, origin.end
+        native = doc.native
+        rows = native.texts(line - 1, last - line + 1)
+        start = native.start(line - 1) + len(rows[0].encode()[:low].decode())
+        end = native.start(last - 1) + len(rows[-1].encode()[:high].decode())
+        text = native.slice(start, end)
+        for index in origin.indices:
+            a, b = _elements(text)[index]
+            start, text = start + a, text[a:b]
+        value = _numeric_text(text)
+        if not _same(value, origin.value):
+            raise ValueError('The literal changed')
+        return sites.bind(start, start + len(text), value)
+
+    def received(self, origin):
+        trace = origin.trace
+        if trace.frame.f_back is None:
+            return None
+        scope = self.scopes.get(trace)
+        if scope is None:
+            scope = self.scopes[trace] = _Scope(trace.frame)
+        field, original = scope.received(origin.key, origin.value)
+        return field if _same(original, origin.value) else None
+
+    def item(self, origin):
+        owner, key = origin.owner, origin.keys[-1]
+        entry = self.items.get((id(owner), key))
+        if entry is None:
+            value = owner[key]
+            if type(value) not in (int, float, tuple):
+                return None
+            entry = self.items[id(owner), key] = _runtime(_ItemRef(origin.root.value, origin.keys, owner), value)
+            if origin.root.name:
+                self.rows[_Item(origin.root.name, origin.keys).label] = entry
+        for index in origin.indices:
+            if not isinstance(entry, _Tuple):
+                return None
+            entry = entry.parts[index]
+        return entry
+
+    def label(self, origin):
+        if type(origin) is Site:
+            return f'@{origin.start[0]}:{origin.start[1]}' + ''.join(f'[{i}]' for i in origin.indices)
+        if isinstance(origin, Live) and origin.owner is not None and origin.root.name:
+            return _Item(origin.root.name, origin.keys).label + ''.join(f'[{i}]' for i in origin.indices)
+        return origin.name or '@'
+
+    def expression(self, origin):
+        inputs = {}
+
+        def build(node, label, top=False):
+            if type(node) is Calc and (top or node.name is None):
+                symbol = node.symbol
+                if symbol == '**':
+                    base, power = build(node.operands[0], node.labels[0]), node.operands[1].value
+                    return lambda values: base(values) ** power
+                parts = [build(*pair) for pair in zip(node.operands, node.labels)]
+                if symbol in _BINARY:
+                    function, (a, b) = _BINARY[symbol], parts
+                    return lambda values: function(a(values), b(values))
+                a, = parts
+                if symbol == 'neg':
+                    return lambda values: -a(values)
+                function, slope = _SLOPES[symbol]
+
+                def unary(values):
+                    x = a(values)
+                    if isinstance(x, _Dual):
+                        return x._combine(0, function(x.value), slope(x.value), 0)
+                    return function(x)
+                return unary
+            field = self.bind(node)
+            if field is None or isinstance(field, _Tuple):
+                value = node.value
+                return lambda values: value
+            key = name = label or self.label(node)
+            index = 1
+            while key in inputs and inputs[key] is not field:
+                key = f'{name}#{index}'
+                index += 1
+            inputs[key] = field
+            return operator.itemgetter(key)
+
+        run = build(origin, None, True)
+        return Expression(lambda **values: run(values), **inputs) if inputs else None
+
+
+def _recorded(trace):
+    """Fields of the path Python actually ran: the selected frame's locals, then the caller names they use."""
+    origins = _Origins()
+    fields, placed = {}, set()
+
+    def add(owner, name, field):
+        if field is None or (owner, name) in placed:
+            return
+        placed.add((owner, name))
+        if name in fields:
+            qualified = name = f'{owner}.{name}'
+            index = 1
+            while name in fields:
+                name = f'{qualified}#{index}'
+                index += 1
+        fields[name] = field
+
+    scope = trace
+    while scope is not None:
+        owner = scope.code.co_name
+        code, values = scope.code, scope.frame.f_locals
+        # In declaration order. The live mapping lists names as they were first read.
+        for name in (*code.co_varnames, *code.co_cellvars, *code.co_freevars):
+            value = values.get(name)
+            if type(value) not in (int, float, tuple):
+                continue
+            origin = scope.origin(name)
+            if origin is None or not _same(origin.value, value):
+                continue
+            if scope is trace:
+                add(owner, name, origins.bind(origin))
+            else:
+                add(owner, name, origins.fields.get(origins.key(origin)))
+        if scope is trace:
+            for label, field in origins.rows.items():
+                add(owner, label, field)
+        scope = scope.caller
+    revisions = origins.revisions
+    # A parameter that no recorded call supplied went through its own scope and callers.
+    for scope in origins.scopes.values():
+        while scope:
+            if scope.document is not None:
+                sites = _sites(scope.document)
+                revisions[sites] = sites.external
+            if scope.frame is not trace.frame:
+                for name, field in scope.fields.items():
+                    add(scope.code.co_name, name, field)
+            scope = scope.caller
+    result = Source(fields)
+    object.__setattr__(result, '_revisions', revisions)
+    return result
+
+
 def derivatives():
     """Expose the current straight-line calculations and the caller inputs they use."""
     window = _window.get()
     if window is not None:
         window.cache.with_callers()
-    scope = _Scope(sys._getframe(1))
+    return _derivatives(sys._getframe(1))
+
+
+def _derivatives(frame):
+    """Bind the calculation at a live call, including an ImGui binding call."""
+    trace = recorded(frame)
+    if trace is not None:
+        return _recorded(trace)
+    scope = _Scope(frame)
     for name in scope.locals:
         scope.named(name)
     fields, revisions = {}, {}

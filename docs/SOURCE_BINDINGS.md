@@ -65,7 +65,13 @@ With `left, right = app()`, setting `right.gain = 0.6` edits the literal under `
 
 A plain dictionary supplied as runtime state, such as `mixer(Mixer.levels)` with an `@save` class, receives the change in place. Its usual persistence policy applies. Discovery follows constant string and integer keys through nested dictionaries and aliases. It skips custom lookups and dynamic keys. A missing input can leave other arguments editable.
 
-Discovery follows straight-line scalar arithmetic, tuple construction and direct calls in Python bytecode. It skips calculations it cannot trace, including ambiguous branches and results from opaque calls. While a file loads, some or all rows can be absent.
+A standalone `derivatives()` call follows straight-line arithmetic, tuples and direct calls in Python bytecode. It can omit calculations after a branch. While a file loads, some or all rows can be absent.
+
+## Inspecting a drawing
+
+On Python 3.12 and later, [right-click inspection](GUI_VIEW_GUIDE.md#right-click-inspection) can record the selected drawing's actual execution when a monitoring slot is available. The next run follows the branch taken and the assignments that produced the selected values. This can distinguish equal inputs, follow dynamic keys in ordinary dictionaries and recover a projected point through a depth sort. The same Source bindings handle edits. A literal edit changes its defining file. A live dictionary edit changes its existing owner.
+
+Unsupported operations can leave fields unavailable or keep an operand fixed at its observed value. The popup can open with no editable rows. A result edit follows the inputs of the recorded calculation. The next execution can take a different branch.
 
 ## Explicit bindings
 

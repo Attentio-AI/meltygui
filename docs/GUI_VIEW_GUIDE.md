@@ -438,6 +438,34 @@ For an overlay, `a.here` gives the first view’s box in the overlay’s
 coordinates. If available, `a.here(x, y)` translates a local point.
 See [connecting two views](DIFF_PAIR.md#use-another-producer).
 
+### Right-click inspection
+
+Run [the mixer](../examples/inspect_mixer.py). Right-click either colored
+bar and drag its gain or width. Both gains start at the same value.
+The two calls write to different dictionary entries.
+
+An unclaimed right-click on a drawing opens `draw_inspect` with the
+[editable mapping](SOURCE_BINDINGS.md) from the live drawing scope.
+Right-click the background or empty space to inspect the enclosing
+`@gui` view, even when it draws nothing.
+The default view calls `draw_any(input_value)`. To replace it for the
+process, register an ordinary view. Use `meltygui.inspect_gui(None)` to
+restore the default.
+
+```python
+import meltygui
+from meltygui import gui
+from meltygui.rust import draw_any
+
+
+@gui
+def draw_inspect(input_value):
+    return draw_any(input_value)
+
+
+meltygui.inspect_gui(draw_inspect)
+```
+
 ### Live Python callers
 
 A cached control can handle input after its caller has returned. If you

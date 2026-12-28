@@ -1,0 +1,864 @@
+"""Record the instructions a selected drawing runs. Each value keeps where it came from.
+
+`Recording.arm(codes)` turns instruction events on for those code objects only and
+`stop()` turns them off. Nothing is recorded outside that span. To follow another
+opcode give it a handler in `_OPS`, or its exact pops and pushes in `_EFFECTS`.
+An unlisted opcode forgets the whole operand stack: the result is fewer origins,
+never a wrong one.
+"""
+import math
+import sys
+from dis import Bytecode
+from functools import lru_cache
+from inspect import getattr_static
+from operator import itemgetter
+from threading import get_ident
+from types import BuiltinFunctionType, FunctionType, MethodType, ModuleType
+
+from meltygui.core.runtime import dispatch
+
+MISSING = object()
+_NUMBER = (int, float)
+_SYMBOLS = ('+', '-', '*', '/', '**')
+# Pure C functions the calculation can follow: name -> slope at a value.
+MATH = {
+    math.cos: lambda v: -math.sin(v), math.sin: math.cos, math.sqrt: lambda v: .5 / math.sqrt(v),
+    math.exp: math.exp, math.log: lambda v: 1 / v, abs: lambda v: 1. if v >= 0 else -1.,
+}
+
+
+class Origin:
+    """`value` is what this run computed. `name` is the first local that held it."""
+    __slots__ = ('name', 'value')
+
+    def __init__(self, value):
+        self.value, self.name = value, None
+
+
+class Site(Origin):
+    """A numeric literal at an instruction. `indices` select one element of a folded tuple."""
+    __slots__ = ('code', 'end', 'indices', 'start')
+
+    def __init__(self, code, positions, value, indices=()):
+        Origin.__init__(self, value)
+        self.code, self.indices = code, indices
+        self.start = positions.lineno, positions.col_offset
+        self.end = positions.end_lineno, positions.end_col_offset
+
+
+class Calc(Origin):
+    """Arithmetic over origins. `labels` are the locals its operands were read from."""
+    __slots__ = ('labels', 'operands', 'symbol')
+
+    def __init__(self, symbol, operands, labels, value):
+        Origin.__init__(self, value)
+        self.symbol, self.operands, self.labels = symbol, operands, labels
+
+
+class Pack(Origin):
+    """A tuple of origins. Only one built at run time is a fresh object to follow by identity."""
+    __slots__ = ('fresh', 'parts')
+
+    def __init__(self, parts, fresh):
+        known = all(part is not None and part.value is not MISSING for part in parts)
+        Origin.__init__(self, tuple(part.value for part in parts) if known else MISSING)
+        self.parts, self.fresh = parts, fresh
+
+
+class Map(Origin):
+    """A dictionary display with constant keys. Subscript stores keep it current."""
+    __slots__ = ('parts',)
+
+    def __init__(self, parts):
+        Origin.__init__(self, MISSING)
+        self.parts = parts
+
+
+class Live(Origin):
+    """A value this recording did not compute: a constant, or an entry of a plain dictionary."""
+    __slots__ = ('bound', 'indices', 'keys', 'owner', 'root', 'scratch')
+
+    def __init__(self, value):
+        Origin.__init__(self, value)
+        self.root, self.keys, self.owner, self.indices, self.bound = None, (), None, (), False
+        self.scratch = False   # a dictionary Python built for this call: an edit to it would be lost
+
+
+class Arg(Live):
+    """A parameter as it arrived. Its scope finds the caller's argument or the written default."""
+    __slots__ = ('key', 'trace')
+
+    def __init__(self, trace, key, value):
+        Live.__init__(self, value)
+        self.trace, self.key, self.name = trace, key, key
+
+
+class Trace:
+    """One running frame: its shadow operand stack and the origin of each local."""
+    __slots__ = ('call', 'caller', 'code', 'direct', 'done', 'frame', 'fresh', 'globals', 'handlers',
+                 'kw', 'labels', 'loop', 'names', 'pending', 'recording', 'result', 'stack', 'table', 'values')
+
+    def __init__(self, recording, frame, code):
+        self.recording, self.frame, self.code = recording, frame, code
+        self.values, self.fresh = None, {}
+        self.table, self.handlers = _table(code)
+        self.globals = frame.f_globals
+        self.loop = None
+        self.stack, self.names, self.labels = [], {}, {}
+        self.call, self.kw, self.pending = None, (), []
+        self.result, self.done, self.caller, self.direct = None, False, None, False
+
+    def origin(self, name):
+        """Where the local `name` holds its value from, now."""
+        return self.recording.load(self, name)
+
+    def local(self, name):
+        # frame.f_locals copies every local on each read. One copy lasts until the next store.
+        values = self.values
+        if values is None:
+            values = self.values = self.frame.f_locals
+        return values.get(name, MISSING)
+
+    def pop(self):
+        # The stack has no bottom: what was never recorded is unknown.
+        return self.stack.pop() if self.stack else None
+
+    def take(self, count):
+        stack = self.stack
+        if count > len(stack):
+            stack[:0] = [None] * (count - len(stack))
+        found = stack[len(stack) - count:]
+        del stack[len(stack) - count:]
+        return found
+
+
+def _same(a, b):
+    if type(a) is not type(b):
+        return False
+    if type(a) is tuple:
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def _folded(code, positions, value, indices=()):
+    parts = []
+    for i, item in enumerate(value):
+        if type(item) is tuple:
+            parts.append(_folded(code, positions, item, (*indices, i)))
+        elif type(item) in _NUMBER:
+            parts.append(Site(code, positions, item, (*indices, i)))
+        else:
+            parts.append(Live(item))
+    return Pack(parts, False)
+
+
+def _load_const(self, t, inst):
+    value, p = inst.argval, inst.positions
+    if type(value) in _NUMBER and p.lineno is not None and p.lineno == p.end_lineno and p.col_offset is not None:
+        t.stack.append(Site(t.code, p, value))
+    elif type(value) is tuple and p.lineno is not None and p.col_offset is not None:
+        t.stack.append(_folded(t.code, p, value))
+    else:
+        t.stack.append(Live(value))
+
+
+def _load_fast(self, t, inst):
+    t.stack.append(self.load(t, inst.argval))
+
+
+def _load_pair(self, t, inst):
+    for name in inst.argval:
+        t.stack.append(self.load(t, name))
+
+
+def _load_clear(self, t, inst):
+    t.stack.append(t.names.get(inst.argval))
+    t.names[inst.argval] = None
+    t.values = None
+
+
+def _store_fast(self, t, inst):
+    self.store(t, inst.argval, t.pop())
+
+
+def _store_pair(self, t, inst):
+    for name in inst.argval:
+        self.store(t, name, t.pop())
+
+
+def _store_load(self, t, inst):
+    self.store(t, inst.argval[0], t.pop())
+    t.stack.append(self.load(t, inst.argval[1]))
+
+
+def _delete_fast(self, t, inst):
+    t.names.pop(inst.argval, None)
+    t.values = None
+
+
+def _load_global(self, t, inst):
+    if inst.arg & 1:
+        t.stack.append(None)
+    scope = t.globals
+    value = scope.get(inst.argval, MISSING)
+    if value is MISSING:
+        builtins = t.frame.f_builtins
+        value = builtins.get(inst.argval, MISSING)
+    t.stack.append(None if value is MISSING else Live(value))
+
+
+def _load_attr(self, t, inst):
+    base = t.pop()
+    found = MISSING
+    if isinstance(base, Live) and base.value is not MISSING:
+        # Module, class and instance dictionaries only. A property or __getattr__ never runs.
+        found = getattr_static(base.value, inst.argval, MISSING)
+        if hasattr(type(found), '__get__') and type(found) not in (FunctionType, BuiltinFunctionType):
+            found = MISSING
+    origin = None if found is MISSING else Live(found)
+    if origin is not None and type(found) is FunctionType:
+        origin.bound = not isinstance(base.value, (ModuleType, type))
+    elif inst.argval == 'append' and isinstance(base, Live) and type(base.value) is list:
+        origin = Live(base.value)   # list.append: the stored object is read back after the call
+        origin.bound = None
+    if inst.arg & 1:
+        t.stack.append(None)
+    t.stack.append(origin)
+
+
+def _binary_op(self, t, inst):
+    b, a = t.pop(), t.pop()
+    symbol = inst.argrepr.rstrip('=')
+    if (a is None or b is None or symbol not in _SYMBOLS
+            or type(a.value) not in _NUMBER or type(b.value) not in _NUMBER):
+        t.stack.append(None)
+        return
+    try:
+        x, y = a.value, b.value
+        value = x + y if symbol == '+' else x - y if symbol == '-' else x * y if symbol == '*' \
+            else x / y if symbol == '/' else x ** y
+    except (ArithmeticError, ValueError):
+        t.stack.append(None)
+        return
+    if type(value) not in _NUMBER:
+        t.stack.append(None)
+        return
+    labels = t.labels
+    t.stack.append(Calc(symbol, (a, b), (labels.get(id(a)), labels.get(id(b))), value))
+
+
+def _negative(self, t, inst):
+    a = t.pop()
+    if a is None or type(a.value) not in _NUMBER:
+        t.stack.append(None)
+    else:
+        t.stack.append(Calc('neg', (a,), (t.labels.get(id(a)),), -a.value))
+
+
+def _build_tuple(self, t, inst):
+    t.stack.append(Pack(t.take(inst.arg), True))
+
+
+def _constant_key(origin):
+    return origin.value if origin is not None and type(origin.value) in (str, int) else MISSING
+
+
+def _build_map(self, t, inst):
+    parts = t.take(2 * inst.arg)
+    keys = [_constant_key(key) for key in parts[::2]]
+    whole = MISSING not in keys and len(set(keys)) == len(keys)
+    t.stack.append(Map(dict(zip(keys, parts[1::2]))) if whole else None)
+
+
+def _build_const_key_map(self, t, inst):
+    keys = t.pop()
+    values = t.take(inst.arg)
+    names = keys.value if keys is not None and type(keys.value) is tuple else ()
+    whole = len(names) == len(values) and all(type(key) in (str, int) for key in names)
+    t.stack.append(Map(dict(zip(names, values))) if whole else None)
+
+
+def _subscript(self, t, inst):
+    index, base = t.pop(), t.pop()
+    t.stack.append(self.entry(base, _constant_key(index)))
+
+
+def _store_subscript(self, t, inst):
+    index, base, value = t.pop(), t.pop(), t.pop()
+    key = _constant_key(index)
+    if type(base) is Map:
+        if key is MISSING:
+            base.parts.clear()
+        else:
+            base.parts[key] = value
+    elif (key is not MISSING and isinstance(base, Live) and type(base.value) in (dict, list)
+          and type(value) in (Calc, Pack)):
+        t.pending.append(('item', base.value, key, value))
+
+
+def _unpack(self, t, inst):
+    base = t.pop()
+    for i in reversed(range(inst.arg)):
+        t.stack.append(self.entry(base, i))
+
+
+def _copy(self, t, inst):
+    stack = t.stack
+    if len(stack) < inst.arg:
+        stack[:0] = [None] * (inst.arg - len(stack))
+    stack.append(stack[-inst.arg])
+
+
+def _swap(self, t, inst):
+    stack = t.stack
+    if len(stack) < inst.arg:
+        stack[:0] = [None] * (inst.arg - len(stack))
+    stack[-1], stack[-inst.arg] = stack[-inst.arg], stack[-1]
+
+
+def _kw_names(self, t, inst):
+    t.kw = inst.argval
+
+
+def _call(self, t, inst, kw=None):
+    if kw is None:
+        kw, t.kw = t.kw, ()
+    args = t.take(inst.arg)
+    b, a = t.pop(), t.pop()
+    callee = b if b is not None else a
+    split = len(args) - len(kw)
+    t.call = inst.offset, callee, args[:split], dict(zip(kw, args[split:]))
+    if isinstance(callee, Live) and callee.bound is None and len(args) == 1 and type(args[0]) in (Calc, Pack):
+        t.pending.append(('item', callee.value, -1, args[0]))
+    t.stack.append(None if kw else self.pure(t, callee, args))
+
+
+def _call_kw(self, t, inst):
+    names = t.pop()
+    _call(self, t, inst, names.value if names is not None and type(names.value) is tuple else ())
+
+
+def _for_iter(self, t, inst):
+    t.pending.append(('iter', t.table[inst.offset][2]))
+
+
+def _return_value(self, t, inst):
+    t.result, t.done = t.pop(), True
+
+
+def _return_const(self, t, inst):
+    _load_const(self, t, inst)
+    t.result, t.done = t.pop(), True
+
+
+_OPS = {
+    'LOAD_CONST': _load_const, 'LOAD_FAST': _load_fast, 'LOAD_FAST_CHECK': _load_fast, 'LOAD_DEREF': _load_fast,
+    'LOAD_NAME': _load_fast, 'LOAD_FAST_LOAD_FAST': _load_pair, 'LOAD_FAST_AND_CLEAR': _load_clear,
+    'STORE_FAST': _store_fast, 'STORE_DEREF': _store_fast, 'STORE_NAME': _store_fast,
+    'STORE_FAST_STORE_FAST': _store_pair, 'STORE_FAST_LOAD_FAST': _store_load, 'DELETE_FAST': _delete_fast,
+    'LOAD_GLOBAL': _load_global, 'LOAD_ATTR': _load_attr, 'BINARY_OP': _binary_op, 'UNARY_NEGATIVE': _negative,
+    'BUILD_TUPLE': _build_tuple, 'BUILD_MAP': _build_map, 'BUILD_CONST_KEY_MAP': _build_const_key_map,
+    'BINARY_SUBSCR': _subscript, 'STORE_SUBSCR': _store_subscript, 'UNPACK_SEQUENCE': _unpack,
+    'COPY': _copy, 'SWAP': _swap, 'KW_NAMES': _kw_names, 'CALL': _call, 'CALL_KW': _call_kw,
+    'FOR_ITER': _for_iter, 'RETURN_VALUE': _return_value, 'RETURN_CONST': _return_const,
+}
+# Exact (pops, pushes) of opcodes that carry no origin. A callable takes the argument.
+_EFFECTS = {
+    'RESUME': (0, 0), 'NOP': (0, 0), 'EXTENDED_ARG': (0, 0), 'MAKE_CELL': (0, 0), 'COPY_FREE_VARS': (0, 0),
+    'JUMP_FORWARD': (0, 0), 'JUMP_BACKWARD': (0, 0), 'JUMP_BACKWARD_NO_INTERRUPT': (0, 0),
+    'PUSH_NULL': (0, 1), 'POP_TOP': (1, 0), 'END_FOR': (2, 0), 'GET_ITER': (1, 1), 'GET_LEN': (0, 1),
+    'UNARY_NOT': (1, 1), 'UNARY_INVERT': (1, 1), 'TO_BOOL': (1, 1), 'COMPARE_OP': (2, 1), 'IS_OP': (2, 1),
+    'CONTAINS_OP': (2, 1), 'POP_JUMP_IF_TRUE': (1, 0), 'POP_JUMP_IF_FALSE': (1, 0), 'POP_JUMP_IF_NONE': (1, 0),
+    'POP_JUMP_IF_NOT_NONE': (1, 0), 'BINARY_SLICE': (3, 1), 'STORE_SLICE': (4, 0), 'DELETE_SUBSCR': (2, 0),
+    'STORE_ATTR': (2, 0), 'DELETE_ATTR': (1, 0), 'STORE_GLOBAL': (1, 0), 'LIST_APPEND': (1, 0), 'SET_ADD': (1, 0),
+    'MAP_ADD': (2, 0), 'LIST_EXTEND': (1, 0), 'SET_UPDATE': (1, 0), 'DICT_UPDATE': (1, 0), 'DICT_MERGE': (1, 0),
+    'LIST_TO_TUPLE': (1, 1), 'CALL_INTRINSIC_1': (1, 1), 'CALL_INTRINSIC_2': (2, 1), 'BEFORE_WITH': (1, 2),
+    'LOAD_BUILD_CLASS': (0, 1), 'FORMAT_SIMPLE': (1, 1), 'CONVERT_VALUE': (1, 1), 'FORMAT_WITH_SPEC': (2, 1),
+    'BUILD_LIST': lambda n: (n, 1), 'BUILD_SET': lambda n: (n, 1), 'BUILD_STRING': lambda n: (n, 1),
+    'BUILD_SLICE': lambda n: (n, 1), 'FORMAT_VALUE': lambda flags: (2 if flags & 4 else 1, 1),
+    'UNPACK_EX': lambda n: (1, (n & 0xff) + (n >> 8) + 1), 'CALL_FUNCTION_EX': lambda flags: (3 + (flags & 1), 1),
+    'MAKE_FUNCTION': (lambda flags: (1 + flags.bit_count(), 1)) if sys.version_info < (3, 13) else (1, 1),
+    'SET_FUNCTION_ATTRIBUTE': (2, 1),
+}
+
+
+@lru_cache(maxsize=256)
+def _table(code):
+    """offset -> (handler or exact effect, instruction, offset of the instruction after it)."""
+    code_ = Bytecode(code)
+    rows = list(code_)
+    table = {}
+    for inst, following in zip(rows, [*rows[1:], None]):
+        handler = _OPS.get(inst.opname)
+        if handler is None:
+            handler = _EFFECTS.get(inst.opname)
+            if callable(handler):
+                handler = handler(inst.arg)
+        table[inst.offset] = handler, inst, following.offset if following else -1
+    handlers = frozenset(entry.target for entry in code_.exception_entries)
+    if sys.version_info[:2] == (3, 12) and not handlers:
+        _install_loops(table)
+    return table, handlers
+
+
+def _independent(steps, assigned):
+    """Reads can depend on earlier writes in this row, never on the previous row."""
+    reads = set()
+    for handler, inst, _ in steps:
+        if handler is _load_fast:
+            reads.add(inst.argval)
+        elif handler is _store_fast:
+            if inst.argval in reads or inst.argval in assigned:
+                return False
+            assigned.add(inst.argval)
+        elif handler not in (_load_global, _load_const, _binary_op, _negative, _call, _build_tuple):
+            return False
+    return True
+
+
+def _row(body):
+    variables = []
+    while body and body[0][0] in (_store_fast, _unpack):
+        handler, inst, _ = body.pop(0)
+        if handler is _store_fast:
+            variables.append(inst.argval)
+    if not variables or len(body) < 4:
+        return
+
+    item = copy = draw = None
+    if body[-1][0] is _store_subscript:
+        if [s[0] for s in body[-4:-1]] != [_build_tuple, _load_fast, _load_fast]:
+            return
+        item = body[-3][1].argval, body[-2][1].argval
+        body = body[:-3]
+    else:
+        if body[-1][0] is _store_fast and body[-2][0] is _load_fast:
+            copy = body[-1][1].argval, body[-2][1].argval
+            body = body[:-2]
+        cut = max((i+1 for i, (op, _, _) in enumerate(body) if op is _store_fast), default=0)
+        body, tail = body[:cut], body[cut:]
+        if not _drawing(tail):
+            return
+        draw = tail[-2][1].offset
+    assigned = set(variables)
+    if not _independent(body, assigned) or item and item[0] in assigned:
+        return
+    if copy and (copy[1] not in assigned or copy[0] in assigned or any(i.argval == copy[0] for _, i, _ in body)):
+        return
+    return variables, body, item, copy, draw
+
+
+def _drawing(tail):
+    if len(tail) < 4 or tail[-1][1].opname != 'POP_TOP':
+        return False
+    if tail[0][0] is _load_fast and tail[1][1].opname.startswith('POP_JUMP'):
+        if tail[1][1].argval != tail[-1][2]:
+            return False
+        tail = tail[2:]
+    return all(inst.opname in ('PUSH_NULL', 'LOAD_FAST', 'LOAD_ATTR', 'LOAD_CONST', 'BINARY_OP',
+                               'BUILD_TUPLE', 'BUILD_LIST', 'LIST_EXTEND', 'LIST_APPEND', 'CALL_INTRINSIC_1')
+               for _, inst, _ in tail[:-2]) and tail[-2][1].opname in ('CALL', 'CALL_FUNCTION_EX')
+
+
+def _install_loops(table):
+    """Replace GET_ITER with a checkpoint handler for independent inner loops only."""
+    rows = list(table.values())
+    positions = {inst.offset: i for i, (_, inst, _) in enumerate(rows)}
+    for i, (_, inst, _) in enumerate(rows):
+        if inst.opname != 'FOR_ITER' or not i or rows[i-1][1].opname != 'GET_ITER':
+            continue
+        end = positions[inst.argval] - 1
+        back = rows[end][1]
+        if back.opname == 'JUMP_BACKWARD' and back.argval == inst.offset:
+            spec = _row(rows[i+1:end])
+            if spec:
+                _, start, after = rows[i-1]
+                table[start.offset] = _begin(back.offset, spec), start, after
+
+
+def _begin(end, spec):
+    def begin(recorder, t, inst):
+        t.pop()
+        loop = _Loop(t, end, spec)
+        if recorder.site and loop.valid():
+            t.loop = loop
+        else:
+            # Restore disabled offsets when an operand or the selected call changed.
+            t.stack.append(None)
+            sys.monitoring.set_local_events(_slot, t.code, 0)
+            sys.monitoring.set_local_events(_slot, t.code, sys.monitoring.events.INSTRUCTION)
+    return begin
+
+
+class _Loop:
+    """Keep the last iteration's inputs until a draw or loop exit needs its values.
+    A stored tuple carries the same inputs through later indexing and sorting.
+    """
+
+    def __init__(self, t, end, spec):
+        self.t, self.end = t, end
+        self.variables, self.steps, self.item, self.copy, self.draw = spec
+        self.inputs = itemgetter(*self.variables)
+        self.shown = False
+        self.last = MISSING
+        self.names = t.names.copy()
+        self.globals = {i.argval: t.frame.f_globals.get(i.argval, t.frame.f_builtins.get(i.argval))
+                        for op, i, _ in self.steps if op is _load_global}
+
+    def valid(self):
+        if self.item:
+            target = self.item[0]
+            if type(self.t.local(target)) is not dict or type(self.names.get(target)) is Map:
+                return False
+        elif self.t.code is not self.t.recording.site[0] or self.draw != self.t.recording.site[1]:
+            return False
+        return all(type(v) in _NUMBER or type(v) is BuiltinFunctionType and v in MATH
+                   for v in self.globals.values())
+
+    def checkpoint(self):
+        if self.shown:
+            return
+        values = self.t.frame.f_locals
+        self.last = self.inputs(values)
+        if self.item:
+            owner, key = self.item
+            if type(values[key]) not in (int, str):
+                return
+            value = values[owner][values[key]]
+            if type(value) is tuple:
+                objects = self.t.recording.objects
+                row = self, self.last, value
+                objects[id(value)] = value, row
+                for part in value:
+                    if type(part) is float:
+                        objects.setdefault(id(part), (part, row))
+
+    def expand(self, inputs):
+        source = self.t
+        recorder = source.recording
+        row = Trace(recorder, source.frame, source.code)
+        row.names = self.names.copy()
+        row.globals = self.globals
+        for key, value in zip(self.variables, (inputs,) if len(self.variables) == 1 else inputs):
+            row.names[key] = recorder.live(value)
+        for handler, inst, _ in self.steps:
+            handler(recorder, row, inst)
+        return row
+
+    def expose(self, leaving):
+        t = self.t
+        if not leaving or self.shown or self.last is not MISSING:
+            row = self.expand(self.inputs(t.frame.f_locals))
+            if self.copy and self.last is not MISSING:
+                dest, src = self.copy
+                row.names[dest] = row.names[src] if leaving else self.expand(self.last).names[src]
+            t.names.update(row.names)
+            t.values = None
+            self.shown = True
+        if leaving:
+            t.loop = None
+
+
+def _above(ancestor, frame):
+    for _ in range(96):
+        if frame is None:
+            return False
+        if frame is ancestor:
+            return True
+        frame = frame.f_back
+    return False
+
+
+_UNKNOWN = None, None, -1
+_active = {}  # id(code) -> its recordings. Equal code can belong to different source files.
+_slot = None
+
+
+def _dispatch(code, offset):
+    owners = _active.get(id(code), ())
+    frame = sys._getframe(1)
+    for recording in owners:
+        try:
+            t = recording.frames[-1] if recording.frames else None
+            if t is None or t.frame is not frame:
+                if get_ident() != recording.thread:
+                    continue
+                t = recording.switch(frame, code)
+            recording.events += 1
+            if t.loop and offset == t.loop.end:
+                t.loop.checkpoint()
+            elif t.loop and offset < t.loop.end:
+                if len(owners) == 1:
+                    return sys.monitoring.DISABLE
+            else:
+                recording.instruction(t, offset)
+        except Exception:  # noqa: BLE001 - A monitoring callback must never raise into the user's drawing.
+            recording.frames.clear()
+            recording.objects.clear()
+
+
+def recorded(frame):
+    """The trace of a live frame under an armed recording."""
+    for recording in _active.get(id(frame.f_code), ()):
+        for trace in reversed(recording.frames):
+            if trace.frame is frame:
+                if trace.loop:
+                    trace.loop.expose(False)
+                return trace
+    return None
+
+
+class Recording:
+    def __init__(self):
+        self.codes, self.frames = [], []
+        self.objects = {}  # Hold fresh objects until the next outermost call.
+        self.thread = self.site = None
+        self.events = 0
+
+    def arm(self, codes):
+        """Record these code objects from their next call on. Returns False without sys.monitoring."""
+        global _slot
+        monitor = getattr(sys, 'monitoring', None)
+        if monitor is None:
+            return False
+        if _slot is None:
+            slot = next((i for i in (3, 4) if monitor.get_tool(i) is None), None)
+            if slot is None:
+                return False
+            monitor.use_tool_id(slot, 'MeltyGUI origins')
+            monitor.register_callback(slot, monitor.events.INSTRUCTION, _dispatch)
+            _slot = slot
+        self.thread = get_ident()
+        for code in codes:
+            owners = _active.setdefault(id(code), [])
+            if self not in owners:
+                if owners:  # Another inspector may have disabled some offsets.
+                    monitor.set_local_events(_slot, code, 0)
+                owners.append(self)
+                self.codes.append(code)
+                monitor.set_local_events(_slot, code, monitor.events.INSTRUCTION)
+        return True
+
+    def stop(self):
+        global _slot
+        if _slot is None:
+            return
+        monitor = sys.monitoring
+        for code in self.codes:
+            owners = _active[id(code)]
+            owners.remove(self)
+            if not owners:
+                monitor.set_local_events(_slot, code, 0)
+                del _active[id(code)]
+        self.codes.clear()
+        self.frames.clear()
+        self.objects.clear()
+        if not _active:
+            monitor.register_callback(_slot, monitor.events.INSTRUCTION, None)
+            monitor.free_tool_id(_slot)
+            _slot = None
+
+    def instruction(self, t, offset):
+        if t.loop:
+            t.loop.expose(True)
+        stack = t.stack
+        if t.pending:
+            self.settle(t, offset)
+        if offset in t.handlers:
+            stack.clear()
+        t.call = None
+        handler, inst, _ = t.table.get(offset, _UNKNOWN)
+        if handler is None:
+            stack.clear()
+        elif type(handler) is tuple:
+            pops, pushes = handler
+            if pops:
+                del stack[max(0, len(stack) - pops):]
+            if pushes:
+                stack.extend([None] * pushes)
+        else:
+            handler(self, t, inst)
+
+    def switch(self, frame, code):
+        frames = self.frames
+        for i in range(len(frames) - 1, -1, -1):
+            t = frames[i]
+            if t.frame is frame:
+                child = frames[i + 1] if i + 1 < len(frames) else None
+                del frames[i + 1:]
+                # A direct call that returned normally hands its result's origin back.
+                if (child is not None and child.done and child.direct and child.caller is t
+                        and t.call is not None and t.stack):
+                    t.stack[-1] = child.result
+                return t
+        while frames and (frames[-1].done or not _above(frames[-1].frame, frame)):
+            frames.pop()
+        if not frames:
+            self.objects.clear()
+        t = Trace(self, frame, code)
+        self.receive(t)
+        frames.append(t)
+        return t
+
+    def receive(self, t):
+        """Parameters take the origins of the recorded call that is running this frame."""
+        frame, code = t.frame, t.code
+        back = frame.f_back
+        while back is not None and back.f_globals.get('__package__') == 'meltygui.core.rendering':
+            back = back.f_back
+        given = {}
+        only, positional_names, keywords_only, _, rest = dispatch.layout(code)
+        names = only + positional_names
+        caller = next((c for c in reversed(self.frames) if c.frame is back), None)
+        # While a call runs, f_lasti rests on the CALL instruction or its inline cache.
+        if (caller is not None and caller.call is not None
+                and caller.call[0] <= back.f_lasti < caller.table[caller.call[0]][2]):
+            _, callee, positional, keywords = caller.call
+            function = callee.value if isinstance(callee, Live) else None
+            shift = int(isinstance(callee, Live) and callee.bound)
+            if type(function) is MethodType:
+                function, shift = function.__func__, 1
+            definition = getattr(function, '__gui_definition__', None)
+            if type(function) is FunctionType and dispatch.code(definition[0] if definition else function) is code:
+                t.caller, t.direct = caller, frame.f_back is back
+                given.update(zip(names[shift:], positional))
+                given.update((k, keywords[k]) for k in positional_names + keywords_only if k in keywords)
+        values = frame.f_locals
+        for name in names + keywords_only:
+            value = values.get(name, MISSING)
+            origin = given.get(name)
+            if origin is not None and origin.value is MISSING and type(origin) in (Pack, Map):
+                self.note(value, origin)
+            if origin is None or not (origin.value is value or _same(origin.value, value)):
+                origin = self.live(value)
+                if type(origin) is Live:
+                    origin = Arg(t, name, value)
+            t.names[name] = origin
+            t.labels[id(origin)] = name
+        if rest:
+            packed = t.names[rest] = Live(values.get(rest, MISSING))
+            packed.name, packed.scratch = rest, True
+
+    def live(self, value):
+        """The origin of an object seen again, or a constant."""
+        found = self.objects.get(id(value))
+        if found is None:
+            # Locals holding a fresh result are looked at only now, when an unknown object turns up.
+            for t in self.frames:
+                if t.fresh:
+                    for name, origin in t.fresh.items():
+                        if t.names.get(name) is origin:
+                            self.note(t.local(name), origin)
+                    t.fresh.clear()
+            found = self.objects.get(id(value))
+        if found is not None and found[0] is value:
+            if type(found[1]) is not tuple:
+                return found[1]
+            loop, inputs, stored = found[1]
+            del self.objects[id(value)]
+            self.note(stored, loop.expand(inputs).pop())
+            return self.live(value)
+        return Live(value)
+
+    def note(self, value, origin):
+        """Follow a fresh object by identity. Constants and small integers are shared, so never those."""
+        if type(origin) is Calc:
+            if type(value) is float and value == origin.value:
+                self.objects[id(value)] = value, origin
+        elif type(origin) is Pack:
+            if origin.fresh and type(value) is tuple and len(value) == len(origin.parts):
+                self.objects[id(value)] = value, origin
+                for item, part in zip(value, origin.parts):
+                    if part is not None:
+                        self.note(item, part)
+        elif type(origin) is Map and type(value) is dict and value.keys() == origin.parts.keys():
+            origin.value = value
+            self.objects[id(value)] = value, origin
+
+    def settle(self, t, offset):
+        for kind, *rest in t.pending:
+            if kind == 'iter':
+                if offset == rest[0]:
+                    t.stack.append(None)
+                else:
+                    t.pop()
+            else:
+                owner, key, origin = rest
+                try:
+                    self.note(owner[key], origin)
+                except (LookupError, TypeError):
+                    pass
+        t.pending.clear()
+
+    def load(self, t, name):
+        origin = t.names.get(name)
+        if origin is None:
+            value = t.local(name)
+            if value is MISSING:
+                return None
+            origin = t.names[name] = self.live(value)
+            if origin.name is None:
+                origin.name = name
+        t.labels[id(origin)] = name
+        return origin
+
+    def store(self, t, name, origin):
+        t.names[name] = origin
+        t.values = None
+        if origin is not None:
+            if origin.name is None:
+                origin.name = name
+            t.labels[id(origin)] = name
+            kind = type(origin)
+            if kind is Map or (kind is Pack and origin.fresh) or (kind is Calc and type(origin.value) is float):
+                t.fresh[name] = origin
+
+    def entry(self, base, key):
+        """One element of a tuple or one entry of a plain dictionary, by the key this run used."""
+        if key is MISSING or base is None:
+            return None
+        if type(base) is Pack:
+            if type(key) is int and -len(base.parts) <= key < len(base.parts):
+                return base.parts[key]
+            return None
+        if type(base) is Map:
+            part = base.parts.get(key)
+            owner = base.value
+            if owner is MISSING or part is None:
+                return part
+            value = owner.get(key, MISSING)
+            return part if part.value is value or _same(part.value, value) else None
+        if not isinstance(base, Live):
+            return None
+        owner = base.value
+        if type(owner) is dict:
+            if key not in owner:
+                return None
+            found = self.live(owner[key])
+            if type(found) is Live and not (base.root or base).scratch:
+                found.root, found.keys, found.owner = base.root or base, (*base.keys, key), owner
+        elif type(owner) in (tuple, list) and type(key) is int and -len(owner) <= key < len(owner):
+            found = self.live(owner[key])
+            if type(found) is Live and type(owner) is tuple and base.owner is not None:
+                found.root, found.keys, found.owner = base.root, base.keys, base.owner
+                found.indices = (*base.indices, key % len(owner))
+        else:
+            return None
+        return found
+
+    def pure(self, t, callee, args):
+        """min and max pass the chosen operand through. A listed math function joins the calculation."""
+        function = callee.value if isinstance(callee, Live) else None
+        if type(function) is not BuiltinFunctionType:
+            return None
+        if any(arg is None or type(arg.value) not in _NUMBER for arg in args):
+            return None
+        if function is min or function is max:
+            return function(args, key=lambda arg: arg.value) if len(args) > 1 else None
+        if function in MATH and len(args) == 1:
+            try:
+                value = function(args[0].value)
+            except (ArithmeticError, ValueError):
+                return None
+            return Calc(function.__name__, (args[0],), (t.labels.get(id(args[0])),), value)
+        return None

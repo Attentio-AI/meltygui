@@ -14,6 +14,7 @@ from . import frame_view as frame_view
 from . import function_locals_view as function_locals_view
 from . import function_view as function_view
 from . import icon_picker_view as icon_picker_view
+from . import inspect_view as inspect_view
 from . import layout_inspector_view as layout_inspector_view
 from . import style_editor_view as style_editor_view
 from . import tabs_view as tabs_view

@@ -92,6 +92,26 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-27** — Follow the path that ran when a drawing opens Inspect.
+  Keep the source of a value through branches, reassignment and sorting.
+  Independent loop iterations can keep their inputs until needed. This
+  extends the live-call decision below and supersedes discarding all
+  local calculations at the first jump in an inspected drawing.
+- **2026-12-27** — Inspect the live drawing function even when it belongs
+  to MeltyGUI itself. This supersedes the prototype's rule of skipping
+  framework functions to reach an application caller.
+- **2026-12-27** — A right-click anywhere in a `@gui` view's bounds can
+  inspect the view itself, including its background and empty space.
+  A drawing under the pointer takes precedence. Existing menus and
+  explicit right-click handlers still own their clicks. This extends
+  the live-call decision and supersedes requiring an ImGui drawing at
+  the pointer.
+- **2026-12-27** — Register an ordinary inspection view with
+  `meltygui.inspect_gui(draw_inspect)`. It receives the editable mapping
+  that `derivatives()` would return at the drawing call. The default view
+  calls `draw_any(input_value)`. This supersedes the prototype's fixed
+  display of stack frames and read-only locals and extends the live
+  inspection decision below.
 - **2026-12-27** — Inspect exposes numeric tuples as Python tuples.
   Each component follows its own inputs through indexing, unpacking
   and calls. Use the existing color picker for RGB and RGBA. When

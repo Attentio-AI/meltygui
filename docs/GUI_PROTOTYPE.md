@@ -51,6 +51,11 @@ returned. An immediate view shares its nearest retained caller’s scope,
 or the whole surface at an immediate root. A separate `os_window=True`
 has its own stack. See [drag and wake tests](../tests/test_live_callers.py).
 
+### Drawing inspection
+
+On an unclaimed right-button release, [context_menu.click](../meltygui/core/input/context_menu.py) activates only the hit view. [Drawing](../meltygui/core/rendering/drawing.py) matches the emitted triangles and widget bounds to a live call path and occurrence. Empty space selects the view itself. [Inspection](../meltygui/core/rendering/gui_inspection.py) schedules a drawing pass and opens the popup inside that call, or at the view's return.
+
+[Recording](../meltygui/model/origin_model.py) tracks the selected code and its callers using local Python monitoring events. On CPython 3.12, independent loops can retain inputs at the end of each iteration. The same opcode handlers expand the requested rows, including tuples recognized by object identity. Other loops use ordinary instruction recording. Replacing or dismissing an inspection, retiring its view or closing its window releases the recorder. See [the design comparison](INSPECT_RECORDER_DESIGN.md).
 ## State lifetime
 
 The [native host](../native/gui_prototype/README.md) keeps one state

@@ -33,7 +33,7 @@ the root of a window. Its options come last, and the surface declares the menu w
 under the pointer has one (`ImGuiInput.root`, gui_window_prototype.py).
 """
 from meltygui.core.input.event import RIGHT
-from meltygui.core.rendering.gui_prototype import AFTER, _renderer_name
+from meltygui.core.rendering.gui_prototype import AFTER, _renderer_name, _window
 
 # view name (`_renderer_name`) -> {label: function}
 MENUS = {}
@@ -129,6 +129,17 @@ def click(cache, hit, position):
     if options:
         sections.append((0, options))
     if not sections:
+        if not cache.graphics or _window.get() is None:
+            return
+        if hit is None and (not router.root or position[1] < cache.origin[1]):
+            return
+        from meltygui.core.rendering.gui_inspection import Inspection
+        if cache.inspection and cache.focus.stack and cache.focus.inside(hit, cache.focus.stack[-1].node):
+            return
+        point = router.local(hit, position) if hit else position
+        cache.inspect_drawing(Inspection(cache, hit or 0, point))
+        if hit:
+            cache.invalidate_node(hit)
         return
     target = sections[0][0]
     if target:

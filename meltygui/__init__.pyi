@@ -47,6 +47,7 @@ from meltygui.model.source_expression_model import Adam as Adam
 from meltygui.model.live_dict_model import LiveDict as LiveDict
 from meltygui.core.rendering.gui_prototype import gui as gui
 from meltygui.view.common.error_view import on_error as on_error
+from meltygui.view.common.inspect_view import inspect_gui as inspect_gui
 from meltygui.model.error_model import Failure as Failure
 from meltygui.model.error_model import Frame as Frame
 from meltygui.core.rendering.gui_prototype import os_window as os_window

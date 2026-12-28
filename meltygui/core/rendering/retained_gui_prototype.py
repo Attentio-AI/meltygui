@@ -172,6 +172,7 @@ class _Binding:
 
 class RetainedGui:
     _inspected = None  # Also covers open windows when the runtime is hot-swapped.
+    inspection = None
 
     def __init__(self, *, graphics=True, state_registry=None, calibration=True, input=ImGuiInput,
                  texture_bytes=None):
@@ -422,6 +423,14 @@ class RetainedGui:
         elif not enabled and node in self._inspected:
             self._remove_callers((node,))
 
+    def inspect_drawing(self, inspection):
+        if self.inspection and self.inspection is not inspection:
+            self.inspection.close()
+        self.inspection = inspection
+        if self._inspected is None:
+            self._inspected, self._callers = set(), set()
+        self._remove_callers(())
+
     def _add_callers(self, node):
         while node and node not in self._callers:
             self._callers.add(node)
@@ -430,6 +439,8 @@ class RetainedGui:
     def _remove_callers(self, nodes):
         self._inspected.difference_update(nodes)
         self._callers.clear()
+        if self.inspection:
+            self._add_callers(self.inspection.node)
         for node in self._inspected:
             self._add_callers(node)
 
@@ -444,6 +455,9 @@ class RetainedGui:
         return False
 
     def _prepare_callers(self):
+        if self.inspection and self.inspection.node:
+            # The native fast path would run this child without entering _execute.
+            self.declared.forget(self.declarations[self.inspection.node].handle)
         # Input, worker wakes and wake_next meet here, before any root declaration.
         graph = self.graph
         for node in self.due:
@@ -572,7 +586,7 @@ class RetainedGui:
         # A view follows its caller within a few frames of an edit the caller did not take (retained.rs, `SETTLE`).
         if self.graph.settle() and self.request_frame:
             self.request_frame()
-        if self._inspected:
+        if self._inspected or self.inspection:
             self._prepare_callers()
         previous = self.root_ids.copy()
         self.frame_roots = set()
@@ -1170,7 +1184,10 @@ class RetainedGui:
         """Execute one dirty view. The native executor runs the capture scope,
         body, measurement, packet copy and commit; the hooks below cover what
         that straight path does not."""
-        self.executor.run(node, independent)
+        if self.inspection and self.inspection.node == node:
+            self.inspection.run(self.executor.run, node, independent)
+        else:
+            self.executor.run(node, independent)
 
     def _refresh(self, node):
         # A source edit: recompile the parameter plan before the body runs.
@@ -1559,7 +1576,7 @@ class RetainedGui:
             dirty = [node for node in pending
                      if node not in self.geometry.frozen and not self.later.get(node)
                      and not (self.before_input is not None and self.due.get(node))
-                     and not (self._inspected and self.hosted and self._hold_call(node))]
+                     and not ((self._inspected or self.inspection) and self.hosted and self._hold_call(node))]
             if not dirty:
                 if self.frame_roots is None and self.before_input is None and self._follow():
                     if self.graphics and not self.imgui.is_frame_active():
@@ -1584,7 +1601,11 @@ class RetainedGui:
 
     def _retire(self):
         retired = self.graph.take_retired()
-        if self._inspected and not self._inspected.isdisjoint(retired):
+        if self.inspection and self.inspection.node in retired:
+            self.inspection.close()
+            self.inspection = None
+            self._remove_callers(retired)
+        elif self._inspected and not self._inspected.isdisjoint(retired):
             self._remove_callers(retired)
         for node in retired:
             self.calibration.retire(node)
@@ -1941,6 +1962,9 @@ class RetainedGui:
                 pin.close()
             self.error_pins.clear()
             self.prepare_save()
+            if self.inspection:
+                self.inspection.close()
+            self.inspection = None
             self.graph.clear()
             self._retire()
             self.calibration.close()

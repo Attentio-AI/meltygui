@@ -175,7 +175,8 @@ class ImGuiInput:
                 x, y, travel = self.right
                 self.right = (x, y, max(travel, abs(position[0] - x) + abs(position[1] - y)))
         elif self.right is not None:
-            travel = self.right[2]
+            x, y, travel = self.right
+            travel = max(travel, abs(position[0] - x) + abs(position[1] - y))
             self.right = None
             if travel <= CLICK_PIXELS:
                 context_menu.click(self.cache, self.hit(position), position)
@@ -396,7 +397,7 @@ class ImGuiInput:
                 focus.escape(self.keys)
         if inputs:
             self.deliver(position, buttons, old, wheel, modifiers, scrolled)
-        if context_menu.MENUS:
+        if buttons[1] or self.right is not None:
             self.right_click(position, buttons)
         if self.keys:
             self.keys.clear()

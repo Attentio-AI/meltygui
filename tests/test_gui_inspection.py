@@ -1,0 +1,282 @@
+"""Right-click an unmodified view through the normal desktop input path."""
+import meltygui_imgui as imgui
+import pytest
+from editor_host import Host
+from test_gui_context_menu import right_click
+
+from meltygui import gui
+from meltygui.core.windowing import window_constants as glfw
+from meltygui.rust import draw_button
+
+
+@pytest.mark.parametrize('floating', [False, True])
+def test_right_click_reaches_live_plain_helper(floating):
+    def bar(y, gain):
+        width = gain * 200
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(10, y, 10 + width, y + 20, 0xffffffff)
+        draw.add_circle(45, y + 10, 8, 0xff00ffff, 24, 3)
+
+    @gui
+    def mixer():
+        bar(20, .5)
+        bar(70, .5)
+
+    @gui(width=540, height=350)
+    def app():
+        mixer(melty_window=floating, initial={'left': 12, 'top': 12, 'width': 210, 'height': 160})
+
+    host = Host(app)
+    try:
+        cache = host.cache
+        panel, = (n for n, r in cache.records.items() if r[2].__name__ == 'mixer')
+        x, y = cache.position(panel)
+        at = x + 45, y + 80
+        right_click(host, at, drag=(18., 0.))
+        assert not cache.focus.stack
+        right_click(host, at)
+        assert cache.focus.stack
+        assert cache.focus.stack[-1].parent == panel
+        assert cache.inspection.drawing.target[0][0] == 'add_rect_filled'
+        host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        assert not cache.focus.stack
+        host.frame()
+        other = x + 25, y + 30
+        right_click(host, other)
+        assert cache.position(cache.focus.stack[-1].node) == other
+        host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        host.frame()
+        runs = cache.executor.runs
+        host.frame()
+        assert cache.executor.runs == runs
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('widget', ['text', 'button', 'retained'])
+def test_normal_imports_open_inspector(widget):
+    @gui(width=480, height=300)
+    def app():
+        if widget == 'retained':
+            draw_button('Inspect', width=120, height=36)
+        elif widget == 'button':
+            imgui.button('Inspect', 120, 36)
+        else:
+            imgui.text('Inspect')
+
+    host = Host(app)
+    try:
+        x, y = host.cache.position(next(iter(host.cache.root_ids)))
+        right_click(host, (x + 5, y + 7))
+        assert host.cache.focus.stack
+    finally:
+        host.close()
+
+
+def test_inspect_uses_the_editors_own_drawing_frame(monkeypatch):
+    from meltygui.core.rendering import gui_inspection
+    from meltygui.rust import draw_editor
+
+    scopes = []
+    discover = gui_inspection._derivatives
+
+    def record(frame):
+        scopes.append(frame.f_globals['__name__'])
+        return discover(frame)
+
+    monkeypatch.setattr(gui_inspection, '_derivatives', record)
+
+    @gui(width=480, height=300)
+    def app():
+        draw_editor('value = 42')
+
+    host = Host(app)
+    try:
+        x, y = host.cache.position(next(iter(host.cache.root_ids)))
+        right_click(host, (x + 12, y + 9))
+        assert host.cache.focus.stack
+        assert scopes[-1] == 'meltygui.view.common.editor_view'
+    finally:
+        host.close()
+
+
+def test_text_between_glyphs():
+    @gui(width=410, height=210)
+    def app():
+        imgui.text('A     B')
+
+    host = Host(app)
+    try:
+        x, y = host.cache.position(next(iter(host.cache.root_ids)))
+        right_click(host, (x + 21, y + 7))
+        assert host.cache.focus.stack
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('floating', [False, True])
+def test_default_and_custom_inspector_edit_drawing_scope(tmp_path, floating):
+    from test_derivatives_plan import scene
+    from test_gui_collision_layout import attach_native
+
+    import meltygui
+    from meltygui import Source
+    from meltygui.model.source_file_model import flush
+    from meltygui.rust import draw_any
+
+    path = tmp_path / 'mixer.py'
+    widths = []
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        def bar(y, gain):
+            width = gain * 200
+            widths.append(width)
+            imgui.get_window_draw_list().add_rect_filled(10, y, 10 + width, y + 18, 0xffffffff)
+
+        @gui
+        def mixer(levels):
+            bar(20, levels['left'])
+            bar(70, levels['right'])
+
+        @gui(width=620, height=360)
+        def app(levels):
+            mixer(levels, melty_window=floating,
+                  initial={'left': 8, 'top': 8, 'width': 165, 'height': 130})
+    """, widths=widths, floating=floating)['app']
+    before = path.read_text()
+    _ = Source(path).tree
+    levels = {'left': .5, 'right': .5}
+    seen = []
+
+    @gui
+    def custom(input_value):
+        if not seen:
+            input_value.width = 120
+        seen.append(input_value)
+        draw_any(input_value)
+
+    host = Host(app, levels=levels)
+    attach_native(host.cache, width=620, height=360)
+    try:
+        cache = host.cache
+
+        def nodes(name):
+            return [n for n, r in cache.records.items() if r[2].__name__ == name]
+
+        panel, = nodes('mixer')
+        x, y = cache.position(panel)
+        right_click(host, (x + 38, y + 78))
+        assert nodes('draw_inspect')
+        default, = nodes('draw_inspect')
+        fields = cache.invocations[default][0]
+        assert fields['levels["right"]'] == fields.gain == .5
+        assert fields.width == 100 and 'levels["left"]' not in fields
+        floats = nodes('draw_float')
+        x, y = cache.position(floats[0])
+        for delta, down in [(0, True), (24, True), (43, True), (43, False)]:
+            host.frame((x + 34 + delta, y + 8), down)
+        host.frame()
+        assert levels['left'] == .5 and levels['right'] > .5
+        assert widths[-2:] == [100., 200 * levels['right']]
+        # After a number took the keyboard, the popup can still move by its background.
+        popup = cache.focus.stack[-1].node
+        left, top = cache.position(popup)
+        for dx, down in [(0, True), (28, True), (28, False)]:
+            host.frame((left + 60 + dx, top + 123), down)
+        host.frame()
+        assert cache.focus.stack and cache.focus.stack[-1].node == popup
+        assert cache.position(popup) == (left + 28, top)
+        meltygui.inspect_gui(custom)
+        host.frame()
+        host.frame()
+        assert seen and seen[-1].width == pytest.approx(120.)
+        assert levels == {'left': .5, 'right': pytest.approx(.6)}
+        assert widths[-2:] == [100., pytest.approx(120.)]
+        meltygui.inspect_gui(None)
+        host.frame()
+        host.frame()
+        assert nodes('draw_inspect') and not nodes('custom')
+        flush()
+        assert path.read_text() == before
+    finally:
+        host.close()
+        meltygui.inspect_gui(None)
+
+
+@pytest.mark.parametrize('floating', [False, True])
+def test_view_background_inspects_the_live_wrapped_view(tmp_path, floating):
+    import sys
+
+    from test_derivatives_plan import scene
+
+    import meltygui
+    from meltygui import Source
+
+    path = tmp_path / 'panel.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        @gui
+        def draw_open(tint=(.1, .1, .1, 1.), radius=143):
+            imgui.text('Open File Browser')
+            some_constant = 5
+            x, y = imgui.get_cursor_screen_pos()
+            imgui.get_window_draw_list().add_rect_filled(
+                x, y, x + radius, y + radius + some_constant, imgui.get_color_u32_rgba(*tint), radius)
+            imgui.dummy(radius, radius)
+
+        @gui(width=560, height=390)
+        def app():
+            draw_open(height=None, melty_window=floating,
+                      initial={'left': 8, 'top': 8, 'width': 486})
+    """, floating=floating)['app']
+    _ = Source(path).tree
+    seen = []
+
+    @gui
+    def inspect(input_value):
+        frame = sys._getframe()
+        while frame and frame.f_code.co_name != 'draw_open':
+            frame = frame.f_back
+        seen.append((frame is not None, dict(input_value)))
+
+    meltygui.inspect_gui(inspect)
+    host = Host(app)
+    try:
+        cache = host.cache
+        panel, = (node for node, record in cache.records.items() if record[2].__name__ == 'draw_open')
+        x, y = cache.position(panel)
+        right_click(host, (x + 310, y + 80))
+        assert cache.focus.stack and cache.focus.stack[-1].parent == panel
+        assert seen[-1] == (True, {'tint': (.1, .1, .1, 1.), 'radius': 143, 'some_constant': 5})
+        host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        right_click(host, (x + 72, y + 80))
+        assert cache.inspection.drawing.target[0][0] == 'add_rect_filled'
+    finally:
+        host.close()
+        meltygui.inspect_gui(None)
+
+
+def test_empty_view_inspects_only_its_own_bounds():
+    @gui(width=200, height=96)
+    def empty():
+        pass
+
+    host = Host(empty)
+    try:
+        cache = host.cache
+        node, = cache.root_ids
+        x, y = cache.position(node)
+        right_click(host, (x + 210, y + 46))
+        assert not cache.focus.stack
+        right_click(host, (x + 130, y + 46), drag=(25, 0))
+        assert not cache.focus.stack
+        right_click(host, (x + 130, y + 46))
+        assert cache.focus.stack and cache.focus.stack[-1].parent == node
+        assert not cache.invocations[cache.focus.stack[-1].node][0]
+        host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        host.frame()
+        assert not cache.focus.stack and not cache.inspection
+    finally:
+        host.close()
