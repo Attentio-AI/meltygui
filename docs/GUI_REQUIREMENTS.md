@@ -106,6 +106,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-28** — Keep the source of a parsed value when it travels
+  through analysis, stored results and drawing helpers. Inspect can edit
+  the [original tuple](SOURCE_BINDINGS.md#inspecting-a-drawing) from a
+  definition or a use, including a resolved import. This extends the
+  December 27 ownership decision and supersedes treating the RGB of
+  a definition tint as three read-only observations.
+
 - **2026-12-28** — A `with style(...)` block asks for Inspect inside
   `style.__exit__`, while the style and its caller are live. Keep the
   view's inputs and locals alongside the style's parameters. This

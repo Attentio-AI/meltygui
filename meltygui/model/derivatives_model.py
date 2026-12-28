@@ -43,6 +43,7 @@ from meltygui.model.source_binding_model import (
     _Dependencies,
     _ItemRef,
     _literal_text,
+    _Located,
     _ModuleRef,
     _runtime,
     _sites,
@@ -921,6 +922,7 @@ class _Origins:
         self.scopes, self.revisions = {}, {}
         self.extra = {}
         self.outputs = []
+        self.located = {}
 
     @staticmethod
     def key(origin):
@@ -968,6 +970,20 @@ class _Origins:
                     self.operand(part)
                 return None
             return _Tuple(parts) if parts else None
+        if isinstance(origin, Live):
+            if type(origin.value) is _Located:
+                source = origin.value
+                if id(source) not in self.located:
+                    entry = source.bind()
+                    self.located[id(source)] = entry
+                    if entry is not None:
+                        sites = entry.parts[0].sites
+                        self.revisions[sites] = sites.external
+                        self.extra[entry] = source.name
+                return self.located[id(source)]
+            if origin.indices and origin.root is not None and type(origin.root.value) is _Located:
+                field = self.bind(origin.root)
+                return field.parts[origin.indices[0]] if field is not None else None
         if kind is Arg:
             return self.received(origin)
         if kind is Live and origin.owner is not None:
@@ -1106,6 +1122,7 @@ class _Origins:
                 field = self.fields.get(self.key(origin))
                 if field is not None:
                     deps.direct.add(field)
+        deps.direct.update(field for field in self.located.values() if field is not None)
         if trace.reads is not None:
             self.outputs.extend((item, 'view') for item in trace.reads.values())
         elif not self.outputs:
@@ -1238,7 +1255,7 @@ def _recorded(trace):
         # In declaration order. The live mapping lists names as they were first read.
         for name in (*code.co_varnames, *code.co_cellvars, *code.co_freevars):
             value = values.get(name)
-            if type(value) not in _VALUES:
+            if type(value) not in _VALUES and type(value) is not _Located:
                 continue
             origin = scope.origin(name)
             if origin is None or not _same(origin.value, value):

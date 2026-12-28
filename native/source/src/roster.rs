@@ -85,7 +85,8 @@ const RESERVED: [&str; 37] = [
 static LIVE: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
 
 // A guessed colour may be drawn, but only a resolved import has an edit destination.
-type TintSites = (TintRows, Vec<(Tint, Option<(String, u32, u32, String)>)>);
+type TintSites = (TintRows, Vec<([f64; 3], Option<(String, u32)>)>);
+
 /// One entry of a file's table, as `Facts::table` gives it; `kind` 0 class, 1 def, 2 var.
 pub struct Entry {
     pub dotted: Box<str>,
@@ -151,7 +152,7 @@ pub struct Table {
     pub lines: u32,
     /// The reading it was made from, (which, its version): (0, 0) for a text read here.
     from: (usize, u64),
-    /// Names, kinds, imports and tints with the locations needed to edit them.
+    /// Names, kinds, imports and tint values. Resolve the latest location only on inspection.
     print: u64,
     /// Sorted hashes: its module level names, its other names, the names it uses.
     tops: Vec<u64>,
@@ -168,8 +169,6 @@ impl Table {
             if entry.parent < 0 { table.tops.push(hash(&entry.name)); } else { table.inner.push(hash(&entry.name)); }
             table.print = mix(mix(table.print, hash(&entry.dotted)), entry.kind as u64);
             if let Some(tint) = entry.tint.as_deref() {
-                let (first, low, last, high) = tint.1;
-                for n in [entry.line, entry.column, first, low, last, high] { table.print = mix(table.print, n as u64); }
                 for part in tint.0 { table.print = mix(table.print, part.to_bits()); }
             }
         }
@@ -579,11 +578,10 @@ impl<'a> Ask<'a> {
                 let parts: Vec<&str> = chain.split('.').collect();
                 let (hits, guess) = self.follow(file, table, used, &parts);
                 hits.into_iter().filter_map(|(other, entry, count)| {
-                    let target = &self.table(other)?.entries[entry as usize];
-                    let tint = *target.tint.as_deref()?;
+                    let rgb = self.table(other)?.entries[entry as usize].tint.as_deref()?.0;
                     let id = *ids.entry((other, entry, guess)).or_insert_with(|| {
-                        let owner = (!guess).then(|| (self.path(other).to_string(), target.line, target.column, target.name.to_string()));
-                        origins.push((tint, owner));
+                        let owner = (!guess).then(|| (self.path(other).to_string(), entry));
+                        origins.push((rgb, owner));
                         origins.len() - 1
                     });
                     Some((count, id))
@@ -1023,7 +1021,7 @@ impl Roster {
     fn tints(&self, py: Python<'_>, source: PyRef<'_, Source>, path: String) -> (Vec<(u32, u32, u32, f64, f64, f64, f64)>, Needs) {
         let ((rows, sites), needs) = self._tint_sites(py, source, path);
         (rows.into_iter().map(|(line, column, chars, id)| {
-            let [r, g, b] = sites[id].0.0;
+            let [r, g, b] = sites[id].0;
             (line, column, chars, r, g, b, 1.)
         }).collect(), needs)
     }
@@ -1103,6 +1101,17 @@ impl Roster {
                 (path.clone(), entry.dotted.to_string(), ["class", "def", "var"][entry.kind as usize], entry.line, entry.column, entry.tint.as_deref().map_or_else(Vec::new, |tint| tint.0.to_vec()))
             })
         }).collect()
+    }
+
+    /// Entry order is stable until the public table changes. Moving lines alone wakes no readers.
+    fn _tint_site(&self, path: &str, entry: usize, needs: PyRef<'_, Needs>) -> Option<(u32, u32, String, crate::facts::Span)> {
+        let index = self.shared.index.read().unwrap();
+        if index.generation != needs.stamp && needs.keys.iter().any(|key| index.moved.get(key).is_some_and(|&moved| moved > needs.stamp)) {
+            return None;
+        }
+        let table = index.files[*index.ids.get(path)? as usize].table.as_ref()?;
+        let found = table.entries.get(entry)?;
+        Some((found.line, found.column, found.name.to_string(), found.tint.as_deref()?.1))
     }
 
     /// Whether anything the answer that gave `needs` hung on changed since.

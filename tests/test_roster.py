@@ -257,15 +257,18 @@ def test_a_buffer_washes_what_it_uses_of_other_files_tints(made):
     app.close()
 
 
-def test_imported_tint_edits_its_definition(made):
+def test_imported_tint_edits_its_definition(made, monkeypatch):
     """The defining file may be open before Inspect or first loaded on demand."""
     from test_origin_paths import _capture
 
+    from meltygui.core.runtime.background import Background
     from meltygui.model.derivatives_model import derivatives
     from meltygui.model.editor_model import Analysis
     from meltygui.model.source_file_model import flush
 
     roster, folder = made
+    work = []
+    monkeypatch.setattr(Background, 'submit_io', work.append)
     app = opened(folder / 'app.py')
     roster.join(app)
     analysis = Analysis(app, roster)
@@ -275,17 +278,58 @@ def test_imported_tint_edits_its_definition(made):
 
         def view():
             color = marker.color
-            return derivatives()
+            return derivatives(), color
 
-        fields = _capture(view)
-        assert fields.color == SKY
+        fields, initial = _capture(view)
+        assert initial == fields.color == SKY
         fields.color = (1.25, -.5, .9)
         flush()
         assert (folder / 'palette.py').read_text() == FILES['palette.py'].replace('0.1, 0.2, 0.3', '1.25, -0.5, 0.9')
         assert app.text == FILES['app.py']
+        for run in work:
+            run()
+        roster.settle()
+        analysis.tint()
+        assert analysis.tints.on(9)[0][1].color == (1.25, -.5, .9)
     finally:
         analysis.close()
         app.close()
+
+
+def test_imported_origin_after_an_unrelated_line_shift(made):
+    """A new location is enough. The importing editor need not repaint an unchanged color."""
+    from test_origin_paths import _capture
+
+    from meltygui.model.derivatives_model import derivatives
+    from meltygui.model.editor_model import Analysis
+
+    roster, folder = made
+    app, target = opened(folder / 'app.py'), opened(folder / 'palette.py')
+    roster.join(app)
+    roster.join(target)
+    roster.settle()
+    analysis = Analysis(app, roster)
+    try:
+        analysis.tint()
+        marker = analysis.tints.on(9)[0][1]
+        target.splice(0, 0, '# header\n')
+        target.ask(now=True)
+        target.land()
+        roster.settle()
+
+        def view():
+            color = marker.color
+            return derivatives(), color
+
+        fields, _ = _capture(view)
+        fields.color = (.9, .8, .7)
+        assert target.text == '# header\n' + FILES['palette.py'].replace('0.1, 0.2, 0.3', '0.9, 0.8, 0.7')
+        assert (folder / 'palette.py').read_text() == FILES['palette.py']
+    finally:
+        analysis.close()
+        target.close()
+        app.close()
+
 
 def test_analysis_shows_the_tints_of_other_files_and_follows_them(made):
     from meltygui.editor.marks import Mark

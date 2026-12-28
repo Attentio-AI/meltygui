@@ -1,6 +1,8 @@
 """Scalar Source references and editable selections. See docs/SOURCE_BINDINGS.md."""
 import math
+import re
 import sys
+import weakref
 from bisect import bisect_left
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -195,6 +197,62 @@ def literal(owner, start, end, value):
     sites = _sites(file)
     sites.refresh()
     return sites.bind(offset, stop, value)
+
+
+class _Located(tuple):
+    """A parsed numeric tuple. All uses share its origin. Only Inspect binds the actual numbers."""
+    held = None
+
+    def __new__(cls, values, name, document, version=None, span=None):
+        result = super().__new__(cls, values)
+        result.name, result.document, result.version, result.span = name, document, version, span
+        return result
+
+    def __reduce__(self):
+        return tuple, (tuple(self),)
+
+    def bind(self):
+        """The owner can be lazy for an imported value. A changed reading needs fresh positions."""
+        cached = self.held and self.held()
+        if cached is not None:
+            sites = cached.parts[0].sites
+            sites.note()
+            if sites.external == self.external:
+                return cached
+        if self.span is None:
+            resolved = self.document()
+            if resolved is None:
+                return None
+            doc, span = resolved
+        else:
+            doc, span = self.document, self.span
+        if doc.fixed or (self.version is not None and doc.head != self.version):
+            return None
+        first, low, last, high = span
+        rows = doc.native.texts(first, last - first + 1)
+        if len(rows) != last - first + 1:
+            return None
+        sites = _sites(doc)
+        sites.refresh()
+        parts = []
+        for line, row in enumerate(rows, first):
+            start = len(row.encode()[:low].decode()) if line == first else 0
+            stop = len(row.encode()[:high].decode()) if line == last else len(row)
+            if (line == first and row[start:start+1] != '(') or (line == last and row[stop-1:stop] != ')'):
+                return None
+            for token in re.finditer(r'[^,()#\s]+', row[start:stop]):
+                if len(parts) == len(self):
+                    break
+                value = _literal_text(token[0])
+                if type(value) not in (int, float) or value != self[len(parts)]:
+                    return None
+                pos = doc.native.start(line) + start + token.start()
+                parts.append(sites.bind(pos, pos + len(token[0]), value))
+        if len(parts) != len(self):
+            return None
+        field = _Numbers(parts)
+        self.external, self.held = sites.external, weakref.ref(field)
+        return field
 
 
 def _sites(file):
@@ -419,6 +477,18 @@ class _Tuple:
         branch, key = self.site
         _, low, high = branch.tree.spot(branch, key)
         return branch.tree.source.native.slice(low, high)
+
+
+class _Numbers(_Tuple):
+    """Parsed channels are floats even when the text spells one as an integer."""
+    @_Tuple.value.getter
+    def value(self):
+        return tuple(float(part.value) for part in self.parts)
+
+    def _rows(self, target):
+        for part, item in super()._rows(target):
+            if item != part.value:
+                yield part, item
 
 
 class _Member:

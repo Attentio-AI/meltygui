@@ -540,8 +540,8 @@ pub type Tint = ([f64; 3], Span);
 pub type TintRows = Vec<(u32, u32, u32, usize)>;
 
 fn tint_value(value: &str) -> Option<([f64; 3], usize)> {
-    let end = value.find(')')?;
-    let mut parts = value.strip_prefix('(')?[..end-1].split(',').map(str::trim).collect::<Vec<_>>();
+    let body = value.strip_prefix('(')?.split_once(')')?.0;
+    let mut parts = body.split(',').map(str::trim).collect::<Vec<_>>();
     if parts.last() == Some(&"") { parts.pop(); }
     if !(3..=4).contains(&parts.len()) { return None; }
     let mut rgb = [0.; 3];
@@ -549,7 +549,7 @@ fn tint_value(value: &str) -> Option<([f64; 3], usize)> {
         let value = part.replace('_', "").parse::<f64>().ok()?;
         if i < 3 { rgb[i] = value; }
     }
-    Some((rgb, end+1))
+    Some((rgb, body.len() + 2))
 }
 
 fn tint_in(text: &str) -> Option<([f64; 3], usize, usize)> {

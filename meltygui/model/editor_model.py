@@ -271,15 +271,15 @@ class Analysis:
         stamp, version, roster = self.source.stamp, self.source.version, self.roster
         fresh = stamp != self.tinted
         if fresh or (self.needs is not None and roster.stale(self.needs)):
-            rows = self.source.native.tints() if fresh else self.washed
-            others, needs = roster.tints(self.source) if roster is not None else ([], None)
+            rows = self.source.native._tint_sites() if fresh else self.washed
+            others, needs = roster._tint_sites(self.source) if roster is not None else (([], []), None)
             if self.source.stamp != stamp:
                 return self.wake()     # another reading landed meanwhile
             self.tinted, self.washed, self.needs = stamp, rows, needs
             if needs is not None:
                 roster.watch(self, needs)
-            if rows or others or self._tints:
-                self._tints = washes(rows, others, version) if roster is not None else marks.tints(rows, version)
+            if rows[0] or others[0] or self._tints:
+                self._tints = washes(rows, others, self.source, version, roster, needs)
                 self.readers.wake()
 
     def analyse(self):
@@ -361,13 +361,24 @@ def hotswapped(live=None):
 extensions.register('definition_hotswapped', hotswapped)
 
 
-def washes(rows, others, version):
-    """The marks of a source's tint rows (`marks.tints`) with the roster's among them: (line, column,
-    characters, red, green, blue, scale). A wash keeps its scale (1: the symbol itself) as the mark's `data`."""
-    from meltygui.editor.marks import Mark, Marks
-    found = sorted([(*row, 1.) for row in rows] + others)
-    return Marks([(line, Mark('wash', column, column + chars, (red, green, blue), scale) if chars else Mark('tint', 0, None, (red, green, blue)))
-                  for line, column, chars, red, green, blue, scale in found], version)
+def washes(local, imported, source, version, roster, needs):
+    """Resolve each shared tuple once. Its spelling and its individual users can be far apart."""
+    from meltygui.model.source_binding_model import _Located
+
+    rows, sites = local
+    colors = [_Located(rgb, 'tint', source, version, span) for rgb, span in sites]
+    extra, foreign = imported
+    if extra:
+        base = len(colors)
+        for rgb, owner in foreign:
+            if owner is None:
+                colors.append(tuple(rgb))
+            else:
+                colors.append(_Located(rgb, 'tint', lambda home=owner: roster._origin(home, needs)))
+        rows = sorted(rows + [(line, col, size, base + i) for line, col, size, i in extra])
+    return marks.Marks([(line, marks.Mark('wash', col, col + size, colors[i], 1. if roster else None)
+                         if size else marks.Mark('tint', 0, None, colors[i]))
+                        for line, col, size, i in rows], version)
 
 
 def signature(chain, module):

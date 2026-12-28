@@ -119,6 +119,96 @@ def test_editor_palette_lookup(monkeypatch):
         host.close()
 
 
+@pytest.mark.parametrize('text', [
+    'def café():  # [tint=(.1, .2, .3, .75)]\n    pass\n',
+    '# [tint=(.1,\n#        .2, .3, .75)]\ndef f(): pass\n',
+    '@tinted(key="猫",\n        tint=(.1,\n              .2, .3, .75))\ndef f(): pass\n',
+    'class Shape:\n    tint: tuple = (.1, .2, .3, .75)\n',
+    'def f():\n    v = 1  # [tint=(.1, .2, .3, .75)]\n    return v\n',
+    'val = 1  # [tint=(.1, .2, .3, .75)]\nprint(val)\n',
+])
+def test_computed_tint_keeps_its_literal(text):
+    """A local, a helper or a component can expose the same underlying edit."""
+    from meltygui.model.editor_model import Analysis
+
+    doc = Source(text)
+    doc.ask(now=True)
+    doc.land()
+    analysis = Analysis(doc)
+    try:
+        analysis.tint()
+        mark = analysis.tints.items[0]
+
+        def scale(values):
+            return values[1] * 2.
+
+        def example():
+            green = scale(mark.color)
+            return derivatives(), green
+
+        fields, value = _capture(example)
+        assert value == fields.green == .4 and fields._editable('green')
+        fields.green = .875
+        assert doc.text == text.replace('.2,', '0.4375,')
+        doc.splice(0, 0, '# changed\n')
+        with pytest.raises(ValueError):
+            fields.green = .25
+        assert doc.text.startswith('# changed\n') and '0.4375,' in doc.text
+        doc.ask(now=True)
+        doc.land()
+        analysis.tint()
+        mark = analysis.tints.items[0]
+        _capture(example)[0].green = .25
+        assert doc.text == '# changed\n' + text.replace('.2,', '0.125,')
+    finally:
+        analysis.close()
+        doc.close()
+
+
+def test_integer_spelling_of_tint_is_editable():
+    """An integer spelling can stay an integer when that channel stays put."""
+    from meltygui.model.editor_model import Analysis
+
+    doc = Source('# [tint=(1, 0, 0, 1)]\ndef f(): pass\n')
+    doc.ask(now=True)
+    doc.land()
+    analysis = Analysis(doc)
+    try:
+        analysis.tint()
+        mark = analysis.tints.items[0]
+
+        def collect():
+            color = mark.color
+            return derivatives(), color
+
+        fields, _ = _capture(collect)
+        fields.color = (1., .5, 0.)
+        assert doc.text == '# [tint=(1, 0.5, 0, 1)]\ndef f(): pass\n'
+    finally:
+        analysis.close()
+        doc.close()
+
+
+def test_projected_inputs_with_the_same_name_and_value():
+    """A pair of numeric sources can have any labels. Each has its own edit."""
+    from meltygui.model.source_binding_model import _Located
+
+    doc = Source('a = (2., 3.)\nb = (2., 3.)\n')
+    a, b = [_Located((2., 3.), 'point', doc, doc.head, (row, 4, row, 12)) for row in range(2)]
+
+    def example():
+        delta = b[0] - a[0]
+        return derivatives(), delta
+
+    fields, original = _capture(example)
+    assert original == 0.
+    points = [k for k in fields if fields[k] == (2., 3.) and fields._editable(k)]
+    assert len(points) == 2
+    fields[points[0]] = (5., 7.)
+    assert abs(fields.delta) == 3. and fields[points[1]] == (2., 3.)
+    assert doc.text.count('5.0, 7.0') == 1
+
+
 def test_lookup_through_a_view_argument(tmp_path):
     """The dictionary and chosen key feed the drawing, even if the view renames the argument."""
     app = scene(tmp_path / 'paint.py', """
@@ -241,6 +331,7 @@ def test_inspect_definition_and_use_share_source(use):
         host.close()
         analysis.close()
         doc.close()
+
 
 @pytest.mark.parametrize('kind,expected', [
     ('definition', 'def_block_alpha'),

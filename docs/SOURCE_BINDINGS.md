@@ -95,7 +95,21 @@ stays untouched.
 
 On Python 3.12 and later, [right-click inspection](GUI_VIEW_GUIDE.md#right-click-inspection) can record the selected drawing's actual execution when a monitoring slot is available. The next run follows the branch taken and the assignments that produced the selected values. This can distinguish equal inputs, follow dynamic keys in ordinary dictionaries and recover a projected point through a depth sort. The same Source bindings handle edits. A literal edit changes its defining file. A live dictionary edit changes its existing owner.
 
-Right-click a vertical scope guide in `draw_editor` to edit `scope_guide_alpha` and `scope_guide_thickness` on `Toggles.TextEditor`. Clicking a tinted definition's background or the highlight behind a use can reach `def_block_alpha` or `def_symbol_alpha`. These edits update the live editor and the corresponding definitions in `toggles.py`. They leave the document being displayed alone.
+Right-click the background of a tinted definition or the highlight under
+a use of its name. The **tint** swatch edits the RGB channels at the
+declaration, including in another project file for a resolved import.
+For example, with `# [tint=(0.82, 0.273, 0.336, 1.0)]` above a function,
+the fourth number stays intact. The separate `def_block_alpha` and
+`def_symbol_alpha` controls change the editor's opacity settings in
+`toggles.py`. A vertical guide exposes `scope_guide_alpha` and
+`scope_guide_thickness` there too.
+
+Source records one range per declaration and shares it across uses.
+Inspect binds the original numbers when needed. Identical values from
+different places keep independent edits. A guessed reference or a
+caller-supplied color without a source range has no automatic writeback.
+If another edit invalidates a range, a fresh reading supplies the new
+location.
 
 Inspect includes numbers passed directly to the drawing. For example, in
 `add_rect_filled(12., 14., 130., 45., (.2, .5, .8), 6.)` you can edit

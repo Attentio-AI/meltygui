@@ -29,7 +29,7 @@ from meltygui.core.runtime import dispatch
 from meltygui.core.styling.effect import Effect
 from meltygui.core.styling.relative_style import style
 from meltygui.model.live_dict_model import LiveDict
-from meltygui.model.source_binding_model import _SCALARS, _VALUES
+from meltygui.model.source_binding_model import _SCALARS, _VALUES, _Located
 
 MISSING = object()
 _NUMBER = (int, float)
@@ -338,6 +338,10 @@ def _attribute(obj, name):
     if type(kind) is not type or (kind is not type and issubclass(kind, type)):
         return MISSING
     value = getattr_static(obj, name, MISSING)
+    if type(value) is _tuplegetter and _namedtuple(kind):
+        # A precomputed namedtuple can hold a value with its own source location.
+        item = value.__get__(obj)
+        return item if type(item) is _Located else MISSING
     if type(value) is MemberDescriptorType and getattr_static(kind, '__getattribute__') is object.__getattribute__:
         # A plain slot can hold a recorded table in a different drawing helper.
         try:
@@ -1335,6 +1339,9 @@ class Recording:
             found = self.live(owner[key])
             if type(found) is Live:
                 found.root, found.keys, found.owner = base.root or base, (*base.keys, key), owner
+        elif type(owner) is _Located and type(key) is int and -len(owner) <= key < len(owner):
+            found = Live(owner[key])
+            found.root, found.indices = base, (key % len(owner),)
         elif type(owner) in (tuple, list) and type(key) is int and -len(owner) <= key < len(owner):
             found = self.live(owner[key])
             if type(base) is Arg and type(owner) is tuple:

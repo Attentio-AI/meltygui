@@ -42,6 +42,18 @@ def weakly(method):
     return call
 
 
+class _Changes:
+    """When a file has no editor to land readings, send edits through the normal I/O queue."""
+    def __init__(self, roster, doc):
+        self.roster, self.doc, self.version = roster, doc, doc.head
+        doc.models.add(self)
+
+    def feed(self):
+        if self.version != self.doc.head:
+            self.version = self.doc.head
+            self.roster.changed(self.doc)
+
+
 class Roster:
     def __init__(self, root, context=None, paths=None, roots=()):
         """`context`: the project's `SourceContext` (source_context.py): what it owns, where its imports are
@@ -50,6 +62,7 @@ class Roster:
         self.native = Native(weakly(self.woke))
         self.watchers = weakref.WeakKeyDictionary()    # consumer -> the needs of the answer it shows
         self.joined = weakref.WeakValueDictionary()    # path -> the open `Source` that is its file's table (`join`)
+        self.following = {}            # definitions opened only to edit a reference
         self.dirty = {}                # path -> the count of the event that last touched it: what `feed` pushes
         self.count = itertools.count(1)
         self.feeding = False
@@ -114,6 +127,7 @@ class Roster:
         """The readings `source` lands are its file's table from now on: what it shows is what other files see."""
         path = os.path.realpath(source.path)
         self.joined[path] = source
+        self.following.pop(path, None)
         source.native.join(self.native, path)
 
     def leave(self, source):
@@ -128,6 +142,32 @@ class Roster:
         (line, column, characters, red, green, blue, scale): a `Source.native.tints()` row and the wash's
         strength (1 for a use of the tinted symbol itself). `needs`: for `watch` and `stale`."""
         return self.native.tints(source.native, os.path.realpath(source.path))
+
+    def _tint_sites(self, source):
+        return self.native._tint_sites(source.native, os.path.realpath(source.path))
+
+    def _origin(self, home, needs):
+        """Prefer a live buffer. Otherwise request its file only for an inspected input."""
+        from meltygui.model.source_file_model import File, opened
+
+        path, index = home
+        site = self.native._tint_site(path, index, needs)
+        if site is None or not self.owns(path):
+            return None
+        line, column, name, span = site
+        doc = self.joined.get(path)
+        if doc is None:
+            doc = opened(path)
+        if isinstance(doc, File):
+            doc.ready()
+            if not doc.loaded:
+                return None
+        rows = doc.native.texts(line, 1)
+        if rows and rows[0][column:column + len(name)] == name:
+            if path not in self.joined and path not in self.following:
+                self.following[path] = _Changes(self, doc)
+            return doc, span
+        return None
 
     def lookup(self, source, line, column):
         """What the name at `column` of `line` of the landed reading leads to in the project: (True, uses)
@@ -179,6 +219,7 @@ class Roster:
         self.native.settle()
 
     def close(self):
+        self.following.clear()
         self.native.close()
 
 

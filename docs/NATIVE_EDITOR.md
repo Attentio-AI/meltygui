@@ -162,6 +162,9 @@ executed. A launch snapshot and the code currently executing can differ.
   pass a stable `on_open(path, line, column)` callback. Columns start at
   zero. `Source(path).jump(line, column)` directs editors on the file.
   Ctrl+Shift+B opens the external editor.
+- Right-click a tinted scope or the highlight behind its name to
+  [edit the original tint](SOURCE_BINDINGS.md#inspecting-a-drawing).
+  A project reference can edit the defining file even when closed.
 - Python sources supply analysis, spelling, tints and project symbols.
   Override specific inputs such as `errors=`, `imports=`, `marks=`,
   `tints=` and `roster=` when your app owns them. Pass stable objects
