@@ -35,6 +35,7 @@ from meltygui.hdr_color import SRGB_PLUS
 _LAZY_EXPORTS = {
     'columns': ('meltygui.core.rendering.gui_layout_prototype', 'columns'),
     'rows': ('meltygui.core.rendering.gui_layout_prototype', 'rows'),
+    'tabs': ('meltygui.view.common.tabs_view', 'tabs'),
     'Source': ('meltygui.model.source_model', 'Source'),
     'Hub': ('meltygui.model.hub_model', 'Hub'),
     'Expression': ('meltygui.model.source_expression_model', 'Expression'),

@@ -1,7 +1,11 @@
-"""A strip of tabs for one value or a list of selected values."""
+"""Pages with local selection and a tab strip for editing a caller's selection."""
+from contextlib import contextmanager
+from functools import lru_cache
+
 import meltygui_imgui as imgui
 
 from meltygui.core.input import mouse_cursor
+from meltygui.core.rendering.gui_layout_prototype import _page
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.view.common.choice_view import entries
 from meltygui.view.common.value_view import PAD, ROUND, SLATE, box_row, look
@@ -52,6 +56,13 @@ def fit(choices, width):
         room -= size
 
 
+class _Pages(tuple):
+    """A page strip always shows one of the available pages."""
+
+    def current(self, selected):
+        return self[0] if self and selected not in self else selected
+
+
 @gui(height=None)
 def draw_tabs(input_value: object = None, options=(), label=str, width=0.0, height=0.0, canvas=None):
     """Pick a value from a sequence or a {caption: value} mapping. Returns (changed, selection).
@@ -59,13 +70,14 @@ def draw_tabs(input_value: object = None, options=(), label=str, width=0.0, heig
     A missing selection stays unchanged until a press. Use width=None to wrap the strip.
     Tabs flow onto new rows as needed. A fixed height keeps them on one row."""
     choices = entries(options, label)
-    multiple = isinstance(input_value, list)
-    changed, value = False, input_value
+    current = options.current(input_value) if isinstance(options, _Pages) else input_value
+    multiple = isinstance(current, list)
+    changed, value = current is not input_value, current
     tall = height if canvas.height is not None else None
     widths = fit(choices, width) if tall is not None else None
     seen = {}
     for i, (text, choice) in enumerate(choices):
-        selected = choice in input_value if multiple else choice == input_value
+        selected = choice in current if multiple else choice == current
         # Rebuilding equal options must keep the tab that received the press.
         key = choice if type(choice) in (str, int) else text
         count = seen.get(key, 0)
@@ -94,3 +106,28 @@ def draw_tabs(input_value: object = None, options=(), label=str, width=0.0, heig
             value.append(choice)
         changed = True
     return changed, value
+
+
+@lru_cache
+def _pages(labels):
+    """Keep the strip's input stable while the page changes."""
+    if len(set(labels)) != len(labels):
+        raise ValueError('tab labels must be unique')
+    return _Pages(labels)
+
+
+@contextmanager
+def tabs(*labels: str, key=None):
+    """Unpack one flag per page. The selected page has its own scope for child views.
+
+    with tabs("Edit", "Preview") as (edit, preview):
+        if edit:
+            draw_editor(source)
+        if preview:
+            draw_preview(source)
+    """
+    identity = {} if key is None else {'key': key}
+    _, selected, strip = draw_tabs(options=_pages(labels), return_extras=True, **identity)
+
+    with _page(strip, selected):
+        yield tuple(label == selected for label in labels)

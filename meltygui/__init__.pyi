@@ -41,6 +41,7 @@ from meltygui.hdr_color import SRGB as SRGB
 from meltygui.hdr_color import SRGB_PLUS as SRGB_PLUS
 from meltygui.core.rendering.gui_layout_prototype import columns as columns
 from meltygui.core.rendering.gui_layout_prototype import rows as rows
+from meltygui.view.common.tabs_view import tabs as tabs
 from meltygui.model.source_model import Source as Source
 from meltygui.model.hub_model import Hub as Hub
 from meltygui.model.source_expression_model import Expression as Expression

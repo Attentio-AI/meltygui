@@ -457,6 +457,19 @@ class ImGuiInput:
             if node in self.cache.records and node not in inputs:
                 self.cache.geometry.frozen.discard(node)
                 self.cache.graph.invalidate_node(node)
+        # A press can also wake an ancestor as the pointer leaves its background.
+        # Run the controls between them in that pass so the edit reaches it once.
+        if pressed and self.grab is not None:
+            graph = self.cache.graph
+            path = []
+            node = self.grab
+            while node := graph.parent(node):
+                if graph.dirty(node):
+                    for child in path:
+                        graph.invalidate_node(child)
+                    path.clear()
+                else:
+                    path.append(node)
         if not any(buttons):
             self.capture = None
 

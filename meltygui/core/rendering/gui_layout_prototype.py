@@ -4,7 +4,7 @@ The bridge declares relationships and translates their solved bounds into view
 allocations. Cached owners keep declarations; only successful executions retire
 missing layouts. A cell can mix ordinary ImGui and cached @gui children.
 """
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 import math
 
@@ -306,6 +306,7 @@ class GuiGeometry:
         self._snapshot_stamp = None
         self._snapshot_value = None
         self.cell_scope = None
+        self.page_scope = None
         self.serial = 1000000
         self.gesture = None
         self.sequence = 0
@@ -1461,6 +1462,31 @@ class GuiGeometry:
                 graph.remove(frame[0])
 
 
+@contextmanager
+def _page(strip, selected):
+    """Give the page its own child identities and dividers in the current flow."""
+    import meltygui_imgui as imgui
+
+    from meltygui.core.rendering.gui_prototype import _window
+
+    cache = _window.get().cache
+    ids = cache.identities
+    page = ids.resolve(strip._peek('unique'), key=selected, keyed=True)
+    geometry = cache.geometry
+    parent = geometry.page_scope
+    geometry.page_scope = (cache.current if cache.stack else None, page)
+    imgui.push_id(str(page))
+    ids.enter(page)
+    success = False
+    try:
+        yield
+        success = True
+    finally:
+        ids.leave(success)
+        imgui.pop_id()
+        geometry.page_scope = parent
+
+
 def _panes(axis, keys, specs, key, sizes, mins, maxes, fixed, padding):
     from meltygui.core.rendering.gui_prototype import _window
     window = _window.get()
@@ -1489,6 +1515,8 @@ def _panes(axis, keys, specs, key, sizes, mins, maxes, fixed, padding):
         key = (parent.identity[1:], parent.keys[index])
     if key is None:
         key = ('columns', 'rows')[axis]
+    if manager.page_scope and manager.page_scope[0] == owner:
+        key = (manager.page_scope[1], key)
     storage = None
     if remember:
         # Hidden tabs are pruned at save time. Keep their divider positions

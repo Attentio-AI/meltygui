@@ -178,7 +178,31 @@ GIO to mount the location. File picks still return a local filesystem path.
 
 ### Tabs
 
-`_, state.tab = draw_tabs(state.tab, options=tabs)` returns the selected
+Use `tabs` for pages. Unpack the flags in caption order and draw inside
+the selected branch. Only that branch runs.
+
+```python
+from meltygui import tabs
+
+with tabs("Edit", "Preview") as (edit, preview):
+    if edit:
+        draw_editor(source)
+    if preview:
+        draw_preview(source)
+```
+
+The first page opens by default. Melty remembers the caption across
+reordering and restarts. Use distinct captions. If the selected page
+disappears, the first available page opens. `tabs(*labels)` with no
+labels yields an empty tuple.
+
+Each page gives its controls and dividers independent state. For example,
+both branches can call `draw_str()` without sharing a field. Give the
+group a `key=` when repeating it in a loop. The [implementation](../meltygui/view/common/tabs_view.py)
+calls the existing strip once and scopes the content without a wrapping view.
+
+For a selection you own or several choices at once, use `draw_tabs`.
+`_, state.tab = draw_tabs(state.tab, options=choices)` returns the selected
 value. The caller draws the corresponding content. A dictionary maps
 captions to values. With a sequence use `label=basename` to display short
 file names and return the full paths. A list as the selection enables

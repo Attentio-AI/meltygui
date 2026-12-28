@@ -175,6 +175,148 @@ def test_margin_outside_columns_moves_the_tab_strip_once(cached, monkeypatch):
         host.close()
 
 
+def test_pages_keep_their_own_controls():
+    """A hidden page may lose its drawing, but switching back must recover its edit."""
+    from meltygui import gui, tabs
+    from meltygui.rust import draw_bool
+
+    @gui
+    def panel():
+        with tabs('Light', 'Dark') as (light, dark):
+            if light:
+                return False, ('light', draw_bool()[1])
+            if dark:
+                return False, ('dark', draw_bool()[1])
+
+    host = Host(panel, left=10, top=10, width=280, height=160)
+    try:
+        assert host.result == (False, ('light', False))
+        x, y, _, height = boxes(host, draw_bool)[0]
+        host.click(20 + x, 10 + y + height / 2)
+        assert host.result == (False, ('light', True))
+        press(host, 1)
+        assert host.result == (False, ('dark', False))
+        press(host, 0)
+        assert host.result == (False, ('light', True))
+        host.frame()  # Let the strip confirm the last press.
+        before = host.cache.executor.runs
+        host.frame()
+        assert host.cache.executor.runs == before
+    finally:
+        host.close()
+
+
+def test_page_content_can_change_without_redrawing_the_strip():
+    """The page may redraw inline or reuse a child. Leave its unchanged tabs alone."""
+    from meltygui import gui, imgui, tabs
+
+    @gui
+    def panel(input_value: int):
+        with tabs('Score', 'Time') as (score, _):
+            if score:
+                imgui.text(str(input_value))
+
+    host = Host(panel, input_value=0, width=280, height=160)
+    try:
+        host.frame()
+        before = host.cache.executor.runs
+        host.frame(input_value=1)
+        assert host.cache.executor.runs - before == 1
+    finally:
+        host.close()
+
+
+def test_page_selection_follows_the_caption():
+    """Any tab spacing or row breaks work. Pick the same page after reordering."""
+    from meltygui import gui, tabs
+
+    @gui
+    def panel(input_value: tuple):
+        with tabs(*input_value) as active:
+            return False, tuple(name for name, show in zip(input_value, active) if show)
+
+    host = Host(panel, input_value=(), left=10, top=10, width=280, height=160)
+    try:
+        assert host.result == (False, ())
+        assert host.frame(input_value=FILES) == (False, FILES[:1])
+        press(host, 1)
+        assert host.result == (False, FILES[1:2])
+        assert host.frame(input_value=FILES[1:]) == (False, FILES[1:2])
+        host.cache.executor.end_frame()
+        assert host.frame(input_value=FILES[2:]) == (False, FILES[2:])
+        assert not host.cache.executor.end_frame()
+    finally:
+        host.close()
+
+
+def test_page_press_follows_wrapping_in_both_directions():
+    """The second tab may wrap alone or share a row with other tabs."""
+    from meltygui import gui, tabs
+
+    @gui
+    def panel():
+        with tabs('Original', 'Revision') as (original, revision):
+            return False, (original, revision)
+
+    host = Host(panel, left=10, top=10, width=300, height=200)
+    try:
+        def target():
+            cache = host.cache
+            tab, = (n for n, record in cache.records.items() if record[2] is draw_tab.__gui_definition__[0]
+                    and cache.graph.state(n).input_value == 'Revision')
+            x, y = cache.position(tab)
+            _, _, w, h = cache.graph.rect(tab)
+            return x + w / 2, y + h / 2
+
+        old = target()
+        for width in (90, 300):
+            host.frame(width=width, resizing=True)
+            here = target()
+            assert old[1] != here[1]
+            host.click(*old)
+            assert host.result == (False, (True, False))
+            host.click(*here)
+            assert host.result == (False, (False, True))
+            press(host, 0)
+            assert host.result == (False, (True, False))
+            old = here
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('axis', ['columns', 'rows'])
+def test_page_splits_remember_independent_dividers(axis):
+    """Either page can reuse the layout or recreate it at its own saved size."""
+    from meltygui import columns, gui, rows, tabs
+
+    split = columns if axis == 'columns' else rows
+    layouts = []
+
+    @gui
+    def panel():
+        with tabs('Edit', 'Preview'):
+            layouts.append(split(2))
+
+    host = Host(panel, left=10, top=10, width=400, height=320)
+    try:
+        layout = layouts[-1]
+        start = layout.sizes()
+        x, y, w, h = host.cache.geometry.layout_rect(layout)
+        center = (x + w / 2, y + h / 2)
+        target = (center[0] + 44, center[1]) if split is columns else (center[0], center[1] + 44)
+        host.frame(center, True)
+        host.frame(target, True)
+        host.frame(target, False)
+        moved = layouts[-1].sizes()
+        assert moved[0] > start[0]
+        press(host, 1)
+        assert layouts[-1].sizes() == pytest.approx(start)
+        press(host, 0)
+        assert layouts[-1].sizes() == pytest.approx(moved)
+    finally:
+        host.close()
+
+
 def test_no_idle_runs(show):
     host = show(input_value='A', options=('A', 'B'))
     press(host, 1)
