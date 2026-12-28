@@ -2,6 +2,8 @@
 
 27 December 2026. Six independent prototypes, two framework reuse reviews and a lead implementation. The first three rows in the table are controls from the [previous speed experiment](INSPECT_SHADOW_PERFORMANCE.md), timed again in this round.
 
+The [editor settings experiment](INSPECT_EDITOR.md) follows the selected drawing back through a cached color table to its class settings. It also measures the cost of recording the code that runs after the click target.
+
 ## Recommendation
 
 **Start with `variants/core` in the experiment kit.** This version uses one checkpoint at the end of an independent loop iteration. It kept the previous winner's speed in both normal views while removing 335 lines and six classes. Relative to the original shadow stack, the optimization now costs 216 additional lines, down from 551. The largest remaining function by branch complexity is the original `Recording.entry`.
