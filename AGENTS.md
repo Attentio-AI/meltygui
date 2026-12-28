@@ -49,8 +49,7 @@ the API. When the implementation falls short, keep the intended call
 clear and report the gap. Fix it in the framework when it’s in scope.
 A minor bug can wait without changing how people write the app.
 Apply [locality](docs/APPS.md#designing-a-feature) to app, view and
-model work. Start in one file in the app. Share when a second caller
-needs it. Models expose Python values. Plain views render them. Melty
+model work. Models expose Python values. Plain views render them. Melty
 injects state and events and owns shared runtime coordination. Follow
 [Contributing](CONTRIBUTING.md) for ownership and lifecycle.
 
@@ -84,8 +83,7 @@ injects state and events and owns shared runtime coordination. Follow
   Edit mutable values in place and preserve specialized types. Declare
   typed view state after the input and let `@gui` construct it. Keep
   runtime-only fields in `no_save`. Use injected events and automatic
-  invalidation. Avoid ad hoc `DrawState` fields. Framework-wide additions
-  need Lukas's confirmation.
+  invalidation.
 - Keep errors local. Render them in a `melty_window=True` view without
   taking layout space. Keep the rest of the app usable.
 - Default to HDR and Rec. 2020. Omit `selector=` on the picker. Preserve
@@ -132,9 +130,6 @@ detail or use the code under test to predict its own answer. Keep exact checks w
 value itself is promised. If the test is right, fix the code. Explain what the repair
 protects.
 
-The global new-feature rules apply.
-For small, low-risk changes, follow the global default to skip verification, including running the UI.
-This applies throughout the project, even when another change in the same request needs testing.
 
 - Publish `draw_<thing>` views from `meltygui/view/common/<thing>_view.py`.
   Run `.venv/bin/python stubs.py` after public changes. Show the call and
@@ -142,7 +137,7 @@ This applies throughout the project, even when another change in the same reques
 - Check width, height, both minima, wrapping without clipping, omitted and empty
   input, earlier saved state, and removing an override. Try nested,
   `melty_window=True`, `@os_window` and an outside caller through `meltygui.rust`.
-- Use a reserved desktop with private sessions and save paths. Check
+- Check
   left-drag movement, right-drag resizing, stable hover and context menus
   only on release without a drag. Push a divider past a neighbor’s minimum
   and reverse before release. Compare the divider and window edges.
@@ -154,8 +149,6 @@ This applies throughout the project, even when another change in the same reques
 - Use `meltygui` imports without path hacks or latent-descent dependencies.
   Test a noneditable wheel outside the checkout before release.
   Report coverage, GPU/backend, gaps and remaining coupling. Never report git state.
-- No new parameter, mechanism, guide rule or check without Lukas asking.
-  Keep the view guide to his decisions. List every public name added.
 - After changing code, walk Lukas through the changes in prose. Trace
   the behavior through the relevant files and functions, explaining
   what changed at each step and why.
