@@ -294,5 +294,5 @@ class Event:
         return self.lost
 
 
-# What a view declared with `listen=()` has: nothing asked, so nothing runs it. Shared, never written.
+# Views with listen=() share this event without subscribing to raw input.
 QUIET = Event()

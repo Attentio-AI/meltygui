@@ -1,4 +1,4 @@
-"""Inspection views receive the editable Source mapping from the drawing call."""
+"""Inspection views receive live inputs, calculations and observations from the selected view or drawing."""
 import meltygui_imgui as imgui
 
 from meltygui.core.rendering.gui_prototype import gui
@@ -10,7 +10,7 @@ from meltygui.view.common.value_view import SLATE, box, look
 
 @gui
 def draw_inspect(input_value: object = None):
-    """Draw the editable inputs and calculations from derivatives()."""
+    """Show the inspected values and route edits through their owners."""
     changed, _ = draw_any(presentation(input_value))
     return changed, input_value
 

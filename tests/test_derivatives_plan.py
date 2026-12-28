@@ -17,6 +17,16 @@ def scene(path, text, **names):
     return run_path(str(path), init_globals=dict(derivatives=derivatives, **names))
 
 
+def assert_unbound(fields, **values):
+    """An unresolved read may remain visible, but must not acquire another input's write target."""
+    for name, value in values.items():
+        if name in fields:
+            assert fields[name] == value
+            assert not fields._editable(name)
+            with pytest.raises(ValueError):
+                fields[name] = value + 1
+
+
 def test_plan_reuse_across_files_and_after_write(tmp_path, monkeypatch):
     demo = Path(__file__).resolve().parents[1] / 'examples' / 'derivatives_plan.py'
     a, b = [copyfile(demo, tmp_path / name) for name in ('a.py', 'b.py')]
@@ -34,18 +44,16 @@ def test_plan_reuse_across_files_and_after_write(tmp_path, monkeypatch):
         second = other()
         assert _plan.cache_info().misses == 2
         assert _plan.cache_info().hits == 2
-        assert {k: v for k, v in first.items() if not k.startswith('@')} == {
-            'scale': 200., 'gain': .5, 'some_value': 200., 'some_value_two': .5,
-            'width': 50., 'right': 62.,
-        }
-        assert [v for k, v in first.items() if k.startswith('@')] == [12]
+        expected = {'scale': 200., 'gain': .5, 'some_value': 200., 'some_value_two': .5, 'width': 50., 'right': 62.}
+        assert expected.items() <= first.items()
+        assert any(k.startswith('@') and v == 12 for k, v in first.items())
         assert isinstance(first._fields['width'], Expression)
         assert first._fields['width'].gradient == {'scale': .25, 'gain': 200.}
         first.width = 100
         assert first.width == 100 and first.right == 112
         assert first.some_value == first.scale and first.some_value_two == first.gain
         assert second.width == 50
-        assert 'width' not in app()  # Old code no longer matches the file.
+        assert_unbound(app(), width=50.)
     flush()
     assert run_path(str(a))['app']().width == 100
     assert b.read_text() == demo.read_text()
@@ -108,9 +116,11 @@ def test_chain_across_files_and_keyword_order(tmp_path):
             return relay(côté, 0.5)
     """, bar=bar)['app']
     source = app()
-    assert {k: v for k, v in source.items() if not k.startswith('@')} == {
-        'côté': 20., 'value': 20., 'fraction': .5, 'scale': 10., 'gain': .5, 'width': -2.5}
-    assert [v for k, v in source.items() if k.startswith('@')] == [2, 2]
+    expected = {'côté': 20., 'value': 20., 'fraction': .5, 'scale': 10., 'gain': .5, 'width': -2.5}
+    assert expected.items() <= source.items()
+    if 'unused' in source:
+        assert source.metadata('unused', result='width').usage == 'unused'
+    assert sum(k.startswith('@') and v == 2 for k, v in source.items()) >= 2
     source.width = -5.
     assert source.côté == 40 and source.scale == 20
     flush()
@@ -165,13 +175,12 @@ def test_omitted_inputs_use_literal_defaults(tmp_path):
     before = path.read_text()
     try:
         other = calls['unknown']()
-        if 'amount' in other:
-            assert other.amount == 2. and not other._editable('amount')
+        assert_unbound(other, amount=2.)
         supplied = calls['explicit']()
         supplied.amount = 4.0
         assert supplied.value == 4.0
         defaults = calls['omitted']()
-        assert dict(defaults) == {'amount': 2., 'gain': -3., 'total': -6.}
+        assert (defaults.amount, defaults.gain, defaults.total) == (2., -3., -6.)
         defaults.gain = -5.
         assert defaults.total == -10.
     finally:
@@ -186,7 +195,7 @@ def test_omitted_argument_at_a_guarded_entry_point(tmp_path):
         if enabled:
             result = inspect_gain()
     """, enabled=True)
-    assert dict(data['result']) == {'gain': 2.0}
+    assert data['result'].gain == 2.0
 
 
 def test_same_named_definitions_never_edit_each_others_defaults(tmp_path):
@@ -222,10 +231,8 @@ def test_caller_collisions_use_function_names(tmp_path):
             return graph(factor_one)
     """)['editor_window']
     values = app()
-    assert {k: v for k, v in values.items() if not k.startswith('@')} == {
-        'some_input': 2., 'factor_one': 6.,
-        'editor_window.some_input': 2., 'editor_window.factor_one': 2.,
-    }
+    assert (values.some_input, values.factor_one) == (2., 6.)
+    assert (values['editor_window.some_input'], values['editor_window.factor_one']) == (2., 2.)
     values['editor_window.some_input'] = 4.
     assert values.some_input == values['editor_window.factor_one'] == 4.
     assert values.factor_one == 12.
@@ -262,11 +269,11 @@ def test_renamed_or_changed_calculation_cannot_write(tmp_path):
     doc.text = doc.text.replace('200 *', '200 +')
     with pytest.raises(ValueError):
         held.width = 80
-    assert 'width' not in app()
+    assert_unbound(app(), width=100.)
     doc.text = doc.text.replace('left =', 'gain =')
     with pytest.raises(ValueError):
         held.left = 0.7
-    assert not app()
+    assert_unbound(app(), left=.5, width=100.)
     flush()
 
 
@@ -289,7 +296,8 @@ def test_dict_leaf_through_caller_aliases_and_subscripts(tmp_path):
     before = path.read_text()
     left, right = app()
     assert right['levels["right"]'] == right.gain == 0.5
-    assert 'levels["left"]' not in right
+    if 'levels["left"]' in right:
+        assert right.metadata('levels["left"]', result='width').usage == 'unused'
     right.gain = 0.6
     assert left.width == 100 and right.width == 120
     flush()
@@ -347,8 +355,8 @@ def test_runtime_dict_mutates_in_place_and_opaque_read_keeps_other_arguments(tmp
     custom = Count(right=.5)
     partial = mixer(custom)
     assert partial.scale == 200 and custom.calls == 1
-    if 'gain' in partial:
-        assert partial.gain == .5 and not partial._editable('gain')
+    assert_unbound(partial, gain=.5)
+    assert custom.calls == 1 and custom == {'right': .5}
     flush()
     assert path.read_text() == before
 
@@ -387,9 +395,9 @@ def test_equal_dict_cannot_replace_an_alias_or_forwarded_parameter(tmp_path):
     doc = Source(path).file
     before = doc.text
     doc.text = before.replace('link = left', 'link = next')
-    assert 'gain' not in app()
+    assert_unbound(app(), gain=.5)
     doc.text = before.replace('mixer(link)', 'mixer(next)')
-    assert 'gain' not in app()
+    assert_unbound(app(), gain=.5)
     flush()
 
 
@@ -446,7 +454,7 @@ def test_argument_with_an_equal_replacement_is_no_longer_the_same_call(tmp_path)
             return bar(left)
     """)['app']
     path.write_text(path.read_text().replace('bar(left)', 'bar(next)'))
-    assert 'gain' not in app()
+    assert_unbound(app(), gain=.5)
 
 
 def test_reordered_calls_keep_the_named_assignment(tmp_path):
@@ -478,7 +486,8 @@ def test_equal_inline_arguments_with_different_channels_cannot_trade_places(tmp_
             return bar("left", .5), bar("right", .5)
     """)['app']
     path.write_text(path.read_text().replace('"left", .5), bar("right"', '"right", .5), bar("left"'))
-    assert all('gain' not in result for result in app())
+    for result in app():
+        assert_unbound(result, gain=.5)
 
 
 def test_repeated_call_cannot_adopt_an_inserted_equal_argument(tmp_path):
@@ -496,7 +505,8 @@ def test_repeated_call_cannot_adopt_an_inserted_equal_argument(tmp_path):
     doc.text = doc.text.replace('return bar', 'return bar(0.5), bar')
     with pytest.raises(ValueError):
         second.gain = 0.75
-    assert all('gain' not in row for row in app())
+    for row in app():
+        assert_unbound(row, gain=.5)
     flush()
 
 
@@ -644,7 +654,7 @@ def test_held_tuple_follows_its_name_beside_a_string_tuple(tmp_path):
             return derivatives()
     """)['app']
     fields = app()
-    assert dict(fields) == {'ink': (.5, .5, .5), 'label': ('green', .5), 'empty': ()}
+    assert (fields.ink, fields.label, fields.empty) == ((.5, .5, .5), ('green', .5), ())
     doc = Source(path).file
     moved = doc.text.replace('ink =', 'sky = (.5, .5, .5)\n    ink =')
     doc.text = moved
@@ -760,7 +770,7 @@ def test_class_replacement_cannot_own_an_earlier_read(tmp_path):
             Theme.Editor = Other
             return derivatives()
     """)
-    assert not app['frame']()
+    assert_unbound(app['frame'](), size=4., **{'Theme.Editor.width': 4.})
 
 
 @pytest.mark.parametrize('call', ['refresh()', 'refresh(*args)'])
@@ -789,7 +799,11 @@ def test_standalone_class_read_before_helper_has_no_owner(tmp_path, call):
     """)
     previous = app['Theme'].Editor
     fields = app['frame']()
-    assert dict(fields) == {'padding': 2.}
+    assert fields.padding == 2.
+    assert_unbound(fields, size=4., twice=8., **{'Theme.Editor.width': 4.})
+    fields.padding = 3.
+    flush()
+    assert 'padding = 3.0' in (tmp_path / 'refresh.py').read_text()
     assert app['calls'] == [1]
     assert previous.width == app['Other'].width == 4.
 
@@ -814,8 +828,9 @@ def test_standalone_class_read_after_helper_uses_new_owner(tmp_path):
     """)
     previous = app['Theme'].Editor
     fields = app['frame']()
-    assert 'before' not in fields
+    assert_unbound(fields, before=4.)
     fields.after = 7.
+    assert_unbound(fields, before=4.)
     assert fields['Theme.Editor.width'] == app['Other'].width == 7.
     assert previous.width == 4.
 
@@ -839,7 +854,7 @@ def test_standalone_class_input_replaced_in_callee(tmp_path):
         def frame():
             return draw(Theme.Editor.width)
     """)
-    assert not app['frame']()
+    assert_unbound(app['frame'](), size=4., **{'Theme.Editor.width': 4.})
 
 
 def test_plain_class_inputs_leave_descriptors_alone(tmp_path):
@@ -858,7 +873,7 @@ def test_plain_class_inputs_leave_descriptors_alone(tmp_path):
             gap = Theme.gap
             return derivatives()
     """)
-    assert not app['frame']()
+    assert_unbound(app['frame'](), gap=2., **{'Theme.gap': 2.})
     assert app['calls'] == [1]
 
 

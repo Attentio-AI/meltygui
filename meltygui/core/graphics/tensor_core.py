@@ -1,6 +1,6 @@
 """Render a tensor's image: both raymarchers, axis labels and line graphs.
 
-No view lives here; a view uploads its volume and calls these on the render thread.
+Choose the raymarcher by data location. A remote CUDA volume stays on its own GPU.
 
 - `voxel_pass`: the OpenGL raymarcher over a 3-D texture (`GLState.texture3d`,
   `cuda_texture_model.tensor_to_texture`) into the bound FBO.
@@ -900,10 +900,8 @@ def _cuda_render(gl_state, cv, width, height, voxel_state, lut="jet", shade=None
     LINEAR image (HDR headroom and P3 negatives intact, hdr_color.py) — or
     None (error recorded in voxel_state.cuda_error, any object with that
     attribute, for the caller to show).
-    The shared LUT and per-view output image live on the TENSOR's device;
-    a pinned host buffer carries the image over, and `cuda_image`
-    is the GL texture it lands in (all re-made only when size/device/LUT
-    change)."""
+    The LUT and output live on the tensor's device. Only the finished image
+    reaches the display texture, via interop or a pinned image buffer."""
     from meltygui.model.cuda_buffer_model import empty_image_buffer, parameter_buffer
     from meltygui.core.graphics import cuda_march_core
     dev = cv.view.device

@@ -1,4 +1,4 @@
-"""Real ImGui layout checks for the opt-in native prototype (no GPU required)."""
+"""Real ImGui layout checks for the native @gui runtime without a GPU."""
 import pytest
 import meltygui_imgui as imgui
 

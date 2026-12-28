@@ -3,16 +3,16 @@
     changed, settings = draw_collection(settings, name='settings', width=420, height=600)
 
 It draws every value that is read by keys: a dict and whatever looks like one, a list, a tuple, a
-dataclass, a `DictConversion`. How a type is read and written is its `Keyed`
-(core/rendering/keyed.py: `keys`, `get`, `put`, `count`); this view asks for nothing else, so
-another type is drawn here by a `keyed_as` registration, not by a change to this file. "Dict"
-below stands for any such value.
+dataclass, a `DictConversion`. Register a type's ordinary collection operations with
+`keyed_as` (core/rendering/keyed.py). Inspect bindings also describe which fields can
+change, their local overrides and the inputs available for an inverse edit. "Dict"
+below stands for any such collection.
 
 A dict among the values is a branch: its row has a chevron, a press on its key (`branch`) opens or
 closes it and its entries follow, indented. Every other value is a leaf: the view `default_for`
 picks (core/rendering/gui_any.py: by the key's name, the value's shape, its type) in the right
-hand column. An edit is written into the dict it came from (`Keyed.put`), so the dicts keep their
-identity, and the view returns `(True, input_value)`. The values of a dict that cannot be written
+hand column. Ordinary edits use `Keyed.put`, preserving the dict's identity. Inspect sends edits
+to each binding's owner. The values of a dict that cannot be written
 (a mapping proxy, a frozen dataclass) are read only. Plain tuples rebuild up to the first writable
 parent or return as the new top value.
 `draw_any(a_dict)` comes here.

@@ -1,4 +1,4 @@
-"""Opt-in spelling of Melty's binding for the experimental public GUI API.
+"""Route imgui imports to the desktop @gui binding.
 
 The two distributions have independent native ImGui globals. Never mix their
 contexts. Install the importer without loading either binding during startup.

@@ -1,4 +1,4 @@
-"""Layout propagation in the throwaway graph, including real GPU reference images."""
+"""Layout propagation in the retained @gui graph, including real GPU reference images."""
 from collections import Counter
 import math
 

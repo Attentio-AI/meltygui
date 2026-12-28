@@ -196,11 +196,12 @@ The two calls to `bar` share a definition. How can you change just the
 lower bar? Follow its `gain` argument back to `levels["right"]` in
 `mixer`. The upper bar reads `levels["left"]`, even when both are 0.5.
 
-In the [intended interface](GUI_REQUIREMENTS.md#inputs-identity-and-edits),
-automatic differentiation determines which values appear in a
-dictionary-like result. Each entry writes back through
-[`Source`](NATIVE_EDITOR.md#read-and-edit-properties). A value defined
-in the caller can be edited by its name there.
+The [inspector](GUI_REQUIREMENTS.md#inputs-identity-and-edits) receives
+a mapping of live inputs and calculations. A known value stays visible
+even when its derivative or edit destination is unknown. You can edit
+a caller's input by name. A source edit goes through
+[`Source`](NATIVE_EDITOR.md#read-and-edit-properties) and a runtime edit
+goes to the object or view that owns the value.
 
 Give the same two bars a nonlinear width and calculate the right edge.
 

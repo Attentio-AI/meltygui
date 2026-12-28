@@ -76,8 +76,7 @@ def test_inspector_inside_inspector(floating):
         outer = cache.focus.stack[-1]
         assert outer.parent == panel
         assert cache.invocations[outer.node][0].gain == .5
-        field = next(n for n, r in cache.records.items()
-                     if r[2].__name__ == 'draw_float' and cache.invocations[n][0] == .5)
+        field = host.field('draw_float', 'gain')
         x, y = cache.position(field)
         right_click(host, (x + 12, y + 9))
         assert len(cache.focus.stack) == 2
@@ -356,9 +355,10 @@ def test_default_and_custom_inspector_edit_drawing_scope(tmp_path, floating):
         assert any(cache.graph.parent(n) == popup for n in nodes('draw_inspect'))
         fields = cache.invocations[popup][0]
         assert fields['levels["right"]'] == fields.gain == .5
-        assert fields.width == 100 and 'levels["left"]' not in fields
-        floats = nodes('draw_float')
-        x, y = cache.position(floats[0])
+        assert fields.width == 100
+        if 'levels["left"]' in fields:
+            assert fields.metadata('levels["left"]').usage == 'unused'
+        x, y = cache.position(host.field('draw_float', 'gain'))
         for delta in (0, 24, 43, 0, 24):
             host.frame((x + 34 + delta, y + 8), True)
             host.frame()
@@ -466,7 +466,8 @@ def test_empty_view_inspects_only_its_own_bounds():
         assert not cache.focus.stack
         right_click(host, (x + 130, y + 46))
         assert cache.focus.stack and cache.focus.stack[-1].parent == node
-        assert not cache.invocations[cache.focus.stack[-1].node][0]
+        assert host.top_inspection.node == node
+        assert host.top_inspection.drawing.target is empty.__gui_definition__[0].__code__
         host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
         host.frame()
         assert not cache.focus.stack and not cache._inspections

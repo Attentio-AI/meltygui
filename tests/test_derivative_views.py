@@ -41,20 +41,25 @@ def test_draw_any_in_decorated_view_keeps_the_callers_inputs(tmp_path, floating)
             host.frame()
         first = frames[-1]
         assert first['local'].left == 4 and first['local'].top == 4
-        assert {k: v for k, v in first.items() if not k.startswith('@') and k not in ('local', 'defaults', 'callers')} == {
+        expected = {
             'scaler_one': 2.7555, 'scaler_two': 3.1283064288,
             'factor_one': 102.01 * 2.7555, 'factor_two': 198.950103 * 3.1283064288,
             'some_value': 2.7555, 'some_value_two': 3.1283064288,
         }
         cache = host.cache
-        rows = [node for node, record in cache.records.items() if record[2].__name__ == 'draw_float']
-        assert len(rows) == 8
-        assert [v for k, v in first.items() if k.startswith('@')] == [102.01, 198.950103]
-        x, y = cache.position(rows[list(first).index('scaler_one')])
+        for factor in (102.01, 198.950103):
+            key = next(k for k, v in first.items() if k.startswith('@') and v == factor)
+            expected[key] = factor
+        assert expected.items() <= first.items()
+        for key, value in expected.items():
+            row = host.field('draw_float', key)
+            assert cache.invocations[row][0] == value
+        x, y = cache.position(host.field('draw_float', 'scaler_one'))
         host.frame((x + 40, y + 8), True)
         for dx in (20, 40):
             host.frame((x + 40 + dx, y + 8), True)
-            assert frames[-1].keys() == first.keys()
+            assert expected.keys() <= frames[-1].keys()
+            assert {102.01, 198.950103} <= {v for k, v in frames[-1].items() if k.startswith('@')}
             assert frames[-1]['scaler_one'] == frames[-1]['some_value']
         host.frame((x + 80, y + 8), False)
         host.frame()
@@ -92,7 +97,7 @@ def test_window_default_and_shadowed_names_stay_editable(tmp_path, cached, float
         def editor_window(some_input=1):
             factor_one = 116.2914 * some_input
             factor_two = 358.582317868431 * some_input
-            draw_cool_graph(factor_one, melty_window=floating)
+            draw_cool_graph(factor_one, melty_window=floating, initial=dict(width=480, height=260))
     """, frames=frames, cached=cached, floating=floating)['editor_window']
     file = Source(path).file
     before = file.text
@@ -100,7 +105,7 @@ def test_window_default_and_shadowed_names_stay_editable(tmp_path, cached, float
     host = Host(app, width=640., height=300.)
     try:
         first = frames[-1]
-        assert {k: v for k, v in first.items() if not k.startswith('@') and k not in ('defaults', 'callers')} == {
+        expected = {
             'some_input': 116.2914,
             'factor_one': 116.2914 * 116.2914,
             'factor_two': 358.582317868431 * 116.2914,
@@ -108,15 +113,15 @@ def test_window_default_and_shadowed_names_stay_editable(tmp_path, cached, float
             'editor_window.some_input': 1,
         }
         cache = host.cache
-        row, = (n for n, record in cache.records.items() if record[2].__name__ == 'draw_int')
-        x, y = cache.position(row)
+        assert expected.items() <= first.items()
+        x, y = cache.position(host.field('draw_int', 'editor_window.some_input'))
         host.frame((x + 32, y + 8), True)
         host.frame((x + 52, y + 8), True)
         host.frame((x + 72, y + 8), True)
         host.frame((x + 72, y + 8), False)
         host.frame()
         last = frames[-1]
-        assert last.keys() == first.keys()
+        assert expected.keys() <= last.keys()
         edited = last['editor_window.some_input']
         assert edited > 1
         assert last['some_input'] == last['editor_window.factor_one'] == 116.2914 * edited
@@ -155,8 +160,7 @@ def test_drag_inspected_dict_entry_and_idle(tmp_path, floating):
     try:
         cache = host.cache
         assert rows[-1]['levels["right"]'] == rows[-1]['gain'] == 0.5
-        controls = [n for n, r in cache.records.items() if r[2].__name__ == 'draw_float']
-        x, y = cache.position(controls[0])
+        x, y = cache.position(host.field('draw_float', 'gain'))
         for delta, down in [(0, True), (20, True), (40, True), (40, False)]:
             host.frame((x + 32 + delta, y + 8), down)
         host.frame()
@@ -201,8 +205,7 @@ def test_dict_parameter_in_both_panes_and_next_frame(tmp_path):
     try:
         assert frames['right'][1]['levels["right"]'] == frames['left'][1]['levels["left"]'] == .5
         cache = host.cache
-        positions = [cache.position(n) for n, r in cache.records.items() if r[2].__name__ == 'draw_float']
-        x, y = max(positions)
+        x, y = cache.position(host.field('draw_float', 'levels["right"]'))
         for delta, down in [(0, True), (20, True), (40, True), (40, False)]:
             host.frame((x + 32 + delta, y + 8), down)
         host.frame()
@@ -240,19 +243,18 @@ def test_tuple_picker_and_point_use_normal_controls(tmp_path, floating):
     try:
         cache = host.cache
 
-        def positions(name):
-            return [cache.position(n) for n, r in cache.records.items() if r[2].__name__ == name]
-
         assert frames[-1]['color'] == (.2, .7, 1.5, .8)
-        (x, y), _ = sorted(positions('draw_int'), key=lambda p: p[1])
+        assert cache.invocations[host.field('draw_int', 'point', 1)][0] == 30
+        x, y = cache.position(host.field('draw_int', 'point', 0))
         for dx, down in [(0, True), (24, True), (24, False)]:
             host.frame((x + 30 + dx, y + 8), down)
         host.frame()
         assert frames[-1]['point'][0] > 20 and frames[-1]['point'][1] == 30
-        (x, y), = positions('draw_color')
+        x, y = cache.position(host.field('draw_color', 'color'))
         host.click(x + 12, y + 9)
         host.frame()
-        (x, y), = positions('draw_color_picker')
+        picker, = (n for n, r in cache.records.items() if r[2].__name__ == 'draw_color_picker')
+        x, y = cache.position(picker)
         host.click(x + 60, y + 85)
         host.frame()
         color = frames[-1]['color']

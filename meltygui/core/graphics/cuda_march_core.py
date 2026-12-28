@@ -1,11 +1,7 @@
-"""CUDA raymarcher that reads a torch tensor IN PLACE — the experimental
-"compute" sibling of the GL fragment-shader path (tensor_core.voxel_pass).
+"""Raymarch CUDA tensors in place on the GPU that owns them.
 
-The GL path has to own a 3-D texture, which means every volume is a COPY of
-the tensor (dtype-coerced, made contiguous, neural-flow repacked, uploaded)
-— and a live tensor whose values or shape change pays that whole-tensor pass
-per change. This module flips the data flow: the kernel runs ON THE TENSOR'S
-GPU and samples the tensor's memory directly through its strides, so
+For a remote GPU or a strided volume, use this path even when the data
+is static. The kernel reads the tensor through its strides, so
 
   * a slice / axis remap is just a torch VIEW (data_ptr + strides, no copy),
   * any dtype is decoded in the load (bf16, fp16, ints, bool, f64 — no f32 copy),
@@ -15,9 +11,8 @@ GPU and samples the tensor's memory directly through its strides, so
     MB), so the tensor may live on ANY device — a 50 GB H100 tensor renders
     where it is and ships ~9 MB to the display GPU.
 
-Cost: nearest sampling only, and a linear strided buffer has none of a 3-D
-texture's swizzled locality — per-sample reads are slower than the texture
-path. Worth it exactly when the data moves.
+See docs/TENSOR_RENDERING_REQUIREMENTS.md for same-device GL interop
+and the error path when in-place rendering is unavailable.
 
 Mechanics: PyCUDA SourceModule, compiled once per DEVICE (its primary
 context is retained and pushed around the launch only — never around GL

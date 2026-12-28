@@ -1,4 +1,4 @@
-"""Behavioral checks for the throwaway retained graph, without a GPU."""
+"""Behavioral checks for the retained @gui graph without a GPU."""
 import pytest
 from meltygui.core.rendering.retained_gui_prototype import RetainedGui
 

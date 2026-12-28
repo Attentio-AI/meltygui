@@ -44,9 +44,8 @@ compile keeps the last good program running (GLState's last-good semantics),
 stores the remapped log on `.last_error`, and doesn't retry until the source
 actually changes.
 
-Threading: GL is main-thread-only in this app. Off the main thread (chain
-converters, Background runs) a shader_func call is a silent no-op returning
-None.
+GL calls run on the thread that owns the context. A shader_func call
+on another thread returns None.
 """
 
 import inspect

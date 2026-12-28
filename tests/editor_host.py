@@ -67,6 +67,30 @@ class Host:
     def top_inspection(self):
         return self.cache._inspections[self.cache.focus.stack[-1].parent]
 
+    def field(self, view, *path):
+        """Find a collection control by its keys, even when two values or labels coincide."""
+        from meltygui.core.rendering._gui_native import Identities
+
+        from meltygui.core.rendering.gui_prototype import _renderer_name
+        from meltygui.view.common.dict_view import named
+
+        key = ''
+        for part in path:
+            key = named(key, part)
+        cache, ids = self.cache, Identities()
+        for node, (_, _, func) in cache.records.items():
+            if func.__name__ != view:
+                continue
+            parent = cache.graph.parent(node)
+            if not parent or cache.records[parent][2].__name__ != 'draw_collection':
+                continue
+            ids.enter(cache.uniques[parent])
+            unique = ids.resolve(ids.renderer(_renderer_name(func)), key=key, keyed=True)
+            ids.leave(False)
+            if unique == cache.uniques[node]:
+                return node
+        raise AssertionError(f'No {view} for {path}')
+
     def click(self, x, y, count=1):
         for _ in range(count):
             self.frame((x, y), True)

@@ -1,7 +1,7 @@
-"""Native observation/application bridge for the experimental Rust geometry.
+"""Native window observations and updates for the Rust geometry solver.
 
 The existing platform adapter owns asynchronous acknowledgements and capability
-changes. Only this bridge writes the prototype's native constraint solution.
+changes. This bridge applies the native constraint solution.
 """
 from meltygui.core.rendering.gui_layout_prototype import FILLS
 

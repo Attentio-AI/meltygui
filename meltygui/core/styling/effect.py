@@ -40,10 +40,9 @@ What a body is given (`NAMES`):
   at the edge of its view, as all a view draws is. (With `Toggles.Rust.auto_cache` off every view
   is a texture of its own size, and a ground's reach is cut at it too.)
 
-An effect is for the fills a body paints in its block and for the view it is given to or called
-under, not for the views that view calls (as `base`): `style(inside={object: style(effect=...)})`
-is everything inside. `effect=[]` is none from there in. A body that does not compile says so once
-(stderr) and its fills are drawn as written.
+An effect applies to fills in its scope. Nested views inherit it until a closer style replaces
+it or clears it with `effect=[]`. A compile failure is reported once on stderr and the fills
+are drawn as written.
 
 Where things are, and how to change them:
 - Here: the effect and its values (`Effect`), the effects of one style made ready (`Look`:

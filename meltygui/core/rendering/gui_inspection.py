@@ -1,4 +1,4 @@
-"""An inspection belongs to the ImGui drawing that declares the popup."""
+"""The hit view owns Inspect. A drawing under the pointer takes precedence over the view background."""
 import sys
 from types import CodeType
 

@@ -153,9 +153,8 @@ def test_an_inner_rule_enters_with_the_difference_the_outer_layer_made(typeface)
     """`12 + delta` keeps the difference a thing has as it enters the layer. With no style around
     the view the child enters level with the block's text and its pushed font 6 over it: 12 and 18.
     A style above the view that makes every new level 1 smaller hands the inner layer a child at
-    -1 and a pushed font at +5 over it: 11 and 17. The written 0 and +6 are what the outer layer
-    received, not what it passed on; take the outer style away and they flow in again.
-    (Stock asks the inner rule alone, with the written differences: 12 and 18 in both cases.)"""
+    -1 and a pushed font at +5 over it, giving 11 and 17. Removing the outer style restores
+    the written differences of 0 and +6."""
     def read():
         return SEEN['ladder'], SEEN['block'], SEEN['caption'], SEEN['caption pushed']
     host = typeface(lambda: LADDER(name='ladder', left=10.0, top=10.0))

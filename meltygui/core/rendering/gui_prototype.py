@@ -1,4 +1,4 @@
-"""Opt-in @gui functions hosted by the existing @glfw_window lifecycle."""
+"""Desktop @gui views and their window lifecycle."""
 from contextvars import ContextVar
 from functools import wraps
 import inspect
@@ -16,9 +16,7 @@ enable_imgui_import()
 # Python's own marker for an empty parameter, so the native side finds the same object (`absent`, lib.rs).
 ABSENT = inspect.Parameter.empty
 
-# Lever: the names a call can carry for the framework itself. A view whose first parameter is one of
-# them takes no value: nothing reaches it by position, and what it returns is not kept as its state.
-# Add a name here when the framework starts to read it from a call.
+# A framework parameter in first position receives no positional edit. Inspect can still expose it.
 FILLED = frozenset((
     'width', 'height', 'left', 'top', 'scroll_offset', 'content_offset', 'min_width', 'max_width',
     'min_height', 'max_height', 'draw_state', 'cache', 'event', 'view_events', 'unique', 'depth',
@@ -161,8 +159,8 @@ def gui(func=None, *, glfw_window=False, **decoration):
     write), then the defaults. A parameter without a default is built by its
     annotation, once, and kept as state (``count: int`` starts at 0); a type that
     needs arguments is asked for with ``draw_function`` in the view's place, and
-    a parameter without a type is None. A first parameter the framework fills (``FILLED``:
-    ``width``, ``draw_state`` ...) is not a value. ``draw_state.<name>`` reads
+    a parameter without a type is None. A framework-filled first parameter such as
+    ``width`` or ``draw_state`` is excluded from positional return handling. ``draw_state.<name>`` reads
     every parameter, a passed one included; a passed value is read through to
     the caller's, never copied to the state or saved. ``glfw_window=True`` hosts
     this function as an OS window; ``@os_window`` is the convenient spelling.
@@ -174,9 +172,9 @@ def gui(func=None, *, glfw_window=False, **decoration):
     close requests with ``on_close(surface)``.
     ``use_cache=False`` draws an immediate host/toolbar body. Other views retain
     their output and execute only when invalidated. No application runtime setup.
-    For live inspection, accept ``cache`` and call ``cache.with_callers()``
-    in the drawing. Later input to its controls runs through the Python
-    callers, including across ``melty_window=True``. Pass False to opt out.
+    Right-click Inspect requests live callers automatically. For other interactions,
+    call ``cache.with_callers()`` to run later input through the Python callers,
+    including across ``melty_window=True``. Pass False to end that request.
     With ``Toggles.Rust.auto_cache`` enabled, retained commands share a pass until
     measured work and reuse justify optional raster storage. ``use_cache=True``
     is normal policy eligibility; disabling the global toggle forces a

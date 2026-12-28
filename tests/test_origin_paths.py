@@ -6,7 +6,7 @@ from runpy import run_path
 
 import pytest
 from editor_host import Host
-from test_derivatives_plan import scene
+from test_derivatives_plan import assert_unbound, scene
 from test_gui_context_menu import right_click
 
 from meltygui import Source, gui
@@ -33,6 +33,12 @@ def inspect(host, view, dx, dy, index=0):
 def popup_fields(host):
     cache = host.cache
     return cache.invocations[cache.focus.stack[-1].node][0]
+
+
+def assert_unrelated(fields, *names):
+    for name in names:
+        if name in fields:
+            assert fields.metadata(name).usage == 'unused'
 
 
 def changed(path, before):
@@ -66,7 +72,7 @@ def test_scope_guide_in_a_warm_editor(tint):
         for name in ('scope_guide_alpha', 'scope_guide_thickness'):
             assert fields[name] == getattr(Toggles.TextEditor, name)
             assert fields._fields[name].owner is Toggles.TextEditor
-        assert 'def_block_alpha' not in fields and 'def_symbol_alpha' not in fields
+        assert_unrelated(fields, 'def_block_alpha', 'def_symbol_alpha')
         # Each endpoint has an editable inline offset of its own.
         inline = {ref for key, ref in fields._fields.items() if key.startswith('@') and fields._editable(key)}
         left, right = (inline.intersection(fields._fields[end].inputs.values()) for end in ('start_x', 'end_x'))
@@ -102,7 +108,7 @@ def test_inspect_editor_tint(kind, expected):
         x, y = (ed.gutter + 5., 3 * ed.lh + 1.) if kind == 'use' else (310., ed.lh * 1.5)
         fields = inspect(host, 'draw_editor', x, y)
         assert host.top_inspection.drawing.target[0][0] == 'add_rect_filled'
-        assert set(fields) & {'def_block_alpha', 'def_symbol_alpha'} == ({expected} if expected else set())
+        assert_unrelated(fields, *({'def_block_alpha', 'def_symbol_alpha'} - {expected}))
         if expected:
             assert fields[expected] == getattr(Toggles.TextEditor, expected)
             assert fields._fields[expected].owner is Toggles.TextEditor
@@ -147,11 +153,12 @@ def test_cached_namedtuple_only_edits_the_selected_owner(tmp_path, shared):
     host = Host(names['app'])
     try:
         unrelated = inspect(host, 'app', 60, 70)
-        assert 'width' not in unrelated and 'other' not in unrelated
+        assert_unrelated(unrelated, 'width', 'other')
         host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
         host.frame()
         fields = inspect(host, 'app', 60, 30)
-        assert fields.width == 2. and 'other' not in fields
+        assert fields.width == 2.
+        assert_unrelated(fields, 'other')
         fields.width = 4.
         assert names['Style'].width == 4. and names['Style'].other == 2.
         host.frame()
@@ -261,6 +268,7 @@ def test_limits_exponents_and_observed_inputs(tmp_path):
     try:
         from math import log
         fields = inspect(host, 'app', 20, 30)
+        assert fields.measured == 0. and not fields._editable('measured')
         slopes = fields._fields['edge'].gradient
         assert slopes['measured'] == 1.
         assert slopes['power'] == pytest.approx(100. * log(.5))
@@ -588,7 +596,8 @@ def bar():
 """)
     editor = mod.Look.Editor
     fields = _capture(mod.bar)
-    assert 'other' not in fields and mod.calls == [editor]
+    assert_unbound(fields, other=4., **{'Look.Editor.dynamic': 4.})
+    assert mod.calls == [editor]
     fields.size = 5.
     flush()
     assert editor.gap == mod.Base.gap == 5. and 'gap' not in vars(editor)
@@ -615,10 +624,11 @@ def bar():
     return derivatives()
 """)
     fields = _capture(names['bar'])
-    assert 'before' not in fields and 'old' not in fields
+    assert_unbound(fields, before=3., old=3.)
     assert fields.after == 8.
     fields.after = 10.
-    assert names['Look'].gap == 10.
+    assert names['Look'].gap == 10. and names['Look'].point == (3., 5.)
+    assert_unbound(fields, before=3., old=3.)
     flush()
 
 
@@ -652,7 +662,7 @@ def test_class_field_dynamic_lookup():
         assert value == width == 4.
         return derivatives()
 
-    assert not _capture(bar)
+    assert_unbound(_capture(bar), width=4., value=4., **{'Look.Editor.gap': 4., 'Real.dynamic': 4.})
     assert calls == ['Editor', 'get']
 
 
@@ -679,7 +689,8 @@ def test_class_field_draw(tmp_path):
     host = Host(names['bar'])
     try:
         fields = inspect(host, 'bar', 30, 30)
-        assert fields.edge == 80. and 'other' not in fields
+        assert fields.edge == 80.
+        assert_unrelated(fields, 'other')
         assert fields.scope_guide_thickness == Toggles.TextEditor.scope_guide_thickness
         assert fields.lower_right_x == 160. and fields.lower_right_y == 60.
         fields['edge'] = 90.
@@ -838,7 +849,7 @@ def app():
     try:
         fields = inspect(host, 'app', 15, 17)
         assert fields.visible is True and fields.mode == 'simple' and fields.text == 'Open'
-        assert 'unused' not in fields
+        assert_unrelated(fields, 'unused')
         assert nodes(host.cache, 'draw_bool') and nodes(host.cache, 'draw_str')
         fields.text = "L'été"
         fields.visible = False

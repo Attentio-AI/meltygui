@@ -1,4 +1,4 @@
-"""Behavioral checks for the optional, throwaway native rendering experiment."""
+"""Behavioral checks for the native @gui runtime."""
 import gc
 import weakref
 

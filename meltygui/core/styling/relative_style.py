@@ -185,14 +185,14 @@ def _radius(value, level):
 
 
 def _shift(amount):
-    # The binding supplies the actual shape's original components, before any styling.
+    # Each layer offsets the components it receives from the preceding layer.
     rule = kept(lambda _written: _written + amount)
     rule._offset = amount
     return rule
 
 
 def _fills(value, level, convert, name=None):
-    """A literal offsets the original value. Only a rule can compound at each level."""
+    """A literal adds once per scope to each shape. A rule can compound at each nesting level."""
     if callable(value):
         named(value)
         return kept(value)

@@ -1,7 +1,7 @@
-"""Cached ImGui widgets hosted by the throwaway Rust @gui implementation.
+"""Cached ImGui widgets hosted by the desktop @gui runtime.
 
-Run with .venv/bin/python examples/gui_imgui_widgets.py after building the
-prototype. Text/input state stays local to this view through normal injection.
+Run with .venv/bin/python examples/gui_imgui_widgets.py after setup.
+Text and input state stay local to this view through normal injection.
 """
 from meltygui import os_window
 import imgui

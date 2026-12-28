@@ -128,8 +128,7 @@ def _arguments(document, version, line, name):
     native = document.native
     first, last, _ = _scope(document, line)
 
-    # Only numeric splices can be newer than the tree. They keep line
-    # numbers but can change every subsequent column and character offset.
+    # A literal edit can move later arguments. Read offsets from the current statement text.
     lines = {row for row, _, callee, *_ in document.calls(first, last) if callee == name}
     prefix = 'def _():\n    '
     found = []

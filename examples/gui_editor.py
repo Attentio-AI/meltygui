@@ -13,7 +13,9 @@ are read with it. Split shows the same source in a second pane: each has its
 own caret, folds and scroll, and follows what is typed in the other. Syntax errors, call checks, import fixes and tints come
 from the background `Analysis` model. Ctrl+B goes from a use to its definition and from a
 definition's name to its uses in this text (the picker lists several); it needs no caller part
-for one file (examples/gui_editor_roster.py gives the editors a project). Nothing is written back to the file.
+for one file (examples/gui_editor_roster.py gives the editors a project).
+Typing edits the in-memory text. Run demo() writes that text to the selected file
+before loading it, even if the demo then fails.
 """
 import importlib.util
 import shutil

@@ -1297,7 +1297,7 @@ def _recorded(trace):
 
 
 def derivatives():
-    """Expose the current straight-line calculations and the caller inputs they use."""
+    """Expose live inputs and calculations, following the recorded path when available."""
     window = _window.get()
     if window is not None:
         window.cache.with_callers()

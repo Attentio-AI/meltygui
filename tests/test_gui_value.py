@@ -579,8 +579,7 @@ def test_a_built_value_is_state_like_one_with_a_default(rig, name):
 
 @pytest.mark.parametrize('name', NAMES)
 def test_a_built_value_survives_a_restart_or_is_built_again(name):
-    """An edit comes back as it was saved. An object the session cannot save comes back as None,
-    which a typed parameter never is: its type builds it again."""
+    """An omitted parameter restores its saved edit or rebuilds a missing value from its type."""
     for source, expected in ((TYPED, lambda value: value == 1),
                              ('def show({name}: Made): seen.append({name})', lambda value: type(value) is Made)):
         session = AppSession()

@@ -3,7 +3,7 @@ from math import isclose, isfinite, log, sqrt
 
 
 class _Observed:
-    """A measured operand contributes a derivative even without a writable owner."""
+    """An observed input has a local partial derivative but stays fixed during an edit."""
 
     def __init__(self, value):
         self.value = value
@@ -81,7 +81,7 @@ def _extreme(function, *values):
 
 
 class Expression:
-    """Pure scalar calculation over named literal Sources or other expressions.
+    """Pure scalar calculation over named bindings, observations or other expressions.
 
     The function can run many times per edit. Keep drawing and I/O outside it.
     """
@@ -112,7 +112,7 @@ class Expression:
                                 for k, v in self.inputs.items()})
 
     def evaluate(self, values):
-        """Return the candidate result and derivatives by distinct source occurrence."""
+        """Return the candidate result and derivatives by distinct input binding."""
         result = self._run({s: _Dual(v, {s: 1.}) for s, v in values.items()})
         return (_value(result), result.gradient if isinstance(result, _Dual) else {})
 

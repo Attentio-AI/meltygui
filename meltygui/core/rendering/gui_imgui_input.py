@@ -21,9 +21,8 @@ what the views' events say and wakes the views that asked.
   is kept while a button is held.
 - The wheel goes to the innermost asking view when no scroll view took it.
 
-A view declared ``@gui(listen=())`` only paints: nothing runs it but its
-arguments. Neither kind costs anything in a frame: with none of them in the
-app a frame pays one dictionary truth test.
+A view declared ``@gui(listen=())`` skips raw input subscriptions. It can still
+wake for changes to its inputs, explicit invalidation or Inspect.
 
 Window gestures are the host's by default, over every view: a left drag moves
 the Melty or OS window, a right drag resizes it. A view overrides the left
@@ -165,9 +164,7 @@ class ImGuiInput:
         return clicks
 
     def right_click(self, position, buttons):
-        """Open the context menu of the views under a right click (core/input/context_menu.py). A
-        click is a press released within CLICK_PIXELS of where it began: told on the release, since
-        a right press may be the start of a resize."""
+        """Route the release only if the entire gesture stayed within CLICK_PIXELS of the press."""
         if buttons[1]:
             if self.right is None:
                 self.right = (position[0], position[1], 0.0)

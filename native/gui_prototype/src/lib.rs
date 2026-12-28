@@ -1,4 +1,4 @@
-//! Throwaway, dynamically shaped render runtime. No fixed DrawState schema.
+//! Desktop render runtime with dynamically shaped view state.
 use pyo3::class::gc::{PyTraverseError, PyVisit};
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyTypeError};
 use pyo3::intern;
@@ -228,8 +228,8 @@ impl NativeState {
         let slot = self.shape.borrow_mut().slot(name);
         self.put_slot(slot, value);
     }
-    /// A field written by the view (`draw_state.name = value`, or its returned edit): it outranks
-    /// the defaults, is outranked by what a caller passes, and is saved.
+    /// A local edit wins over defaults while a supplied argument takes precedence.
+    /// `save_state` applies persistence exclusions such as `no_save` separately.
     fn author(&mut self, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         let slot = self.shape.borrow_mut().slot(name);
         self.put_slot(slot, Value::field(name, value)?);

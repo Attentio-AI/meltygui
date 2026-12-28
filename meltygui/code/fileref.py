@@ -11,30 +11,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-
-# ╔══════════════════════════════════════════════════════════════════════════════╗
-# ║  Library write guard                                                         ║
-# ╚══════════════════════════════════════════════════════════════════════════════╝
-# The editor resolves a class/function/module to its source FILE and edits a line
-# span in place. Nothing stops `type(value)` from being a class that lives in a
-# third-party package - and a wrong resolve once silently deleted a field from
-# libcst's own whitespace.py, breaking the parser. We are an editor for THIS
-# project's code, never for installed libraries, so every resolve/write checks
-# this gate. Returning False makes resolve_address return None (editor displays
-# "can't resolve") and makes the save functions skip the write - fail closed.
-
-# Project root: this file is .../src/lsd/gl_gui/view/core_conversion/address.py
-# → parents[5] is the repo root (the dir that contains `src/`).
 from meltygui.core.runtime.paths import PACKAGE_ROOT
+
 _PROJECT_ROOT = PACKAGE_ROOT.parent
 
-# Every tree whose code the editor may resolve, edit and hotswap: this
-# checkout itself and each meltygui APP's own project (registered by
-# app.glfw_window for the window function's file, and by app.boot for
-# the main module - an app outside this repo is otherwise "library source"
-# to every view codec, so its `@glfw_window(tint=...)` never loads as an
-# input source and a header tint property falls through to the draw_state,
-# 09-12). Resolved paths, first registration defines the order.
+# Project-scoped operations use these roots. Source and @save(to_code=True)
+# can also edit the defining file of a class in an installed package.
 _EDITABLE_ROOTS = ([_PROJECT_ROOT] if (_PROJECT_ROOT / ".git").exists()
                    and not {"site-packages", "dist-packages"} & set(_PROJECT_ROOT.parts) else [])
 
@@ -95,10 +77,7 @@ _EDITABLE_SOURCE_CACHE = {}
 
 
 def is_editable_source(source_file) -> bool:
-    """True only for source inside a registered project tree (editable_roots:
-    this checkout and every meltygui app's own project). Library code
-    (site-packages / dist-packages / the venv / the stdlib) is read-only to
-    the editor, so we never resolve or write to it."""
+    """Does this file qualify for project-scoped operations such as MCP hotswap?"""
     key = str(source_file)
     got = _EDITABLE_SOURCE_CACHE.get(key)
     if got is not None:

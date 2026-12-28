@@ -20,7 +20,7 @@ Every resource goes through `get(key, create, delete, deps)`:
 Deletion never happens inline: deleters are queued and drained once per frame
 by `flush_deletes()` (called from Melty.end_frame on the render thread with
 the context current), because `release()` / `__del__` can fire from any
-thread and GL calls off the main thread are invalid.
+thread and GL calls require the thread that owns the context.
 
 Lifecycle events:
 - surface closes → GLState.release_context(context), then discard_context

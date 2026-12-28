@@ -1,4 +1,4 @@
-"""Throwaway retained @gui graph. Explicit invalidation; no model hashing.
+"""Retained @gui graph with explicit invalidation and tracked reads.
 
 Rust owns graph reconciliation, dirty scheduling, result mailboxes, command
 storage, texture allocation and GL replay. This bridge owns Python callables,
@@ -381,7 +381,7 @@ class RetainedGui:
         return count
 
     def invalidate_node(self, node):
-        """Render thread. True if accepted, False if already run this frame or retired."""
+        """Schedule on the render thread. False means deferred to the next frame or already retired."""
         if node not in self.records:
             return False
         if self.hosted and self.since is None:
@@ -406,7 +406,7 @@ class RetainedGui:
     def with_callers(self, enabled: bool = True) -> None:
         """Keep live Python callers on the stack when this view or a child wakes.
 
-        Call from the drawing that needs inspection, before the interaction.
+        Use this for manual requests. Right-click Inspect manages its own callers.
         Later wakes run through the enclosing views in the same desktop
         window, including melty_window=True. Pass False to stop. A request
         after the call site has passed waits for the next frame.
@@ -506,8 +506,7 @@ class RetainedGui:
         return True
 
     def wake(self, node):
-        """Thread safe: run `node` again on the next frame, for a view whose
-        background result arrived. The only cache method a worker may call."""
+        """A worker can wake a view when its result arrives. Use wake_if for a conditional wake."""
         self.woken.append(node)
         if self.request_frame:
             self.request_frame()
@@ -989,7 +988,7 @@ class RetainedGui:
                         elif name in raw and not _fills(size):
                             arguments['fixed_' + name] = held
                 if popup:
-                    # No window gestures (gui_layout_prototype.py reads these): a popup stays where it opened.
+                    # Popup callers opt into movement and resizing independently.
                     arguments.setdefault('movable', False)
                     arguments.setdefault('resizable', False)
                 caller_keys = tuple(caller)
@@ -1733,8 +1732,7 @@ class RetainedGui:
         return True
 
     def title_height(self, node):
-        """A floating window's title strip: its content offset. A popover
-        declared with `content_offset=(0, 0)` has no title, shadow or drag."""
+        """The vertical content offset sizes the title strip. Gesture flags are independent."""
         return self.graph.state(node)._peek('content_offset')[1]
 
     def window_rect(self, node):

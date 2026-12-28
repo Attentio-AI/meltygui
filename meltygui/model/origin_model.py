@@ -49,7 +49,7 @@ class Origin:
 
 
 class Site(Origin):
-    """A numeric literal at an instruction. `indices` select one element of a folded tuple."""
+    """A scalar literal at an instruction. `indices` select one element of a folded tuple."""
     __slots__ = ('code', 'end', 'indices', 'start')
 
     def __init__(self, code, positions, value, indices=()):
@@ -386,7 +386,7 @@ def _load_attr(self, t, inst):
     elif type(found) is FunctionType:
         origin.bound = not isinstance(base.value, (ModuleType, type))
     elif type(found) in (type, *_VALUES) and type(base.value) is type:
-        # Preserve the class path through aliases. The last receiver owns the edit.
+        # Retain the lookup path through aliases. An inherited value can belong to a base class.
         if type(base.owner) is type:
             origin.root, origin.keys = base.root, (*base.keys, inst.argval)
         else:

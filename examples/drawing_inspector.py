@@ -1,4 +1,4 @@
-"""Standalone ImGui popup hosting the same drawing inspection as @gui."""
+"""Standalone ImGui hit-testing demo. Its popup receives the drawing operation and caller frame."""
 from meltygui.core.rendering.drawing import Drawing
 
 

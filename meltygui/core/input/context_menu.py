@@ -15,13 +15,10 @@ view that it names (`item`, `items`, `draw_state`, `cache`), or with nothing. An
 dict of options is a submenu, to any depth; its functions are called the same way.
 
 Where things are, and how to change them:
-- `MENUS`: view name -> its options. The decorator writes that row and one in `AFTER`
-  (core/rendering/gui_prototype.py) and hands the view back as it was: a view without a menu runs
-  the code it always did, and with no menu in the app a frame pays one truth test
-  (`ImGuiInput.process`, core/rendering/gui_imgui_input.py). Rows are by name, so a source edit of
-  the options is the row the live views read.
-- `click`: the router calls it for a right click. It gathers the sections and has the innermost
-  view that has one run again.
+- `MENUS` holds options by view name so live views see source edits. The decorator also
+  registers the menu in `AFTER` (core/rendering/gui_prototype.py).
+- `click` checks explicit handlers and gathers menu sections from the hit view outward.
+  Unclaimed clicks open Inspect on the drawing or the view background.
 - `attached`, `show`: after that view's body (`AFTER`) the menu is declared as its popup. The menu
   is so a child of the view it was opened on: placed from its corner, closed with it, and on a
   view inside a popup it is below that popup, which stays open. A press outside, Escape and the
@@ -104,8 +101,7 @@ def nearer(cache, node, asker):
 
 
 def click(cache, hit, position):
-    """A right click at `position` (surface coordinates) over the view `hit`: gather the options of
-    the views around it, innermost first, and have the innermost one that has any show them."""
+    """Route a right release in surface coordinates to an explicit handler, menu or Inspect."""
     from meltygui.view.common.context_menu_view import draw_context_menu, extent
     router = cache.imgui_input
     records, parent, inputs = cache.records, cache.graph.parent, cache.inputs

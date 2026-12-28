@@ -1,4 +1,4 @@
-//! Throwaway desktop OpenGL command replay. No framebuffer snapshots or masks.
+//! Desktop OpenGL command replay. No framebuffer snapshots or masks.
 //! The bridge copies finalized ImGui buffers; all GPU upload/replay is native.
 #[path = "calibration.rs"]
 mod calibration;

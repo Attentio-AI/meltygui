@@ -5,7 +5,8 @@ text, and `event.is_focused()` is true (core/input/event.py). A temporary popup
 is a view called with `popup=<open event>`; it is open exactly while it is on
 `stack`:
 
-    edited, picked = options(value, name='options', popup=pressed, left=0.0, top=height + 2.0)
+    edited, picked = options(value, name='options', popup=pressed, movable=True, resizable=True,
+                             initial=dict(left=0.0, top=height + 2.0))
 
 Nobody keeps an open flag. The rules, all in this file:
 

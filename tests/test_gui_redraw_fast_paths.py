@@ -163,8 +163,7 @@ def test_retired_view_releases_its_memoized_caller_arguments():
     class Payload: pass
     show = [True]
 
-    # Declared parameters are mirrored on persistent state by design; a
-    # **kwargs value lives only in the declaration's arguments.
+    # Exercise retirement when the caller lends the payload through **kwargs.
     @cache.gui(width=50, height=10)
     def child(input_value, **extra): return False, input_value
 
