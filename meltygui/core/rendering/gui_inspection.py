@@ -9,7 +9,7 @@ from meltygui.core.runtime import dispatch
 from meltygui.model.derivatives_model import _callers, _derivatives
 from meltygui.model.inspect_state_model import annotate, usage_label
 from meltygui.model.origin_model import Recording
-from meltygui.view.common.inspect_view import _popup
+from meltygui.view.common.inspect_view import _expanded, _popup
 
 
 def _parameters(name):
@@ -28,6 +28,21 @@ class Inspection:
         self.drawing = Drawing(imgui, point, self.show, self.active)
         self.recording = Recording()
         self.callers = self.path = ()
+
+    last_style = None
+    exits = 0
+
+    def style_exit(self, frame):
+        """An empty-space pick uses the last block in the selected view. Drawings win."""
+        drawing = self.drawing
+        if drawing.target is None:
+            if frame.f_code is self.view_code:
+                self.last_style = frame.f_lasti
+                self.exits += 1
+        elif drawing.target is frame.f_code and not drawing.visible:
+            self.remaining -= 1
+            if self.remaining == 0 and self.last_style == frame.f_lasti:
+                drawing._show('style', frame)
 
     def close(self):
         self.recording.stop()
@@ -52,7 +67,8 @@ class Inspection:
                 extra = imgui.core._box_text(status).x + 2 * PAD if status else 0.
                 label = max(label, imgui.core._box_text(key).x + extra)
             w = min(wide, max(w, (label + ARROW + 2 * PAD) / SPLIT))
-            h = min(tall, max(h, (len(fields) + 1) * pitch(1)))
+            rows = len(fields) + sum(count for _, count in _expanded(fields))
+            h = min(tall, max(h, (rows + 1) * pitch(1)))
         x, y = self.drawing.point
         if not self.node:
             # Immediate roots emit in surface coordinates, including the title bar.
@@ -66,6 +82,11 @@ class Inspection:
     def run(self, draw, *args, **kwargs):
         cache = self.cache
         picking = self.drawing.target is None
+        if picking:
+            view = cache.records[self.node][2] if self.node else draw.__gui_definition__[0]
+            self.view_code = dispatch.code(view)
+            self.exits = 0
+        self.remaining = self.exits
         if not picking and self.held is None:
             self.recording.arm(self.path)
         try:
@@ -74,8 +95,7 @@ class Inspection:
             self.recording.pause()
         if picking and self.drawing.target is None:
             # The router already hit this view. Its own bounds sit behind every drawing in it.
-            view = cache.records[self.node][2] if self.node else draw.__gui_definition__[0]
-            self.drawing.target = dispatch.code(view)
+            self.drawing.target = self.view_code
             self.drawing.ordinal = -1
             self.drawing.opening = True
         target = self.drawing.target

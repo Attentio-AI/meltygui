@@ -97,6 +97,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-28** — A `with style(...)` block asks for Inspect inside
+  `style.__exit__`, while the style and its caller are live. Keep the
+  view's inputs and locals alongside the style's parameters. This
+  supersedes waiting until the enclosing view returns for that
+  background inspection. A picked drawing still takes precedence.
+
 - **2026-12-28** — Right-clicking `print` in `draw_editor` should show
   the purple picker for the syntax color that drew it. Inspect should
   find the setting through the ordinary Python drawing code, without

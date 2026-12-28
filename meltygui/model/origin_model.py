@@ -26,6 +26,8 @@ from typing import NamedTuple
 
 from meltygui.core.rendering._gui_native import NativeState
 from meltygui.core.runtime import dispatch
+from meltygui.core.styling.effect import Effect
+from meltygui.core.styling.relative_style import style
 from meltygui.model.live_dict_model import LiveDict
 from meltygui.model.source_binding_model import _SCALARS, _VALUES
 
@@ -75,6 +77,15 @@ class _Opaque(Origin):
     def __init__(self, *possible):
         super().__init__(MISSING)
         self.possible = possible
+
+
+class _StyleCall(_Opaque):
+    """Keep the exact keyword origins until the style asks to inspect its block."""
+    __slots__ = ('code', 'keywords', 'offset', 'positions')
+
+    def __init__(self, code, inst, callee, args, kw):
+        super().__init__(callee, *args, *kw.values())
+        self.code, self.offset, self.positions, self.keywords = code, inst.offset, inst.positions, kw
 
 
 class _Partial(Origin):
@@ -573,6 +584,9 @@ def _invoke(self, t, inst, callee, args, kw):
     if isinstance(callee, Live) and callee.bound is None and len(args) == 1 and type(args[0]) in (Calc, Pack):
         t.pending.append(('item', callee.value, -1, args[0]))
     function = callee.value if isinstance(callee, Live) else None
+    if function is style or type(function) is Effect:
+        t.stack.append(_StyleCall(t.code, inst, callee, args, kw))
+        return
     if _namedtuple(function):
         t.stack.append(_Record(function, args, kw))
         return
@@ -990,6 +1004,7 @@ def recorded(frame):
 class Recording:
     def __init__(self):
         self.codes, self.frames = (), []
+        self.styles = []
         self.watching, self.helpers = {}, set()
         self.parameters = ()
         self.objects = {}  # Hold fresh objects until the next outermost call.
@@ -1034,6 +1049,7 @@ class Recording:
             if not owners:
                 monitor.set_local_events(_slot, code, 0)
                 del _active[key]
+        self.styles.clear()
         self.watching.clear()
         self.helpers.clear()
         self.frames.clear()

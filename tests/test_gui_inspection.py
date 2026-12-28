@@ -526,6 +526,225 @@ def test_view_background_inspects_the_live_wrapped_view(tmp_path, floating):
         meltygui.inspect_gui(None)
 
 
+@pytest.mark.parametrize('floating', [False, True])
+def test_style_exit_keeps_the_view_and_edits_only_this_glass_call(tmp_path, floating):
+    """A different keyword order or numeric spelling is fine. The next draw must use the edit."""
+    import sys
+
+    from test_derivatives_plan import scene
+    from test_origin_paths import inspect, nodes, popup_fields
+
+    import meltygui
+    from meltygui import Source, effects, style
+    from meltygui.model.source_file_model import flush
+    from meltygui.rust import draw_inspect
+
+    path = tmp_path / 'glass.py'
+    app = scene(path, """
+        from meltygui import gui, style, effects
+        from meltygui.rust import draw_button
+
+        @gui
+        def sample(argument_string='Hello there', argument_number=89):
+            with style(effect=effects.glass()):
+                local_string = 'Hello local'
+                local_number = 42
+                draw_button(f'{argument_string} {local_string}', width=None)
+
+        @gui(width=640, height=480)
+        def app():
+            sample(melty_window=floating, initial={'width': 530, 'height': 430})
+    """, floating=floating)['app']
+    _ = Source(path).tree
+    original = effects.glass.values.copy()
+    seen = []
+
+    @gui
+    def renderer(input_value):
+        frame = sys._getframe()
+        while frame and frame.f_code is not style.__exit__.__code__:
+            frame = frame.f_back
+        seen.append(frame is not None)
+        return draw_inspect(input_value)
+
+    meltygui.inspect_gui(renderer)
+    host = Host(app)
+    try:
+        button, = nodes(host.cache, 'draw_button')
+        fields = inspect(host, 'sample', 240, 95)
+        assert seen and seen[0]
+        assert fields.local_number == 42 and fields.argument_number == 89
+        assert set(original) <= fields.style.effect.keys()
+        for key, target in [('blur', 10.25), ('shine', .75), ('blur', 7.)]:
+            popup_fields(host).style.effect[key] = target
+            host.frame()
+            look = host.cache.levels.contexts[button].effect
+            assert look.effects[0].values[key] == (target,)
+            assert len(host.cache.focus.stack) == 1
+        assert effects.glass.values == original
+        flush()
+        saved = path.read_text()
+        assert saved.count('blur=') == saved.count('shine=') == 1
+        assert 'glass(' in saved and 'Hello local' in saved
+        host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        host.frame()
+        assert not host.cache.focus.stack
+    finally:
+        host.close()
+        meltygui.inspect_gui(None)
+
+
+def test_style_blocks_keep_distinct_destinations(tmp_path):
+    """Nested and sibling groups may be presented in any order."""
+    from test_derivatives_plan import scene
+    from test_origin_paths import inspect
+
+    from meltygui import Source
+    from meltygui.model.source_file_model import flush
+
+    path = tmp_path / 'blocks.py'
+    app = scene(path, """
+        from meltygui import effects, gui, style
+
+        @gui(width=580, height=420)
+        def app():
+            with style(radius=3.):
+                with style(effect=effects.glass(blur=7.)):
+                    pass
+            with style(effect=effects.blur(radius=7.)):
+                pass
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        fields = inspect(host, 'app', 250, 90)
+        groups = [fields[k] for k in fields if k.startswith('style')]
+        assert len(host.cache.focus.stack) == 1
+        assert any(g.get('radius') == 3. for g in groups)
+        glass, = (g.effect for g in groups if 'blur' in g.get('effect', ()))
+        glass.blur = 12.5
+        flush()
+        assert '12.5' in path.read_text() and 'effects.blur(radius=7.)' in path.read_text()
+    finally:
+        host.close()
+
+
+def test_style_fill_keeps_the_drawing_and_live_argument(tmp_path):
+    """The drawing may have additional fields. A sibling style cannot take the click."""
+    from test_derivatives_plan import scene
+    from test_origin_paths import inspect
+
+    from meltygui import Source
+
+    path = tmp_path / 'fill.py'
+    app = scene(path, """
+        from meltygui import effects, gui, imgui, style
+
+        @gui(width=560, height=320)
+        def app(settings):
+            with style(effect=effects.glass(blur=settings['blur'])):
+                imgui.get_window_draw_list().add_rect_filled(0., 0., 120., 70., (.4, .5, .6))
+            with style(radius=9.):
+                pass
+    """)['app']
+    _ = Source(path).tree
+    before = path.read_text()
+    settings = {'blur': 8.}
+    host = Host(app, settings=settings)
+    try:
+        fields = inspect(host, 'app', 30, 35)
+        assert host.top_inspection.drawing.target[0][0] == 'add_rect_filled'
+        assert fields.style.effect.blur == 8.
+        fields.style.effect.blur = 11.
+        host.frame()
+        assert settings['blur'] == 11. and path.read_text() == before
+        assert len(host.cache.focus.stack) == 1
+    finally:
+        host.close()
+
+
+def test_style_effect_drag_keeps_one_popup_and_reverses(tmp_path):
+    """Allow any drag sensitivity. Follow the blur row as the effect call grows."""
+    from test_derivatives_plan import scene
+    from test_origin_paths import inspect, nodes, popup_fields
+
+    from meltygui import Source
+
+    path = tmp_path / 'layers.py'
+    app = scene(path, """
+        from meltygui import effects, gui, style
+        from meltygui.rust import draw_button
+
+        @gui(width=660, height=460)
+        def app():
+            with style(effect=(effects.shadow(), effects.glass())):
+                draw_button('Press', width=None)
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        button, = nodes(host.cache, 'draw_button')
+        fields = inspect(host, 'app', 150, 110)
+        glass = fields.style['effect 2']
+        start = glass.blur
+        x, y = host.cache.position(host.field('draw_float', 'style', 'effect 2', 'blur'))
+        for dx in (0, 35, 0):
+            host.frame((x + 26 + dx, y + 8), True)
+            host.frame()
+            shadow, glass = host.cache.levels.contexts[button].effect.effects
+            value = popup_fields(host).style['effect 2'].blur
+            assert value > start if dx else value == pytest.approx(start)
+            assert glass.values['blur'] == (value,)
+            assert shadow.values['blur'] == (fields.style.effect.blur,)
+            assert len(host.cache.focus.stack) == 1
+        host.frame(down=False)
+        host.frame()
+        runs = host.cache.executor.runs
+        host.frame()
+        assert host.cache.executor.runs == runs
+    finally:
+        host.close()
+
+
+def test_style_bare_effect_specializes_only_its_use(tmp_path):
+    """An inserted override can use any numeric spelling. Other uses keep the shared default."""
+    from test_derivatives_plan import scene
+    from test_origin_paths import inspect, nodes, popup_fields
+
+    from meltygui import Source, effects
+    from meltygui.model.source_file_model import flush
+
+    path = tmp_path / 'bare.py'
+    app = scene(path, """
+        from meltygui import effects, gui, style
+        from meltygui.rust import draw_button
+
+        @gui(width=590, height=440)
+        def app():
+            with style(radius=3., effect=effects.blur):
+                draw_button('First', width=None)
+            with style(effect=effects.blur):
+                draw_button('Second', width=None)
+    """)['app']
+    _ = Source(path).tree
+    host = Host(app)
+    try:
+        first, second = nodes(host.cache, 'draw_button')
+        fields = inspect(host, 'app', 320, 140)
+        fields.style.effect.radius = 14.5
+        host.frame()
+        popup_fields(host).style.radius = 6.
+        host.frame()
+        contexts = host.cache.levels.contexts
+        assert contexts[first].effect.effects[0].values['radius'] == (14.5,)
+        assert contexts[second].effect.effects[0].values == effects.blur.values
+        flush()
+        assert '14.5' in path.read_text() and '6.0' in path.read_text()
+        assert path.read_text().count('effect=effects.blur)') == 1
+    finally:
+        host.close()
+
+
 def test_empty_view_inspects_only_its_own_bounds():
     @gui(width=200, height=96)
     def empty():

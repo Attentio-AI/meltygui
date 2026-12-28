@@ -1293,7 +1293,11 @@ def _recorded(trace):
                 observed = origins.fields[origins.key(origin)] = _Observed(trace.frame.f_locals[name])
                 add(trace.code.co_name, name, observed)
     result = runtime.finish(fields, views, lambda frame: _Scope(frame, views), received)
-    runtime.annotate(result, origins.dependencies(trace))
+    dependencies = origins.dependencies(trace)
+    if trace.recording.styles:
+        from meltygui.model.inspect_style_model import bind_styles
+        bind_styles(result, trace, origins, dependencies)
+    runtime.annotate(result, dependencies)
     object.__setattr__(result, '_revisions', revisions)
     return result
 

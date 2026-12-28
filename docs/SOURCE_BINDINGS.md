@@ -112,6 +112,19 @@ Runtime dictionary entries and instance overrides stay with their
 owners. A computed value without a literal definition can still be
 edited in memory.
 
+### Style blocks
+
+Right-click empty space in a view with `with style(effect=effects.glass()):`.
+Drag **blur** under **style** and **effect**. This adds a keyword to that
+glass call. A bare `effects.glass` becomes a call on the first edit.
+Another glass call keeps its own defaults. An argument supplied
+from a live dictionary still edits that entry. A custom inspector can use
+`fields.style.effect.blur` on the same mapping.
+
+Each block in the view gets its own group in opening order. The last
+block asks for the popup as it exits. A right-click on a drawing keeps
+that drawing's own popup and shows the enclosing blocks there.
+
 ## Runtime state
 
 Inspect shows a view’s resolved parameters, including omitted and unused

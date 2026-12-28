@@ -965,6 +965,8 @@ class style:
         if source is not MISSING and not isinstance(source, type):
             raise TypeError('style() takes a class as its positional argument')
         SEEN[0] = True
+        if effects._edits:
+            effects._preview(sys._getframe(1), given)
         self.source, self.values, self.opened = source, given, []
         table = given.get('inside')
         # Read again each time it comes into force: a class, or a table with a row that reads one.
@@ -1038,10 +1040,22 @@ class style:
 
     def __enter__(self):
         self.push()
+        window = _window.get()
+        if window is not None and window.cache._inspections:
+            from meltygui.model.inspect_style_model import entered
+            entered(self, sys._getframe(1))
         return self
 
     def __exit__(self, *error):
-        self.pop()
+        try:
+            window = _window.get()
+            if window is not None and window.cache._inspections and (not error or error[0] is None):
+                cache = window.cache
+                inspection = cache._inspections.get(cache.stack[-1] if cache.stack else 0)
+                if inspection is not None:
+                    inspection.style_exit(sys._getframe(1))
+        finally:
+            self.pop()
         return False
 
 

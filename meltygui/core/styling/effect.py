@@ -66,6 +66,7 @@ Measured (tests/benchmark_style_effect.py, 512 levels): 0.9 us a level under one
 of it the effect; a block of its own around each costs 1.8 us more; a value that moves replays
 the pass at 0.25 us a command; a shape that reads `behind` 1.8 us.
 """
+import sys
 import weakref
 
 # What a body is given besides its values: none of them can be the name of a value.
@@ -115,6 +116,25 @@ PROGRAMS = weakref.WeakValueDictionary()    # a shader layout -> Program, while 
 SERIAL = [0]
 
 
+# Standalone callers can still be running the code from before a Source edit.
+_edits = {}
+
+
+def _preview(frame, values):
+    edits = _edits.get(id(frame.f_code))
+    if edits is not None:
+        for key, field in edits.get(frame.f_lasti, {}).items():
+            if not field.current():
+                continue
+            if isinstance(key, tuple):
+                name, member = key
+                value = values.get(name)
+                if type(value) is Effect:
+                    values[name] = value(**{member: field.original})
+            else:
+                values[key] = field.original
+
+
 def number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
 
@@ -151,6 +171,8 @@ class Effect:
     def __call__(self, **values):
         """The same effect with other values: a number or tuple of the shape it was written with,
         or a rule of the value around it (`parent`)."""
+        if _edits:
+            _preview(sys._getframe(1), values)
         given, reach = dict(self.values), self.reach
         for name, value in values.items():
             if name == 'reach':
