@@ -92,6 +92,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-27** — Editing a source-defined class constant through Inspect
+  writes through [Source](NATIVE_EDITOR.md#what-gets-written) to its
+  defining file and updates the live class. For example, dragging
+  `Toggles.TextEditor.scope_guide_thickness` edits `toggles.py` without
+  requiring `@save`. This supersedes the class settings decision below
+  on persistence in Inspect. Ordinary `draw_any(Toggles)` edits still
+  follow the class’s save policy.
 - **2026-12-27** — [Keep the inputs available](DESIGN.md#keep-the-inputs-available).
   Inspect includes the selected call’s numeric arguments, inline constants,
   helper inputs, omitted defaults, limits and exponents. Keep a dependency
