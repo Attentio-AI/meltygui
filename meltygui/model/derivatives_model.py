@@ -8,7 +8,7 @@ from io import StringIO
 from itertools import pairwise, takewhile
 from json import dumps
 from tokenize import COMMENT, ENDMARKER, NEWLINE, NL, TokenError, generate_tokens
-from types import FunctionType
+from types import FunctionType, ModuleType
 from typing import NamedTuple
 from weakref import WeakValueDictionary
 
@@ -22,6 +22,8 @@ from meltygui.model.origin_model import (
     Live,
     Pack,
     Site,
+    _attribute,
+    _attribute_owner,
     _Partial,
     _same,
     recorded,
@@ -32,6 +34,7 @@ from meltygui.model.source_binding_model import (
     _branch,
     _ClassRef,
     _ItemRef,
+    _ModuleRef,
     _numeric_text,
     _runtime,
     _sites,
@@ -717,12 +720,24 @@ class _Scope:
         if not self.allow_settings or name in self.stores:
             return None, None
         root = self.locals.get(name, self.frame.f_globals.get(name))
-        owner = _ClassRef.resolve(root, keys)
-        identity = id(owner), keys[-1]
-        if identity not in self.items:
-            ref = _ClassRef(root, tuple(keys), owner)
-            self.items[identity] = _runtime(ref, ref.original)
-        field = self.fields[path] = self.items[identity]
+        while type(root) is ModuleType and len(keys) > 1:
+            root = vars(root).get(keys.pop(0))
+        key = keys[-1]
+        if type(root) is ModuleType:
+            field = _ModuleRef.bind(self.items, vars(root), key)
+        else:
+            if type(root) is not type and len(keys) == 1:
+                root = _attribute_owner(root, key)
+            owner = _ClassRef.resolve(root, keys)
+            identity = id(owner), key
+            if identity not in self.items:
+                if type(owner) is type:
+                    ref = _ClassRef(root, tuple(keys), owner, self.frame.f_globals)
+                else:
+                    ref = _AttributeRef(owner, key, _attribute(owner, key))
+                self.items[identity] = _runtime(ref, ref.original)
+            field = self.items[identity]
+        self.fields[path] = field
         return field, field.value
 
     def named(self, name):
@@ -781,7 +796,7 @@ class _Scope:
                 value = namespace[term]
                 if type(value) in (int, float, tuple):
                     if term not in self.fields:
-                        self.fields[term] = _runtime(_ItemRef(namespace, (term,), namespace), value)
+                        self.fields[term] = _ModuleRef.bind(self.items, namespace, term)
                     return self.fields[term], value
             return self.named(term), self.locals.get(term)
         if isinstance(term, _Item):
@@ -981,14 +996,19 @@ class _Origins:
         identity = id(owner), key, id(origin.original)
         entry = self.items.get(identity)
         if entry is None:
-            if type(owner) in (type, dict):
-                kind = _ClassRef if type(owner) is type else _ItemRef
-                ref = kind(origin.root.value, origin.keys, owner)
+            if type(owner) is dict and origin.namespace is not None:
+                entry = _ModuleRef.bind(self.items, owner, key)
             else:
-                ref = _AttributeRef(owner, key, origin.original)
-            if origin.original is not None and ref.original is not origin.original:
-                return None
-            entry = self.items[identity] = _runtime(ref, ref.original)
+                if type(owner) is type:
+                    ref = _ClassRef(origin.root.value, origin.keys, owner, origin.namespace)
+                elif type(owner) is dict:
+                    ref = _ItemRef(origin.root.value, origin.keys, owner)
+                else:
+                    ref = _AttributeRef(owner, key, origin.original)
+                if origin.original is not None and ref.original is not origin.original:
+                    return None
+                entry = _runtime(ref, ref.original)
+            self.items[identity] = entry
             if type(owner) is type or origin.root.name or origin.name:
                 self.rows[self.item_label(origin)] = entry
         for index in origin.indices:

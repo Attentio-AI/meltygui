@@ -125,12 +125,13 @@ class _Record(Map):
 
 class Live(Origin):
     """A value this recording did not compute: a constant, dictionary entry or class field."""
-    __slots__ = ('bound', 'indices', 'keys', 'original', 'owner', 'root', 'scratch')
+    __slots__ = ('bound', 'indices', 'keys', 'namespace', 'original', 'owner', 'root', 'scratch')
 
     def __init__(self, value):
         Origin.__init__(self, value)
         self.root, self.keys, self.owner, self.indices, self.bound = None, (), None, (), False
         self.original = None  # The whole class field, even after indexing a tuple.
+        self.namespace = None
         self.scratch = False   # a dictionary Python built for this call: an edit to it would be lost
 
 
@@ -259,7 +260,7 @@ def _load_global(self, t, inst):
     if type(value) in (int, float, tuple) and inst.argval in t.frame.f_globals:
         owner = t.frame.f_globals
         origin.root, origin.keys, origin.owner = Live(owner), (inst.argval,), owner
-        origin.name = inst.argval
+        origin.name, origin.namespace = inst.argval, owner
     t.stack.append(origin)
 
 
@@ -283,6 +284,19 @@ def _attribute(obj, name):
     if type(type(value)) is not type or getattr_static(type(value), '__get__', MISSING) is not MISSING:
         return MISSING
     return value
+
+
+def _attribute_owner(obj, name):
+    """An instance can read a class default without having an override of its own."""
+    cls = type(obj)
+    if (type(cls) is not type or cls.__getattribute__ is not object.__getattribute__
+            or cls.__setattr__ is not object.__setattr__):
+        return None
+    try:
+        own = object.__getattribute__(obj, '__dict__')
+    except AttributeError:
+        own = {}
+    return obj if name in own else cls
 
 
 def _load_attr(self, t, inst):
@@ -309,14 +323,18 @@ def _load_attr(self, t, inst):
         else:
             origin.root, origin.keys = base, (inst.argval,)
         origin.owner, origin.original = base.value, found
+        origin.namespace = t.frame.f_globals
     elif type(found) in (int, float, tuple) and type(base.value) is ModuleType:
         namespace = vars(base.value)
         origin.root, origin.keys, origin.owner = Live(namespace), (inst.argval,), namespace
-        origin.name = inst.argval
-    elif (type(found) in (int, float, tuple) and type(base.value).__getattribute__ is object.__getattribute__
-          and type(base.value).__setattr__ is object.__setattr__):
-        origin.root, origin.keys, origin.owner = base, (inst.argval,), base.value
-        origin.name, origin.original = inst.argval, found
+        origin.name, origin.namespace = inst.argval, namespace
+    elif type(found) in (int, float, tuple):
+        owner = _attribute_owner(base.value, inst.argval)
+        if owner is not None:
+            origin.root, origin.keys, origin.owner = Live(owner), (inst.argval,), owner
+            origin.name, origin.original = inst.argval, found
+            if type(owner) is type:
+                origin.namespace = t.frame.f_globals
     elif inst.argval == 'append' and isinstance(base, Live) and type(base.value) is list:
         origin = Live(base.value)   # list.append: the stored object is read back after the call
         origin.bound = None
@@ -1073,7 +1091,7 @@ class Recording:
                 return found
             if type(found) is Live and type(owner) is tuple and base.owner is not None:
                 found.root, found.keys, found.owner = base.root, base.keys, base.owner
-                found.original = base.original
+                found.original, found.namespace = base.original, base.namespace
                 found.indices = (*base.indices, key % len(owner))
         else:
             return None

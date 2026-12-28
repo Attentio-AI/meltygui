@@ -1,10 +1,12 @@
 """Numeric Source references and editable selections. See docs/SOURCE_BINDINGS.md."""
 import math
+import sys
 from bisect import bisect_left
 from collections.abc import Mapping
 from functools import lru_cache
+from importlib.util import resolve_name
 from inspect import getattr_static
-from types import CodeType
+from types import CodeType, ModuleType
 from weakref import WeakSet, WeakValueDictionary
 
 from meltygui.model.source_expression_model import (
@@ -15,7 +17,7 @@ from meltygui.model.source_expression_model import (
 )
 from meltygui.model.source_file_model import File, opened
 from meltygui.model.source_model import Source
-from meltygui.model.tree_model import spell
+from meltygui.model.tree_model import keys_of, spell
 
 
 def _number(value):
@@ -313,6 +315,14 @@ class _Sites:
             self.file.splice(edits[0][0], edits[-1][1], text)
         finally:
             self.edits = None
+        # Match Tree.put so a second control can read the edit before the next parse lands.
+        for _, _, _, ref, value, _ in edits:
+            if ref.field is not None:
+                branch, key, _, _ = ref.field
+                tree = branch.tree
+                tree.pending[branch.path, key] = (value, self.file.head, ref.low, ref.high)
+                if tree.tuples:
+                    tree.tuples.clear()
 
 
 class _Literal:
@@ -407,6 +417,13 @@ def _replace(value, indices, new):
 
 class _ItemRef:
     """A number owned by a live dictionary, including normal @save state."""
+    definition = None
+
+    def ready(self):
+        if isinstance(self.definition, File):
+            self.definition.ready(reading=True)
+            self.locate()
+        return not isinstance(self.definition, File)
 
     def __init__(self, root, keys, owner):
         self.root, self.keys, self.owner = root, keys, owner
@@ -442,6 +459,82 @@ class _ItemRef:
                 window.cache.invalidate(self.owner)
 
 
+def _definition(document, path, value):
+    """Share the same numeric sites as a direct Source edit, including tuple members."""
+    try:
+        ref = Source(document, path)
+    except LookupError as exc:
+        # A held row can outlive the first async reading. Keep a pending file
+        # distinct from a dynamic value that really has no defining literal.
+        file = getattr(document, 'file', document)
+        if not isinstance(exc, KeyError) or file.grown.version < 0:
+            file.grown.note()
+            return file
+        return None
+    except (TypeError, ValueError):
+        return None
+
+    def matches(field, item):
+        if not isinstance(field, _Tuple):
+            return type(item) in (int, float)
+        return (type(item) is tuple and len(item) == len(field.parts)
+                and all(matches(part, v) for part, v in zip(field.parts, item)))
+
+    return ref if matches(ref, value) else None
+
+
+class _ModuleRef(_ItemRef):
+    """Keep the live import chain and the assignment at its defining end."""
+
+    def __init__(self, namespace, name):
+        super().__init__(namespace, (name,), namespace)
+        self.locate()
+
+    def locate(self):
+        namespace, name = self.root, self.keys[0]
+        self.definition = None
+        self.aliases = {}
+        while (id(namespace), name) not in self.aliases:
+            self.aliases[id(namespace), name] = namespace
+            path = namespace.get('__file__')
+            if not isinstance(path, str) or not path.endswith(('.py', '.pyw')):
+                break
+            file = opened(path)
+            self.definition = _definition(file, name, self.original)
+            if self.definition is not None or name in file.tree:
+                break
+            # Follow an explicit from-import, including a renamed or re-exported constant.
+            imported = next(((module, key) for local, module, key in file.table[1] if local == name and key), None)
+            if not imported:
+                break
+            module, key = imported
+            if module.startswith('.'):
+                try:
+                    module = resolve_name(module, namespace.get('__package__'))
+                except ImportError:
+                    break
+            source = sys.modules.get(module)
+            if type(source) is not ModuleType or vars(source).get(key) is not self.original:
+                break
+            namespace, name = vars(source), key
+
+    @classmethod
+    def bind(cls, items, namespace, name):
+        ref = cls(namespace, name)
+        key = 'module', *next(reversed(ref.aliases))
+        if key in items:
+            shared, field = items[key]
+            shared.aliases.update(ref.aliases)
+        else:
+            field = _runtime(ref, ref.original)
+            items[key] = ref, field
+        return field
+
+    def put(self, value):
+        for (_, name), namespace in self.aliases.items():
+            namespace[name] = value
+
+
 class _AttributeRef(_ItemRef):
     """The state of an omitted view argument or a numeric instance field."""
 
@@ -458,9 +551,9 @@ class _AttributeRef(_ItemRef):
 
 
 class _ClassRef(_ItemRef):
-    """An ordinary class assignment. Like draw_class, edit the class used for lookup, even for inherited fields."""
+    """Inspect edits the defining assignment. A normal class view still edits the lookup class."""
 
-    def __init__(self, root, keys, owner):
+    def __init__(self, root, keys, owner, namespace):
         from meltygui.core.rendering.gui_readers import Readers
         from meltygui.view.common.class_view import fields
 
@@ -472,6 +565,21 @@ class _ClassRef(_ItemRef):
         self.original = self.read()
         if type(self.original) not in (int, float, tuple):
             raise ValueError('Expected a numeric class field')
+        name = keys[-1]
+        self.base = next(base for base in owner.__mro__ if name in vars(base))
+        try:
+            self.scope = Source(self.base)
+            self.path = name
+        except TypeError:
+            # run_path leaves no module in sys.modules after the script returns.
+            if not namespace or self.base.__module__ != namespace.get('__name__') or not namespace.get('__file__'):
+                return
+            self.scope = opened(namespace['__file__'])
+            self.path = (*keys_of(self.base.__qualname__), name)
+        self.locate()
+
+    def locate(self):
+        self.definition = _definition(self.scope, self.path, self.original)
 
     @staticmethod
     def resolve(root, keys):
@@ -494,8 +602,17 @@ class _ClassRef(_ItemRef):
         return self.original
 
     def put(self, value):
-        setattr(self.owner, self.keys[-1], value)
+        if self.definition is not None:
+            site = self.definition.site if isinstance(self.definition, _Tuple) else self.definition.field
+            branch, key = site[:2]
+            branch.tree.source._tree_edit(branch, key, value)
+        if self.read() != value:
+            setattr(self.base, self.keys[-1], value)
         self.readers.wake()
+
+    def write(self, value):
+        super().write(value)
+        self.original = self.read()  # Source can have rebuilt the assignment.
 
 
 def _write(values):
@@ -503,13 +620,20 @@ def _write(values):
     for ref, value in values.items():
         old = ref.value
         if _number(value) != old or type(value) is not type(old):
-            if isinstance(ref, _Member):
-                entry = ref.entry
-                runtime[entry] = _replace(runtime.get(entry, entry.value), ref.indices, value)
-            elif isinstance(ref, _ItemRef):
-                runtime[ref] = value
-            else:
-                grouped.setdefault(ref.sites, []).append((ref, value))
+            if isinstance(ref, (_Member, _ItemRef)):
+                entry, indices = (ref.entry, ref.indices) if isinstance(ref, _Member) else (ref, ())
+                if not entry.ready():
+                    raise ValueError('Source is still loading')
+                if entry.definition is not None and type(value) is float:
+                    value = float(spell(value))  # Use the same precision in the live namespace and Source.
+                runtime[entry] = _replace(runtime.get(entry, entry.value), indices, value)
+                ref = entry.definition
+                if ref is None:
+                    continue
+                for index in indices:
+                    ref = ref.parts[index]
+                _ = ref.value  # Follow a moved definition before preparing the batch.
+            grouped.setdefault(ref.sites, []).append((ref, value))
     plans = [(sites, sites.prepare(items)) for sites, items in grouped.items()]
     for sites, plan in plans:
         sites.apply(*plan)
@@ -543,9 +667,14 @@ class Bindings(Mapping):
             field = field.parts[index]
         if isinstance(field, _Tuple):
             return any(self._editable(key, (*indices, i)) for i in range(len(field.parts)))
-        if isinstance(field, Expression):
-            return bool(field._order)
-        return not isinstance(field, _Observed)
+        if isinstance(field, _Observed):
+            return False
+        inputs = field._order if isinstance(field, Expression) else (field,)
+        for ref in inputs:
+            owner = ref.entry if isinstance(ref, _Member) else ref
+            if isinstance(owner, _ItemRef) and not owner.ready():
+                return False
+        return bool(inputs)
 
     def __setitem__(self, key, target):
         if not self._editable(key):

@@ -65,7 +65,7 @@ With `left, right = app()`, setting `right.gain = 0.6` edits the literal under `
 
 A plain dictionary supplied as runtime state, such as `mixer(Mixer.levels)` with an `@save` class, receives the change in place. Its usual persistence policy applies. Discovery follows constant string and integer keys through nested dictionaries and aliases. It skips custom lookups and dynamic keys. A missing input can leave other arguments editable.
 
-A read such as `size = Theme.Editor.width` can expose both `size` and `Theme.Editor.width`. Editing either changes the live class. Its [save policy](APPS.md#where-state-lives) controls persistence. A replacement class with the same value cannot take over an existing edit.
+A read such as `size = Theme.Editor.width` can expose both `size` and `Theme.Editor.width`. Editing either writes the numeric definition through `Source` and updates the live class. This works without a decorator. Inherited values follow the class that defines them. A replacement class with the same value cannot take over an existing edit. Editing the live class with `draw_any(Theme)` still follows its [save policy](APPS.md#where-state-lives).
 
 A standalone `derivatives()` call follows straight-line arithmetic, numeric module values, tuples and direct calls in Python bytecode, including the built-in `min` and `max`. Without a recording it cannot recover a class owner across a completed helper call or a potentially mutating write. It omits that earlier setting while keeping fresh reads and independent inputs. It can also omit calculations after a branch. While a file loads, some or all rows can be absent.
 
@@ -73,14 +73,16 @@ A standalone `derivatives()` call follows straight-line arithmetic, numeric modu
 
 On Python 3.12 and later, [right-click inspection](GUI_VIEW_GUIDE.md#right-click-inspection) can record the selected drawing's actual execution when a monitoring slot is available. The next run follows the branch taken and the assignments that produced the selected values. This can distinguish equal inputs, follow dynamic keys in ordinary dictionaries and recover a projected point through a depth sort. The same Source bindings handle edits. A literal edit changes its defining file. A live dictionary edit changes its existing owner.
 
-Right-click a vertical scope guide in `draw_editor` to edit `scope_guide_alpha` and `scope_guide_thickness` on `Toggles.TextEditor`. Clicking a tinted definition's background or the highlight behind a use can reach `def_block_alpha` or `def_symbol_alpha`. These edits change the editor's appearance for this run and leave the displayed document alone.
+Right-click a vertical scope guide in `draw_editor` to edit `scope_guide_alpha` and `scope_guide_thickness` on `Toggles.TextEditor`. Clicking a tinted definition's background or the highlight behind a use can reach `def_block_alpha` or `def_symbol_alpha`. These edits update the live editor and the corresponding definitions in `toggles.py`. They leave the document being displayed alone.
 
 Inspect includes numbers passed directly to the drawing. For example, in
 `add_rect_filled(12., 14., 130., 45., (.2, .5, .8), 6.)` you can edit
 `rounding`, either corner and the color tuple `col`. Inside calculations,
 unnamed numbers use their source line and column, such as `@21:19`.
 Named inputs keep their names. Ordinary Python helpers contribute their
-arguments, defaults and calculations during the drawing pass.
+arguments, defaults and calculations during the drawing pass. While a
+definition loads, its value stays visible. The control becomes editable
+when the source arrives.
 
 The recorded calculation keeps the operands of `min` and `max` and
 the exponent in `gain ** power`. A drag can cross a limit. The solver
@@ -88,8 +90,13 @@ tries individual inputs first, then a combined step if needed. A
 measurement without a writable owner remains visible and contributes
 to the calculation. Unsupported native operations can still leave
 parts of an expression unknown. An omitted view value with local
-state can be edited there. A module number is edited in its live
-namespace. Existing class and dictionary persistence policies apply.
+state can be edited there. Numeric module constants update the defining
+file and the live namespace. Two explicit imports of the same number in
+a calculation share one solver input. Reading a class constant through
+an instance follows the class until the instance has its own value.
+Runtime dictionary entries and instance overrides stay with their
+owners. A computed value without a literal definition can still be
+edited in memory.
 
 ## Explicit bindings
 

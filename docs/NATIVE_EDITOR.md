@@ -72,6 +72,7 @@ as code. `source.tree` exposes branch details such as `kind`, `span` and
 | --- | --- |
 | File-backed Source edit | A splice updates the shared text. The I/O worker writes through to the file and coalesces pending versions. |
 | Property edit through `Source(Dusk)` | The tree also updates the corresponding live class assignment and saved baseline. |
+| Inspect or `derivatives()` edit of a numeric class or module constant | `Source` writes the definition and the live value updates immediately, including without `@save`. |
 | `draw_any(f)` on a Python function | Edits the running function in memory. Pass `Source(f)` explicitly to edit the text on disk. |
 | `draw_any(Dusk)` or direct Python assignment | Changes the [live class](DESIGN.md#start-with-the-interfaces). Undecorated classes stay in memory. |
 | `@save(to_code=True)` | Checkpoint or clean exit writes changed literals over their previous locations. A competing edit to the same default is left alone and reported. |

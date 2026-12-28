@@ -542,68 +542,77 @@ def bar():
     fields.blue = .8
     assert fields.plain == 3. and settings.Look.Editor.gap == 5.
     assert fields.color == settings.Look.Editor.tint == (.2, (.4, .8))
-    assert path.read_text() == before
+    flush()
+    expected = before.replace('        gap = 3.', '        gap = 5.0').replace('.4, .6', '.4, 0.8')
+    assert path.read_text() == expected
     assert app_save.write()
     assert (tmp_path / 'Look.pkl').exists() == (decorator == '@save')
-    assert (path.read_text() != before) == ('to_code' in decorator)
+    assert path.read_text() == expected
     app_save._kept.clear()
-    again = module(tmp_path, monkeypatch, path.read_text())[0]
-    assert again.Look.Editor.gap == (5. if decorator else 3.)
-    assert again.Look.Editor.tint[1][-1] == (.8 if decorator else .6)
+    again = module(tmp_path, monkeypatch, expected)[0]
+    assert again.Look.Editor.gap == 5.
+    assert again.Look.Editor.tint[1][-1] == .8
 
 
-def test_class_field_owner():
-    calls = []
+def test_class_field_owner(tmp_path, monkeypatch):
+    from test_app_save import module
 
-    class Descriptor:
-        def __get__(self, obj, cls):
-            calls.append(cls)
-            return 4.
+    mod, path = module(tmp_path, monkeypatch, """from meltygui.model.derivatives_model import derivatives
+calls = []
 
-    class Base:
-        gap = 4.
-        dynamic = Descriptor()
+class Descriptor:
+    def __get__(self, obj, cls):
+        calls.append(cls)
+        return 4.
 
-    class Look:
-        class Editor(Base):
-            pass
+class Base:
+    gap = 4.
+    dynamic = Descriptor()
 
-    def bar():
-        size = Look.Editor.gap
-        other = Look.Editor.dynamic
-        assert size == other == 4.
-        return derivatives()
+class Look:
+    class Editor(Base):
+        pass
 
-    editor = Look.Editor
-    fields = _capture(bar)
-    assert 'other' not in fields and calls == [editor]
+def bar():
+    size = Look.Editor.gap
+    other = Look.Editor.dynamic
+    assert size == other == 4.
+    return derivatives()
+""")
+    editor = mod.Look.Editor
+    fields = _capture(mod.bar)
+    assert 'other' not in fields and mod.calls == [editor]
     fields.size = 5.
-    assert editor.gap == 5. and Base.gap == 4.
-    Look.Editor = type('Replacement', (), {'gap': 5.})
+    flush()
+    assert editor.gap == mod.Base.gap == 5. and 'gap' not in vars(editor)
+    assert 'gap = 5.0' in path.read_text()
+    mod.Look.Editor = type('Replacement', (), {'gap': 5.})
     with pytest.raises(ValueError):
         fields.size = 8.
-    assert editor.gap == Look.Editor.gap == 5.
+    assert editor.gap == mod.Look.Editor.gap == 5.
 
 
-def test_class_field_changed_during_draw():
-    class Look:
-        gap = 3.
-        point = (3., 4.)
+def test_class_field_changed_during_draw(tmp_path):
+    names = scene(tmp_path / 'changing.py', """
+class Look:
+    gap = 3.
+    point = (3., 4.)
 
-    def bar():
-        before = Look.gap
-        old = Look.point[0]
-        Look.gap = 8.
-        Look.point = (3., 5.)
-        after = Look.gap
-        assert before == old == 3. and after == 8.
-        return derivatives()
-
-    fields = _capture(bar)
+def bar():
+    before = Look.gap
+    old = Look.point[0]
+    Look.gap = 8.
+    Look.point = (3., 5.)
+    after = Look.gap
+    assert before == old == 3. and after == 8.
+    return derivatives()
+""")
+    fields = _capture(names['bar'])
     assert 'before' not in fields and 'old' not in fields
     assert fields.after == 8.
     fields.after = 10.
-    assert Look.gap == 10.
+    assert names['Look'].gap == 10.
+    flush()
 
 
 def test_class_field_dynamic_lookup():
@@ -668,7 +677,165 @@ def test_class_field_draw(tmp_path):
         assert fields.lower_right_x == 160. and fields.lower_right_y == 60.
         fields['edge'] = 90.
         assert names['Look'].Editor.edge == 90. and names['Look'].Editor.other == 80.
-        assert not changed(path, before)
+        assert changed(path, before) == [('edge = 80.', 'edge = 90.0')]
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('recorded', [False, True])
+def test_module_constants_follow_imports_and_aliases(tmp_path, monkeypatch, recorded):
+    from test_app_save import module
+
+    config, path = module(tmp_path, monkeypatch, """PAD = 5.  # space
+PAPER = (.2, .4, .6)
+OTHER = 5.
+""", name='inspect_constants')
+    caller, main = module(tmp_path, monkeypatch, """import inspect_constants as cfg
+from inspect_constants import PAD as inset
+from meltygui.model.derivatives_model import derivatives
+
+WIDTH = 90.
+def app():
+    total = WIDTH + inset
+    color = cfg.PAPER
+    return derivatives()
+""", name='inspect_consumer')
+    before = main.read_text()
+    fields = _capture(caller.app) if recorded else caller.app()
+    fields.inset = 7.
+    fields.color = (.2, .4, 1.5)
+    fields.WIDTH = 120.
+    flush()
+    assert caller.inset == config.PAD == 7. and caller.WIDTH == 120.
+    assert fields.total == 127. and config.PAPER == (.2, .4, 1.5)
+    assert path.read_text() == 'PAD = 7.0  # space\nPAPER = (.2, .4, 1.5)\nOTHER = 5.\n'
+    assert main.read_text() == before.replace('WIDTH = 90.', 'WIDTH = 120.0')
+
+
+@pytest.mark.parametrize('recorded', [False, True])
+def test_instance_uses_class_definition_until_overridden(tmp_path, monkeypatch, recorded):
+    from test_app_save import module
+
+    mod, path = module(tmp_path, monkeypatch, """from meltygui.model.derivatives_model import derivatives
+class Theme:
+    pad = 3.
+    other = 3.
+theme = Theme()
+theme.other = 3.
+def app():
+    size = theme.pad
+    own = theme.other
+    return derivatives()
+""")
+    before = path.read_text()
+    fields = _capture(mod.app) if recorded else mod.app()
+    fields.size = 5.
+    fields.own = 7.
+    flush()
+    assert mod.theme.pad == mod.Theme.pad == 5. and 'pad' not in vars(mod.theme)
+    assert mod.theme.other == 7. and mod.Theme.other == 3.
+    assert path.read_text() == before.replace('pad = 3.', 'pad = 5.0')
+
+
+def test_class_component_preserves_other_live_channels(tmp_path, monkeypatch):
+    from test_app_save import module
+
+    mod, path = module(tmp_path, monkeypatch, """from meltygui.model.derivatives_model import derivatives
+class Ink:
+    rgb = (.1, .2, .3)
+def app():
+    color = Ink.rgb
+    green = color[1]
+    return derivatives()
+""")
+    mod.Ink.rgb = (.4, .5, .6)
+    fields = _capture(mod.app)
+    fields.green = .8
+    flush()
+    assert mod.Ink.rgb == fields.color == (.4, .8, .6)
+    assert 'rgb = (.1, 0.8, .3)' in path.read_text()
+
+
+def test_two_imports_one_constant(tmp_path, monkeypatch):
+    from test_app_save import module
+
+    owner, path = module(tmp_path, monkeypatch, 'PAD = 4.\n', name='pad_source')
+    mod, _ = module(tmp_path, monkeypatch, """from meltygui.model.derivatives_model import derivatives
+import pad_source
+from pad_source import PAD as inset
+def app():
+    size = inset + pad_source.PAD
+    return derivatives()
+""", name='pad_use')
+    fields = _capture(mod.app)
+    fields.size = 12.
+    flush()
+    assert fields.size == 12. and owner.PAD == mod.inset == 6.
+    assert path.read_text() == 'PAD = 6.0\n'
+
+
+def test_held_inspect_rows_use_source_when_its_first_read_lands(tmp_path, monkeypatch):
+    from test_app_save import module
+
+    from meltygui.model.source_binding_model import _sites
+
+    mod, path = module(tmp_path, monkeypatch, """from meltygui.model.derivatives_model import derivatives
+PAD = 4.
+class Pen:
+    thickness = 2.
+def app():
+    x = PAD
+    y = Pen.thickness
+    return derivatives()
+""")
+    file = Source(path).file
+    sites = _sites(file)
+
+    def loading():
+        raise LookupError('Waiting for the edited source')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sites, 'refresh', loading)
+        fields = _capture(mod.app)
+        assert fields.x == 4. and fields.y == 2.
+    fields.y = 3.
+    fields.x = 6.
+    flush()
+    assert mod.PAD == 6. and mod.Pen.thickness == 3.
+    assert 'PAD = 6.0' in path.read_text()
+    assert 'thickness = 3.0' in path.read_text()
+
+
+def test_inspect_toggles_writes_definition_not_drawing(tmp_path, monkeypatch):
+    from test_app_save import module
+
+    settings, path = module(tmp_path, monkeypatch, """class Toggles:
+    class TextEditor:
+        scope_guide_thickness = 1.0
+        def_symbol_alpha = 1.0
+""", name='inspect_toggles')
+    view, main = module(tmp_path, monkeypatch, """from meltygui import gui, imgui
+from inspect_toggles import Toggles
+
+@gui(width=420, height=260)
+def app():
+    draw = imgui.get_window_draw_list()
+    draw.add_line(10., 30., 200., 30., (.1, .6, .4), Toggles.TextEditor.scope_guide_thickness)
+""", name='inspect_painter')
+    before, drawing = path.read_text(), main.read_text()
+    scope = Source(settings.Toggles.TextEditor)
+    _ = scope.tree
+    host = Host(view.app)
+    try:
+        fields = inspect(host, 'app', 60, 30)
+        fields.scope_guide_thickness = 2.5
+        fields.scope_guide_thickness = 3.5
+        flush()
+        assert settings.Toggles.TextEditor.scope_guide_thickness == 3.5
+        assert scope['scope_guide_thickness'] == 3.5
+        assert path.read_text() == before.replace('thickness = 1.0', 'thickness = 3.5')
+        assert main.read_text() == drawing
+        assert run_path(str(path))['Toggles'].TextEditor.scope_guide_thickness == 3.5
     finally:
         host.close()
 

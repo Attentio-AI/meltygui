@@ -706,7 +706,8 @@ def test_plain_class_inputs_without_a_recorder(tmp_path):
     editor = app['Theme'].Editor
     assert fields.width == editor.width == 3. and fields.twice == 6.
     assert editor.other == 2. and editor.tint == (-.25, .5, 2.)
-    assert path.read_text() == before
+    flush()
+    assert path.read_text() == before.replace('width = 2.', 'width = 3.0').replace('(.5, .5, 1.2)', '(-0.25, .5, 2.0)')
     app['Theme'].Editor = type('Other', (), {'width': 3.})
     with pytest.raises(ValueError):
         fields.width = 10.
