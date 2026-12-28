@@ -649,22 +649,28 @@ vec3 melty_pq_encode(vec3 nits) {
 import colorsys as _colorsys
 
 
-def wide_hsv_from_extended(r: float, g: float, b: float):
+def wide_hsv_from_extended(r: float, g: float, b: float, *, signed=False):
     """Extended-sRGB → (h, s, v, exposure) in Rec. 2020 HSV. A colour outside Rec. 2020
-    (a channel under 0 on its primaries) stops at the gamut's edge."""
+    (a channel under 0 on its primaries) stops at the gamut's edge. With signed=True,
+    append any hidden offset in extended Rec. 2020 for an edit from that edge."""
     lin = linear_srgb_to_bt2020((srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)))
+    offset = tuple(linear_to_srgb(min(0., c)) for c in lin) if signed and min(lin) < -1e-12 else None
     lin = tuple(max(0.0, c) for c in lin)
     peak = max(lin)
     exposure = peak if peak > 1.0 else 1.0
     enc = tuple(linear_to_srgb(c / exposure) for c in lin)      # the sRGB curve, on Rec. 2020 primaries
     h, s, v = _colorsys.rgb_to_hsv(*enc)
+    if offset is not None:
+        return h, s, v, exposure, offset
     return h, s, v, exposure
 
 
-def extended_from_wide_hsv(h: float, s: float, v: float, exposure: float = 1.0):
+def extended_from_wide_hsv(h: float, s: float, v: float, exposure: float = 1.0, offset=None):
     """(h, s, v, exposure) in Rec. 2020 HSV → extended-sRGB (r, g, b)."""
     enc = _colorsys.hsv_to_rgb(h, s, v)
     lin = tuple(srgb_to_linear(c) * exposure for c in enc)
+    if offset is not None:
+        lin = tuple(srgb_to_linear(linear_to_srgb(c) + d) for c, d in zip(lin, offset, strict=True))
     return tuple(linear_to_srgb(c) for c in linear_bt2020_to_srgb(lin))
 
 

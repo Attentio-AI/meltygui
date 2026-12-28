@@ -2,7 +2,8 @@
 import dis
 import sys
 from copy import copy
-from tokenize import TokenError
+from io import StringIO
+from tokenize import COMMENT, NEWLINE, NL, NUMBER, TokenError, generate_tokens
 from weakref import WeakKeyDictionary, WeakSet, ref
 
 from meltygui.core.runtime import dispatch
@@ -10,6 +11,7 @@ from meltygui.core.runtime import dispatch
 # Code objects compare equal across files. Keep each copy's instruction layout by identity.
 _versions = {}
 inspections = WeakSet()
+_factories = WeakKeyDictionary()
 
 
 def original(code):
@@ -19,6 +21,18 @@ def original(code):
 
 def layout(code):
     return _versions.get(id(code))
+
+
+def enclosing(function, factories, views):
+    """Follow the actual code loads back through helpers, up to the creating view."""
+    while '<locals>' in (code := dispatch.code(function)).co_qualname:
+        parent = factories.get(id(code))
+        if parent is None:
+            parent = next((v.func for v in views if any(c is code for c in dispatch.code(v.func).co_consts)), None)
+        if parent is None:
+            break
+        _factories.setdefault(function, WeakSet()).add(parent)
+        function = parent
 
 
 def attach(field, function, code, offset, indices=()):
@@ -34,6 +48,36 @@ def attach(field, function, code, offset, indices=()):
         if field.preview is None:
             field.preview = WeakKeyDictionary()
         field.preview[function] = original(code), offset, indices
+
+
+def lambda_span(code, file):
+    # CPython 3.12 gives a constant lambda's RETURN_CONST no columns. Only bind an
+    # unambiguous literal body. Site still verifies the actual tokens against the value.
+    if file.tree.at() < 0:
+        raise LookupError
+    line = code.co_firstlineno - 1
+    first = line
+    while not (spans := file.statements(first, line)):
+        if not first:
+            raise LookupError
+        first = max(0, first - (line - first + 1))
+    first, last = spans[-1]
+    text = file.native.span(first, last + 1)
+    tokens = [t for t in generate_tokens(StringIO(text).readline) if t.type not in (COMMENT, NEWLINE, NL)]
+    at, = (i for i, t in enumerate(tokens) if t.string == 'lambda' and t.start[0] + first == line + 1)
+    while tokens[at].string != ':':
+        at += 1
+    start = end = tokens[at + 1]
+    if start.string == '(':
+        while end.string != ')':
+            at += 1
+            end = tokens[at + 1]
+    elif start.string in ('+', '-'):
+        end = tokens[at + 2]
+    elif start.type != NUMBER:
+        raise ValueError
+    return ((first + start.start[0], len(start.line[:start.start[1]].encode())),
+            (first + end.end[0], len(end.line[:end.end[1]].encode())))
 
 
 class _Version:
@@ -112,9 +156,12 @@ class _Version:
             changed = True
         if not changed:
             return None
+        updated = code.replace(co_code=bytes(data), co_consts=tuple(constants))
+        return self.revised(updated, slots)
+
+    def revised(self, updated, slots):
         current = copy(self)
         current.slots, current.plans = slots, {}
-        updated = code.replace(co_code=bytes(data), co_consts=tuple(constants))
         identity = id(updated)
         current.code = ref(updated, lambda _: _versions.pop(identity, None))
         return updated, current
@@ -146,10 +193,30 @@ def prepare(plans):
 
 
 def install(changes):
+    """Update both live functions and the exact code constants used to recreate them."""
+    if not changes:
+        return
+    from meltygui.core.styling.relative_style import literal_edited
+
+    factories = {}
     for owners, previous, updated, version in changes:
         _versions[id(updated)] = version
         for function in owners:
             if dispatch.code(function) is previous:
                 dispatch.recode(function, updated)
+                literal_edited(function)
+                for parent in _factories.get(function, ()):
+                    factories.setdefault(parent, {})[id(previous)] = updated
         for inspection in inspections:
             inspection.replace(previous, updated)
+
+    nested = []
+    for parent, edits in factories.items():
+        code = dispatch.code(parent)
+        if any(id(c) in edits for c in code.co_consts):
+            constants = tuple(edits.get(id(c), c) for c in code.co_consts)
+            version = layout(code) or _Version(code)
+            child = version.revised(code.replace(co_consts=constants), version.slots)
+            nested.append(({parent}, code, *child))
+    if nested:
+        install(nested)

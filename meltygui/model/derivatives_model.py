@@ -965,8 +965,9 @@ _SLOPES = {function.__name__: (function, slope) for function, slope in MATH.item
 class _Origins:
     """Bind the recorded operands and preserve observations without writable owners."""
 
-    def __init__(self, views):
+    def __init__(self, views, factories=None):
         self.views = views
+        self.factories = factories or {}
         self.fields, self.rows, self.items = {}, {}, {}
         self.scopes, self.revisions = {}, {}
         self.extra = {}
@@ -993,6 +994,17 @@ class _Origins:
             except (LookupError, TypeError, ValueError, TokenError, IndentationError):
                 pass  # Missing, still loading or no longer the calculation Python ran.
         return self.fields[key]
+
+    def connect(self, segment, arguments):
+        """Bind a completed call afresh at each use, sharing the original owners."""
+        call = _Origins(self.views, self.factories)
+        call.revisions, call.items = self.revisions, self.items
+        for param, field in zip(segment.inputs, arguments, strict=True):
+            call.fields[self.key(param)] = field
+            if isinstance(param, Pack) and isinstance(field, _Tuple):
+                for part, channel in zip(param.parts, field.parts, strict=True):
+                    call.fields[self.key(part)] = channel
+        return call
 
     def operand(self, origin, label=None):
         """Keep measured numbers in the graph even if their owners cannot take edits."""
@@ -1053,13 +1065,19 @@ class _Origins:
         sites.refresh()
         self.revisions[sites] = sites.external
         # The running code keeps its instruction positions while our own splices move the text.
+        version = literals.layout(code)
+        if version and any(revision != sites.external for _, revision in version.held):
+            raise ValueError('The source changed since the live edit')
         key = literals.original(code), sites, sites.external, origin.start, origin.end, origin.indices
         field = _view_sites.get(key)
         if field is None:
+            start, end = origin.start, origin.end
+            if start == end and code.co_name == '<lambda>':
+                start, end = literals.lambda_span(code, doc)
             if origin.indices:
-                field = self.element(doc, sites, origin)
+                field = self.element(doc, sites, origin, start, end)
             else:
-                field = literal(code, origin.start, origin.end, origin.value)
+                field = literal(code, start, end, origin.value)
             _view_sites[key] = field
         _ = field.value
         if origin.trace is not None:
@@ -1067,12 +1085,14 @@ class _Origins:
             view = self.views.get(trace.frame)
             function = view.func if view else trace.function or _function(trace.frame)
             literals.attach(field, function, code, origin.offset, origin.indices)
+            if function is not None and '<locals>' in code.co_qualname:
+                literals.enclosing(function, self.factories, self.views.values())
         return field
 
     @staticmethod
-    def element(doc, sites, origin):
+    def element(doc, sites, origin, start, end):
         """One element of a tuple that CPython folded into a single constant."""
-        (line, low), (last, high) = origin.start, origin.end
+        (line, low), (last, high) = start, end
         native = doc.native
         rows = native.texts(line - 1, last - line + 1)
         start = native.start(line - 1) + len(rows[0].encode()[:low].decode())
@@ -1274,7 +1294,7 @@ def _recorded(trace):
     Usage metadata describes dependencies separately from the available fields.
     """
     views = runtime.active(trace.frame)
-    origins = _Origins(views)
+    origins = _Origins(views, trace.recording.factories)
     fields, placed = {}, set()
 
     def add(owner, name, field):
@@ -1370,7 +1390,7 @@ def _recorded(trace):
                 add(trace.code.co_name, name, observed)
     result = runtime.finish(fields, views, lambda frame: _Scope(frame, views), received)
     dependencies = origins.dependencies(trace)
-    if trace.recording.styles:
+    if trace.recording.styles or trace.recording.paint:
         from meltygui.model.inspect_style_model import bind_styles
         bind_styles(result, trace, origins, dependencies)
     runtime.annotate(result, dependencies)

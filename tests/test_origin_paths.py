@@ -189,6 +189,32 @@ def test_integer_spelling_of_tint_is_editable():
         doc.close()
 
 
+def test_worker_result_keeps_the_selected_owner_after_join():
+    """Either sign of the square root works. The equal sibling must keep its own source."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from meltygui import Expression
+    from meltygui.model.derivatives_model import _Origins
+
+    def square(x):
+        return x * x
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        recorded = pool.submit(origin_model.Recording().capture, square, (3.,), (origin_model.Live(3.),))
+        value, segment = recorded.result()
+    assert value == 9.
+    source = Source('left = 3.0\nright = 3.0\n', 'independent.py')
+
+    def twice(name):
+        call = _Origins({}).connect(segment, (Source(source, name),))
+        return Expression(lambda x: x + x, x=call.bind(segment.result))
+
+    fields = Source({'left': twice('left'), 'right': twice('right')})
+    fields.right = 32.
+    assert fields.left == 18. and fields.right == pytest.approx(32.)
+    assert abs(Source(source, 'right').value) == pytest.approx(4.)
+
+
 def test_projected_inputs_with_the_same_name_and_value():
     """A pair of numeric sources can have any labels. Each has its own edit."""
     from meltygui.model.source_binding_model import _Located

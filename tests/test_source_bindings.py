@@ -167,6 +167,19 @@ def test_two_documents_and_unattainable_target():
     assert source.result == pytest.approx(18)
 
 
+def test_pin_a_dependent_result_while_editing_a_nonlinear_expression():
+    """Both signs are valid. Solving must leave the source alone until writeback."""
+    from meltygui.model.source_expression_model import Deepest
+
+    x, y = literal('x = 3.'), literal('y = 2.')
+    area = Expression(lambda x, y: x * y, x=x, y=y)
+    difference = Expression(lambda x, y: x - y, x=x, y=y)
+    values = area.solve(12., Deepest, pins=[(difference, difference.value)])
+    assert area.evaluate(values)[0] == pytest.approx(12.)
+    assert difference.evaluate(values)[0] == pytest.approx(1.)
+    assert (x.value, y.value) == (3., 2.)
+
+
 def test_tuple_reference_batches_channels_and_shares_individual_sites():
     doc = Source('palette = {"ink": (-0.2, 0.5, 0.5, 1.0)}\n')
     ink = Source(doc, ('palette', 'ink'))

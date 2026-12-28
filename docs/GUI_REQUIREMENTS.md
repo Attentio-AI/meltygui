@@ -106,6 +106,29 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-28** — A style edit through Inspect must reach the running
+  rule and its helpers on the next draw. Use the same live constant
+  bindings as other Python calls. Reverse a drag to restore its starting
+  result, including a scalar offset. Grabbing a signed HDR color at
+  its marker preserves the components outside the visible gamut.
+  This extends live edits and supersedes the prototype's rule-only
+  replacement and clipping a signed value on the first press.
+
+- **2026-12-28** — When editing a background through a shared style,
+  minimize changes to the other backgrounds. Keep the outer fill fixed
+  when changing the inner one and vice versa whenever the rule allows.
+  Preserve the function's written shape. Adjust only existing inputs,
+  even when extra coefficients could make a target reachable. This extends
+  the resolved color decision below and supersedes judging an inverse
+  edit by the selected color alone or expanding the rule to improve the fit.
+
+- **2026-12-28** — Surface resolved colors as ordinary editable RGB or
+  RGBA values through Inspect, including direct draw-list calls such as
+  `add_rect`. The regular tuple editor supplies the swatch and picker.
+  This extends the December 27 tuple decision and supersedes the
+  prototype's dedicated background panel and picker controls.
+
+
 - **2026-12-28** — Edits from Inspect and `derivatives()` should reach
   the next execution without recompiling Python. Update verified function
   defaults, decorator inputs, captured cells and individual constant

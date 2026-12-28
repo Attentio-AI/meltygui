@@ -138,6 +138,71 @@ Runtime dictionary entries and instance overrides stay with their
 owners. A computed value without a literal definition can still be
 edited in memory.
 
+### Inspecting a styled fill
+
+Run `.venv/bin/python ../cleanslate/inspect_background.py` from the
+MeltyGUI checkout. Right-click the middle rectangle
+under **Tint**. Click the **background** swatch. Drag in the picker
+and watch the RGB offset change in the editor above. The same offset
+applies to all three nested rectangles under **Tint**. Under **Contrast**,
+one multiplier controls all three channels.
+
+Try `.venv/bin/python ../cleanslate/pin_backgrounds.py`
+for a rule with more independent inputs. Right-click any of the three
+fills and drag its **background** color. The other two can stay fixed
+because the written rule already has independent RGB terms. Both demos
+edit their own source. Inspect leaves the calculation itself intact.
+
+Inspect fits the chosen color first. Among edits that keep that result,
+it minimizes the sum of squared channel changes to other traced fills
+using the same rule. The targets come from the completed drawing before
+the drag, including cached children, later siblings and retained views
+in other windows using that rule. The fit uses the style's extended
+Rec. 2020 channels. One shared offset can force all three fills to move.
+A nonlinear rule may yield a local approximation. A fill whose calculation
+cannot be traced cannot participate in the fit.
+
+Inspect passes the values to `draw_any`. RGB and RGBA results get the
+same swatch and HDR picker as any other color.
+A custom inspector reads and writes `fields.background` as a Melty color
+tuple. A conflicting local keeps its name and the result is then called
+`styled background`. The color is the resolved fill before compositing and
+shader effects. The drawing's original `col` remains independent.
+
+For a mark that follows a styled fill, such as an `add_rect` outline,
+**styled color** includes its original offset from the fill. Editing it
+changes the underlying rule. On an unstyled drawing, use the original
+color argument. Neither path requires a particular drawing function.
+
+Style helpers and lambdas use the [same live literal edits](#editing-a-result-through-source)
+as drawing code. Equal numbers at different instructions stay independent.
+An inline function recreated on the next draw uses the updated code,
+even when a helper creates the function.
+A scalar background offset uses the same drag-start color as a callable.
+
+On a pick the binding follows the supporting fills, including a parent
+view when its seat is still valid. During the next frame Inspect records
+ordinary rule executions, including cache checks that precede drawing.
+`Recording.capture` returns the answer and a segment with the origins of
+the parameters, constants and return value. `_Origins.connect` supplies
+the parameters with the expressions from the selected use. A cached
+answer used twice can have different parents. Both uses of the same
+literal lead to a single input in the solver.
+
+The existing style fold links the layers. Each step is checked against
+its native result. The solver tries only recorded arithmetic, then Source
+writes the chosen input. This needs Python 3.12 or later with instruction monitoring
+and a binding with paint tracing. Missing recordings, unsupported operations
+or ambiguous source can leave the color read-only. This covers a single fill or a single mark that follows a fill. Custom
+decoration and shader results and automatic tracking of worker threads
+are outside it.
+
+The [worker example](../tests/test_origin_paths.py) exercises the same
+connection explicitly. A worker computes a square and returns a recording.
+After it exits, the consumer binds the same recording to two different
+inputs and doubles each result. Editing one output from 18 to 32 changes
+only that input. This requires an explicit handoff of the recording.
+
 ### Style blocks
 
 Right-click empty space in a view with `with style(effect=effects.glass()):`.
@@ -257,6 +322,10 @@ The solver evaluates only the arithmetic in each `Expression`. Keep drawing and 
 - `Source(code, start, end, value)` binds an inline literal in a code object or document. Each endpoint is a pair of one-based line and zero-based UTF-8 byte column. The end is exclusive. For `gain = 0.5` on line 1, use `Source(document, (1, 7), (1, 10), 0.5)`. Include the sign when binding a negative number.
 - `Expression(function, **inputs)` binds named references or nested expressions. The calculation must be pure. The small scalar evaluator supports addition, subtraction, multiplication, division and powers with variable exponents. For a positive base it differentiates both operands. An undefined real slope is reported as NaN. `width(gain=1.0)` tries an input without writing. `width.gradient` gives the partials by immediate argument. `width.evaluate({scale: 200.0, gain: 0.5})` returns the value and gradient by distinct origin.
 - `Source(fields)` exposes values by key and attribute. Use item access for keys such as `items` that name mapping methods. Aliases share the original literal. A direct edit changes only that literal.
+- `expression.solve(target, optimizer, pins=[(other, other.value)])`
+  returns candidate input values without writing. The solver keeps the
+  primary fit and uses the remaining freedom to minimize changes to the
+  pinned results. Only pass expressions over inputs you intend to edit.
 - Scalar result assignment first tries one input at a time, deepest nested expression first. Ties follow keyword insertion order, so the example tries gain first. If no single input can reach the target, a combined attempt can move through a clamp. The default uses Newton steps. `optimizer=Adam` lets all inputs move together. Adam’s step size scales with each starting magnitude, using a minimum scale of one. The moments last for one assignment.
 
 ## Boundaries

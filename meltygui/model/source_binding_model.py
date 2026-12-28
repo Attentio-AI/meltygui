@@ -455,7 +455,7 @@ class _Tuple:
             else:
                 yield part, item
 
-    def solve(self, target, optimizer):
+    def solve(self, target, optimizer, *, pins=()):
         direct, numeric = {}, []
         for part, item in self._rows(target):
             if isinstance(part, _Observed):
@@ -466,7 +466,7 @@ class _Tuple:
                     direct[part] = item
             else:
                 numeric.append((part, _number(item)))
-        direct.update(_solve_components(numeric, optimizer))
+        direct.update(_solve_components(numeric, optimizer, pins=pins))
         return direct
 
     @property

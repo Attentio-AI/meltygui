@@ -284,7 +284,7 @@ def plus_shade(hue):
     return hdr_color.extended_from_srgb_extension(hue, 1.0, 1.0, 1.0)
 
 
-# `HDR`: one Rec. 2020 square under the band. A spot is (saturation, value, exposure).
+# `HDR`: saturation, value, exposure and an optional signed offset outside Rec. 2020.
 def hdr_bake(hue, room):
     whole_height = room.band + SQUARE
     share = room.band / whole_height
@@ -305,21 +305,21 @@ def hdr_pick(x, y, hue, room):
 
 
 def hdr_mark(spot, room):
-    saturation, value, exposure = spot
+    saturation, value, exposure = spot[:3]
     if exposure > 1.0:
         return saturation * ACROSS, room.band * (1.0 - min(math.log2(exposure) / spread(room), 1.0))
     return saturation * ACROSS, (1.0 - value) * SQUARE + room.band - sunk(room)
 
 
 def hdr_locate(rgb, hue, room=None):
-    found, saturation, value, exposure = hdr_color.wide_hsv_from_extended(*rgb)
-    if saturation > FAINT and value > FAINT:
+    found, *spot = hdr_color.wide_hsv_from_extended(*rgb, signed=True)
+    if spot[0] > FAINT and spot[1] > FAINT:
         hue = found
-    return hue, (saturation, value, exposure)
+    return hue, tuple(spot)
 
 
 def hdr_color_of(hue, spot, room=None):
-    return hdr_color.extended_from_wide_hsv(hue, spot[0], spot[1], spot[2])
+    return hdr_color.extended_from_wide_hsv(hue, *spot)
 
 
 def hdr_shade(hue):
@@ -658,6 +658,7 @@ class Picture:
     texture = 0
     baked = None                # (selector, hue, room) of the pixels the texture holds
     lines = ()                  # the lines `bake` gave to draw over them
+    grab = None                 # signed HDR marker at the start of this drag
 
     def show(self, selector, hue, room):
         """The texture id, holding the field `selector` lays out for `hue` in `room`. Up to 2 ms
@@ -708,10 +709,27 @@ def field(input_value: tuple, picture: Picture, room: Room = None, selector=HDR,
     own_width = ACROSS * span
     own_height = max(room.band + room.square, TINY)
     spot = input_value
-    if pressed or dragged:
+    released = event.left_mouse_up()
+    if pressed or selector != HDR:
+        picture.grab = None
+    if pressed and selector == HDR and len(spot) == 4:
+        mx, my = kind.mark(spot, room)
+        if math.hypot(mx * width / own_width - event.x, my * height / own_height - event.y) <= 6.:
+            picture.grab = mx, my, spot
+    if picture.grab and (pressed or dragged or released):
+        # A fast drag can deliver its final position with the release.
+        mx, my, start = picture.grab
+        spot = start
+        if event.total_dx or event.total_dy:
+            x = mx + event.total_dx * own_width / max(width, 1.)
+            y = my + event.total_dy * own_height / max(height, 1.)
+            spot = (*kind.pick(x, y, hue, room), start[3])
+    elif pressed or dragged:
         x = clamp(event.x / max(width, 1.0)) * own_width
         y = clamp(event.y / max(height, 1.0)) * own_height
         spot = tuple(kind.pick(x, y, hue, room))
+    if released:
+        picture.grab = None
     if not owned:
         # `Picture()` was built for this view: it ends with it.
         cache.on_retire(cache.current, picture.close)
@@ -844,6 +862,10 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     # `spot` stand for: another one (the picker just opened, the caller passed something else, the
     # selector or the display changed) is located again. Before the layout: a shape follows the hue.
     rgb = tuple(color[:3])
+    # A signed drag owns the hue and marker. Re-locating a rounded solver
+    # result across the gamut edge would turn the hue under the pointer.
+    if shown == (selector, None, room):
+        shown = (selector, rgb, room)
     if shown != (selector, rgb, room):
         hue, spot = kind.locate(rgb, hue, room)
         shown = (selector, rgb, room)
@@ -901,14 +923,14 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
             field_width, field_height = fit(kind.aspect(room) * span, room_width, room_height, own_height,
                                             wraps_width, wraps_height)
             cache.wake_next(cache.current)
-    moved, spot = field(spot, name='field', room=room, selector=selector, hue=hue, span=span, left=PAD, top=PAD,
-                        width=field_width, height=field_height)
+    moved, spot, area = field(spot, name='field', room=room, selector=selector, hue=hue, span=span, left=PAD,
+                              top=PAD, width=field_width, height=field_height, return_extras=True)
     if turned or moved:
         rgb = tuple(kind.color(hue, spot, room))
         color[:3] = rgb
     draw_state.hue = hue
     draw_state.spot = spot
-    draw_state.shown = (selector, rgb, room)
+    draw_state.shown = (selector, None if area and area.picture.grab else rgb, room)
     middle = (tall - imgui.core._box_text().y) * 0.5
     dim = (.270788, .368516, .4581, .45)
     ink = (.418625, .699125, .95625, 1.)

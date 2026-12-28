@@ -17,6 +17,7 @@ from operator import itemgetter
 from threading import get_ident
 from types import (
     BuiltinFunctionType,
+    CodeType,
     FunctionType,
     MemberDescriptorType,
     MethodType,
@@ -112,6 +113,36 @@ class Pack(Origin):
         known = all(part is not None and part.value is not MISSING for part in parts)
         Origin.__init__(self, tuple(part.value for part in parts) if known else MISSING)
         self.parts, self.fresh = parts, fresh
+
+
+class Vector(Pack):
+    """A componentwise argument. Its owner decides which components participate."""
+    def __init__(self, value, parts):
+        super().__init__(parts, False)
+        self.prototype = value
+
+    def combine(self, symbol, a, b, labels, recording):
+        other = b if self is a else a
+        if other is None:
+            return _Partial((a, b))
+        count = self.prototype._channels_with(other.prototype if isinstance(other, Vector) else other.value)
+
+        def components(term):
+            if isinstance(term, Pack):
+                return term.parts
+            if isinstance(term, Live) and type(term.value) is tuple:
+                return tuple(recording.entry(term, i) for i in range(count))
+            return (term,) * count
+
+        left, right = components(a), components(b)
+        parts = [_binary(symbol, x, y, labels) for x, y in zip(left[:count], right[:count])]
+        return Vector(self.prototype, (*parts, *self.parts[count:]))
+
+
+class Segment(NamedTuple):
+    """A completed call. The next consumer supplies the origins of its arguments."""
+    inputs: tuple
+    result: Origin
 
 
 class Map(Origin):
@@ -285,6 +316,8 @@ def _load_const(self, t, inst):
     elif type(value) is tuple and p.lineno is not None and p.col_offset is not None:
         t.stack.append(_folded(t, inst, value))
     else:
+        if type(value) is CodeType and t.function is not None:
+            self.factories[id(value)] = t.function
         t.stack.append(Live(value))
 
 
@@ -379,6 +412,9 @@ def _attribute_owner(obj, name):
 
 def _load_attr(self, t, inst):
     base = t.pop()
+    if isinstance(base, Vector) and inst.argval in ('r', 'g', 'b', 'a'):
+        t.stack.append(base.parts['rgba'.index(inst.argval)])
+        return
     if inst.argval == 'get' and (type(base) is Map or isinstance(base, Live) and type(base.value) in (dict, LiveDict)):
         method = Live(dict.get)
         method.root = base
@@ -451,22 +487,26 @@ def _load_attr(self, t, inst):
 def _binary_op(self, t, inst):
     b, a = t.pop(), t.pop()
     symbol = inst.argrepr.rstrip('=')
+    if isinstance(a, Vector) or isinstance(b, Vector):
+        vector = a if isinstance(a, Vector) else b
+        t.stack.append(vector.combine(symbol, a, b, t.labels, self))
+    else:
+        t.stack.append(_binary(symbol, a, b, t.labels))
+
+
+def _binary(symbol, a, b, labels):
     if (a is None or b is None or symbol not in _SYMBOLS
             or type(a.value) not in _NUMBER or type(b.value) not in _NUMBER):
-        t.stack.append(_Partial((a, b)))
-        return
+        return _Partial((a, b))
     try:
         x, y = a.value, b.value
         value = x + y if symbol == '+' else x - y if symbol == '-' else x * y if symbol == '*' \
             else x / y if symbol == '/' else x ** y
     except (ArithmeticError, ValueError):
-        t.stack.append(None)
-        return
+        return None
     if type(value) not in _NUMBER:
-        t.stack.append(None)
-        return
-    labels = t.labels
-    t.stack.append(Calc(symbol, (a, b), (labels.get(id(a)), labels.get(id(b))), value))
+        return None
+    return Calc(symbol, (a, b), (labels.get(id(a)), labels.get(id(b))), value)
 
 
 def _negative(self, t, inst):
@@ -1051,11 +1091,29 @@ class Recording:
     def __init__(self):
         self.codes, self.frames = (), []
         self.styles = []
+        self.factories = {}
+        self.paint = self.answers = None
+        self.inputs = self.function = None
         self.watching, self.helpers = {}, set()
         self.parameters = ()
         self.objects = {}  # Hold fresh objects until the next outermost call.
         self.thread = self.site = self.view = None
         self.events = 0
+
+    def capture(self, function, args, inputs):
+        """Observe one actual call independently of the stack which will consume it."""
+        self.view = dispatch.code(function)
+        self.inputs, self.function = inputs, function
+        if not self.arm((self.view,)):
+            return function(*args), None
+        try:
+            value = function(*args)
+            root = self.frames[0] if self.frames else None
+            if root and root.code is self.view and root.done:
+                return value, Segment(inputs, root.result)
+            return value, None
+        finally:
+            self.stop()
 
     def arm(self, codes):
         """Record these code objects from their next call on. Returns False without sys.monitoring."""
@@ -1096,6 +1154,7 @@ class Recording:
                 monitor.set_local_events(_slot, code, 0)
                 del _active[key]
         self.styles.clear()
+        self.factories.clear()
         self.watching.clear()
         self.helpers.clear()
         self.frames.clear()
@@ -1193,10 +1252,16 @@ class Recording:
                     t.names[extra] = Pack(positional[len(names) - shift:], False)
                 if rest:
                     t.names[rest] = Map({k: v for k, v in keywords.items() if k not in positional_names + keywords_only})
+        if self.inputs is not None and not self.frames and code is self.view:
+            t.function = self.function
+            given.update(zip(names, self.inputs))
         values = frame.f_locals
         for name in names + keywords_only:
             value = values.get(name, MISSING)
             origin = given.get(name)
+            if isinstance(origin, Vector) and type(value) is type(origin.prototype) and origin.value == tuple(value):
+                t.names[name] = origin
+                continue
             if type(origin) is _Partial and origin.value is MISSING:
                 origin.value = value
             if origin is not None and origin.value is MISSING and type(origin) in (Pack, Map):
@@ -1329,7 +1394,7 @@ class Recording:
         """One element of a tuple or one entry of a plain dictionary, by the key this run used."""
         if key is MISSING or base is None:
             return None
-        if type(base) is Pack:
+        if type(base) in (Pack, Vector):
             if type(key) is int and -len(base.parts) <= key < len(base.parts):
                 return base.parts[key]
             return None

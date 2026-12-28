@@ -18,6 +18,15 @@ want to adjust without leaving the result? Keep the
 follow a drawing through branches and loops. It includes an independent
 check of a projected point's derivative and the cost of inspecting a waveform.
 
+- **Change one fill through a shared rule.** The [three-fill experiment](../tests/test_inspect_fill.py)
+  passes three resolved colors to the tuple solver. One target changes
+  and two stay at their initial values. A separate RGB gain on each of
+  `parent` and `delta`, plus an RGB offset, worked for these samples.
+  With only the shared offset, each level adds it again. Moving the
+  outer red channel by 0.03 moves the next two by 0.06 and 0.09.
+  [Inspect](SOURCE_BINDINGS.md#inspecting-a-styled-fill)
+  now gathers the other uses, including later drawings. What should the
+  picker show when the written rule couples two colors inseparably?
 - **Explore the [result slider](DESIGN.md#edit-a-result-through-a-chosen-input).**
   Start with the calculation alone. Which inputs affect the width?
   Where would an edit to each one go? Try several gains and check the

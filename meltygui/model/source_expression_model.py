@@ -122,7 +122,7 @@ class Expression:
         result = self.function(**{k: _Dual(v.value, {k: 1.}) for k, v in self.inputs.items()})
         return result.gradient
 
-    def solve(self, target, optimizer):
+    def solve(self, target, optimizer, *, pins=()):
         start = {ref: ref.value for ref in self._order}
         groups = [(s,) for s in start] if optimizer is Deepest else []
         if len(start) > 1 or not groups:
@@ -134,7 +134,7 @@ class Expression:
             except (ArithmeticError, ValueError):
                 continue
             if values is not None:
-                return values
+                return _pin([(self, target)], pins, values) if pins else values
         raise ValueError(f'Could not reach {target:g} with these inputs')
 
     def _attempt(self, target, values, active, optimizer):
@@ -183,7 +183,7 @@ class Expression:
         return None
 
 
-def _solve_components(rows, optimizer):
+def _solve_components(rows, optimizer, *, pins=()):
     """Solve only connected outputs together. Distinct inputs keep the scalar edit policy."""
     groups = {}
     for field, target in rows:
@@ -226,7 +226,87 @@ def _solve_components(rows, optimizer):
             else:
                 values.update(_fit(group))
         group.clear()
-    return values
+    return _pin(rows, pins, values) if pins and values else values
+
+
+def _pin(rows, pins, solution):
+    """Reduce movement of other results without giving up the requested result.
+
+    Start at the ordinary fit, including its best effort for an unreachable target.
+    Project a pin step onto the remaining free directions, then correct
+    for curvature in the selected results before accepting the step.
+    """
+    import numpy as np
+
+    def inputs(field):
+        return field._order if isinstance(field, Expression) else (field,)
+
+    selected = [field for field, _ in rows if not isinstance(field, _Observed)]
+    variables = dict.fromkeys(ref for field in selected for ref in inputs(field))
+    held = [(field, target) for field, target in pins
+            if any(ref in variables for ref in inputs(field))]
+    # Callers freeze out-of-scope inputs when constructing the pin expressions.
+    for field, _ in held:
+        variables.update(dict.fromkeys(inputs(field)))
+    if not held or len(variables) < 2:
+        return solution
+    refs = tuple(variables)
+    baseline = np.array([solution.get(ref, ref.value) for ref in refs], dtype=float)
+    others, targets = zip(*held, strict=True)
+
+    def evaluate(fields, point, gradient=False):
+        values = dict(zip(refs, point.tolist(), strict=True))
+        if not gradient:
+            return np.array([f._run(values) if isinstance(f, Expression) else values[f] for f in fields])
+        slopes = [f.evaluate(values)[1] if isinstance(f, Expression) else {f: 1.} for f in fields]
+        return np.array([[row.get(ref, 0.) for ref in refs] for row in slopes])
+
+    def correct(point):
+        for _ in range(8):
+            error = evaluate(selected, point) - goal
+            if np.max(np.abs(error)) <= tolerance:
+                return point
+            jac = evaluate(selected, point, True)
+            point = point - np.linalg.lstsq(jac, error, rcond=1e-10)[0]
+        return None
+
+    point = baseline
+    try:
+        goal = evaluate(selected, point)
+        tolerance = 1e-10 * max(1., np.max(np.abs(goal)))
+        error = evaluate(others, point) - targets
+        for _ in range(16):
+            if error @ error <= 1e-20:
+                break
+            jac = evaluate(selected, point, True)
+            _, singular, basis = np.linalg.svd(jac, full_matrices=True)
+            free = basis[np.count_nonzero(singular > singular[0] * 1e-10):].T
+            if not free.size:
+                break
+            other = evaluate(others, point, True)
+            projected = other @ free
+            # A dependent pin can leave roundoff in an otherwise zero projection.
+            if np.linalg.norm(projected) <= np.linalg.norm(other) * 1e-10:
+                break
+            step = free @ np.linalg.lstsq(projected, error, rcond=1e-10)[0]
+            for i in range(10):
+                try:
+                    trial = correct(point - step * (0.5 ** i))
+                    if trial is None or not np.isfinite(trial).all():
+                        continue
+                    residual = evaluate(others, trial) - targets
+                except (ArithmeticError, ValueError):
+                    continue
+                if residual @ residual < error @ error:
+                    point, error = trial, residual
+                    break
+            else:
+                break
+    except (ArithmeticError, ValueError, np.linalg.LinAlgError):
+        pass  # A pin with an undefined slope cannot invalidate the primary fit.
+    if point is baseline:
+        return solution
+    return dict(zip(refs, point.tolist(), strict=True))
 
 
 def _fit(group):

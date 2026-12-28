@@ -6,6 +6,7 @@ import meltygui_imgui as imgui
 
 from meltygui.core.rendering.drawing import Drawing
 from meltygui.core.runtime import dispatch
+from meltygui.core.styling import relative_style as styles
 from meltygui.model.derivatives_model import _callers, _derivatives
 from meltygui.model.inspect_literal_model import inspections
 from meltygui.model.inspect_state_model import annotate, usage_label
@@ -23,6 +24,7 @@ def _parameters(name):
 
 class Inspection:
     held = None  # Existing popup bindings for a move or resize frame.
+    pins = None  # Other outputs of the last completed drawing.
 
     def __init__(self, cache, node, point):
         self.cache, self.node = cache, node
@@ -78,8 +80,12 @@ class Inspection:
     def show(self, name, caller, opening):
         fields = self.held
         if fields is None:
-            fields = _derivatives(caller)
-            self.recording.pause()
+            self.recording.paint = self.drawing.paint
+            try:
+                fields = _derivatives(caller)
+            finally:
+                self.recording.paint = None
+                self.recording.pause()
             annotate(fields)
         wide, tall = imgui.get_io().display_size
         w, h = min(408, wide), min(144, tall)
@@ -98,9 +104,15 @@ class Inspection:
             # Immediate roots emit in surface coordinates, including the title bar.
             x, y = x - self.cache.origin[0], y - self.cache.origin[1]
         x, y = self.cache._fit(self.node, x, y, w, h)
-        _, _, state = _popup(fields, key=(name, self.drawing.ordinal), popup=opening, return_extras=True,
-                             movable=True, resizable=True,
-                             initial={'left': x, 'top': y, 'width': w, 'height': h})
+        before = styles.NOW[0]
+        # Render inspection controls outside the style they are measuring.
+        styles.switch(styles.ROOT)
+        try:
+            _, _, state = _popup(fields, key=(name, self.drawing.ordinal), popup=opening, return_extras=True,
+                                 movable=True, resizable=True,
+                                 initial={'left': x, 'top': y, 'width': w, 'height': h})
+        finally:
+            styles.switch(before)
         return state is not None
 
     def run(self, draw, *args, **kwargs):
@@ -108,6 +120,7 @@ class Inspection:
         picking = self.drawing.target is None
         if picking:
             view = cache.records[self.node][2] if self.node else draw.__gui_definition__[0]
+            self.pins = None
             self.view_code = dispatch.code(view)
             self.exits = 0
         self.remaining = self.exits

@@ -1,7 +1,9 @@
 """Style blocks contribute their own inputs while their caller is still drawing."""
+from types import FunctionType
 from weakref import WeakValueDictionary, ref
 
 from meltygui.core.styling import effect as effects
+from meltygui.model.inspect_literal_model import original
 from meltygui.model.inspect_state_model import _group
 from meltygui.model.origin_model import Pack, Site, _Opaque, _StyleCall, recorded
 from meltygui.model.source_binding_model import (
@@ -21,6 +23,15 @@ from meltygui.model.source_model import Source
 from meltygui.model.tree_model import spell
 
 _anchors = WeakValueDictionary()
+
+
+def observe(inspections):
+    sites = {(rule.__code__.co_filename, rule.__code__.co_firstlineno)
+             for inspection in inspections for _, rule in inspection.drawing.layers
+             if type(rule) is FunctionType}
+    if sites or any(inspection.drawing.layers for inspection in inspections):
+        from meltygui.model.inspect_fill_model import Calls
+        return Calls(tuple(inspections), sites)
 
 
 def entered(block, frame):
@@ -80,8 +91,9 @@ class _Keyword(_ItemRef):
     def __init__(self, call, key, value, definition, anchor):
         self.key, self.original, self.definition = key, value, definition
         self.anchor, self.offset = anchor, call.offset
-        identity = id(call.code)
-        self.code = ref(call.code, lambda _, edits=effects._edits: edits.pop(identity, None))
+        base = original(call.code)
+        identity = id(base)
+        self.code = ref(base, lambda _, edits=effects._edits: edits.pop(identity, None))
         self.sites = anchor.sites if anchor else _first(definition).sites
         self.revision = self.sites.external
 
@@ -134,7 +146,7 @@ def _keyword(call, key, value, anchor, origins):
         return _Observed(value)
     if anchor is not None and anchor.value == 'bare':
         key = ('effect', key)
-    previous = effects._edits.get(id(call.code), {}).get(call.offset, {}).get(key)
+    previous = effects._edits.get(id(original(call.code)), {}).get(call.offset, {}).get(key)
     if previous is not None and previous.current():
         return _runtime(previous, previous.original)
     if key in call.keywords:
@@ -146,6 +158,8 @@ def _keyword(call, key, value, anchor, origins):
             return field
         if not isinstance(field, _Literal) and not (
                 isinstance(field, _Tuple) and field.parts and all(isinstance(part, _Literal) for part in field.parts)):
+            return field
+        if _first(field).preview:
             return field
         value = field.value
     elif anchor is None:
@@ -175,7 +189,7 @@ def _effect(effect, call, origins, bare):
     return fields
 
 
-def _block(block, call, origins):
+def _block(block, call, origins, namespace):
     fields = {}
     values = {**(block.raw[0] if block.raw else {}), **block.values}
     for key, value in values.items():
@@ -192,10 +206,10 @@ def _block(block, call, origins):
                     bare = type(value) is effects.Effect and type(getattr(site, 'value', None)) is effects.Effect
                     target = call if bare else site if isinstance(site, _StyleCall) else None
                     _group(fields, 'effect' if not i else f'effect {i+1}', _effect(item, target, origins, bare))
-        elif key not in block.values and type(value) in _SCALARS:
+        elif key not in block.values and (type(value) in _SCALARS or (key == 'background' and type(value) is tuple)):
             cls = block.source
             try:
-                fields[key] = _ClassRef(cls, (key,), cls, {})
+                fields[key] = _runtime(_ClassRef(cls, (key,), cls, namespace), value)
             except (LookupError, TypeError, ValueError):
                 fields[key] = _Observed(value)
         else:
@@ -205,11 +219,15 @@ def _block(block, call, origins):
 
 def bind_styles(result, trace, origins, dependencies):
     """Keep all the view's blocks for a background pick, only enclosing blocks for a drawing."""
+    offsets = {}
     count = 0
     for owner, block, call in trace.recording.styles:
         if not block.opened and (trace.recording.site is not None or owner is not trace):
             continue
-        entries = _block(block, call, origins)
+        entries = _block(block, call, origins, owner.frame.f_globals)
+        if block.opened and 'background' in entries:
+            before, layer = block.opened[-1]
+            offsets[len(before.layers), layer.id] = entries['background']
         if not entries:
             continue
         count += 1
@@ -224,3 +242,6 @@ def bind_styles(result, trace, origins, dependencies):
                     pending.append(field.value)
                 else:
                     dependencies.follow(field, name)
+    if trace.recording.paint:
+        from meltygui.model.inspect_fill_model import bind_paint
+        bind_paint(result, trace.recording, origins, dependencies, offsets)

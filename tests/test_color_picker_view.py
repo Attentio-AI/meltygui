@@ -239,6 +239,31 @@ def test_the_hdr_selector_is_one_rec2020_square_under_the_band(show):
     assert hue == 0.3 and spot == pytest.approx((0.0, 1.0, 8.0))        # white has no hue: the bar stays
 
 
+def test_signed_hdr_marker_drag_reverses_and_a_new_pick_is_absolute(show):
+    """Any drag sensitivity works if the marker preserves signed values and returns home."""
+    signed = (-.4555468, -1.2918455, .1951091)
+    linear = hdr_color.linear_bt2020_to_srgb(tuple(map(hdr_color.srgb_to_linear, signed)))
+    original = (*map(hdr_color.linear_to_srgb, linear), .6)
+    host = show(picker, original, selector=HDR)
+    room = scale(PEAK)
+    x, y = place(host, HDR, 2 / 3, room, ACROSS, BAND + SQUARE * (1 - signed[2]))
+    for dy in (0, -20, 0):
+        host.frame((x - .5, y + dy), True)
+        host.frame()
+        rgb = color(host)
+        assert rgb[3] == original[3]
+        if dy:
+            wide = hdr_color.linear_srgb_to_bt2020(tuple(map(hdr_color.srgb_to_linear, rgb[:3])))
+            assert wide[0] < 0 and wide[1] < 0 and wide[2] > hdr_color.srgb_to_linear(signed[2])
+        else:
+            assert rgb == pytest.approx(original, abs=1e-6)
+    host.frame(down=False)
+    host.click(*place(host, HDR, 2 / 3, room, ACROSS / 2, BAND + SQUARE / 2))
+    host.frame()
+    wide = hdr_color.linear_srgb_to_bt2020(tuple(map(hdr_color.srgb_to_linear, color(host)[:3])))
+    assert min(wide) > 0
+
+
 @pytest.mark.parametrize('original', [(0.1, 0.6, 0.5), (-.25, 1.8, .5)])
 def test_a_change_of_selector_finds_the_colour_again(show, original):
     host = show(picker, original, selector=HDR)

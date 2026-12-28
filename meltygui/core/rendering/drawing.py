@@ -48,14 +48,17 @@ class Drawing:
     """
     def __init__(self, ui, point, popup, active=None):
         self.ui, self.point, self.popup = ui, point, popup
+        self.begin_paint = getattr(getattr(ui, 'core', None), '_begin_paint', None)
+        self.paint = None
         self.active = active
+        self.layers = ()
         self.target = None
         self.opening = False
 
     def _before(self, code, offset, fn, first):
         if self.site is not None and (offset != self.site or self.visible):
             return sys.monitoring.DISABLE
-        if get_ident() != self.thread:
+        if get_ident() != self.thread or self.start is not None:
             return
         if type(fn) is MethodDescriptorType:
             receiver = first
@@ -63,10 +66,11 @@ class Drawing:
             receiver = fn.__self__
         else:
             return
+        self.called = fn
         if type(receiver) is self.ui.core._DrawList:
             # A repeated draw on the same list in this invocation already has its path.
             if self.site is not None and receiver is self.receiver and self.checked is sys._getframe(1):
-                self.start = self.draw.idx_buffer_size
+                self._begin()
                 return
         elif type(fn) is not BuiltinFunctionType or fn.__module__ != self.ui.core.__name__:
             return
@@ -74,9 +78,14 @@ class Drawing:
             return
         self.receiver = receiver
         self.draw = self.ui.get_window_draw_list()
-        self.start = self.draw.idx_buffer_size
+        self._begin()
         if self.target is None:
             self.item = self.ui.get_item_rect_min(), self.ui.get_item_rect_max()
+
+    def _begin(self):
+        self.start = self.draw.idx_buffer_size
+        if self.site is not None and self.remaining == 0 and self.begin_paint:
+            self.paint_start = self.begin_paint()
 
     @staticmethod
     def _path(frame):
@@ -106,9 +115,13 @@ class Drawing:
         self.opening = False
 
     def _after(self, code, offset, fn, first, caller=None):
-        if self.start is None or get_ident() != self.thread:
+        # A style callback can call a builtin while the binding is still emitting the shape.
+        if self.start is None or get_ident() != self.thread or fn is not self.called:
             return
         start, self.start = self.start, None
+        if self.paint_start:
+            self.paint = self.ui.core._end_paint(self.paint_start)
+            self.paint_start = 0
         draw = self.draw if self.site is not None else self.ui.get_window_draw_list()
         stop = draw.idx_buffer_size
         if stop <= start:
@@ -126,6 +139,10 @@ class Drawing:
         self.counts[site] = ordinal + 1
         key = site, ordinal
         self.spans.append((start, stop, key))
+        if self.begin_paint:
+            from meltygui.core.styling.relative_style import NOW
+            if NOW[0].fills:
+                self.contexts[key] = NOW[0].fills[0]
         self.draw = draw
         # Widget bounds include whitespace, such as the gaps between words.
         item = self.ui.get_item_rect_min(), self.ui.get_item_rect_max()
@@ -139,9 +156,11 @@ class Drawing:
 
     def run(self, body, *args, **kwargs):
         self.start = self.draw = self.widget = None
+        self.paint_start, self.paint = 0, None
         self.site = self.checked = self.receiver = None
         self.remaining = self.target[1] if isinstance(self.target, tuple) else 0
         self.spans, self.counts = [], {}
+        self.contexts = {}
         self.thread = get_ident()
         self.visible = False
         try:
@@ -151,11 +170,15 @@ class Drawing:
                 self.opening = self.target is not None
                 if self.opening:
                     self.ordinal = next(i for i, (_, _, key) in enumerate(self.spans) if key == self.target)
+                    self.layers = self.contexts.get(self.target, ())
             elif not self.visible:
                 self.target = None
             return result
         finally:
-            self.checked = self.receiver = self.draw = self.spans = self.counts = None
+            if self.paint_start:
+                self.ui.core._end_paint(self.paint_start)
+            self.paint = None
+            self.contexts = self.checked = self.receiver = self.called = self.draw = self.spans = self.counts = None
 
     def _return(self, code, offset, value, frame=None):
         # The view has finished painting, but its arguments, locals and callers are still live.

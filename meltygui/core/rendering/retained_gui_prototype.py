@@ -624,8 +624,13 @@ class RetainedGui:
         self.regions.pop(0, None)
         # The font an immediate root's `@style` gives, for the text its body draws.
         self.levels.readers.pop(0, None)
-        styled = (context is not relative_style.ROOT or bool(relative_style.STYLES)) and self.levels.enter(context)
+        observer = None
+        if self._inspections and not dragging:
+            from meltygui.model.inspect_style_model import observe
+            observer = observe(self._inspections.values())
+        styled = False
         try:
+            styled = (context is not relative_style.ROOT or bool(relative_style.STYLES)) and self.levels.enter(context)
             if self._inspections:
                 if dragging:
                     # A pushed edge can resize any caller, including an enclosing inspector.
@@ -656,6 +661,8 @@ class RetainedGui:
                 if dragging and not self._refresh_inspect:
                     self._refresh_inspect = 0 in self._inspections or any(
                         self.executor.ran_since(node, self.since) for node in self._callers)
+            if observer is not None:
+                observer.close()
             if styled:
                 self.levels.leave()
             self.frame_roots = None

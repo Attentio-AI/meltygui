@@ -82,6 +82,7 @@ RULES = weakref.WeakValueDictionary()
 WATCHED = {}
 # The rules that take no weak reference: held for good, so that no other rule gets their address.
 PINNED = {}
+_readers = weakref.WeakKeyDictionary()
 
 
 def written(parent, delta):
@@ -402,6 +403,19 @@ def gone(address):
     rule made may get it: its answers are dropped (meltygui-imgui: `forget_style`)."""
     WATCHED.pop(address, None)
     forget_answers(address)
+
+
+def uses_literal(rule, field):
+    """A cached rule can read its literal in a helper."""
+    for function in field.preview or ():
+        if function is not rule:
+            _readers.setdefault(function, weakref.WeakSet()).add(rule)
+
+
+def literal_edited(function):
+    rule_edited(function)
+    for rule in tuple(_readers.get(function, ())):
+        rule_edited(rule)
 
 
 def rule_edited(rule):
@@ -1634,6 +1648,10 @@ def recorder(base):
                 self.opened = [*self.opened, entered]
             paints = (entered.background is not None or entered.radius is not None
                       or entered.outline is not None or entered.font_color is not None or entered.decoration is not None)
+            if opens and paints and not self.styled and self.node not in self.styles().painted:
+                # A block can start styling midway through the first draw. Give it
+                # the same ground as the next full capture.
+                self.restyle(None, self.styles().backdrop(self.node), self.portal, None)
             if opens and (entered.font_color is not None or entered.decoration is not None):
                 self.styles().record_fills(self.node)
             elif paints or entered.effect is not None:
@@ -1680,9 +1698,13 @@ def recorder(base):
                 self.perimeters = None
 
         def end(self):
-            # (A body that raised ends here, with no `end_view`.)
+            # With a live widget the native end, and therefore the fill comparison,
+            # waits until after end_view. A raised body skips end_view entirely.
+            finished = not self.running
             self.finish()
             base.end(self)
+            if finished and self.moved:
+                self.styles().settle(self)
 
         def end_view(self, end_if_idle):
             ended = base.end_view(self, end_if_idle)
@@ -1690,7 +1712,7 @@ def recorder(base):
             styles = self.styles()
             if self.looks_run is not None or self.node in styles.moving or self.node in styles.glass:
                 styles.moved(self)
-            if self.moved:
+            if ended[3] is not None and self.moved:
                 styles.settle(self)
             if cascades and self.cascaded != self.flowing:
                 # Its containers moved what it laid out, or no longer do: the graph asks this

@@ -24,6 +24,11 @@ band. `headroom=` controls the range above white, normally 32 times white.
 `hardware_max=` and `sdr_white_max=` describe the display in nits.
 Nits are display information. The tuple stores color relative to white.
 
+A negative Rec. 2020 component puts the marker at the visible edge.
+Grabbing that marker keeps the original hue and signed offset. Move
+back to the press point to recover the original. Press elsewhere in
+the field to pick an absolute color.
+
 `SRGB_PLUS` shows the smaller square with the wider gamut beside it.
 `SRGB` restricts the field. `PERCEPTUAL` uses Oklch. The experimental
 `DYNAMIC_PERCEPTUAL` field uses JzCzhz and depends on display brightness.
