@@ -6,21 +6,11 @@ compile and validate cleanly yet still raise when the patched code actually RUNS
 during render — often several frames after the swap, and in a different view than
 the editor. There's no way to catch that at recompile time.
 
-This guard closes the loop:
-
-  • register(...)        — called right after a successful hotswap. Records the
-                           NEW code objects (so a later traceback can be traced
-                           back to this edit) and a `restore` closure that puts
-                           the PREVIOUS good state back.
-  • handle_exception(e)  — called from the render loop's central except block. If
-                           any traceback frame runs through a registered hotswap,
-                           that object is rolled back to its previous state, the
-                           error is recorded (with an editor-relative line), and
-                           True is returned.
-  • get_runtime_error(source)
-                         — the editor reads this for the source it's showing, to
-                           surface the runtime error (red highlight + message).
-                           Cleared optimistically on the next register (re-Run).
+register() stores the new code objects and a restore callback after a swap.
+A caller can pass an exception to handle_exception() to roll back the innermost
+matching swap. get_runtime_error() exposes the recorded error until the next
+registration. The @gui error boundary currently reports errors without invoking
+this guard.
 
 Keying is by id() of the live source object (fn/class/module). Those are
 long-lived (module globals), so id reuse isn't a concern; a swap's new code
@@ -88,13 +78,12 @@ def register(source, restore, code_ids, line_base=0):
 
 
 def get_runtime_error(source):
-    """The last runtime error that rolled `source` back, or None. The editor feeds
-    this into its error highlight."""
+    """Return the last recorded rollback error for `source`, or None."""
     return _errors.get(id(source))
 
 
 def handle_exception(exc):
-    """Render-loop hook. If `exc`'s traceback runs through a hotswapped code
+    """Optional rollback hook. If `exc`'s traceback runs through a hotswapped code
     object, roll that object back to its previous state and record the error.
     Returns True if a rollback happened. Never raises — a guard failure must not
     take down the render loop."""

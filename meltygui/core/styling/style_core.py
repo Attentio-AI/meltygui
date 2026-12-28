@@ -82,15 +82,7 @@ class ImGuiStyleManager:
 
     def make_color_rgb(self, r, g, b, saturation_scale=0.4, alpha=1.0, factor=0.3, value=0.5,
                        requested_tint=None):
-        """
-        Create an ImGui color from RGB values with optional saturation and alpha adjustments.
-        Args:
-            r, g, b: RGB values between 0 and 1
-            saturation_scale: Scale for saturation (default is 1.0)
-            alpha: Alpha value (default is 1.0)
-        Returns:
-            Packed u32 color value
-        """
+        """Mix extended sRGB with the adjusted tint and return an RGBA float tuple."""
 
         def mix(r1, g1, b1, r2, g2, b2, alpha):
             """Mix two colors with alpha blending"""
@@ -138,11 +130,7 @@ class ImGuiStyleManager:
         return (modified_rgb[0], modified_rgb[1], modified_rgb[2], alpha)
 
     def get_tint(self):
-        """
-        Returns the current tint color as an RGB tuple.
-        Returns:
-            Tuple of (r, g, b) values in the range [0.0, 1.0]
-        """
+        """Return the extended-sRGB tint, including negative and above-white channels."""
         return self.current_rgb
 
     def push_tint_fields(self, r, g, b, a=1.0):
@@ -166,11 +154,7 @@ class ImGuiStyleManager:
         self.current_rgb, self.hsv = prev
 
     def set_imgui_tint(self, r, g, b, a=1.0):
-        """
-        Sets a global tint color for ImGui by adjusting all style colors based on a single RGB color.
-        Args:
-            r, g, b: RGB values between 0 and 1
-        """
+        """Blend the extended-sRGB tint with its parent and update the ImGui style colors."""
 
         # A 4-component tint carries an alpha that controls how much of the
         # current (parent) tint bleeds through. a=1.0 -> use the new color

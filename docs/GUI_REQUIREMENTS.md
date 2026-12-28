@@ -175,11 +175,11 @@ contains open questions. A promising prototype alone does not settle them.
   stay independent. A dictionary supplied as live state keeps its
   existing owner. This extends the inspection decision below and
   supersedes identifying a named number by its position and value.
-- **2026-12-27** — Automatic differentiation determines which values
-  appear in the dictionary-like result of inspecting a calculation.
-  Each entry writes back through `Source`. A named input in the caller
-  can be edited by that name. This supersedes the 26 December proposal
-  to return the original expression as the result of inspection.
+- **2026-12-27** — Inspect returns a dictionary-like result. A named
+  input in the caller can be edited by that name. This supersedes the
+  26 December proposal to return the original expression. The later
+  input visibility and runtime state decisions above supersede the
+  initial restrictions to differentiated values and Source-only edits.
 - **2026-12-26** — Asking for a width of 200 changes the input that
   produces `width`. If `width` is 300 and `right = width + 12`, those
   numbers remain 300 and 312 for this call. The next frame evaluates

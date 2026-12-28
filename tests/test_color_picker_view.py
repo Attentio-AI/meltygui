@@ -1,5 +1,5 @@
-"""`draw_color` and `draw_color_picker` (view/common/color_picker_view.py): the sRGB square, the P3 and HDR
-quadrants around it, the hue bar and the chip that opens the picker as a popup.
+"""Exercise the default HDR Rec. 2020 picker, alternate selectors and the chip that opens them.
+The `picker` and `chip` helpers explicitly select SRGB_PLUS for the extended sRGB square.
 
 The app is one picker (or one chip) at (10, 10). The tests drive the real router through the GL
 test host, frame by frame.
@@ -71,7 +71,7 @@ def test_where_a_colour_stands():
     assert hdr_color.extended_from_srgb_extension(hue, spot[0], spot[2], spot[1], spot[3]) == pytest.approx((0.2, 0.4, 0.9))
     assert spot[1] == 0.0 and spot[3] == 1.0                    # inside the square, under the band
     hue, spot = SELECTORS[SRGB_PLUS].locate(hdr_color.p3(1.0, 0.0, 0.0), 0.0)
-    assert spot[1] == pytest.approx(1.0, abs=1e-3)              # the far edge of the P3 quadrant
+    assert spot[1] == pytest.approx(1.0, abs=1e-3)              # This P3 red lands at the edge of the Rec. 2020 extension.
     hue, spot = SELECTORS[SRGB_PLUS].locate(hdr_color.white(8.0), 0.3)
     assert hue == 0.3 and spot[3] == pytest.approx(8.0)         # white has no hue: the bar stays
 

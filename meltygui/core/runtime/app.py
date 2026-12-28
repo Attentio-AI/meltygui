@@ -129,8 +129,7 @@ def boot(app_id=None):
     _state['booted'] = True
     _utf8_output()
     _state['app_id'] = app_id or _default_app_id()
-    # Before anything reads a setting: the user's launch overrides patch the
-    # modules already imported and hook the import of the rest.
+    # Apply existing launch overrides to loaded modules and later imports.
     from meltygui.core.runtime import launch_override
     launch_override.install(_state['app_id'])
     from meltygui.core.runtime.paths import cache_root
@@ -389,10 +388,7 @@ def name_app(app_name):
 
 # --- the decorator ------------------------------------------------------------------
 def _register_editable(file):
-    """Make the project holding `file` editable source (address.add_editable_root):
-    the app's own code loads into the studio's code hosts, so its decorators
-    are input sources (the inputs tab, the header's tint chip, `locate_<param>`)
-    and its files hotswap, exactly like the checkout's."""
+    """Register the app's project for tools such as hotswap and live value capture."""
     if not file:
         return
     from meltygui.code.fileref import add_editable_root
@@ -400,10 +396,7 @@ def _register_editable(file):
 
 
 def _register_projects():
-    """Every folder marked as a project in the shared file-meta store
-    (file_meta.mark_project — machine-wide, so a project marked in the
-    studio or another app counts here) is editable source too, like the
-    app's own tree. The store is a small pickle; read once at init."""
+    """Include additional project roots supplied by the source_folders extension."""
     try:
         from meltygui.core.runtime.extensions import source_folders as project_roots
         from meltygui.code.fileref import add_editable_root
@@ -415,8 +408,8 @@ def _register_projects():
 
 def glfw_window(fn=None, *, name=None, width=1280, height=800, app_id=None, app_name=None, on_close=None,
                 settings=None, **view_kwargs):
-    """Register ``fn`` as an OS window. ``fn()`` draws the window's content
-    each frame; views it draws at root level fill the window.
+    """Register ``fn`` as an OS window. Plain ImGui and immediate roots run
+    on each frame. A retained @gui root reuses its drawing until invalidated.
 
     ``name`` (default: the function's name) is the window's name AND its
     OS title — one per window; ``width`` / ``height`` its initial content size.

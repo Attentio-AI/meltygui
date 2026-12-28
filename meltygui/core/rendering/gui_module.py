@@ -10,7 +10,7 @@ The module is not imported: each view instance runs it, and the .py files
 beside it, in namespaces of its own, so its globals are that instance's state.
 The main file is a module named after its path (`MAIN_NAME`) that reads its own
 `__name__` as '__main__'; a file beside it keeps its plain name. Both are in
-sys.modules for what finds a class by its module (inspect, pickle, CodeDict):
+sys.modules for tools that find a class by its module (inspect, pickle):
 the first instance holds the name. An import of the pre-rename framework
 (`FOREIGN`) is refused: it would start a second runtime in the host's context.
 A top level `name = <value>` is a parameter: a value passed to the call
@@ -1263,7 +1263,7 @@ def load(name, globals=None, locals=None, fromlist=(), level=0):
             code = beside(path)
             module = app.modules[top] = types.ModuleType(top)
             module.__dict__.update({'__file__': path, '__builtins__': SCOPE, APP: app})
-            # What looks a class up by its `__module__` (CodeDict, inspect, dataclasses, and pickle, whose
+            # What looks a class up by its `__module__` (inspect, dataclasses, and pickle, whose
             # files name the module as a standalone run does) finds the module by name: the first
             # instance to load a file of that name holds it until it closes.
             sys.modules.setdefault(top, module)

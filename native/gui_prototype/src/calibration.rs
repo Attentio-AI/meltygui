@@ -21,7 +21,7 @@ unsafe fn device_uuid_function() -> Option<unsafe extern "C" fn(u32, u32, *mut u
     #[cfg(target_os = "macos")]
     let handle = (-2_isize) as *mut c_void; // RTLD_DEFAULT on Darwin.
     #[cfg(not(target_os = "macos"))]
-    let handle = ptr::null_mut(); // RTLD_DEFAULT on the prototype's Linux backend.
+    let handle = ptr::null_mut(); // RTLD_DEFAULT on Linux.
     let address = dlsym(handle, b"glGetUnsignedBytei_vEXT\0".as_ptr().cast());
     if address.is_null() { None } else { Some(std::mem::transmute(address)) }
 }

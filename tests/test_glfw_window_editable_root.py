@@ -1,11 +1,6 @@
-"""A meltygui app OUTSIDE the latent-descent checkout is editable source
-(09-12): `@glfw_window` registers the decorated function's project root
-(address.add_editable_root), so the app's own file loads as editable
-source. Re-running the decorator (what a hotswap of the def does) updates
-the registered root's config in place instead of adding a second window,
-and the root body reads that live config.
-
-Run: venv/bin/python -m pytest tests/test_glfw_window_editable_root.py -q
+"""An external app's window decorator registers its root for project-scoped tools.
+Re-running the decorator on hotswap updates the same window's live configuration.
+Source edits do not require root registration.
 """
 import importlib.util
 import sys
@@ -62,7 +57,7 @@ def _load(path, modname="fake_browser_under_test"):
     return module
 
 
-# ── the gate ──────────────────────────────────────────────────────────────
+# Project membership for is_editable_source
 
 def test_outside_file_is_refused_until_its_root_is_registered(tmp_path, fresh_roots):
     path = _write_app(tmp_path)

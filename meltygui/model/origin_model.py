@@ -1,10 +1,10 @@
 """Record the instructions a selected drawing runs. Each value keeps where it came from.
 
-`Recording.arm(codes)` turns instruction events on for those code objects only and
-`stop()` turns them off. Nothing is recorded outside that span. To follow another
-opcode give it a handler in `_OPS`, or its exact pops and pushes in `_EFFECTS`.
-An unlisted opcode forgets the whole operand stack: the result is fewer origins,
-never a wrong one.
+Recording starts with the code objects passed to `arm` and can follow helpers
+as they run. `stop` releases the recording. For a new opcode, add a handler
+in `_OPS` or describe its pops and pushes in `_EFFECTS` to retain possible
+inputs. An unlisted opcode currently clears the tracked operand stack and
+can lose dependencies.
 """
 import math
 import sys

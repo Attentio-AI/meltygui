@@ -618,8 +618,7 @@ impl TextureCache {
                 }
             }
             self.sampler.cancel_probes();
-            // No hidden eviction that could leave retained packets sampling stale IDs.
-            // This bounded experiment fails explicitly when its budget is exceeded.
+            // Report budget exhaustion. Evicting a live target could leave retained packets sampling stale IDs.
             let used: usize = self
                 .targets
                 .iter()

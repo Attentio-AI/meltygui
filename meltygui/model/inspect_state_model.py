@@ -21,7 +21,7 @@ from meltygui.model.source_binding_model import (
 )
 from meltygui.model.source_expression_model import _Observed
 
-# Only expose framework services as values. Traversing them would rediscover the inspector itself.
+# _context lists Event and Canvas slots. Other service objects currently show a type summary.
 _SERVICES = {'cache', 'event', 'view_events', 'draw_state', 'canvas', 'font_manager', 'style_manager'}
 _LAYOUT = {'width', 'height', 'left', 'top', 'scroll_offset', 'content_offset'}
 _CORE = _LAYOUT | {'unique', 'dlt_count', 'content_width', 'content_height', 'measured_width'}

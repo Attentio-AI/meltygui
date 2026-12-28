@@ -468,10 +468,10 @@ meltygui.inspect_gui(draw_inspect)
 
 ### Live Python callers
 
-A cached control can handle input after its caller has returned. If you
-need the caller’s live arguments or locals in an inspector, ask for
-`cache` in the drawing and call `cache.with_callers()` before the first
-interaction. The controls inside it need no changes.
+Right-click Inspect follows callers automatically. A cached control can
+otherwise handle input after its caller has returned. If your own control
+needs the caller’s live arguments or locals, the enclosing drawing can
+request `cache` and call `cache.with_callers()` before the interaction.
 
 ```python
 @gui(height=None)

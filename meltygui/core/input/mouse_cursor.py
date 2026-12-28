@@ -1,11 +1,14 @@
 """Native mouse-cursor shapes for Melty views (I-beam over text, resize
 arrows over column dividers / window edges / the corner handle, ...).
 
-Two ways a view says which shape the pointer should show:
+For a retained view use ``@gui(cursor=mouse_cursor.HAND)`` or another shape
+below. The innermost cursor declaration wins and a drag holds its starting
+shape until release (core/rendering/gui_imgui_input.py).
 
-* **Subscription-level (preferred).** Pass ``cursor=`` to
-  ``InputHandler.register_hovered``. The
-  shape rides on the hover subscription, so it obeys exactly the z-order and
+The host also supports two lower-level paths.
+
+* **Hover subscriptions.** Pass ``cursor=`` to ``InputHandler.register_hovered``.
+  The shape rides on the hover subscription, so it obeys the z-order and
   blocker rules the events do — a closable window in front drops it, and a
   child's subscription beats its parent's. ``InputHandler.process_frame``
   resolves it topmost-first and it STICKS for the whole of a captured drag:

@@ -233,10 +233,7 @@ class GLTexture:
 
 
 class FBO:
-    """Offscreen render target (color RGBA8 + depth 24). Context manager:
-    `with fb:` binds the FBO and sets the viewport, restoring both on exit —
-    the save/restore dance every render-to-texture pass needs inside an
-    imgui frame."""
+    """Offscreen target. `with fb:` binds it and sets the viewport, restoring both on exit."""
 
     def __init__(self, fbo, color: GLTexture, depth: GLTexture, width, height):
         self.fbo = int(fbo)
@@ -425,8 +422,7 @@ class GLState:
     # ── conveniences ────────────────────────────────────────────────────
 
     def fbo(self, key, width, height):
-        """Offscreen target, re-created on resize. RGBA8 color + 24-bit depth
-        textures, matching the volume renderer's original FBO setup."""
+        """Create or resize a linear RGBA16F color target with 24-bit depth."""
         width, height = max(1, int(width)), max(1, int(height))
 
         def create():

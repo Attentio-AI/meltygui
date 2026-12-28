@@ -897,7 +897,7 @@ def _cuda_render(gl_state, cv, width, height, voxel_state, lut="jet", shade=None
                  lut_texture=None, **cam):
     """Run the CUDA raymarcher over `cv` (CudaVolumeView) at width×height
     and return a display-GPU RGBA16F GLTexture holding the premultiplied
-    LINEAR image (HDR headroom and P3 negatives intact, hdr_color.py) — or
+    linear image (including negative and above-white channels) or
     None (error recorded in voxel_state.cuda_error, any object with that
     attribute, for the caller to show).
     The LUT and output live on the tensor's device. Only the finished image

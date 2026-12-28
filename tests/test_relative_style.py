@@ -1903,8 +1903,7 @@ def test_a_margin_is_a_number_four_sides_or_a_rule():
 
 @pytest.mark.style_internal
 def test_a_margin_rule_may_name_kind_and_depth():
-    """A margin rule written for which elements take it, kept apart for compatibility
-    with the current margin API (docs/GUI_STYLING.md#levels-and-margins)."""
+    """A margin rule can explicitly select a painted kind and nesting depth."""
     style(margin=lambda parent, kind, depth: parent + 4.0 if kind == 'box' and depth < 2 else None)
 
 
@@ -2547,7 +2546,7 @@ def test_negative_margins_keep_wrapped_rows_stable_across_runs(rules, typeface):
         assert not host.step()
 
 
-@pytest.mark.style_internal          # the `kind` argument of a margin rule: stock's compatibility selector
+@pytest.mark.style_internal          # The rule explicitly selects a painted kind.
 @pytest.mark.parametrize('scroll', [False, True])
 @pytest.mark.parametrize('shared', [False, True])
 def test_negative_margin_moves_a_child_into_its_viewport(rules, typeface, scroll, shared, monkeypatch):

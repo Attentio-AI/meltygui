@@ -1,27 +1,15 @@
 """Raymarch CUDA tensors in place on the GPU that owns them.
 
-For a remote GPU or a strided volume, use this path even when the data
-is static. The kernel reads the tensor through its strides, so
+Use this path for remote or strided volumes, including static data.
+The kernel reads supported dtypes directly (cuda_tensor_model.DTYPE_CODES),
+maps neural-flow indices and follows the source strides. Only the finished
+image crosses GPUs. See docs/TENSOR_RENDERING_REQUIREMENTS.md for same-device
+GL interop and unsupported inputs.
 
-  * a slice / axis remap is just a torch VIEW (data_ptr + strides, no copy),
-  * any dtype is decoded in the load (bf16, fp16, ints, bool, f64 — no f32 copy),
-  * neural flow is index math inside the sampler,
-  * a shape change is new kernel args,
-  * the only thing that ever crosses GPUs is the finished 2-D image (a few
-    MB), so the tensor may live on ANY device — a 50 GB H100 tensor renders
-    where it is and ships ~9 MB to the display GPU.
-
-See docs/TENSOR_RENDERING_REQUIREMENTS.md for same-device GL interop
-and the error path when in-place rendering is unavailable.
-
-Mechanics: PyCUDA SourceModule, compiled once per DEVICE (its primary
-context is retained and pushed around the launch only — never around GL
-calls, see core/graphics/cuda_context_core.py), launched on the legacy default
-stream, which orders after torch's default-stream producers without an
-explicit sync. The output image is a torch float16 (H, W, 4) tensor on the
-tensor's device (premultiplied LINEAR RGBA, the same light the GL pass writes
-into the fp16 scene — values above 1 are HDR, negatives are P3); the
-caller moves it to wherever it's displayed.
+PyCUDA compiles kernels per device. Launches use its primary context and the
+legacy default stream, ordered with PyTorch's default stream. The output is a
+premultiplied linear RGBA16F image. Preserve negative channels and values above
+reference white.
 """
 
 import numpy as np
@@ -649,14 +637,12 @@ def march(view, out, lut, *, display_shape, nf=(-1, -1, 0), norm=(0.0, 1.0, 0),
           max_steps=512, density=0.7, threshold=0.3, brightness=1.0,
           contrast=1.0, gamma=1.6, centered=False, shade=None, mip=None,
           floor_map=None, floor_extent=(0.0, 0.0)):
-    """Raymarch `view` (a 3-D torch view (z, y, x) on a CUDA device, ANY
-    strides, ANY supported dtype) into `out` (torch float16 (H, W, 4) on the
-    same device; premultiplied LINEAR RGBA, the GL pass's own output). `lut`
-    is a float32 (n, 3) torch tensor on that device — extended sRGB, so an
-    HDR table's entries past [0, 1] ride through. `display_shape` = (nz, ny, nx) after neural
-    flow; `nf` = (chop_axis, along_axis, chunk) with axes 0=z 1=y 2=x (chop
-    -1 = off); `norm` = (lo, hi, mode); `shade` = a float32 torch tensor of
-    SHADE_N on the same device (shade_params(...)) or None = shading off.
+    """Sample a strided (z, y, x) tensor or CudaBuffer into a float16 (H, W, 4)
+    image on the same GPU. Keep the float32 (n, 3) extended-sRGB lookup table
+    and the optional SHADE_N float32 shading parameters on that GPU too.
+    `display_shape` gives (nz, ny, nx) after neural flow. `nf` holds
+    (chop_axis, along_axis, chunk) with axes 0=z, 1=y, 2=x and chop -1
+    for off. `norm` holds (lo, hi, mode). See shade_params for defaults.
     `mip` = the shading mip from build_mip() (all shading reads sample it —
     pass it whenever shade enables the plane or shading; without it the
     shading taps fall back to the strided source, correct but ~100× the

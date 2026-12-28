@@ -5,8 +5,9 @@
 Every function keeps its identity (its code is swapped, `core/definition_hotswap.py`), every class
 its identity and instances (members patched, `_hotswap_class`), every enum member its identity
 (`_reconcile_enum_members`). A plain data binding keeps its live value unless its source expression
-changed (`_keep_live_attr` against the `__hotswap_attr_src__` baseline). A swap is registered with
-`hotswap_guard`, so a swapped definition that raises at run time can be rolled back.
+changed (`_keep_live_attr` against the `__hotswap_attr_src__` baseline). A swap registers a
+restore callback with `hotswap_guard`. The @gui error boundary currently reports runtime
+errors without calling the rollback hook.
 
 The trigger is the caller's: `core/automation/mcp_hotswap.py` (the MCP `hotswap` tool).
 @gui views compare `func.__code__` and run the new code on their next frame.

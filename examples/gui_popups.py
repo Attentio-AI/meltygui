@@ -1,4 +1,4 @@
-"""Run with .venv/bin/python examples/gui_popups.py after building the native prototype.
+"""Run .venv/bin/python examples/gui_popups.py after desktop setup.
 
 Temporary popups: a view called with `popup=<open event>` (core/input/focus.py).
 Click the swatch for a colour picker, the button for a list. A click elsewhere

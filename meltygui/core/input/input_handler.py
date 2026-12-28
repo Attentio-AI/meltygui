@@ -543,8 +543,8 @@ class InputHandler:
 
         # Suppress competing mouse-button gestures. A left press during
         # right-drag must not start selection, pickup or window movement.
-        # This preserves button level state; it does not select a resize
-        # corner. Plain/double right-drag select bottom-right/top-left:
+        # Keep button state here. The layout or title bar selects the edges
+        # from the press position and whether this is a double drag.
         #  - left pressed while right is held → the left press is a chord:
         #    level state only, nothing dispatched for it, its release silent.
         #  - right pressed while left is held but NOT yet dragging (both

@@ -22,9 +22,8 @@ class NativeCollision:
         self.committed=None
         # The rectangle each root was last allocated by `commit`.
         self.rooted={}
-        # Whether the surface's root is a view (a cached root): it fills the surface (`connect`).
-        # False under an immediate root, whose body places the top-level views itself: one of
-        # those is tied to the surface only along an axis it fills as placed.
+        # A retained root fills its surface. For immediate roots see the current
+        # connection limit in connect() and docs/WINDOW_COLLISION_COLUMNS.md.
         self.hosted=True
 
     def begin(self, adapter):
@@ -103,11 +102,9 @@ class NativeCollision:
         info=geometry.cache.graph.info(node)
         serial,pairs,_=geometry.frames[node]
         if not info['parent'] and not info['portal']:
-            # The hosted root fills the surface below its native title strip. A view an immediate
-            # root placed is tied along an axis only while it fills it as placed (a divider pushed
-            # against its edge then moves the window's). Tied to both edges regardless, several
-            # views side by side could not all hold, and each was resized against the call that
-            # places it, on every frame.
+            # Under an immediate root the solver currently connects only axes the view fills.
+            # A divider can therefore stop early. Tying every view to both edges made adjacent
+            # views fight their caller's placement on every frame.
             for axis,(graph,(n,f),(a,b)) in enumerate(zip(geometry.axes,self.pairs,pairs)):
                 gap=0. if axis==0 else geometry.inset+geometry.cache.graph.rect(node)[1]
                 fills=self.hosted or (abs(graph.position(a)-graph.position(n)-gap)<FILLS

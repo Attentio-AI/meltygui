@@ -1,21 +1,18 @@
-"""Launch overrides: values that replace a symbol's source value at launch,
-kept in the user's config instead of the code.
+"""Compatibility with launch_overrides.json from the earlier settings editor.
 
-A setting like `Toggles.TextEditor.font_size` lives in three places: the
-source file, the live class, and (here) `$XDG_CONFIG_HOME/<app_id>/
-launch_overrides.json`. An override names a module, the path to the value
-inside it and the value as a Python EXPRESSION (the text the source would
-hold), so enum members and calls like `Tint(...)` persist the same way
-literals do:
+Existing entries can still patch live values at boot. Ordinary @gui class
+edits follow the class's persistence policy (docs/APPS.md). Inspect writes
+source-defined settings through Source. Neither path creates entries here.
+
+Each entry stores a module, a path and a Python expression, for example
 
     {"version": 1,
      "overrides": {"meltygui.core.runtime.toggles": [
          {"path": ["Toggles", "SomeInnerClass", "my_int_toggle"],
           "value": "2", "default": "1"}]}}
 
-`default` is the source expression the override replaced, kept so a reader
-can tell that the code's own value has moved since (the override still
-applies: the user's choice wins until they reset it).
+`default` records the replaced expression. A later change to the definition
+does not by itself clear a stored override.
 
 `install(app_id)` runs once at boot. A module that is already imported is
 patched at once; every other overridden module is patched by an import hook
@@ -24,8 +21,8 @@ imported early and a module the app never loads costs nothing. An entry
 that does not resolve is reported and skipped: a bad override never stops a
 launch.
 
-Writes (`set_override` / `clear_override`, the CodeDict LaunchOverride sink)
-only mark the store dirty; `flush()` writes the file (app exit, atexit).
+Explicit `set_override` and `clear_override` calls mark the store dirty.
+`flush()` writes pending changes at checkpoint or exit.
 
 What an override cannot reach: a value the module's own body consumed while
 it ran (a decorator argument, a default argument, a module-level copy).
@@ -91,9 +88,7 @@ def apply_to_module(module):
             print(f"meltygui: launch override {module.__name__}:{'.'.join(map(str, entry['path']))} "
                   f"skipped: {type(error).__name__}: {error}", file=sys.stderr)
     if applied:
-        # The module's live values moved. A CodeDict built in that module's own
-        # body (`settings = CodeDict(TheClass, ...)` beside the class) was filled
-        # a moment before this ran: the same event a hotswap sends refreshes it.
+        # Notify readers that may have seen the module's values before the overrides.
         from meltygui.core.runtime import extensions
         extensions.call('definition_hotswapped', module)
     return applied

@@ -619,11 +619,8 @@ class Toggles:
         # replaced (logical display + magnify at present time) forced every
         # offscreen tile to allocate and repaint at physical resolution and
         # put a resample between tile and screen - slow, and soft at any scale
-        # but 1. Sanitized through glfw_utils.clamp_ui_scale: outside
-        # 0.5..3.0 (or NaN/garbage) is read as 1.0, so a typo can't bake a
-        # 20x font atlas. Changing it re-rasterizes all 18 fonts - a ~0.3s
-        # operation and a ~64->128MB atlas at 1.25 - so it is a setting to
-        # change deliberately, not to animate. 1.0 = the authored look.
+        # but 1. See glfw_utils.clamp_ui_scale for the supported range.
+        # Out-of-range values currently fall back to the authored scale of 1.0.
         scale = 1.00
 
     # [tint=(0.545, 0.451, 0.248)]
@@ -678,14 +675,14 @@ class Toggles:
 
     # [tint=(0.62, 0.36, 0.52)]
     class HDR:
-        # HDR / wide-gamut colour (gl_gui/hdr_color.py). Colour tuples are
+        # HDR and wide-gamut colour (meltygui/hdr_color.py). Colour tuples are
         # EXTENDED sRGB: 1.0 = the panel's SDR reference white, above it is
         # brighter and negatives are outside the sRGB gamut (write them with
         # white(n) / p3(r, g, b)). The GPU works in linear scRGB fp16 and
         # the presentation pass (Melty.post_frame) encodes for the output.
 
         # Ceiling of the HDR byte curve, in multiples of reference white on
-        # P3 primaries: the brightest fully saturated colour a vertex can
+        # Rec. 2020 primaries. This is the brightest saturated colour a vertex can
         # carry (white(64) on a 250-nit desktop is 16 000 nits — headroom
         # for a dimmed desktop, not a target). Raising it spreads the same
         # 255 codes over more octaves (see vertex_octaves). Read live by the
@@ -698,8 +695,7 @@ class Toggles:
         # smooth HDR gradients want more codes, not more octaves.
         # [tint=(0.62, 0.36, 0.52)]
         vertex_octaves = 12.0
-        # Presentation encode of the linear scRGB scene into the 8-bit
-        # swapchain AND the surface's colour tag (wayland_color.py):
+        # Output encoding and matching surface tag (wayland_color.py).
         # "auto" — extended linear where the compositor and the driver allow
         # it, else PQ whenever the compositor offers colour management (the
         # Hyprland HDR session), sRGB otherwise (GNOME); "linear" — the
@@ -735,43 +731,19 @@ class Toggles:
 
     # [tint=(0.36, 0.42, 0.52)]
     class Melty:
-        # Custom client-side titlebar: undecorated OS window so the UI sticks
-        # to the top of the display, with min/max/close drawn to the overlay
-        # drawlist top-right and drag/edge-resize handed to the WM via
-        # _NET_WM_MOVERESIZE (titlebar.py). X11/XWayland only: on native
-        # Wayland this is NOT consulted - with wayland_native_frame (below)
-        # the min/max/close buttons always draw (GLFW's fallback frame has
-        # none of its own) while the OS window KEEPS that frame (its caption
-        # strip + borders are the only move/resize surface there; no GLFW
-        # route to xdg_toplevel.move). Applied live per frame
-        # (glfw.set_window_attrib) and read at boot for the DECORATED hint.
+        # X11 and XWayland only. Replace the window manager's frame with
+        # Melty's title bar. See titlebar.sync_decoration for live changes
+        # and the Wayland settings below for native Wayland windows.
         enhanced_titlebar = False
 
-        # GNOME Wayland only. GNOME offers no server-side decorations, so
-        # GLFW hands its OS window to libdecor, and its GNOME plugin
-        # repaints the whole title bar + frame on the fly for EVERY resize
-        # configure: 38 ms a step at a 4072×2136 window, 59 ms at 7000×2000,
-        # inside glfw.wait_events before render() even starts, and the
-        # configures queue up while the frame runs - the 2s OS-window
-        # resize. On, GLFW skips libdecor (WAYLAND_DISABLE_LIBDECOR init
-        # hint) and draws its own fallback frame: a plain caption strip +
-        # 4 px borders that move/resize through the compositor at <1 ms a
-        # step, with no buttons - titlebar.py draws min/max/close over it. Read
-        # by the FIRST glfw.init() of the day (the launcher process,
-        # glfw_utils.apply_wayland_frame_hint), so a change takes effect on
-        # the next model_server restart, like the cursor size.
+        # Ask GLFW to skip libdecor on Wayland. This avoids the cost of
+        # repainting its frame during resize on GNOME. The hint takes effect
+        # at the first glfw.init() in a process (glfw_utils.apply_wayland_frame_hint).
         wayland_native_frame = True
 
-        # With wayland_native_frame: keep GLFW's fallback frame - a 24 px
-        # caption strip (drag = move) + 4 px borders (drag = resize), sizes
-        # GLFW hardcodes - or drop it and run frameless: the buttons are
-        # titlebar.py's, resizing is the right-drag anywhere in the window
-        # (app-driven glfw.set_window_size, bottom-right corner - Wayland
-        # prefers the top-left; the edge zones ask the compositor:
-        # xdg_toplevel.resize) and MOVING is xdg_toplevel.move from the
-        # drag strip / drag-anywhere (gl_gui/wayland_move.py - Super+drag
-        # semantics, driven by the compositor). Applied live
-        # (sync_decoration).
+        # Show GLFW's fallback frame when libdecor is disabled. Frameless
+        # windows still support compositor moves and edge resizing via
+        # wayland_move.py. Both modes use titlebar._corner for right drags.
         wayland_show_frame = False
 
         # px height of the invisible drag strip along the top edge - a drag

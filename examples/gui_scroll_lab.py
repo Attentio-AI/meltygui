@@ -1,4 +1,4 @@
-"""Run with .venv/bin/python examples/gui_scroll_lab.py after building the native prototype.
+"""Run .venv/bin/python examples/gui_scroll_lab.py after desktop setup.
 
 Wheel over either panel. The right panel nests eight independent viewports.
 Hide/show preserves state; row bodies run only for new tiles and real input.

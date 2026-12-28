@@ -738,7 +738,7 @@ class _Scope:
         return self.items[identity], value
 
     def setting(self, path):
-        """Bind a dotted read only while its original class is still known."""
+        """Resolve a dotted read to its view slot, module, instance or defining class."""
         name, *keys = path.split('.')
         if self.view and name == 'draw_state' and len(keys) == 1:
             key = keys[0]
@@ -1194,7 +1194,9 @@ class _Origins:
 
 
 def _recorded(trace):
-    """Fields of the path Python actually ran: the selected frame's locals, then the caller names they use."""
+    """Combine recorded locals, drawing arguments and conditions with the enclosing views' inputs.
+    Usage metadata describes dependencies separately from the available fields.
+    """
     views = runtime.active(trace.frame)
     origins = _Origins(views)
     fields, placed = {}, set()

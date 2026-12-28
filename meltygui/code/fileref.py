@@ -1,7 +1,7 @@
-"""Which source is the project's: editable roots, project roots, and `Address`, a span of a file.
+"""Project registration for tools such as hotswap, and file spans (`Address`).
 
-    add_editable_root(file)             # the project holding `file` is editable source (app.py, per app)
-    is_editable_source(path)            # inside a registered project tree, not a library
+    add_editable_root(file)             # register the project holding this file
+    is_editable_source(path)            # check the project scope of a tool operation
     project_root_of(file)               # the nearest folder with a project marker (`_PROJECT_MARKERS`)
 """
 
@@ -27,10 +27,9 @@ def editable_roots():
 
 
 def add_editable_root(path) -> Path | None:
-    """Register a project tree as editable source — the directory `path`,
-    or the PROJECT ROOT of a file `path` (see project_root_of). Idempotent;
-    a library install (site-packages, a venv) is never registered. Returns
-    the root registered, or None when refused."""
+    """Register a directory or the project root of a file for project-scoped tools.
+    Return the resolved root, or None for rejected paths such as library installs.
+    """
     from meltygui.model.file_location_model import is_remote
     if is_remote(path):
         return None

@@ -25,9 +25,9 @@ Where things are, and how to change them:
   keyboard are the popup rules of core/input/focus.py.
 - The menu itself, and how an option's arguments are filled: view/common/context_menu_view.py.
 
-An immediate view (`use_cache=False`) has no place in the graph and so no menu, with one exception:
-the root of a window. Its options come last, and the surface declares the menu when no cached view
-under the pointer has one (`ImGuiInput.root`, gui_window_prototype.py).
+Nested immediate views (`use_cache=False`) currently have no graph node for menu lookup.
+The window root has a separate route. Its options come last and the surface declares
+the menu when no cached view under the pointer has one (`ImGuiInput.root`, gui_window_prototype.py).
 """
 from meltygui.core.input.event import RIGHT
 from meltygui.core.rendering.gui_prototype import AFTER, _renderer_name, _window

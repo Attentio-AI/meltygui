@@ -927,7 +927,7 @@ def test_an_edit_from_outside_reaches_every_session_and_moves_their_undo_steps(u
     two.land()
     two.doc.select(source.text.index('def main'))
     assert woken == [2] and two.doc.text == source.text, 'the other session is woken for an edit, not the one that made it'
-    # Someone who is no editor writes the text: a pending save, a `CodeDict`, a reload.
+    # A splice from outside either editor wakes both sessions.
     del woken[:]
     source.splice(0, 0, '# header\n\n')
     assert sorted(woken) == [1, 2]

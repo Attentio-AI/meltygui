@@ -185,9 +185,11 @@ def gui(func=None, *, glfw_window=False, **decoration):
     consume occurrences. Input values never participate. Keys accept str, None,
     signed 128-bit int, or tuples of these. ``state_id="..."`` overrides the
     renderer's module/qualified name to preserve identity through source moves.
-    Declared parameters persist with the state object; ``no_save=("field",)``
-    excludes transient fields. Relative placement, size and scroll are ordinary
-    state parameters; framework context and derived measurements are transient.
+    Supplied data arguments belong to the caller. The view keeps its local
+    edits and constructed values when an argument is omitted. Use
+    ``no_save=("field",)`` to exclude a field from session storage.
+    Placement, size and scroll are state. Framework context and derived
+    measurements are transient.
 
     ``on_scroll=move`` offers vertical wheel movement in pixels to this call
     before layout. Return True to take it or False for ordinary scrolling.

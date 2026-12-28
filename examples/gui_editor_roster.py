@@ -10,10 +10,11 @@ tint of a definition in another file, found through its imports (`import`,
 `from .. import .. as`, a star import) or, for `rain`, which nothing imports,
 by its one definition in the project.
 
-Type in the left editor (change the tint after `class Circle`, rename it):
-the right one follows, nothing is saved. "Next sky tint" gives palette.py
-another tint as an unsaved text, the way a `PendingSave` event does in an
-app: both editors follow. Ctrl+B on a name goes to its definition, on a
+Change the tint after `class Circle` or rename it in the left editor.
+The right one follows. This demo uses in-memory sources to exercise the
+roster. Use `Source(path)` for a file-backed editor. "Next sky tint" pushes
+a palette.py revision into the roster. Both editors follow.
+Ctrl+B on a name goes to its definition, on a
 definition's name to its uses (several: a picker; Enter or a click jumps,
 Escape closes). The editors are given the roster, so the places are the
 project's; one in the other open file moves the caret and the keyboard to

@@ -8,7 +8,7 @@ A `Keyed` is four functions of the value, nothing of the view:
     keys(value)             its keys in order: a list, a tuple or a range (indexed, `len`, `.index`)
     get(value, key)         the item; LookupError or AttributeError when the key is gone
     put(value, key, item)   write an edit into the value; None: its rows are read only
-    count(value)            how many keys it has now, cheap: asked on idle runs to see a change
+    count(value)            current key count for checking the shape when the collection runs
 
 Which one a type gets (`keyed`, resolved once a type; the nearest class wins):
 
@@ -18,8 +18,10 @@ Which one a type gets (`keyed`, resolved once a type; the nearest class wins):
 4. Anything with `keys`, `__getitem__` and `__len__`: a mapping, writable when it has `__setitem__`
    (MappingProxyType, UserDict, ChainMap, os.environ, an h5py group, a sqlite row, a DataFrame).
 
-Not keyed, on purpose: any other object with a `__dict__` (a function, a module and a class have
-one). To draw a class of yours as its attributes: `keyed_as(Mine, keys=ATTRS.keys, get=getattr, put=setattr)`.
+A `__dict__` alone does not select the collection view. Classes and functions have their
+own views. Inspect can expand a plain runtime object through `ATTRS` (inspect_state_model.py).
+To register that behavior for ordinary instances, use
+`keyed_as(Mine, keys=ATTRS.keys, get=getattr, put=setattr)`.
 
 Cost: a dict lookup by type a value. For a dict and a list every function is a C one.
 """

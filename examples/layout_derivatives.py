@@ -1,4 +1,4 @@
-"""Run .venv/bin/python examples/layout_derivatives.py with the experimental binding."""
+"""Run .venv/bin/python examples/layout_derivatives.py to explore the layout recorder."""
 from meltygui_imgui.layout import Recorder
 
 from meltygui import imgui

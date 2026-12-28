@@ -1,4 +1,4 @@
-"""Public prototype decorators: one import, one tag, optional input and return."""
+"""The public @gui and @os_window decorators support optional inputs and returns."""
 import inspect
 
 import pytest

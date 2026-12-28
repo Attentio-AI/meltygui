@@ -22,9 +22,9 @@ Run `.venv/bin/python examples/derivatives_plan.py` to try this on a disposable 
 
 Inside a view, use `draw_any(derivatives())` from `meltygui.rust`. The rows for `scale` and `some_value` edit the same literal. The view keeps those bindings during a drag. Existing Python locals keep their values until the edited code runs.
 
-An omitted scalar argument can be edited at its literal default in the function signature. A supplied argument takes precedence even when it has the same value. An input taken from saved view state has no default to edit through this mapping.
+An omitted scalar argument can be edited at its literal default in the function signature. A supplied argument takes precedence even when it has the same value. When view state overrides a signature literal, `local` edits the view's value and `defaults` edits the shared definition.
 
-The nearest scope keeps the short name. If both the inspected function and its caller `editor_window` use `some_input`, use `source.some_input` for the local and `source["editor_window.some_input"]` for the caller. Only caller names used by the calculation appear.
+The nearest scope keeps the short name. If both the inspected function and its caller `editor_window` use `some_input`, use `source.some_input` for the local and `source["editor_window.some_input"]` for the caller. A plain Python caller contributes names used by the calculation. Enclosing views also expose their inputs under `callers`, including unused parameters.
 
 ### Booleans and strings
 

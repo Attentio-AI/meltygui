@@ -43,8 +43,8 @@ class SplitOverlayRenderer(WindowRenderer):
     # them grayscale; images/tiles are actual textures (Atlas == 0) and get
     # uniform coverage == alpha, which with the same blend func is plain
     # alpha blending. Proven byte-identical for non-glyph UI lists.
-    # Vertex colours are Melty's HDR/P3 packing (gl_gui/hdr_color.py): the
-    # vertex stage decodes the u32 into LINEAR scRGB and alpha, so the
+    # The vertex stage decodes both the sRGB and HDR Rec. 2020 encodings
+    # in meltygui/hdr_color.py into linear scRGB and alpha, so the
     # blend func happens in linear light on the fp16 scene target and a
     # colour above 1.0 (white(4)) or outside sRGB (p3(1, 0, 0)) arrives
     # intact. The two curve uniforms are set per draw (_bind_text_mode).
@@ -164,7 +164,7 @@ class SplitOverlayRenderer(WindowRenderer):
             if mx > -1e6 and my > -1e6:      # -FLT_MAX / (-1, -1) = off-window stays as is
                 io.mouse_pos = (mx - ox, my - oy)
         self._cancel_surface_slide(io)
-        # A compositor move/resize grab (gl_gui/wayland_move.py) swallowed a
+        # A compositor move/resize grab (core/windowing/wayland_move.py) swallowed a
         # button release, so GLFW's level state - what the stock poll above
         # copies into io.mouse_down - stays PRESS until its next real event.
         import meltygui.core.windowing.wayland_move as wayland_move

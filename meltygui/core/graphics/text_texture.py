@@ -167,9 +167,7 @@ class _SavedGL:
 
 
 def _render_draw_data(dd, w, h, gl_state):
-    """Render finalized draw data into a fresh RGBA8 (w, h) texture, exactly
-    like the screen pass: stream the vtx/idx pointers, draw per command. No
-    scissoring — the bake surface IS the clip."""
+    """Render draw commands to a new RGBA16F texture. The bake surface clips the text."""
     saved = _SavedGL()
     fbo = gl.glGenFramebuffers(1)
     tex = gl.glGenTextures(1)
@@ -252,7 +250,7 @@ def _render_draw_data(dd, w, h, gl_state):
 
 
 def bake_text(text, gl_state: GLState, font=None, pad=2):
-    """Rasterize one line of `text` into a fresh RGBA8 GLTexture — white
+    """Rasterize one line of `text` into a fresh RGBA16F GLTexture — white
     glyphs on transparent, `pad` transparent pixels on every side, texture
     v=1 at the TOP of the text. `font` is any shared-atlas handle (e.g.
     Melty.font_mgr.get(Font.JETBRAINS_MONO_30)); None = the atlas default.

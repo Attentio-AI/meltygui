@@ -1,4 +1,6 @@
-"""Run .venv/bin/python examples/inspect_geometry.py and right-click any drawing."""
+"""Standalone ImGui picking demo. Right-click to see this file's frames and read-only locals.
+For editable inputs in an ordinary @gui view, see examples/inspect_mixer.py.
+"""
 from pathlib import Path
 
 import glfw

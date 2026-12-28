@@ -315,7 +315,7 @@ def begin(tree, parent, index, hand, layouts):
     high = span - MINS[axis]
     if high < low:
         if not layout.wraps[axis]:
-            return False                            # no room for two
+            return False                            # Fixed and filling axes currently need room for both minima.
         high = low                                  # a view that wraps grows by the new tile
     along = local(hand)[axis]
     at = min(max(along, low), high)

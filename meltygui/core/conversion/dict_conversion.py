@@ -1,9 +1,8 @@
-"""DictConversion, the base of Melty's state objects.
+"""Session serialization for state objects with public fields.
 
-`@gui` builds one for each view parameter annotated with a DictConversion class, and
-the session (core.runtime.app_session) saves them through load_save_v2. A subclass is
-constructed with no arguments. Its public fields are saved unless marked `@no_save`;
-a field equal to the class default is left out of the file.
+`@gui` can construct an omitted parameter from a zero-argument class without
+this base. Subclass DictConversion to save its public fields through load_save_v2.
+Fields marked `@no_save` or equal to their class default stay out of the file.
 """
 import weakref
 

@@ -487,7 +487,7 @@ class _PicklerOverrides:
         super().__init__(*a, **k)
         # the caller's field-name drops (app_session.EXCLUDED)
         self._excluded = frozenset(excluded) if excluded else ()
-        # Do not import the optional prototype on normal saves.
+        # Saving without a desktop runtime should not load the native extension.
         native = sys.modules.get('meltygui.core.rendering._gui_native')
         self._native_state_type = native.NativeState if native is not None else None
 

@@ -1,33 +1,17 @@
-"""Custom application titlebar (Toggles.Melty.enhanced_titlebar): the platform side.
+"""Window controls and native move and resize gestures.
 
-Removes the server-side decoration so the UI extends to the top of the
-display, lays out the window controls in the top corners (gui_titlebar.py
-paints and hits them) — WHICH of minimize / maximize / close, and on which
-side, follows the desktop's own title-bar button setting (titlebar_buttons.py,
-or Toggles.Melty.titlebar_button_layout) — and hands drag / edge-resize back to the window manager via
-_NET_WM_MOVERESIZE — so snapping, tiling and drag smoothness stay native.
+On X11 and XWayland, Toggles.Melty.enhanced_titlebar replaces the window
+manager's frame. Native moves and edge drags use _NET_WM_MOVERESIZE.
+On Wayland, Melty draws the controls when GLFW runs without libdecor.
+wayland_show_frame selects the fallback frame or a frameless surface.
+wayland_move.py sends move and resize requests to the compositor.
 
-Backend support. X11 (and XWayland): everything above. Native Wayland:
-GLFW has no public route to xdg_toplevel.move()/resize(), so the OS window
-KEEPS a frame there — GLFW's own fallback frame (a caption strip + borders,
-compositor-driven move/resize) once Toggles.Melty.wayland_native_frame has
-switched libdecor off at the first glfw.init (glfw_utils
-.apply_wayland_frame_hint) — or, with Toggles.Melty.wayland_show_frame off
-(the default), no frame at all. This module then contributes the buttons
-(always on Wayland; Toggles.Melty.enhanced_titlebar is an X11 knob), the
-right-drag resize (a cursor-driven drag of the OS window's own frame edges
-through the edge physics, gl_gui/os_frame.py — bottom-right corner, or the
-top-left on a DOUBLE right-drag, the meltygui windows' rule) and, through
-gl_gui/wayland_move.py, the SAME strip / drag-anywhere move and edge resize
-as X11: xdg_toplevel.move / .resize sent straight to the compositor (what
-Super+drag and the caption strip do), the grab then driven by GNOME. With libdecor still on, its own
-title bar carries the window controls (backend_supported is False).
-The app settings cog remains in the content header with OS decorations,
-including on macOS; it does not require the move/resize integration.
+For a right drag, _corner selects each edge from the press position.
+A double right drag selects the left and top edges from anywhere.
+poll_os_window_drag passes the latched edges and increments to os_frame.
 
-Everything here runs on the visualization thread inside the imgui frame
-(gui_titlebar.draw, from surface_frame). The decoration attribute is synced live
-each frame, so flipping the toggle takes effect without a restart.
+gui_titlebar.py draws the buttons in the order set by titlebar_buttons.py.
+The settings cog also works with OS decorations, including on macOS.
 """
 
 import ctypes
@@ -217,8 +201,7 @@ def _move_dragged(handler, events):
             or (handler.is_drag_captured('left_mouse', _STRIP_ID)
                 and handler.press_travel('left_mouse') > _MOVE_THRESHOLD))
 
-# Right-drag resize gesture: {"top_left": bool, "x": last total_dx, "y":
-# last total_dy}, latched on the first dragged frame and dropped on release.
+# The press token, latched edge indices and last drag totals for poll_os_window_drag.
 _rdrag = None
 
 

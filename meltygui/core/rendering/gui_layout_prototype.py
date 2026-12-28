@@ -347,11 +347,11 @@ class GuiGeometry:
         return self.serial
 
     def pinned(self,node,axis):
-        """Whether a window's size along `axis` is not the user's to change: the call or the
-        definition gave it (`fixed_width` / `fixed_height` from RetainedGui.gui: a number of
-        pixels, or None for a window as large as its content). Such an axis is a span whose
-        minimum and maximum are that size (`span`), nothing more: a drag on it pushes or pulls
-        the opposite edge, as at any minimum or maximum (docs/WINDOW_COLLISION_COLUMNS.md)."""
+        """A pixel size on the call pins that axis. A pixel size on the definition
+        sets its initial size. None on either wraps to content. RetainedGui marks
+        fixed and wrapped axes with fixed_width or fixed_height so a drag carries
+        the opposite edge along (see span and docs/WINDOW_COLLISION_COLUMNS.md).
+        """
         return ('fixed_width','fixed_height')[axis] in self.cache.invocations[node][1]
 
     def span(self,node):

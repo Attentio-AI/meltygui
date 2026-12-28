@@ -22,11 +22,8 @@ from meltygui.core.rendering.core_decoration import Core
 # ── Module roots for user code detection ─────────────────
 _MODULE_ROOTS = ["src/lsd/"]
 
-# Sane bounds on the UI scale (Toggles.UIScale). The scale multiplies font
-# atlas sizes, so a stray number from a live edit is an expensive error - a
-# huge factor bakes a giant atlas, a tiny one rasterizes unreadable fonts.
-# A value outside these bounds is treated as an accident, NOT an intent: the
-# guard falls back to 1.0 rather than pinning the UI at an extreme.
+# Current font atlas scale range. clamp_ui_scale uses the authored scale
+# outside this interval. Atlas memory grows with the scaled glyph area.
 UI_SCALE_MIN = 0.5
 UI_SCALE_MAX = 3.0
 
@@ -46,12 +43,7 @@ def apply_opengl_context_hints():
 
 
 def clamp_ui_scale(value) -> float:
-    """Sanitize a candidate ui scale: a float within
-    [UI_SCALE_MIN, UI_SCALE_MAX] passes through; anything crazy — out of
-    bounds, None, 0, NaN, non-numeric — is interpreted as 1.0 (a wild value
-    is a live-edit artifact or typo, and rebuilding the font atlas at 20x
-    would only amplify the accident). The single guard every ui-scale
-    consumer goes through."""
+    """Return the requested scale within the supported range, falling back to 1.0 otherwise."""
     try:
         v = float(value)
     except (TypeError, ValueError):
@@ -91,7 +83,7 @@ def export_desktop_cursor_env():
     """Make GLFW's native cursors the DESKTOP's size and theme.
 
     On Wayland GLFW sizes every cursor it shows — the arrow it pushes on
-    pointer-enter as much as the shapes gl_gui/mouse_cursor.py sets — from
+    pointer-enter as much as the shapes core/input/mouse_cursor.py sets — from
     XCURSOR_SIZE / XCURSOR_THEME, read ONCE by the first glfw.init() in the
     process (wl_init.c loadCursorTheme: 16 px when unset). GNOME Wayland
     sessions export neither, so the studio's cursors came out at the theme

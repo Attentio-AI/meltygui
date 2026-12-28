@@ -48,9 +48,7 @@ CHECKED = ((RED, {}), (GREEN, {}), (TONE, {'level': 0.0}), (KEEP, {}), (SHADE, {
            (PAIR, {'level': 0.25, 'pair': (0.5, 0.75)}), (SUM, {'rgb': (0.1, 0.2, 0.3), 'rgba': (0.3, 0.2, 0.1, 1.0)}),
            (CLOCK, {}), (POINTER, {}), (DIM, {'level': 0.5}), (LIFT, {'level': (0.25, 0.0, 0.125)}), (RING, {}), (SPIN, {}))
 
-# The effects the design is for, as an app writes them: the body, then its values. Written before
-# the system that draws them (2026-12-11: "We should write the effects first"); glass is the one
-# to keep in mind while it is built. To try another, add it here: it is compiled as it stands.
+# Add an effect here as an app would supply it. The compilation check uses the body and values as written.
 LOOKS = {
     'shadow': ('''
         float a = 1.0 - smoothstep(-blur, blur, shape(p - offset));
@@ -76,8 +74,7 @@ LOOKS = {
         return color + vec4(vec3(shine), 0.0);
     ''', dict(light=(-0.5, -0.7, 0.5), bevel=4.0, gloss=12.0)),
 }
-# What a body is given, as GLSL: stand-ins with the names and types of the design, so that a body
-# can be compiled before anything draws it. The real ones are the system's to write.
+# Stand-ins for the GLSL inputs allow an isolated compilation check before drawing.
 GIVEN = '''
 uniform vec2 size; uniform vec2 mouse; uniform float time; uniform sampler2D backdrop;
 in vec2 P; in vec4 Color; out vec4 Out;
@@ -123,7 +120,7 @@ def seam(draw_list):
 
 
 def effect(body, **values):
-    """`meltygui.effect`, looked up as a case runs: the name is not there until it is built."""
+    """Look up the public effect constructor when the case runs."""
     import meltygui
     return meltygui.effect(body, **values)
 
@@ -720,9 +717,9 @@ def test_glow_adds_its_light_around_the_shape_and_none_past_its_reach(stage):
 
 
 def test_glass_shows_what_is_behind_it_blurred_under_its_own_colour(stage):
-    """The use to keep in mind. A panel over the seam: seven parts of what is behind it, blurred,
-    to three of its own colour. (On a window or a popup of its own the first build may not show
-    what is behind it: that is not this case.)"""
+    """The panel mixes seven parts blurred backdrop with three parts of its own colour.
+    Floating windows and popups sample the layers beneath them in the same desktop window.
+    """
     glass = written('glass')
 
     def paint(draw_list):

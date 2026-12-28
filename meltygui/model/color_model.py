@@ -93,7 +93,7 @@ def _wide_marker(s, v, exposure, top_fraction, max_stops):
 
 def _srgb_plus_pick(px, py, square, ext, band, max_stops):
     """Cursor offset from the SQUARE's top-left, in px (negative y = over
-    the exposure band, x past `square` = over the P3 strip) →
+    the exposure band, x past `square` = over the Rec. 2020 extension) →
     (s, x, v, exposure)."""
     if px <= square:
         s, x = max(px / square, 0.0), 0.0
@@ -121,7 +121,7 @@ def _srgb_plus_marker(s, x, v, exposure, square, ext, band, max_stops):
 def _extension_pick(fx, ext_fraction):
     """Cursor x as a fraction of the SQUARE's width (past 1 = over the
     extension, whose width is ext_fraction squares) → (s, x): the classic
-    saturation inside the square, s = 1 and the P3 depth x past the seam."""
+    saturation inside the square, s = 1 and the depth x toward Rec. 2020 past the seam."""
     if fx <= 1.0:
         return max(fx, 0.0), 0.0
     return 1.0, min(max((fx - 1.0) / max(1e-6, ext_fraction), 0.0), 1.0)

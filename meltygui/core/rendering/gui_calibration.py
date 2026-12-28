@@ -1,4 +1,4 @@
-"""Local runtime costs for the retained GL prototype, independent of cache policy.
+"""Local runtime costs for desktop OpenGL replay, independent of cache policy.
 
 Only maintenance() touches the native sampler. Filesystem work runs on a daemon
 worker; immutable snapshots contain no environment or persistence machinery.

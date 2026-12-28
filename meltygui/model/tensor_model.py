@@ -108,14 +108,12 @@ def _resolve_axes(shape, dim_names, x_dim, y_dim, z_dim):
 
 
 def to_display_dtype(t):
-    """Coerce ANY torch tensor into something the raymarcher can sample:
-    a dense, real, float16/float32 tensor. float16/32 pass through untouched
-    (they upload as R16F/R32F with no copy); every other dtype maps to
-    float32 by meaning, not by bit pattern — complex → magnitude, bool →
-    0/1, ints/uints → their values, float64/bfloat16 → narrowed (bfloat16
-    must NOT go to float16: its exponent range overflows). Quantized tensors
-    dequantize, sparse layouts densify. Raises ValueError with a readable
-    reason for anything that can't become a real float volume."""
+    """Convert for a materialized display buffer. Direct CUDA rendering uses _display_view_dtype.
+
+    Dense float16 and float32 pass through. Dequantize and densify as needed,
+    take complex magnitudes and convert other values to float32. Converting
+    bfloat16 to float16 instead could overflow its narrower exponent range.
+    """
     import torch
     if t.is_quantized:
         t = t.dequantize()
@@ -229,8 +227,8 @@ def slice_volume(t, dim_names=(), x_dim=None, y_dim=None, z_dim=None,
                  slices=(), mean_dims=(), sort_dim=-1, normalize=False,
                  nf_on=False, nf_chop=None, nf_along=None, nf_chunk=128,
                  nf_pad=False):
-    """tensor → (depth, height, width) display volume, PURE: every choice
-    arrives as an argument, nothing is stored.
+    """Materialize a contiguous (depth, height, width) volume on the input device.
+    For direct CUDA raymarching use slice_volume_view.
     Unmapped dims pin to their `slices` index (missing entries → 0) or
     average when listed in mean_dims (keepdim, then pinned at 0); a
     DISPLAYED dim in mean_dims keeps its extent with the mean broadcast
@@ -255,13 +253,12 @@ def slice_volume(t, dim_names=(), x_dim=None, y_dim=None, z_dim=None,
 
 
 class CudaVolumeView:
-    """The cuda_march stand-in for the volume GLTexture: NO GL object — the
-    kernel samples `view` (a strided (z, y, x) torch view of the source, on
-    whatever GPU it lives) in place. Carries the same metadata a caller
-    reads off a volume texture (`shape` = DISPLAYED extents after neural
-    flow, source_shape, mapping, clamp_note) plus the kernel's sampling
-    facts: `nf` = (chop_axis, along_axis, chunk) with axes 0=z 1=y 2=x
-    (chop -1 = off) and `norm` = (lo, hi, mode)."""
+    """A strided (z, y, x) tensor or CudaBuffer and its sampling parameters.
+
+    The kernel reads `view` in place. `shape` describes the displayed extents
+    after neural flow. `nf` holds (chop_axis, along_axis, chunk) with axes
+    0=z, 1=y, 2=x and chop -1 for off. `norm` holds (lo, hi, mode).
+    """
 
     __slots__ = ("view", "shape", "nf", "norm", "source_shape", "source_ndim",
                  "mapping", "clamp_note", "_vol_key", "dim_names")
@@ -282,12 +279,14 @@ def slice_volume_view(t, dim_names=(), x_dim=None, y_dim=None, z_dim=None,
                       slices=(), mean_dims=(), sort_dim=-1, normalize=False,
                       nf_on=False, nf_chop=None, nf_along=None, nf_chunk=128,
                       nf_pad=False):
-    """slice_volume for the cuda_march path: the same choices, but the result
-    is a CudaVolumeView over a strided VIEW of the source — no contiguous(),
-    no dtype copy, neural flow as in-kernel index math, normalize as a
-    (lo, hi) pair the kernel applies per sample. Only sort/mean (genuine
-    transforms) and densify/complex materialize anything; those run once
-    per volume key, never per frame."""
+    """Build a strided CudaVolumeView for in-place sampling. The kernel maps
+    neural-flow indices and applies normalization per sample. Sparse, complex
+    and quantized CUDA inputs require explicit conversion by the caller.
+
+    Reuse the view while the data and settings are unchanged. Each call repeats
+    requested sorts, means and normalization reductions. For a shared CudaBuffer,
+    perform those operations in the owning interpreter.
+    """
     vol, mapping, shape, chop, along = _slice_core(
         t, dim_names, x_dim, y_dim, z_dim, slices, mean_dims, sort_dim,
         nf_on, nf_chop, nf_along, materialize=False)

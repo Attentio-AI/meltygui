@@ -46,9 +46,7 @@ from __future__ import annotations
 
 import math
 
-# The pickers a colour can be chosen with (`selector=` of draw_color_picker,
-# view/common/color_picker_view.py): which of the displayable colours the field lays
-# out. Public as meltygui.SRGB, meltygui.SRGB_PLUS and meltygui.HDR.
+# Picker selectors exported by meltygui. Omit selector= for the HDR Rec. 2020 field.
 SRGB = 'srgb'           # the classic sRGB square
 SRGB_PLUS = 'srgb+'     # that square, with Rec. 2020 right of it and HDR above both
 HDR = 'hdr'             # one Rec. 2020 square with HDR above it, the sRGB part outlined
@@ -639,7 +637,7 @@ vec3 melty_pq_encode(vec3 nits) {
 
 
 # ---------------------------------------------------------------------------
-# The wide-gamut picker's colour model (draw_color_picker's "Wide" tab)
+# Colour model of the default HDR field in draw_color_picker
 # ---------------------------------------------------------------------------
 #
 # The picker works in REC. 2020 HSV plus an EXPOSURE: (h, s, v) is the

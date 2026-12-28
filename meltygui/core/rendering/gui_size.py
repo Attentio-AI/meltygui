@@ -5,17 +5,14 @@
 The plain values need no import and mean the same; the names are for a call that
 reads better with them. Resolved in `RetainedGui.gui` (retained_gui_prototype.py).
 """
-# Any very large number: from the view's left / top edge to its parent's right / bottom one.
-# Also what a view is given when neither the call nor its definition gives a size.
-# Lever: `FILL_FROM`, the smallest number that fills. No view is that large (the largest is 8192
-# px), so a size computed that high by mistake fills as well.
+# The default is to fill the remaining room on this axis. FILL_FROM is
+# the smallest finite request treated as fill, even for a computed size.
 FILL = 1e8
 FILL_FROM = 1e6
 # As large as the view's content: what moved ImGui's cursor (widgets, dummies, child views).
 WRAP = None
 
-# A wrapped height where nothing bounds it (a scroll view's content, a parent that wraps too):
-# the body is given this much to lay out in, the tallest a view can be.
+# Layout height offered to a wrapping body when its parent supplies no bound.
 UNBOUNDED = 8192.
 
 

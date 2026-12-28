@@ -1,7 +1,8 @@
-"""Right-click a bar and drag its gain. Compare Through callers with Independent.
+"""Manual caller retention for a custom control. For automatic Inspect see inspect_mixer.py.
 
-meters() opts in with cache.with_callers(live). Set a breakpoint in edited()
-to see the real stack as draw_float returns on Python 3.12 or newer.
+Right-click a bar and drag its gain. Compare Through callers with Independent.
+meters() toggles cache.with_callers(live) for this demo's floating controls. Break in
+edited() to see the stack as draw_float returns on Python 3.12 or newer.
 """
 import sys
 

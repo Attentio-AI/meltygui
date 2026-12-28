@@ -132,7 +132,7 @@ class Surface:
         self.name, self.body = name, body
         self.tint = tint
         self.on_close = on_close      # asked when an OS close lands; False keeps the window
-        self._gui_prototype = None   # opt-in @gui state, owned by this GL surface
+        self._gui_prototype = None   # This surface owns its desktop @gui runtime.
         self.state = state
         self.settings = None          # app_settings.AppSettings of a @glfw_window(settings=...) root: the chrome's cog
         if state is not None and state.size is not None:

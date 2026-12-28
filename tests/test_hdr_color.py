@@ -334,7 +334,7 @@ def test_aa_feather_keeps_its_colour(gl_context):
 def test_oklab_round_trip_and_box_chroma():
     """Oklab is the space HDR colour scales are authored in: white is L = 1,
     16 x white is cbrt(16), extended (P3) values round-trip, and the max
-    chroma inside the P3 box pinches to 0 at black and at the peak."""
+    chroma in the default Rec. 2020 gamut falls to 0 at black and at the peak."""
     import math
     from meltygui.hdr_color import linear_to_oklab
     from meltygui.hdr_color import oklab_to_linear

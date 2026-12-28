@@ -84,8 +84,7 @@ PINNED = {}
 
 
 def written(parent, delta):
-    """The rule that draws a thing as its code wrote it: the `background` of a styled view that
-    was given none."""
+    """Preserve the incoming background difference relative to this layer's resolved parent."""
     return parent + delta
 
 
@@ -1504,7 +1503,7 @@ def recorder(base):
                     self.layers((), (), ())
                 else:
                     self.layers(on=False)
-                # A run is styled at all when it has a rule: `written` draws as written, and the layers fold.
+                # Give the run a rule so the active layers apply, preserving the incoming delta.
                 self.restyle(written if styled else None, tint, self.portal, None)
             # The margin: its own, of what `fold` makes of the layers and the view around it.
             spaces = context.spaces

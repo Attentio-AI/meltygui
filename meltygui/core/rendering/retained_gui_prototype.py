@@ -82,7 +82,7 @@ INFINITE = float('inf')
 # of view it is, its other arguments, its identity. They are also the ones that do not run a
 # body by themselves. A parameter belongs here when the state holds it and `_settle` writes it.
 PLACED = ('left', 'top', 'width', 'height', 'scroll_offset', 'content_offset')
-SIZED = ('left', 'top', 'width', 'height')      # of those, the ones a caller leaves to the view with None
+SIZED = ('left', 'top', 'width', 'height')      # None selects flow for positions and wrap for sizes
 NOTHING = {}
 # Lever: the size of a filling view that has no parent to fill: a floating window or popup, a root
 # without a host. (FILL and WRAP, what a size can be besides pixels: gui_size.py.)

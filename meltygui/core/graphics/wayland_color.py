@@ -1,28 +1,14 @@
-"""wp_color_management_v1 for the studio's Wayland surface.
+"""Describe the window's pixels to the compositor through wp_color_management_v1.
 
-Tags the GLFW window's wl_surface with an IMAGE DESCRIPTION so the
-compositor knows what the pixels mean. Without a tag the surface is plain
-sRGB and the compositor maps 1.0 to its SDR reference white; with a PQ tag
-the presentation pass (scene_target.present, Toggles.HDR.output = "pq")
-encodes the linear scRGB scene as BT.2020 + ST 2084 and colours above
-white(1) / outside sRGB reach the panel.
+`resolved_output()` chooses the requested mode. Auto prefers extended linear
+on sRGB primaries when the compositor accepts that description and the backend
+can present a half-float buffer. Otherwise auto requests BT.2020 PQ when the
+colour manager is available and leaves the surface untagged for sRGB elsewhere.
 
-Marshalled by hand over libwayland-client's public API exactly like
-wayland_move.py (whose ctypes mirrors and helpers this reuses): the
-interfaces are built as `wl_interface` structs from the protocol tables
-below, opcodes are the message indices, a second wl_registry on GLFW's
-connection binds `wp_color_manager_v1`. A compositor without the global
-(GNOME, an SDR Hyprland session) leaves `available()` False and the studio
-stays an untagged sRGB window.
-
-Flow (`sync(window)` once per frame from Melty.post_frame; "auto", the
-default, resolves to "pq" whenever the manager is bound — resolved_output):
-    Toggles.HDR.output "pq"   → create_parametric_creator → set_primaries_named
-                                 (bt2020) + set_tf_named (st2084_pq) +
-                                 set_luminances (desktop min, desktop max, reference) → create →
-                                 ready → get_surface → set_image_description
-    Toggles.HDR.output "srgb" → unset_image_description
-The next commit (GLFW's swap) applies it. Hotswap-safe module state.
+`sync()` sets or removes the surface description. The next surface commit
+applies the change. See scene_target.present for the matching output encoding.
+The protocol tables below bind the colour manager on GLFW's Wayland connection
+using the libwayland helpers in wayland_move.py.
 
 REFERENCE WHITE follows the desktop: `attach` also takes a
 wp_color_management_surface_feedback_v1 and `query_preferred` reads the
@@ -637,8 +623,7 @@ def sync(window=None) -> str | None:
 
 
 def resolved_output() -> str:
-    """Toggles.HDR.output with "auto" resolved: PQ when the compositor offers
-    colour management, sRGB otherwise."""
+    """In auto mode prefer extended linear, then managed PQ, then untagged sRGB."""
     from meltygui.core.runtime.toggles import Toggles
     mode = Toggles.HDR.output
     if mode in ("auto", "linear") and available() and linear_possible():

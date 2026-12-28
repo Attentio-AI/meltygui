@@ -10,9 +10,9 @@
 - An enum's view is its own file (enum_view.py), a colour's (color_picker_view.py) and a
   class's (class_view.py) too.
 
-Each view fills the box it is given (`width`, `height`) and asks its `event` for its own input
-(core/input/event.py), so a value nobody touches is drawn once and never runs again. An edit
-returns a value of the input's own type.
+Each view fills its box and subscribes to input through `event` (core/input/event.py).
+Idle views reuse their drawing. Input, changes to values or layout, and other invalidations
+can wake a view. An edit returns a value of the input's own type.
 
 The pointer is a view's only where it has a gesture of its own (`event.reach`): the chip of a
 boolean, the field of a number or a text that can be edited. Everywhere else, and over every value

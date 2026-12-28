@@ -126,10 +126,10 @@ Let the person steer the edit through the inputs Melty can reach.
 
 ### Inspect a drawing while it runs
 
-Try [Live callers](../examples/live_callers.py). Right-click either bar,
-drag its gain, then switch to **Independent** and drag again. The
-[drawing opts in](GUI_VIEW_GUIDE.md#live-python-callers) for the controls
-it contains.
+Try the [mixer](../examples/inspect_mixer.py). Right-click either bar
+and drag its gain. Inspect follows the drawing's callers automatically.
+[Live callers](../examples/live_callers.py) demonstrates the separate
+[manual request](GUI_VIEW_GUIDE.md#live-python-callers) for custom controls.
 
 Imagine right-clicking the lower of two identical bars. The author wrote
 ordinary Python. Both gains are 0.5, so both widths are 100.

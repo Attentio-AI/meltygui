@@ -25,11 +25,12 @@ def _resolve_line_axes(shape, dim_names, x_dim, line_dim):
 
 def slice_lines(t, dim_names=(), x_dim=None, line_dim=None, slices=(),
                 mean_dims=(), normalize=False, materialize=True):
-    """tensor → (lines, samples) 2-D display matrix, PURE (every choice is an
-    argument, nothing stored). Unmapped dims pin to their `slices` index
-    (missing → 0) or average when in mean_dims; `normalize` min-max scales
-    EACH LINE to [0, 1] (compare shapes, not magnitudes). Stays on t's
-    device. Returns (lines2d, (x_dim, line_dim|None), shape)."""
+    """Return (lines2d, (x_dim, line_dim or None), shape) on the source device.
+    Pin unmapped dimensions at their slice index (default 0) or average them
+    when requested. The materialized path can normalize each line to [0, 1].
+    For direct CUDA rendering pass materialize=False and request normalization
+    in cuda_line_core.render so it can read the original strides and dtype.
+    """
     import torch
     from meltygui.model.tensor_model import _display_view_dtype
     t = (to_display_dtype if materialize else _display_view_dtype)(t.detach())

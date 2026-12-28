@@ -1,24 +1,10 @@
-"""Where is the studio's window on the screen? — the GNOME extension's feed.
+"""Window positions and monitor work areas in compositor logical pixels.
 
-A Wayland client never learns its own screen position. The GNOME Shell
-extension shipped in gl_gui/gnome_extension (installed by
-installation_helper.py) publishes every window's frame rect and the
-monitors' work areas on the session bus, org.latentdescent.WindowGeometry.
-This module is the studio's reader: one background thread owns a
-GDBusConnection through libgio (ctypes — the venv has no D-Bus library),
-subscribes to the extension's signals for OUR pid (Watch), and keeps the
-latest frame rect + work area in _STATE for the render thread to read
-(`frame_rect()`, `workarea()`). The OS-edge physics (gl_gui/os_frame.py)
-is the consumer: with the position known, the screen edges are honest
-collision walls for the studio's own window edges.
-
-Coordinates are the compositor's LOGICAL pixels. The frame rect is the xdg
-window geometry — the studio sets that to its content rect (titlebar
-.sync_window_geometry), so `frame_rect()` is the content's screen rect.
-
-Unavailable (no extension, X11, no bus): `available()` is False and every
-reader returns None; the thread retries the subscription every
-RETRY_SECONDS. Nothing here ever blocks the render thread.
+The GNOME Shell extension in meltygui/gnome_extension publishes frame
+rectangles and work areas on org.latentdescent.WindowGeometry. A worker
+subscribes for our process and retries failed subscriptions after
+RETRY_SECONDS. The render thread reads cached snapshots through frame_rect()
+and workarea() for the collision boundaries in core/windowing/os_frame.py.
 
 Hyprland backend (`backend() == "hyprland"`, picked when
 HYPRLAND_INSTANCE_SIGNATURE names a live socket): no extension at all —
@@ -27,18 +13,13 @@ one `hyprctl` speaks) answers `j/clients` / `j/monitors` in ~0.03 ms with
 every window's pid, class, position and size, so the same thread POLLS it
 at Toggles.Melty.hyprland_feed_poll_hz (its event socket has no per-pixel
 move / resize event for floating windows: `movewindow` there is a
-workspace move). Two semantic differences from GNOME, both handled here:
-Hyprland renders the WHOLE surface at `at` and ignores the xdg window
-geometry (Renderer.cpp offsets popups only), so `at`/`size` are the
-SURFACE rect and `frame_rect(inset=…)` shrinks it by the shadow margin to
-get the content; and it ignores a toplevel's buffer offset, so a
-client-side move goes through `hypr_set_box` / `hypr_move_window` over
-the same socket (titlebar.apply_pending_surface_size) instead of
-wayland_move.set_surface_offset. The 0.56 Lua config manager parses
-`dispatch` as Lua (`hl.dsp.window.move{…}`; the classic text is a syntax
-error) — `hypr_config_is_lua` probes which, and `hypr_set_box` folds the
-resize + move into one `eval` anchored at the top-left, since Hyprland's
-floating resize is centred.
+workspace move).
+
+Check hypr_honors_geometry() before interpreting the reported rectangle.
+When xdg window geometry is honored it describes the content. Otherwise
+the surface includes the shadow margin and frame_rect(inset=…) removes it.
+Hyprland moves the window through its socket. See hypr_config_is_lua()
+and hypr_set_box() for combining resize and move in one request.
 """
 import ctypes
 import json

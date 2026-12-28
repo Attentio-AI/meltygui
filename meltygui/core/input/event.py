@@ -20,10 +20,9 @@ How to read it:
   attributes: where the pointer was and what was held when the buttons and the hover last
   spoke.
 
-Asking is subscribing. There is no list of events to keep beside the body: the first time a body
-asks `event.right_mouse_clicked()` the view is routed the right button, and from then on it runs
-when that button does something over it. What a body never asks about never runs it. So ask at
-the top of the body, before any early return, and a view that takes no `event` costs nothing.
+Asking subscribes the view to input. For example, `event.right_mouse_clicked()` subscribes
+to the right button. Ask before an early return so the router knows which events to deliver.
+Inspect, changes to inputs and explicit invalidations can also wake a view.
 
 Asking about a button is also what takes that button from the window: a left drag moves the
 window unless the view under the pointer asked about the left button there (`reach` narrows
