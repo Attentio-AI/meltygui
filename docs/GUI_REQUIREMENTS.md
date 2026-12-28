@@ -97,6 +97,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-28** — Right-clicking `print` in `draw_editor` should show
+  the purple picker for the syntax color that drew it. Inspect should
+  find the setting through the ordinary Python drawing code, without
+  the editor naming an inspection target. This extends the 27 December
+  path and tuple decisions to the [selected palette entry](INSPECT_EDITOR.md#from-print-to-purple).
 - **2026-12-28** — An unresolved step in a drawing makes only its
   possible inputs uncertain. A confirmed use of the same input takes
   precedence. On empty space, show which inputs the view read this run.

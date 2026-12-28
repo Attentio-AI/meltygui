@@ -2,6 +2,49 @@
 
 27 December 2026. This experiment follows the [recorder comparison](INSPECT_RECORDER_DESIGN.md). Four Astra agents and four Fable agents investigated editor inputs, framework reuse and picking. Two further prototypes combine their findings. MeltyGUI subsequently integrated the `settings` variant with an additional standalone check for class replacement across helper calls. The global, literal and picking experiments remain separate.
 
+## From print to purple
+
+28 December 2026. The purple picker works in this experiment. The running editor still loses the color.
+
+Right-click the `p` in `print("hello")`. The useful row is `colors["builtin"]`, a purple swatch that opens the existing picker at `#8583CF`. Right-click the string on the same line and the row should be `colors["string"]`, in green. Both draws come from the same line in [`paint`](../meltygui/view/common/editor_view.py).
+
+```python
+dl.add_text(cx(column), ty, colors.get(kind, PLAIN), piece)
+```
+
+### Where Inspect loses the color
+
+[Hit testing](../meltygui/core/rendering/drawing.py) already selects the right invocation of `add_text`. In the live trace, `piece` was `"print"`, `kind` was `"builtin"` and `colors` was the actual [`COLORS` dictionary](../meltygui/editor/python.py). The third argument, `col`, was `_Opaque`. That explains why `kind` showed **Unknown** even though its value was right.
+
+In the [recorder](../meltygui/model/origin_model.py), `colors[kind]` goes through `_subscript` and `Recording.entry`, which retain the owner and key. Python implements `dict.get` in C. There is no Python body to record, and `_load_attr` and `_invoke` have no rule for this lookup. The result loses its connection to the selected tuple before Inspect builds the rows.
+
+Treat the lookup like a branch. Keep the key as a dependency and the selected entry as the edit destination. For a plain dictionary, use the same entry logic as a subscript. On a confirmed miss, follow the default. On a hit, Python still evaluates `PLAIN`, but it contributes no color. Distinguish a missing key from an unresolved lookup. Keep uncertain calls opaque when inspecting them could run user code again, including custom key comparisons.
+
+### What worked
+
+A temporary recorder change recovered the live entry without changing `draw_editor`. [`_Origins.drawn`](../meltygui/model/derivatives_model.py) and [`_ItemRef`](../meltygui/model/source_binding_model.py) already knew how to bind the tuple. Both the key and the entry affected `col`. [`draw_any`](../meltygui/view/common/inspect_view.py) supplied the picker automatically.
+
+- With two keys pointing at the very same tuple, changing the picker replaced only `builtin`. With that key removed, Inspect found `PLAIN`. The displayed program stayed unchanged.
+- The color was the 38th row in the small test window. Putting the selected call’s arguments first in the [default presentation](../meltygui/model/inspect_state_model.py) brought the chip into view. This can use the bound fields directly, leaving the other inputs available.
+- A second cached editor stayed purple after the first turned green. It sees the same dictionary, but reads it through a global. Calling [`cache.associate(colors)`](../meltygui/core/rendering/retained_gui_prototype.py) once per block paint let the existing `cache.invalidate` on write wake both editors. A [`LiveDict`](APPS.md#share-a-computed-result) also worked with lookup tracing. I would start with the block association. It keeps the plain dictionary and avoids tracking every token read.
+- The owner is the live dictionary. `_hex('#8583cf')` ran at import time. Writing a permanent edit to that expression would need a separate Source binding and a representation for colors outside the hex range.
+
+### Keeping a drag fast
+
+On a warm 24-line block, forcing a redraw with the prototype inspecting `print` on line 1, 10 or 23 took 17.9, 34.8 or 56.9 ms respectively. The recorder saw 6,857, 14,822 and 26,327 instruction events. On line 10, 30.1 ms passed before binding the fields even began. The current recorder without the lookup took 34.7 ms on the same line.
+
+I tried reusing [the binding that survives a popup resize](../meltygui/core/rendering/gui_inspection.py) during a drag of that direct color. Each pass moved the pointer through 19 positions and produced 19 different colors.
+
+| Line 10 picker drag | Median frame | Recorder events per frame |
+| --- | ---: | ---: |
+| Trace every frame | 37.3 ms | 14,822 |
+| Hold the binding | 3.2 ms | 0 |
+| Resume tracing | 37.4 ms | 14,822 |
+
+The next step is to keep a direct edit attached to its owner during the gesture and refresh the trace on release. A replaced palette, a changed key or a vanished drawing must invalidate the edit. The experiment held a stable target. It leaves the initial trace cost and changing targets open.
+
+Measured in the hidden GLFW/OpenGL host on Linux, CPython 3.12.3 and an RTX 4090. The block contained 24 lines of `print(len("hello"), v + i)` with a different integer literal for each `i`. Forced redraws used five warmups and 21 samples. Drag passes used three warmups each. These are CPU frame times in the test host, excluding buffer swap.
+
 ## Why Toggles disappears
 
 A direct setting read loses its owner before differentiation starts. On the baseline, the following drawing exposes only `end = 64`.
