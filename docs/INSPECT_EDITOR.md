@@ -27,7 +27,12 @@ A temporary recorder change recovered the live entry without changing `draw_edit
 - With two keys pointing at the very same tuple, changing the picker replaced only `builtin`. With that key removed, Inspect found `PLAIN`. The displayed program stayed unchanged.
 - The color was the 38th row in the small test window. Putting the selected call’s arguments first in the [default presentation](../meltygui/model/inspect_state_model.py) brought the chip into view. This can use the bound fields directly, leaving the other inputs available.
 - A second cached editor stayed purple after the first turned green. It sees the same dictionary, but reads it through a global. Calling [`cache.associate(colors)`](../meltygui/core/rendering/retained_gui_prototype.py) once per block paint let the existing `cache.invalidate` on write wake both editors. A [`LiveDict`](APPS.md#share-a-computed-result) also worked with lookup tracing. I would start with the block association. It keeps the plain dictionary and avoids tracking every token read.
-- The owner is the live dictionary. `_hex('#8583cf')` ran at import time. Writing a permanent edit to that expression would need a separate Source binding and a representation for colors outside the hex range.
+
+### Where the palette edit belongs
+
+28 December 2026. Inspect follows the drawing to the live dictionary and key. The owner decides how to persist the edit. This supersedes the suggestion that Inspect should trace arbitrary initialization code back through `_hex`.
+
+I tried the palette as a dictionary field on a class in a disposable module. Both [save modes](APPS.md#where-state-lives) restored the edited color on the next import. With `@save` the Python file stayed unchanged. With `@save(to_code=True)`, the [checkpoint writer](../meltygui/core/runtime/app_save.py) replaced just `_hex('#8583cf')` with `(1.5, -0.25, 0.75, 0.4)`. That preserved every channel, the comment and the other entries. This works with the current class decorator. The palette in the editor is still a module dictionary.
 
 ### Keeping a drag fast
 
