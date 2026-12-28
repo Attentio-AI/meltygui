@@ -50,7 +50,7 @@ def test_rust_stub_declares_each_view_as_called():
     stubs = load()
     declared = {node.name: node.args for node in ast.parse(Path(meltygui.rust.__file__).with_suffix('.pyi').read_text()).body
                 if isinstance(node, ast.FunctionDef)}
-    assert set(declared) == set(meltygui.rust.VIEWS) | {'draw_any'}
+    assert set(declared) == set(meltygui.rust.VIEWS) | {'draw_any', 'draw_any_nested'}
     for name, arguments in declared.items():
         own = [parameter for parameter in inspect.signature(inspect.unwrap(getattr(meltygui.rust, name))).parameters.values()
                if parameter.kind is not parameter.VAR_KEYWORD and parameter.name not in stubs.INJECTED

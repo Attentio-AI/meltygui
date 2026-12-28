@@ -7,6 +7,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
+- **2026-12-28** — Use `with` for [tab pages](GUI_VIEW_GUIDE.md#tabs),
+  as for panes. Reuse the tab strip directly. A nested `@gui` just to
+  remember the selection adds render work. This extends the December 17
+  selection decision and supersedes the extra wrapper view for pages.
+
 - **2026-12-28** — Consolidate the Hub experiments in MeltyGUI.
   Use [Hub](HUB.md) as the entry point for live chats, projects and
   computers. Show recorded code changes inline as Source objects.
@@ -414,6 +419,11 @@ contains open questions. A promising prototype alone does not settle them.
   2026-12-09.
 
 ## Color and styling
+
+- **2026-12-28** — Offer `draw_any_nested` alongside `draw_any` so a left
+  margin can follow each open collection. Keep the existing single
+  layout in `draw_any`. This extends the measured layout decision below
+  without changing the spacing of ordinary wrappers.
 
 - **2026-12-28** — Move a run of content once per margin layer. An
   explicitly positioned child shares its parent's local coordinates.

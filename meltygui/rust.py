@@ -14,6 +14,7 @@ import importlib
 # name -> the module that defines it
 CORE = {
     'draw_any': 'meltygui.core.rendering.gui_any',
+    'draw_any_nested': 'meltygui.view.common.any_nested_view',
     'is_default_for': 'meltygui.core.rendering.gui_any',
     'Shaped': 'meltygui.core.rendering.shaped',
     'Keyed': 'meltygui.core.rendering.keyed',

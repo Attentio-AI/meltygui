@@ -385,6 +385,10 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     """Draw and edit a dict, or any value that is read by keys (core/rendering/keyed.py). `expand` is
     how many levels are open before the user opens or closes any; `editable=False` shows the values
     read only."""
+    return _collection(input_value, tree, expand, editable, width, height, scroll_offset, event, cache)
+
+
+def _collection(input_value, tree, expand, editable, width, height, scroll_offset, event, cache, scopes=None):
     # Asked on every run: a scroll then runs this view, which declares the rows that came into sight.
     scrolled = event.scrolled()
     rows = tree.rows
@@ -405,7 +409,8 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     # A row, the value in it (a view of its own, at its own font) and a branch's chevron.
     # Keys are drawn here. The field and chevron get the same offset
     # from their view calls. Only the distance between rows changes.
-    left, above, _, below_row = perimeter()
+    left, above, _, below_row = perimeter() if scopes is None else scopes.sides
+    column, leading, edge = split, above, width
     body = _pitch(rows.top.deepest)
     line = max(1., body + above + below_row)
     tall = body - 2. * GAP
@@ -423,7 +428,12 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
     save_flips = len(rows.flipped) != len(tree.flipped)
     # The dicts that began above the first row in view; one whose row is in view is boxed at that row.
     for row, node in rows.above(first):
-        box(draw_list, (node.depth - 1) * INDENT, row * line - top, width, (row + 1 + node.rows) * line - top)
+        if scopes is None:
+            near = (node.depth - 1) * INDENT
+        else:
+            scopes.enter(node)
+            near, edge = scopes.start, scopes.end
+        box(draw_list, near, row * line - top, edge, (row + 1 + node.rows) * line - top)
     at = 0
     while at < len(shown):
         (row, node, index), value = shown[at], items[at]
@@ -434,7 +444,17 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
         view = default_for(value, key)
         inner = branch_keys(value, view)
         label, name = str(key)[:LABEL], named(node.name, key)
-        y, x = row * line + above - top, PAD + node.depth * INDENT
+        if scopes is None:
+            start = near = node.depth * INDENT
+        else:
+            # Placed controls already get the current margin. Add only the enclosing insets.
+            scopes.leave_to(node.depth)
+            left, above, right, _ = scopes.sides
+            start = scopes.start
+            near, edge = start + left, scopes.end - right
+            split = start + column
+            wide = max(edge - near - column - BAR - PAD, 1.)
+        y, x = row * line + above - top, PAD + start
         usage = usage_label(node.value, key)
         label_right = split + left - PAD
         if usage:
@@ -454,10 +474,9 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
                 save_flips = True
                 shown = rows.window(first, count)
                 items = [node.item(node.keys[index]) for _, node, index in shown]
-            # Its box, around its own row and its open rows, which are painted after it. To inset
-            # the boxes, change the left and right here and in the loop above.
-            below = node.open[index].rows if index in node.open else 0
-            box(draw_list, node.depth * INDENT, y - above, width, y - above + (1 + below) * line)
+            child = node.open.get(index)
+            below = child.rows if child is not None else 0
+            box(draw_list, near, y - above, edge, y - above + (1 + below) * line)
             if usage:
                 draw_list.add_text(label_right + PAD, y + text_y, status, usage)
             draw_list.push_clip_rect(0., y, x + left + wide_key, y + body, True)
@@ -465,6 +484,8 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             draw_list.pop_clip_rect()
             held = inner.count(value)
             draw_list.add_text(split + left + PAD, y + text_y, table.dim, f'{held} item{"s" * (held != 1)}')
+            if scopes is not None and below and at < len(shown):
+                scopes.enter(child)
             continue
         # A leaf's key, painted here in view coordinates: the body runs for every scroll.
         text_y = (body - imgui.core._box_text('', node.depth + 1).y) * .5
@@ -536,12 +557,14 @@ def draw_collection(input_value: object, tree: Tree = None, expand=1, editable=T
             else:
                 node.put(key, value)
             changed = True
+    if scopes is not None:
+        scopes.leave_to(0)
     if save_flips:
         tree.flipped = sorted(rows.flipped, key=repr)
     last = max(rows.count - 1, 0) * line
     extent = body + max(0., below_row)
     end(None, name='end', left=0., top=last, width=1., height=extent)
-    reach = last + above + extent - height
+    reach = last + leading + extent - height
     if reach > 0:
         # The scroll thumb: where the rows in view are among all of them.
         size = max(height * height / (reach + height), 24.)
