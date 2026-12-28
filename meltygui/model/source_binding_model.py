@@ -3,6 +3,7 @@ import math
 from bisect import bisect_left
 from collections.abc import Mapping
 from functools import lru_cache
+from inspect import getattr_static
 from types import CodeType
 from weakref import WeakSet, WeakValueDictionary
 
@@ -376,7 +377,7 @@ class _Tuple:
 
 
 class _Member:
-    """One component of a tuple stored at a mutable dictionary entry."""
+    """One component of a tuple stored on a live owner."""
 
     def __init__(self, entry, indices):
         self.entry, self.indices = entry, indices
@@ -426,14 +427,59 @@ class _ItemRef:
             return value
         return _number(value)
 
+    def put(self, value):
+        self.owner[self.keys[-1]] = value
+
     def write(self, value):
-        self.owner[self.keys[-1]] = self.original = value
+        self.put(value)
+        self.original = value
         from meltygui.core.rendering.gui_prototype import _window
         window = _window.get()
         if window is not None:
             window.cache.invalidate(self.root)
             if self.owner is not self.root:
                 window.cache.invalidate(self.owner)
+
+
+class _ClassRef(_ItemRef):
+    """An ordinary class assignment. Like draw_class, edit the class used for lookup, even for inherited fields."""
+
+    def __init__(self, root, keys, owner):
+        from meltygui.core.rendering.gui_readers import Readers
+        from meltygui.view.common.class_view import fields
+
+        if type(owner) is not type or fields(owner) is None or any(k.startswith('_') for k in keys):
+            raise ValueError('Expected a public class field')
+        self.root, self.keys, self.owner = root, keys, owner
+        self.readers = Readers()
+        self.readers.note()
+        self.original = self.read()
+        if type(self.original) not in (int, float, tuple):
+            raise ValueError('Expected a numeric class field')
+
+    @staticmethod
+    def resolve(root, keys):
+        owner = root
+        for name in keys[:-1]:
+            if type(owner) is not type:
+                raise ValueError('The class changed')
+            owner = getattr_static(owner, name, None)
+        return owner
+
+    def read(self):
+        if self.resolve(self.root, self.keys) is not self.owner:
+            raise ValueError('The class changed')
+        return getattr_static(self.owner, self.keys[-1], None)
+
+    @property
+    def value(self):
+        if self.read() is not self.original:
+            raise ValueError('The class field changed')
+        return self.original
+
+    def put(self, value):
+        setattr(self.owner, self.keys[-1], value)
+        self.readers.wake()
 
 
 def _write(values):

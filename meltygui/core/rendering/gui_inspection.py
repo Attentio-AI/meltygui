@@ -28,6 +28,10 @@ class Inspection:
         fields = _derivatives(caller)
         wide, tall = imgui.get_io().display_size
         w = min(408, wide)
+        if opening and fields:
+            from meltygui.view.common.dict_view import ARROW, PAD, SPLIT
+            label = max(imgui.core._box_text(key).x for key in fields)
+            w = min(wide, max(w, (label + ARROW + 2 * PAD) / SPLIT))
         h = min(tall, max(144, (len(fields) + 1) * imgui.get_frame_height_with_spacing()))
         x, y = self.drawing.point
         if not self.node:
@@ -37,12 +41,16 @@ class Inspection:
         _, _, state = _popup(fields, key=(name, self.drawing.ordinal), popup=opening, return_extras=True,
                              movable=True, resizable=True,
                              initial={'left': x, 'top': y, 'width': w, 'height': h})
+        self.recording.pause(caller)
         return state is not None
 
     def run(self, draw, *args, **kwargs):
         cache = self.cache
         picking = self.drawing.target is None
-        result = self.drawing.run(draw, *args, **kwargs)
+        try:
+            result = self.drawing.run(draw, *args, **kwargs)
+        finally:
+            self.recording.resume()
         if picking and self.drawing.target is None:
             # The router already hit this view. Its own bounds sit behind every drawing in it.
             view = cache.records[self.node][2] if self.node else draw.__gui_definition__[0]
@@ -55,7 +63,9 @@ class Inspection:
             codes = [target] if isinstance(target, CodeType) else [code for code, _ in target[0][1]]
             if not isinstance(target, CodeType):
                 self.recording.site = target[0][1][0]
-            self.recording.arm([*codes, *_callers(sys._getframe(1), codes[-1])])
+            # The straight-line caller plan can stop at a branch. Retained ancestors are known.
+            parents = (dispatch.code(cache.records[node][2]) for node in cache.stack if node)
+            self.recording.arm([*codes, *_callers(sys._getframe(1), codes[-1]), *parents])
         if self.drawing.opening:
             if self.node:
                 cache.wake_next(self.node)

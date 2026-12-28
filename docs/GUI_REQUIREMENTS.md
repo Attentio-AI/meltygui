@@ -92,6 +92,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-27** — Inspect follows numeric settings on ordinary classes,
+  including a setting passed directly to a drawing or through a cached
+  editor color table. Edit the live class under its existing save policy.
+  If an intervening call could have replaced the owner, standalone
+  `derivatives()` leaves the earlier read out. This extends the named
+  input decision below and supersedes treating class fields as fixed
+  operands.
 - **2026-12-27** — Follow the path that ran when a drawing opens Inspect.
   Keep the source of a value through branches, reassignment and sorting.
   Independent loop iterations can keep their inputs until needed. This

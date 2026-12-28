@@ -8,12 +8,19 @@ never a wrong one.
 """
 import math
 import sys
+from _collections import _tuplegetter
 from dis import Bytecode
 from functools import lru_cache
 from inspect import getattr_static
 from operator import itemgetter
 from threading import get_ident
-from types import BuiltinFunctionType, FunctionType, MethodType, ModuleType
+from types import (
+    BuiltinFunctionType,
+    FunctionType,
+    MemberDescriptorType,
+    MethodType,
+    ModuleType,
+)
 
 from meltygui.core.runtime import dispatch
 
@@ -74,13 +81,46 @@ class Map(Origin):
         self.parts = parts
 
 
+def _namedtuple(cls):
+    return type(cls) is type and cls.__bases__ == (tuple,) and type(vars(cls).get('_fields')) is tuple
+
+
+class _Tail(Pack):
+    """Known trailing items of (*unknown, item). Resolve indices on the real tuple."""
+    __slots__ = ()
+
+
+class _Record(Map):
+    """The arguments of a namedtuple constructor, before a reader projects a field."""
+    __slots__ = ('cls',)
+
+    def __init__(self, cls, args, kwargs):
+        super().__init__(dict(zip(cls._fields, args)) | kwargs)
+        self.cls = cls
+
+    def field(self, name):
+        part = self.parts.get(name)
+        getter = vars(self.cls).get(name)
+        if part is None or type(getter) is not _tuplegetter or type(self.value) is not self.cls:
+            return None
+        value = getter.__get__(self.value)
+        if type(part) is _Tail and type(value) is tuple and len(value) >= len(part.parts):
+            part = Pack((None,) * (len(value) - len(part.parts)) + part.parts, False)
+        if type(part) is Pack and type(value) is tuple and len(value) == len(part.parts):
+            result = Pack([p if p is not None and p.value is v else None for p, v in zip(part.parts, value)], False)
+            result.value = value
+            return result
+        return part if part.value is value or type(part) is Calc and _same(part.value, value) else None
+
+
 class Live(Origin):
-    """A value this recording did not compute: a constant, or an entry of a plain dictionary."""
-    __slots__ = ('bound', 'indices', 'keys', 'owner', 'root', 'scratch')
+    """A value this recording did not compute: a constant, dictionary entry or class field."""
+    __slots__ = ('bound', 'indices', 'keys', 'original', 'owner', 'root', 'scratch')
 
     def __init__(self, value):
         Origin.__init__(self, value)
         self.root, self.keys, self.owner, self.indices, self.bound = None, (), None, (), False
+        self.original = None  # The whole class field, even after indexing a tuple.
         self.scratch = False   # a dictionary Python built for this call: an edit to it would be lost
 
 
@@ -207,17 +247,52 @@ def _load_global(self, t, inst):
     t.stack.append(None if value is MISSING else Live(value))
 
 
+def _attribute(obj, name):
+    """Read plain namespaces only. Even inspecting a custom metaclass can run its __getattribute__."""
+    kind = type(obj)
+    if type(kind) is not type or (kind is not type and issubclass(kind, type)):
+        return MISSING
+    value = getattr_static(obj, name, MISSING)
+    if type(value) is MemberDescriptorType and getattr_static(kind, '__getattribute__') is object.__getattribute__:
+        # A plain slot can hold a recorded table in a different drawing helper.
+        try:
+            held = value.__get__(obj)
+        except (AttributeError, TypeError):
+            return MISSING
+        return held if _namedtuple(type(held)) else MISSING
+    if type(value) is type:
+        return value if kind in (type, ModuleType) else MISSING
+    if value is MISSING or type(value) in (int, float, tuple, FunctionType, BuiltinFunctionType):
+        return value
+    if type(type(value)) is not type or getattr_static(type(value), '__get__', MISSING) is not MISSING:
+        return MISSING
+    return value
+
+
 def _load_attr(self, t, inst):
     base = t.pop()
-    found = MISSING
-    if isinstance(base, Live) and base.value is not MISSING:
-        # Module, class and instance dictionaries only. A property or __getattr__ never runs.
-        found = getattr_static(base.value, inst.argval, MISSING)
-        if hasattr(type(found), '__get__') and type(found) not in (FunctionType, BuiltinFunctionType):
-            found = MISSING
+    found = _attribute(base.value, inst.argval) if isinstance(base, Live) and base.value is not MISSING else MISSING
     origin = None if found is MISSING else Live(found)
-    if origin is not None and type(found) is FunctionType:
+    if type(base) is _Record:
+        origin = base.field(inst.argval)
+    elif _namedtuple(type(found)):
+        key = id(base.value), inst.argval
+        kept = self.objects.get(key)
+        if kept and kept[0] is base.value and kept[1].value is found:
+            origin = kept[1]
+        else:
+            origin = self.live(found)
+            if type(origin) is Live:
+                origin.root, origin.keys = base, key
+    elif type(found) is FunctionType:
         origin.bound = not isinstance(base.value, (ModuleType, type))
+    elif type(found) in (type, int, float, tuple) and type(base.value) is type:
+        # Preserve the class path through aliases. The last receiver owns the edit.
+        if type(base.owner) is type:
+            origin.root, origin.keys = base.root, (*base.keys, inst.argval)
+        else:
+            origin.root, origin.keys = base, (inst.argval,)
+        origin.owner, origin.original = base.value, found
     elif inst.argval == 'append' and isinstance(base, Live) and type(base.value) is list:
         origin = Live(base.value)   # list.append: the stored object is read back after the call
         origin.bound = None
@@ -278,6 +353,33 @@ def _build_const_key_map(self, t, inst):
     t.stack.append(Map(dict(zip(names, values))) if whole else None)
 
 
+def _map_add(self, t, inst):
+    value, key = t.pop(), _constant_key(t.pop())
+    if len(t.stack) >= inst.arg and type(target := t.stack[-inst.arg]) is Map:
+        if key is MISSING:
+            target.parts.clear()
+        else:
+            target.parts[key] = value
+
+
+def _starred(self, t, inst):
+    last = t.pop()
+    t.pop()
+    t.stack.append(_Tail((last,), False))
+
+
+def _call_ex(self, t, inst):
+    # Python emits a keyword dictionary for calls with many arguments.
+    kw = t.pop() if inst.arg & 1 else None
+    args, callee = t.pop(), t.pop()
+    t.pop()
+    if (isinstance(callee, Live) and _namedtuple(callee.value) and type(args) is Pack
+            and type(kw) is Map):
+        t.stack.append(_Record(callee.value, args.parts, kw.parts))
+    else:
+        t.stack.append(None)
+
+
 def _subscript(self, t, inst):
     index, base = t.pop(), t.pop()
     t.stack.append(self.entry(base, _constant_key(index)))
@@ -330,6 +432,15 @@ def _call(self, t, inst, kw=None):
     t.call = inst.offset, callee, args[:split], dict(zip(kw, args[split:]))
     if isinstance(callee, Live) and callee.bound is None and len(args) == 1 and type(args[0]) in (Calc, Pack):
         t.pending.append(('item', callee.value, -1, args[0]))
+    function = callee.value if isinstance(callee, Live) else None
+    if _namedtuple(function):
+        t.stack.append(_Record(function, *t.call[2:]))
+        return
+    if type(function) is FunctionType:
+        code = function.__code__
+        factory = code.co_names and _namedtuple(function.__globals__.get(code.co_names[0]))
+        if factory or (not code.co_names and any(type(arg) is Calc for arg in args)):
+            self.arm((code,))
     t.stack.append(None if kw else self.pure(t, callee, args))
 
 
@@ -361,6 +472,7 @@ _OPS = {
     'BINARY_SUBSCR': _subscript, 'STORE_SUBSCR': _store_subscript, 'UNPACK_SEQUENCE': _unpack,
     'COPY': _copy, 'SWAP': _swap, 'KW_NAMES': _kw_names, 'CALL': _call, 'CALL_KW': _call_kw,
     'FOR_ITER': _for_iter, 'RETURN_VALUE': _return_value, 'RETURN_CONST': _return_const,
+    'MAP_ADD': _map_add, 'CALL_FUNCTION_EX': _call_ex,
 }
 # Exact (pops, pushes) of opcodes that carry no origin. A callable takes the argument.
 _EFFECTS = {
@@ -371,15 +483,33 @@ _EFFECTS = {
     'CONTAINS_OP': (2, 1), 'POP_JUMP_IF_TRUE': (1, 0), 'POP_JUMP_IF_FALSE': (1, 0), 'POP_JUMP_IF_NONE': (1, 0),
     'POP_JUMP_IF_NOT_NONE': (1, 0), 'BINARY_SLICE': (3, 1), 'STORE_SLICE': (4, 0), 'DELETE_SUBSCR': (2, 0),
     'STORE_ATTR': (2, 0), 'DELETE_ATTR': (1, 0), 'STORE_GLOBAL': (1, 0), 'LIST_APPEND': (1, 0), 'SET_ADD': (1, 0),
-    'MAP_ADD': (2, 0), 'LIST_EXTEND': (1, 0), 'SET_UPDATE': (1, 0), 'DICT_UPDATE': (1, 0), 'DICT_MERGE': (1, 0),
+    'LIST_EXTEND': (1, 0), 'SET_UPDATE': (1, 0), 'DICT_UPDATE': (1, 0), 'DICT_MERGE': (1, 0),
     'LIST_TO_TUPLE': (1, 1), 'CALL_INTRINSIC_1': (1, 1), 'CALL_INTRINSIC_2': (2, 1), 'BEFORE_WITH': (1, 2),
     'LOAD_BUILD_CLASS': (0, 1), 'FORMAT_SIMPLE': (1, 1), 'CONVERT_VALUE': (1, 1), 'FORMAT_WITH_SPEC': (2, 1),
     'BUILD_LIST': lambda n: (n, 1), 'BUILD_SET': lambda n: (n, 1), 'BUILD_STRING': lambda n: (n, 1),
     'BUILD_SLICE': lambda n: (n, 1), 'FORMAT_VALUE': lambda flags: (2 if flags & 4 else 1, 1),
-    'UNPACK_EX': lambda n: (1, (n & 0xff) + (n >> 8) + 1), 'CALL_FUNCTION_EX': lambda flags: (3 + (flags & 1), 1),
+    'UNPACK_EX': lambda n: (1, (n & 0xff) + (n >> 8) + 1),
     'MAKE_FUNCTION': (lambda flags: (1 + flags.bit_count(), 1)) if sys.version_info < (3, 13) else (1, 1),
     'SET_FUNCTION_ATTRIBUTE': (2, 1),
 }
+
+
+def _cache(self, t, inst):
+    cached, fresh = t.pop(), t.pop()
+    if type(fresh) is _Record and isinstance(cached, Live) and type(cached.value) is fresh.cls:
+        t.pending.append(('cache', inst.argval, cached, fresh))
+
+
+def _cache_guard(rows):
+    # if fresh != obj.attr: obj.attr = fresh
+    if len(rows) != 8:
+        return False
+    a, b, read, compare, jump, source, owner, write = rows
+    return (compare.argval == '!=' and jump.opname == 'POP_JUMP_IF_FALSE'
+            and read.opname == 'LOAD_ATTR' and write.opname == 'STORE_ATTR' and read.argval == write.argval
+            and a.opname == source.opname == 'LOAD_FAST' and a.argval == source.argval
+            and b.opname == owner.opname and b.opname in ('LOAD_FAST', 'LOAD_DEREF', 'LOAD_GLOBAL')
+            and b.argval == owner.argval and jump.argval > write.offset)
 
 
 @lru_cache(maxsize=256)
@@ -395,6 +525,15 @@ def _table(code):
             if callable(handler):
                 handler = handler(inst.arg)
         table[inst.offset] = handler, inst, following.offset if following else -1
+    for i, inst in enumerate(rows):
+        if inst.opname == 'COMPARE_OP' and _cache_guard(rows[i-3:i+5]):
+            jump = rows[i+1]
+            table[inst.offset] = (0, 0), inst, jump.offset
+            table[jump.offset] = _cache, jump, rows[i+2].offset
+        elif inst.argrepr == 'INTRINSIC_LIST_TO_TUPLE' and rows[i-1].opname == 'LIST_APPEND':
+            append = rows[i-1]
+            table[append.offset] = _starred, append, inst.offset
+            table[inst.offset] = (0, 0), inst, rows[i+1].offset
     handlers = frozenset(entry.target for entry in code_.exception_entries)
     if sys.version_info[:2] == (3, 12) and not handlers:
         _install_loops(table)
@@ -439,7 +578,7 @@ def _row(body):
         body, tail = body[:cut], body[cut:]
         if not _drawing(tail):
             return
-        draw = tail[-2][1].offset
+        draw = tail[:-1]
     assigned = set(variables)
     if not _independent(body, assigned) or item and item[0] in assigned:
         return
@@ -510,7 +649,7 @@ class _Loop:
             target = self.item[0]
             if type(self.t.local(target)) is not dict or type(self.names.get(target)) is Map:
                 return False
-        elif self.t.code is not self.t.recording.site[0] or self.draw != self.t.recording.site[1]:
+        elif self.t.code is not self.t.recording.site[0] or self.draw[-1][1].offset != self.t.recording.site[1]:
             return False
         return all(type(v) in _NUMBER or type(v) is BuiltinFunctionType and v in MATH
                    for v in self.globals.values())
@@ -552,6 +691,11 @@ class _Loop:
             if self.copy and self.last is not MISSING:
                 dest, src = self.copy
                 row.names[dest] = row.names[src] if leaving else self.expand(self.last).names[src]
+            if not leaving and self.draw:
+                # Only the picked row needs the inputs passed directly to the drawing.
+                for _, inst, _ in self.draw:
+                    t.recording.instruction(row, inst.offset)
+                t.call = row.call
             t.names.update(row.names)
             t.values = None
             self.shown = True
@@ -612,7 +756,7 @@ class Recording:
     def __init__(self):
         self.codes, self.frames = [], []
         self.objects = {}  # Hold fresh objects until the next outermost call.
-        self.thread = self.site = None
+        self.thread = self.site = self.paused = None
         self.events = 0
 
     def arm(self, codes):
@@ -639,6 +783,20 @@ class Recording:
                 monitor.set_local_events(_slot, code, monitor.events.INSTRUCTION)
         return True
 
+    def pause(self, frame):
+        """After the pick, the rest of a long painter no longer contributes to this inspection."""
+        code = frame.f_code
+        if (self.site and self.site[0] is code and self.frames and self.frames[-1].frame is frame
+                and not self.frames[-1].loop and _active.get(id(code)) == [self]):
+            self.frames.pop()
+            self.paused = code
+            sys.monitoring.set_local_events(_slot, code, 0)
+
+    def resume(self):
+        if self.paused is not None:
+            sys.monitoring.set_local_events(_slot, self.paused, sys.monitoring.events.INSTRUCTION)
+            self.paused = None
+
     def stop(self):
         global _slot
         if _slot is None:
@@ -651,6 +809,7 @@ class Recording:
                 monitor.set_local_events(_slot, code, 0)
                 del _active[id(code)]
         self.codes.clear()
+        self.paused = None
         self.frames.clear()
         self.objects.clear()
         if not _active:
@@ -771,13 +930,21 @@ class Recording:
                 for item, part in zip(value, origin.parts):
                     if part is not None:
                         self.note(item, part)
-        elif type(origin) is Map and type(value) is dict and value.keys() == origin.parts.keys():
+        elif ((type(origin) is _Record and type(value) is origin.cls)
+              or (type(origin) is Map and type(value) is dict and value.keys() == origin.parts.keys())):
             origin.value = value
             self.objects[id(value)] = value, origin
 
     def settle(self, t, offset):
         for kind, *rest in t.pending:
-            if kind == 'iter':
+            if kind == 'cache':
+                target, cached, fresh = rest
+                if offset == target and cached.root is not None:
+                    # Only this slot would receive a changed result. Other aliases keep the old object.
+                    kept = _Record(fresh.cls, (), fresh.parts)
+                    kept.value = cached.value
+                    self.objects[cached.keys] = cached.root.value, kept
+            elif kind == 'iter':
                 if offset == rest[0]:
                     t.stack.append(None)
                 else:
@@ -810,7 +977,7 @@ class Recording:
                 origin.name = name
             t.labels[id(origin)] = name
             kind = type(origin)
-            if kind is Map or (kind is Pack and origin.fresh) or (kind is Calc and type(origin.value) is float):
+            if kind in (Map, _Record) or (kind is Pack and origin.fresh) or (kind is Calc and type(origin.value) is float):
                 t.fresh[name] = origin
 
     def entry(self, base, key):
@@ -841,6 +1008,7 @@ class Recording:
             found = self.live(owner[key])
             if type(found) is Live and type(owner) is tuple and base.owner is not None:
                 found.root, found.keys, found.owner = base.root, base.keys, base.owner
+                found.original = base.original
                 found.indices = (*base.indices, key % len(owner))
         else:
             return None

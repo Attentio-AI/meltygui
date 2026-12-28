@@ -1,6 +1,6 @@
 # Inspecting the editor's own settings
 
-27 December 2026. This experiment follows the [recorder comparison](INSPECT_RECORDER_DESIGN.md). Four Astra agents and four Fable agents investigated editor inputs, framework reuse and picking. Two further prototypes combine their findings. All runtime changes remain experimental.
+27 December 2026. This experiment follows the [recorder comparison](INSPECT_RECORDER_DESIGN.md). Four Astra agents and four Fable agents investigated editor inputs, framework reuse and picking. Two further prototypes combine their findings. MeltyGUI subsequently integrated the `settings` variant with an additional standalone check for class replacement across helper calls. The global, literal and picking experiments remain separate.
 
 ## Why Toggles disappears
 

@@ -11,7 +11,7 @@ from test_gui_context_menu import right_click
 
 from meltygui import Source, gui
 from meltygui.model import origin_model
-from meltygui.model.derivatives_model import _derivatives
+from meltygui.model.derivatives_model import _derivatives, derivatives
 from meltygui.model.source_file_model import flush
 
 EXAMPLES = Path(__file__).resolve().parents[1] / 'examples'
@@ -35,6 +35,122 @@ def changed(path, before):
     flush()
     return [(old.strip(), new.strip()) for old, new in zip(before.splitlines(), path.read_text().splitlines())
             if old != new]
+
+
+@pytest.mark.parametrize('tint', [None, (.2, .4, .6)])
+def test_scope_guide_in_a_warm_editor(tint):
+    from meltygui.core.runtime.toggles import Toggles
+    from meltygui.editor import syntax
+    from meltygui.rust import draw_editor
+    from meltygui.state.editor_state import EditorState
+
+    syntax.tools()
+    state = EditorState()
+    doc = Source('def foo(x):\n    if x:\n        return x\n    return 0\n')
+
+    @gui(width=510, height=280)
+    def app():
+        draw_editor(doc, state=state, fold_defaults=False, file_tint=tint)
+
+    host = Host(app)
+    try:
+        ed = state.editor
+        cached = ed.look
+        fields = inspect(host, 'draw_editor', ed.gutter + 4 * ed.cw + 1, ed.lh * 2.5)
+        assert host.cache.inspection.drawing.target[0][0] == 'add_line'
+        assert ed.look is cached
+        assert dict(fields) == {
+            'scope_guide_alpha': Toggles.TextEditor.scope_guide_alpha,
+            'scope_guide_thickness': Toggles.TextEditor.scope_guide_thickness,
+        }
+        assert all(ref.owner is Toggles.TextEditor for ref in fields._fields.values())
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('kind,expected', [
+    ('definition', 'def_block_alpha'),
+    ('use', 'def_symbol_alpha'),
+    ('plain', None),
+])
+def test_inspect_editor_tint(kind, expected):
+    from meltygui.core.runtime.toggles import Toggles
+    from meltygui.editor import syntax
+    from meltygui.editor.marks import tints
+    from meltygui.rust import draw_editor
+    from meltygui.state.editor_state import EditorState
+
+    syntax.tools()
+    state = EditorState()
+    doc = Source('def demo():\n    return 42\n\ndemo()\n')
+    marks = None if kind == 'plain' else tints([(0, 0, 0, .3, .6, .9), (3, 0, 4, .3, .6, .9)])
+
+    @gui(width=510, height=280)
+    def app():
+        draw_editor(doc, state=state, tints=marks, fold_defaults=False)
+
+    host = Host(app)
+    try:
+        ed = state.editor
+        x, y = (ed.gutter + 5., 3 * ed.lh + 1.) if kind == 'use' else (310., ed.lh * 1.5)
+        fields = inspect(host, 'draw_editor', x, y)
+        assert host.cache.inspection.drawing.target[0][0] == 'add_rect_filled'
+        assert set(fields) == ({expected} if expected else set())
+        if expected:
+            assert fields[expected] == getattr(Toggles.TextEditor, expected)
+            assert fields._fields[expected].owner is Toggles.TextEditor
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('shared', [False, True])
+def test_cached_namedtuple_only_edits_the_selected_owner(tmp_path, shared):
+    names = scene(tmp_path / 'styles.py', """
+        from collections import namedtuple
+        from types import SimpleNamespace
+        from meltygui import gui, imgui
+
+        class Style:
+            width = 2.
+            other = 2.
+
+        Pens = namedtuple('Pens', 'first last')
+        cache = SimpleNamespace()
+
+        def pens():
+            return Pens(first=Style.other, last=Style.width)
+
+        cache.pens = pens()
+        unrelated = SimpleNamespace(pens=cache.pens if shared else pens())
+
+        def paint():
+            dl = imgui.get_window_draw_list()
+            dl.add_line(10., 30., 200., 30., (1., 1., 1., 1.), cache.pens.last)
+            dl.add_line(10., 70., 200., 70., (1., 1., 1., 1.), unrelated.pens.last)
+
+        @gui(width=480, height=300)
+        def app():
+            fresh = pens()
+            if fresh != cache.pens:
+                cache.pens = fresh
+            paint()
+    """, shared=shared)
+    from meltygui.core.windowing import window_constants as glfw
+
+    host = Host(names['app'])
+    try:
+        assert not inspect(host, 'app', 60, 70), 'an equal record outside the assignment has no binding'
+        host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+        host.frame()
+        fields = inspect(host, 'app', 60, 30)
+        assert dict(fields) == {'width': 2.}
+        fields.width = 4.
+        assert names['Style'].width == 4. and names['Style'].other == 2.
+        host.frame()
+        assert names['cache'].pens.last == 4.
+    finally:
+        host.close()
+    assert not origin_model._active and origin_model._slot is None
 
 
 def test_stock_float_label_edits_the_callers_literal(tmp_path):
@@ -239,6 +355,243 @@ def test_changed_math_binding_does_not_replay_user_code(tmp_path):
         assert calls == [.5, .5, .5]
     finally:
         host.close()
+
+
+def _capture(function):
+    recording = origin_model.Recording()
+    assert recording.arm([function.__code__])
+    try:
+        return function()
+    finally:
+        recording.stop()
+
+
+@pytest.mark.parametrize('decorator', ['', '@save', '@save(to_code=True)'])
+def test_class_field_persistence(tmp_path, monkeypatch, decorator):
+    from test_app_save import module
+
+    from meltygui.core.runtime import app_save
+
+    monkeypatch.setattr(app_save, '_kept', {})
+    settings, path = module(tmp_path, monkeypatch, f"""from meltygui import save
+from meltygui.model.derivatives_model import derivatives
+
+{decorator}
+class Look:
+    gap = 3.
+    class Editor:
+        gap = 3.
+        tint = (.2, (.4, .6))
+
+def bar():
+    plain = Look.gap
+    width = Look.Editor.gap * 2.
+    color = Look.Editor.tint
+    blue = Look.Editor.tint[1][-1]
+    return derivatives()
+""")
+    before = path.read_text()
+    _ = Source(path).tree
+    fields = _capture(settings.bar)
+    assert fields.plain == 3. and fields.width == 6. and fields.blue == .6
+    assert fields._fields['width'].gradient['Look.Editor.gap'] == 2.
+    fields.width = 10.
+    fields.blue = .8
+    assert fields.plain == 3. and settings.Look.Editor.gap == 5.
+    assert fields.color == settings.Look.Editor.tint == (.2, (.4, .8))
+    assert path.read_text() == before
+    assert app_save.write()
+    assert (tmp_path / 'Look.pkl').exists() == (decorator == '@save')
+    assert (path.read_text() != before) == ('to_code' in decorator)
+    app_save._kept.clear()
+    again = module(tmp_path, monkeypatch, path.read_text())[0]
+    assert again.Look.Editor.gap == (5. if decorator else 3.)
+    assert again.Look.Editor.tint[1][-1] == (.8 if decorator else .6)
+
+
+def test_class_field_owner():
+    calls = []
+
+    class Descriptor:
+        def __get__(self, obj, cls):
+            calls.append(cls)
+            return 4.
+
+    class Base:
+        gap = 4.
+        dynamic = Descriptor()
+
+    class Look:
+        class Editor(Base):
+            pass
+
+    def bar():
+        size = Look.Editor.gap
+        other = Look.Editor.dynamic
+        assert size == other == 4.
+        return derivatives()
+
+    editor = Look.Editor
+    fields = _capture(bar)
+    assert 'other' not in fields and calls == [editor]
+    fields.size = 5.
+    assert editor.gap == 5. and Base.gap == 4.
+    Look.Editor = type('Replacement', (), {'gap': 5.})
+    with pytest.raises(ValueError):
+        fields.size = 8.
+    assert editor.gap == Look.Editor.gap == 5.
+
+
+def test_class_field_changed_during_draw():
+    class Look:
+        gap = 3.
+        point = (3., 4.)
+
+    def bar():
+        before = Look.gap
+        old = Look.point[0]
+        Look.gap = 8.
+        Look.point = (3., 5.)
+        after = Look.gap
+        assert before == old == 3. and after == 8.
+        return derivatives()
+
+    fields = _capture(bar)
+    assert 'before' not in fields and 'old' not in fields
+    assert fields.after == 8.
+    fields.after = 10.
+    assert Look.gap == 10.
+
+
+def test_class_field_dynamic_lookup():
+    calls = []
+
+    class Real:
+        gap = 4.
+
+    class Other:
+        gap = 4.
+
+    class Meta(type):
+        def __getattribute__(cls, name):
+            calls.append(name)
+            return Real if name == 'Editor' else super().__getattribute__(name)
+
+    class Look(metaclass=Meta):
+        Editor = Other
+
+    class Descriptor(metaclass=Meta):
+        def __get__(self, obj, cls):
+            calls.append('get')
+            return 4.
+
+    Real.dynamic = Descriptor()
+
+    def bar():
+        width = Look.Editor.gap
+        value = Real.dynamic
+        assert value == width == 4.
+        return derivatives()
+
+    assert not _capture(bar)
+    assert calls == ['Editor', 'get']
+
+
+def test_class_field_draw(tmp_path):
+    from meltygui.core.runtime.toggles import Toggles
+
+    path = tmp_path / 'bar.py'
+    names = scene(path, """
+        from meltygui import gui, imgui
+        from meltygui.core.runtime.toggles import Toggles
+        class Look:
+            class Editor:
+                edge = 80.
+                other = 80.
+
+        @gui(width=460, height=300)
+        def bar():
+            draw = imgui.get_window_draw_list()
+            draw.add_rect_filled(10., 10., Look.Editor.edge * 2., 60., 0xffffffff,
+                                 Toggles.TextEditor.scope_guide_thickness)
+            draw.add_rect_filled(10., 90., Look.Editor.other, 140., 0xffffffff)
+    """)
+    before = path.read_text()
+    host = Host(names['bar'])
+    try:
+        fields = inspect(host, 'bar', 30, 30)
+        assert dict(fields) == {'edge': 80.,
+                                'scope_guide_thickness': Toggles.TextEditor.scope_guide_thickness}
+        fields['edge'] = 90.
+        assert names['Look'].Editor.edge == 90. and names['Look'].Editor.other == 80.
+        assert not changed(path, before)
+    finally:
+        host.close()
+
+
+def test_recording_stops_after_the_selected_drawing(tmp_path):
+    names = scene(tmp_path / 'after.py', """
+        from meltygui import gui, imgui
+        class Theme:
+            width = 2.
+            other = 2.
+
+        @gui(width=460, height=300)
+        def bars(rows=0, alternate=False):
+            dl = imgui.get_window_draw_list()
+            width = Theme.other if alternate else Theme.width
+            dl.add_line(10., 30., 200., 30., (1., 1., 1., 1.), width)
+            total = 0
+            for i in range(rows):
+                total += i
+            totals.append(total)
+    """, totals=[])
+    host = Host(names['bars'])
+    try:
+        assert inspect(host, 'bars', 50, 30).width == 2.
+        recording = host.cache.inspection.recording
+        before = recording.events
+        host.frame(rows=1000, alternate=True)
+        assert names['totals'][-1] == sum(range(1000))
+        popup, = nodes(host.cache, 'draw_inspect')
+        fields = host.cache.invocations[popup][0]
+        fields.width = 4.
+        assert names['Theme'].other == 4. and names['Theme'].width == 2.
+        assert recording.events - before < 1000
+    finally:
+        host.close()
+    assert not origin_model._active and origin_model._slot is None
+
+
+def test_class_field_in_draw_loop(tmp_path):
+    names = scene(tmp_path / 'rows.py', """
+        from meltygui import gui, imgui
+
+        class Look:
+            edge = 100.
+
+        @gui(width=460, height=300)
+        def bars():
+            draw = imgui.get_window_draw_list()
+            style = Look
+            for y in (10., 70.) * 80:
+                draw.add_rect_filled(12., y, style.edge, y + 30., 0xffffffff)
+    """)
+    host = Host(names['bars'])
+    try:
+        fields = inspect(host, 'bars', 30, 80)
+        assert fields['edge'] == 100.
+        if sys.version_info[:2] == (3, 12):
+            recording = host.cache.inspection.recording
+            before = recording.events
+            host.cache.invalidate_node(host.cache.inspection.node)
+            host.frame()
+            assert recording.events - before < 2 * 160  # One checkpoint per row, plus the chosen arguments.
+        fields['edge'] = 90.
+        assert names['Look'].edge == 90.
+    finally:
+        host.close()
+
 
 def test_recording_follows_values_without_a_window(tmp_path):
     asked = {}

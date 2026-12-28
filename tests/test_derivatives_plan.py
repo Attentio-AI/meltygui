@@ -650,6 +650,156 @@ def test_moved_unpacking_still_tracks_the_named_tuple(tmp_path):
     assert path.read_text() == changed.replace('point = (2, 2)', 'point = (2, 4)')
 
 
+def test_plain_class_inputs_without_a_recorder(tmp_path):
+    from meltygui.core.runtime.toggles import Toggles
+
+    path = tmp_path / 'settings.py'
+    app = scene(path, """
+        class Theme:
+            class Editor:
+                width = 2.
+                other = 2.
+                tint = (.5, .5, 1.2)
+
+        def frame():
+            size = Toggles.TextEditor.scope_guide_thickness
+            width = Theme.Editor.width
+            color = Theme.Editor.tint
+            twice = Theme.Editor.width * 2.
+            return derivatives()
+    """, Toggles=Toggles)
+    before = path.read_text()
+    fields = app['frame']()
+    assert fields.size == fields['Toggles.TextEditor.scope_guide_thickness'] == Toggles.TextEditor.scope_guide_thickness
+    assert fields._fields['twice'].gradient['Theme.Editor.width'] == 2.
+    fields['Theme.Editor.width'] = 3.
+    fields.color = (-.25, .5, 2.)
+    editor = app['Theme'].Editor
+    assert fields.width == editor.width == 3. and fields.twice == 6.
+    assert editor.other == 2. and editor.tint == (-.25, .5, 2.)
+    assert path.read_text() == before
+    app['Theme'].Editor = type('Other', (), {'width': 3.})
+    with pytest.raises(ValueError):
+        fields.width = 10.
+    assert app['Theme'].Editor.width == editor.width == 3.
+
+
+def test_class_replacement_cannot_own_an_earlier_read(tmp_path):
+    app = scene(tmp_path / 'replace.py', """
+        class Theme:
+            class Editor:
+                width = 4.
+
+        class Other:
+            width = 4.
+
+        def frame():
+            size = Theme.Editor.width
+            Theme.Editor = Other
+            return derivatives()
+    """)
+    assert not app['frame']()
+
+
+@pytest.mark.parametrize('call', ['refresh()', 'refresh(*args)'])
+def test_standalone_class_read_before_helper_has_no_owner(tmp_path, call):
+    app = scene(tmp_path / 'refresh.py', f"""
+        class Theme:
+            class Editor:
+                width = 4.
+
+        class Other:
+            width = 4.
+
+        calls = []
+        args = ()
+
+        def refresh():
+            calls.append(1)
+            Theme.Editor = Other
+
+        def frame():
+            padding = 2.
+            size = Theme.Editor.width
+            twice = 2 * Theme.Editor.width
+            {call}
+            return derivatives()
+    """)
+    previous = app['Theme'].Editor
+    fields = app['frame']()
+    assert dict(fields) == {'padding': 2.}
+    assert app['calls'] == [1]
+    assert previous.width == app['Other'].width == 4.
+
+
+def test_standalone_class_read_after_helper_uses_new_owner(tmp_path):
+    app = scene(tmp_path / 'reread.py', """
+        class Theme:
+            class Editor:
+                width = 4.
+
+        class Other:
+            width = 4.
+
+        def refresh():
+            Theme.Editor = Other
+
+        def frame():
+            before = Theme.Editor.width
+            refresh()
+            after = Theme.Editor.width
+            return derivatives()
+    """)
+    previous = app['Theme'].Editor
+    fields = app['frame']()
+    assert 'before' not in fields
+    fields.after = 7.
+    assert fields['Theme.Editor.width'] == app['Other'].width == 7.
+    assert previous.width == 4.
+
+
+def test_standalone_class_input_replaced_in_callee(tmp_path):
+    app = scene(tmp_path / 'caller.py', """
+        class Theme:
+            class Editor:
+                width = 4.
+
+        class Other:
+            width = 4.
+
+        def refresh():
+            Theme.Editor = Other
+
+        def draw(size):
+            refresh()
+            return derivatives()
+
+        def frame():
+            return draw(Theme.Editor.width)
+    """)
+    assert not app['frame']()
+
+
+def test_plain_class_inputs_leave_descriptors_alone(tmp_path):
+    app = scene(tmp_path / 'descriptor.py', """
+        calls = []
+        class Property:
+            def __get__(self, obj, cls):
+                calls.append(1)
+                return 2.
+
+        class Theme:
+            gap = Property()
+            other = 2.
+
+        def frame():
+            gap = Theme.gap
+            return derivatives()
+    """)
+    assert not app['frame']()
+    assert app['calls'] == [1]
+
+
 def test_no_replay_or_guessing(tmp_path):
     scene_data = scene(tmp_path / 'opaque.py', """
         calls = []

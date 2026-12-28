@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable
 from functools import lru_cache
 from io import StringIO
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from json import dumps
 from tokenize import COMMENT, ENDMARKER, NEWLINE, NL, TokenError, generate_tokens
 from types import FunctionType
@@ -19,6 +19,7 @@ from meltygui.model.origin_model import MATH, Arg, Calc, Live, Pack, Site, recor
 from meltygui.model.source_binding_model import (
     _arguments,
     _branch,
+    _ClassRef,
     _ItemRef,
     _numeric_text,
     _runtime,
@@ -209,6 +210,12 @@ def _plan(code, here):
     """Keep names and instruction positions only. Equal code can live in different files."""
     params = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount]
     stores, stack, assigned = {}, [], set()
+    # The last instruction is the live call. A completed helper could have
+    # replaced any earlier class owner, even with an equal-valued one.
+    steps = list(takewhile(lambda i: i.offset <= here, dis.get_instructions(code)))
+    writes = ('STORE_ATTR', 'DELETE_ATTR', 'STORE_GLOBAL', 'DELETE_GLOBAL', 'STORE_SUBSCR', 'DELETE_SUBSCR')
+    last_change = next((i.offset for i in reversed(steps[:-1])
+                        if i.opname.startswith('CALL') or i.opname in writes), -1)
 
     def store(name):
         assigned.add(name)
@@ -218,9 +225,7 @@ def _plan(code, here):
 
     keywords = ()
     call = None
-    for inst in dis.get_instructions(code):
-        if inst.offset > here:
-            break
+    for inst in steps:
         op, arg = inst.opname, inst.argval
         if inst.is_jump_target or inst.opcode in dis.hasjrel or inst.opcode in dis.hasjabs:
             # A branch obscures earlier assignments, but we can still tell
@@ -231,6 +236,8 @@ def _plan(code, here):
         call = None
         if op in ('LOAD_FAST', 'LOAD_FAST_CHECK', 'LOAD_DEREF', 'LOAD_GLOBAL', 'LOAD_NAME'):
             stack.append(arg)
+        elif op == 'LOAD_ATTR' and stack and type(stack[-1]) is str:
+            stack[-1] = f'{stack[-1]}.{arg}' if inst.offset > last_change else None
         elif op == 'LOAD_FAST_LOAD_FAST':
             stack.extend(arg)
         elif op == 'STORE_FAST_LOAD_FAST':
@@ -301,7 +308,7 @@ def _plan(code, here):
             stack.clear()
     # Crossing a branch loses local definitions. An untouched parameter
     # still belongs to its caller, including after the first pane closes.
-    return (stores if stores is not None else dict.fromkeys(assigned)), call
+    return (stores if stores is not None else dict.fromkeys(assigned)), call, last_change >= 0
 
 
 # Match a Source expression to the operations Python actually executed. Only
@@ -332,7 +339,7 @@ def _operands(syntax, text):
                 at += size
             return at == len(parts)
         if isinstance(term, str):
-            return len(parts) == 1 and parts[0].string == term
+            return ''.join(token.string for token in parts) == term
         if isinstance(term, _Literal):
             if len(parts) != 1 and not (len(parts) == 2 and parts[0].string in ('-', '+')):
                 return False
@@ -389,7 +396,8 @@ class _Scope:
         self.frame = frame
         self.code = frame.f_code
         self.locals = frame.f_locals
-        self.stores, self.call = _plan(self.code, frame.f_lasti)
+        self.stores, self.call, self.may_have_written = _plan(self.code, frame.f_lasti)
+        self.allow_settings = True
         self.fields = {}
         self.inputs = None
         self.caller = None
@@ -403,6 +411,8 @@ class _Scope:
         if caller is None:
             return
         name, positional, keywords, position = caller.call
+        # The argument was read before any of the callee's work.
+        caller.allow_settings = self.allow_settings and not self.may_have_written
         self.caller = caller
         code = self.code
         site = position.lineno, position.col_offset
@@ -671,7 +681,7 @@ class _Scope:
             self.arguments()
         if name in self.inputs:
             arg, site = self.inputs[name]
-            if isinstance(arg, (str, _Item)):
+            if isinstance(arg, _Item) or (type(arg) is str and arg.isidentifier()):
                 self.caller.expression(site, arg)
                 base, prefix = (arg, ()) if isinstance(arg, str) else arg
                 return self.caller.item(_Item(base, prefix + keys))
@@ -679,6 +689,20 @@ class _Scope:
         if identity not in self.items:
             self.items[identity] = _runtime(_ItemRef(root, keys, owner), value)
         return self.items[identity], value
+
+    def setting(self, path):
+        """Bind a dotted read only while its original class is still known."""
+        name, *keys = path.split('.')
+        if not self.allow_settings or name in self.stores:
+            return None, None
+        root = self.locals.get(name, self.frame.f_globals.get(name))
+        owner = _ClassRef.resolve(root, keys)
+        identity = id(owner), keys[-1]
+        if identity not in self.items:
+            ref = _ClassRef(root, tuple(keys), owner)
+            self.items[identity] = _runtime(ref, ref.original)
+        field = self.fields[path] = self.items[identity]
+        return field, field.value
 
     def named(self, name):
         if name in self.fields:
@@ -729,6 +753,8 @@ class _Scope:
         else:
             location = self.expression(owner, term) if owner is not None else None
         if isinstance(term, str):
+            if '.' in term:
+                return self.setting(term)
             return self.named(term), self.locals.get(term)
         if isinstance(term, _Item):
             field, value = self.item(term)
@@ -785,7 +811,7 @@ _SLOPES = {function.__name__: (function, slope) for function, slope in MATH.item
 
 
 class _Origins:
-    """Bind recorded origins to Source: one field per literal occurrence, dictionary entry
+    """Bind recorded origins to Source: one field per literal occurrence, live entry
     and stored calculation. An operand without a field stays a constant of the calculation."""
 
     def __init__(self):
@@ -797,7 +823,7 @@ class _Origins:
         if type(origin) is Site:
             return origin.code, origin.start, origin.end, origin.indices
         if isinstance(origin, Live) and origin.owner is not None:
-            return id(origin.owner), origin.keys[-1], origin.indices
+            return id(origin.owner), origin.keys[-1], id(origin.original), origin.indices
         return id(origin)
 
     def bind(self, origin):
@@ -880,25 +906,45 @@ class _Origins:
 
     def item(self, origin):
         owner, key = origin.owner, origin.keys[-1]
-        entry = self.items.get((id(owner), key))
+        identity = id(owner), key, id(origin.original)
+        entry = self.items.get(identity)
         if entry is None:
-            value = owner[key]
-            if type(value) not in (int, float, tuple):
+            kind = _ClassRef if type(owner) is type else _ItemRef
+            ref = kind(origin.root.value, origin.keys, owner)
+            if origin.original is not None and ref.original is not origin.original:
                 return None
-            entry = self.items[id(owner), key] = _runtime(_ItemRef(origin.root.value, origin.keys, owner), value)
-            if origin.root.name:
-                self.rows[_Item(origin.root.name, origin.keys).label] = entry
+            entry = self.items[identity] = _runtime(ref, ref.original)
+            if type(owner) is type or origin.root.name:
+                self.rows[self.item_label(origin)] = entry
         for index in origin.indices:
             if not isinstance(entry, _Tuple):
                 return None
             entry = entry.parts[index]
         return entry
 
+    @staticmethod
+    def item_label(origin):
+        if type(origin.owner) is type:
+            name = origin.owner.__qualname__.rpartition('<locals>.')[2]
+            return f'{name}.{origin.keys[-1]}'
+        return _Item(origin.root.name, origin.keys).label
+
+    def drawn(self, origin):
+        """A class field can reach the draw call without ever getting a local name."""
+        if type(origin) is Live and type(origin.owner) is type:
+            self.bind(origin)
+        elif type(origin) is Calc and origin.name is None:
+            for operand in origin.operands:
+                self.drawn(operand)
+        elif type(origin) is Pack and origin.name is None:
+            for part in origin.parts:
+                self.drawn(part)
+
     def label(self, origin):
         if type(origin) is Site:
             return f'@{origin.start[0]}:{origin.start[1]}' + ''.join(f'[{i}]' for i in origin.indices)
-        if isinstance(origin, Live) and origin.owner is not None and origin.root.name:
-            return _Item(origin.root.name, origin.keys).label + ''.join(f'[{i}]' for i in origin.indices)
+        if isinstance(origin, Live) and origin.owner is not None and (type(origin.owner) is type or origin.root.name):
+            return self.item_label(origin) + ''.join(f'[{i}]' for i in origin.indices)
         return origin.name or '@'
 
     def expression(self, origin):
@@ -975,7 +1021,15 @@ def _recorded(trace):
             else:
                 add(owner, name, origins.fields.get(origins.key(origin)))
         if scope is trace:
+            if trace.call and trace.recording.site == (trace.code, trace.call[0]):
+                for arg in (*trace.call[2], *trace.call[3].values()):
+                    origins.drawn(arg)
+            names = [f.keys[-1] for f in origins.rows.values() if isinstance(f, _ClassRef)]
             for label, field in origins.rows.items():
+                if trace.recording.site and isinstance(field, _ClassRef):
+                    key = field.keys[-1]
+                    if key not in fields and names.count(key) == 1:
+                        label = key
                 add(owner, label, field)
         scope = scope.caller
     revisions = origins.revisions
