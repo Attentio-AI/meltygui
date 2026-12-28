@@ -291,6 +291,11 @@ contains open questions. A promising prototype alone does not settle them.
   I/O and the tree. Use `draw_editor(source)` and `draw_any(source)`.
   Direct indexing and held branches must update cached readers. This
   supersedes requiring `source.tree`. The tree is still available.
+- **2026-12-28** — Browse [history](NATIVE_EDITOR.md#browse-history) from
+  the same Source used for editing. Each revision is a read-only Source
+  with commit metadata. Filter a function or class to changes to that
+  definition. This extends the December 15–17 Source decision and
+  supersedes having to supply a known Git revision for every comparison.
 - **2026-12-27** — `draw_any` should show an RGBA `background` as a color
   chip that opens the picker with alpha. This supersedes RGB-only
   detection for color tuples.

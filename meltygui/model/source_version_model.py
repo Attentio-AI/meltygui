@@ -48,13 +48,16 @@ class Fixed(File):
     """The text of a file at a version that is not the file. A `Source` like any, read only."""
     fixed = True
 
-    def __init__(self, path, read):
+    def __init__(self, path, read, commit=None):
+        self.commit = commit
         File.__init__(self, path, disk=False)
         threading.Thread(target=self.fill, args=(read,), name='melty-source-version', daemon=True).start()
 
     def fill(self, read):
         try:
             found, error = read(), None
+            if isinstance(found, tuple):
+                found, self.commit = found
         except Exception as problem:
             found, error = b'', f'{type(problem).__name__}: {problem}'
         self.native.fill(found, error)
@@ -78,7 +81,7 @@ def root_of(path):
     return ROOTS[folder]
 
 
-def git(root, *arguments, env=None):
+def git(root, *arguments, env=None, input=None):
     """What `git -C root arguments` prints. Raises LookupError when git fails or is not installed.
     A full path started by `posix_spawn`: the app is never forked."""
     program = shutil.which('git')
@@ -86,9 +89,9 @@ def git(root, *arguments, env=None):
         raise LookupError('git is not installed')
     argv = [program, '-C', root, *arguments]
     env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0', **(env or {})}
-    if not hasattr(os, 'posix_spawn'):
+    if input is not None or not hasattr(os, 'posix_spawn'):
         import subprocess
-        done = subprocess.run(argv, env=env, capture_output=True, close_fds=False)
+        done = subprocess.run(argv, env=env, input=input, capture_output=True, close_fds=False, check=False)
         if done.returncode:
             raise LookupError(done.stderr.decode(errors='replace').strip() or f'git {arguments[0]} failed')
         return done.stdout
@@ -187,7 +190,7 @@ def capture(path):
     return found
 
 
-def version(path, at):
+def version(path, at, blob=None, commit=None):
     """The text of the file `path` at version `at`, as a `Fixed`: the same one for every caller,
     kept for the process. A revision is read once: 'HEAD' stays the commit it was when first
     asked for (lever: drop its row of `VERSIONS`). To add a version, add its row here."""
@@ -202,8 +205,16 @@ def version(path, at):
         raise LookupError(f'{path} is in no git repository: it has no version {at!r}')
     if at == 'launch':
         kept = capture(path)
-        read = lambda: kept.read(path)
+        def read():
+            return kept.read(path)
+    elif blob is not None:
+        def read():
+            return git(root, 'cat-file', 'blob', blob.decode()) if blob else b''
     else:
         name = os.path.relpath(path, root).replace(os.sep, '/')
-        read = lambda: git(root, 'cat-file', 'blob', f'{at}:{name}')
-    return VERSIONS.setdefault((path, at), Fixed(path, read))
+        def read():
+            from meltygui.model.source_history_model import resolve
+            revision = resolve(root, at)
+            tree = revision.id if revision else at
+            return git(root, 'cat-file', 'blob', f'{tree}:{name}'), revision
+    return VERSIONS.setdefault((path, at), Fixed(path, read, commit))

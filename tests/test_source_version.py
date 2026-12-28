@@ -31,11 +31,13 @@ def knobs(tmp_path, request):
     path = tmp_path / 'pkg' / 'knobs.py'
     path.parent.mkdir()
     run(tmp_path, 'init', '-q')
-    for text in (FIRST, SECOND):
+    versions = getattr(request, 'param', (FIRST, SECOND))
+    for text in versions:
         path.write_text(text)
         run(tmp_path, 'add', '.')
         run(tmp_path, 'commit', '-q', '-m', 'knobs')
-    path.write_text(THIRD)
+    if not hasattr(request, 'param'):
+        path.write_text(THIRD)
     (tmp_path / 'new.py').write_text('NEW = 1\n')               # untracked
     (tmp_path / 'large.py').write_text('LARGE = 1\n' * 10)      # untracked, over the cap of this test
     name = f'version_knobs_{request.node.name}'
@@ -76,6 +78,7 @@ def test_the_launch_version_is_the_working_state_when_the_first_source_was_made(
 
 def test_a_commit_is_read_like_the_file(knobs):
     assert Source(knobs.Knobs, at='HEAD').tree['level'] == 2 and Source(knobs, at='HEAD').text == SECOND
+    assert Source(knobs, at='HEAD^{tree}').text == SECOND
     assert Source(knobs.Knobs, at='HEAD~1').tree.plain() == {'level': 1} and Source(knobs, at='disk').text == THIRD
     assert Source(knobs, at='HEAD').file is Source(knobs.Knobs, at='HEAD').file is not Source(knobs, at='HEAD~1').file
     missing = Source(knobs, at='no-such-revision')
@@ -105,3 +108,99 @@ def test_what_has_no_version(tmp_path, knobs):
                 Source(loose, at=at)
     finally:
         loose.unlink()
+
+
+def test_history_entries_are_read_only_sources_with_commit_metadata(knobs, tmp_path):
+    run(tmp_path, 'branch', 'topic/old', 'HEAD~1')
+    run(tmp_path, 'tag', 'original', 'HEAD~1')
+    source = Source(knobs.Knobs)
+    recent, first = source.history
+    author = subprocess.check_output([GIT, '-C', str(tmp_path), 'show', '-s', '--format=%an'], text=True, close_fds=False)
+    assert recent.commit.author == author.strip() and recent.commit.message == 'knobs'
+    assert recent.commit.date.tzinfo is not None
+    assert recent.commit.parents == (first.commit.id,) and first.commit.parents == ()
+    assert recent.commit.id == source.committed.commit.id == Source(knobs, at='HEAD').commit.id
+    assert first.commit.id == source.tags['original'].commit.id
+    assert [item['level'] for item in source.history[::-1]] == [1, 2]
+    assert source.history[0] is recent and source.history[-1] is first
+    first['level'] = 99
+    assert first['level'] == 1 and first.file.fixed and first.file.text == FIRST
+    assert source.commit is None and source.launch.file.text == THIRD
+    assert source.worktrees[tmp_path.name].file is source.file
+    other = source.branches['topic/old']
+    assert other['level'] == 1 and [item.commit.id for item in other.history] == [first.commit.id]
+    assert [item.commit.id for item in first.history] == [first.commit.id]
+    run(tmp_path, 'branch', 'new-topic')
+    source.history.refresh()
+    assert source.branches['new-topic']['level'] == 2
+
+
+METHOD = """class Knobs:
+    @staticmethod
+    def level():
+        return 1
+
+class Other:
+    def level(self):
+        return 10
+"""
+
+
+@pytest.mark.parametrize('knobs', [(METHOD, METHOD.replace('10', '20'),
+                                    METHOD.replace('return 1\n', 'return 3\n'),
+                                    METHOD.replace('return 1\n', 'return 3\n').replace('@staticmethod', '@classmethod'))],
+                         indirect=True)
+def test_symbol_history_ignores_a_sibling_with_the_same_name(knobs):
+    module = Source(knobs)
+    assert len(module.history) == 4
+    method = Source(knobs.Knobs.level)
+    assert [item.commit.id for item in method.history] == [module.history[i].commit.id for i in (0, 1, 3)]
+    assert 'return 3' in method.history[0].text and 'return 1' in method.history[-1].text
+    assert len(Source(knobs.Other.level).history) == 3
+    assert len(Source(knobs.Knobs).history) == 3
+
+
+def test_history_without_commits_or_a_repository(tmp_path):
+    path = tmp_path / 'empty.py'
+    path.write_text('')
+    loose = Source(path)
+    assert not loose.history and not loose.branches and loose.committed is None
+    repo = tmp_path / 'unborn'
+    repo.mkdir()
+    run(repo, 'init', '-q')
+    empty = Source(repo / 'not tracked.py')
+    assert not empty.history and not empty.tags and empty.committed is None
+    assert not empty.history.error
+
+
+def test_history_in_a_cached_view_wakes_on_completion_and_stays_idle(knobs, monkeypatch):
+    from concurrent.futures import Future
+
+    from editor_host import Host
+
+    from meltygui import gui
+    from meltygui.core.runtime.background import Background
+
+    pending, shown = [], []
+
+    def submit(function, *args):
+        job = Future()
+        pending.append((job, function, args))
+        return job
+
+    @gui
+    def latest():
+        history = Source(knobs.Knobs).history
+        shown.append(history[0].commit.message if history else None)
+
+    monkeypatch.setattr(Background, 'submit_io', submit)
+    host = Host(latest, width=320., height=200.)
+    try:
+        assert shown == [None]
+        job, read, args = pending.pop()
+        job.set_result(read(*args))
+        host.frame()
+        host.frame()
+        assert shown == [None, 'knobs'] and not pending
+    finally:
+        host.close()

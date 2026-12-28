@@ -43,6 +43,56 @@ For two revisions, use [`draw_diff(before, after)`](DIFF_PAIR.md).
 It draws two editors with linked scrolling. Pass `mark=` to supply a
 control or a different rendering for each visible change.
 
+## Browse history
+
+```python
+from meltygui import Source, os_window
+from meltygui.rust import draw_any, draw_diff, draw_editor
+
+source = Source(draw_editor)
+
+
+@os_window
+def history():
+    draw_any(source.history)
+```
+
+Use `draw_history(source)` from `meltygui.rust` for the same browser.
+Pick a commit to see its change against the first parent, or choose
+**Compare with disk** to edit the live file on the right. **Message**
+shows the full commit text. Open the branch name to search local and
+remote branches, tags and worktrees. The circular arrow rereads Git.
+History follows the file's current path. A class or function filters
+the list by its qualified name, including decorators. The diff still
+shows the whole file. Renaming a file or definition starts a new history.
+
+```python
+# In ordinary Python
+for revision in source.history:
+    commit = revision.commit
+    print(commit.id, commit.author, commit.date, commit.message, commit.parents)
+
+# In a view
+if source.history:
+    draw_diff(source.history[0], source)
+```
+
+The sequence starts at the newest change to this file or definition.
+Indexing and slicing return read-only Sources. Each has its own history
+starting at that revision. `source.committed` is the current HEAD,
+even if that commit touched another file. `source.launch` is the launch
+snapshot. `source.commit` is None for disk and launch.
+
+`source.branches["main"]`, `source.branches["origin/main"]` and
+`source.tags["v1.0"]` give snapshots. `source.worktrees["experiment"]`
+opens the corresponding live file in the worktree named by its directory.
+Reading these collections or history starts background work. In a view,
+check for entries before indexing. Collections start empty and wake their
+readers on arrival. Outside a frame, reads wait. Use `source.history.loading`
+and `source.history.error` to distinguish pending and failed reads.
+Call `source.history.refresh()` for new commits and references. Previously
+held snapshots stay pinned. A file outside Git has empty history and
+reference collections.
 ## Read and edit properties
 
 After loading, an action can update a value through a held branch.

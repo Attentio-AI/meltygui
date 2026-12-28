@@ -13,6 +13,7 @@ from . import file_browser_view as file_browser_view
 from . import frame_view as frame_view
 from . import function_locals_view as function_locals_view
 from . import function_view as function_view
+from . import history_view as history_view
 from . import icon_picker_view as icon_picker_view
 from . import inspect_view as inspect_view
 from . import layout_inspector_view as layout_inspector_view

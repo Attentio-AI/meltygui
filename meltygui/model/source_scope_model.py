@@ -115,18 +115,80 @@ def where(thing):
 
 class Scope(_SourceMapping):
     """Edit this definition by key or through .text. Its .file holds the entire source."""
-    __slots__ = ('path', 'key_path', 'at', 'file')
-    file: 'File'
+    __slots__ = ('_blob', '_commit', '_file', '_history', '_old', '_span', 'at', 'key_path', 'path')
 
     def __init__(self, thing, at=None):
-        from meltygui.model.source_file_model import opened
-        from meltygui.model.source_version_model import capture, version
         self.path, self.key_path = where(thing)
         self.at = at
-        capture(self.path)             # how its repository is now is the launch version (once, on a thread)
-        self.file = opened(self.path) if at in (None, 'disk') else version(self.path, at)
-        if isinstance(thing, type) and not self.file.fixed:
-            self.file.classes[self.key_path] = thing
+        self._history = self._file = self._commit = self._old = None
+        self._blob = self._span = None
+        file = self.file
+        if isinstance(thing, type) and not file.fixed:
+            file.classes[self.key_path] = thing
+
+    def _revision(self, at, commit=None, old=None, blob=None, span=None, path=None):
+        """Carry the qualified name across versions without opening every file in a log."""
+        other = object.__new__(Scope)
+        other.path, other.key_path, other.at = path or self.path, self.key_path, at
+        other._history = other._file = None
+        other._commit, other._old, other._blob = commit, old, blob
+        other._span = span
+        return other
+
+    @property
+    def file(self) -> 'File':
+        if self._file is None:
+            from meltygui.model.source_file_model import opened
+            from meltygui.model.source_version_model import capture, version
+            capture(self.path)
+            self._file = (opened(self.path) if self.at in (None, 'disk') else
+                          version(self.path, self.at, self._blob, self._commit))
+        return self._file
+
+    @property
+    def history(self):
+        if self._history is None:
+            from meltygui.model.source_history_model import History
+            if self.at in (None, 'disk'):
+                # A view can construct Source(f) each time it runs. Share the answer with the file.
+                histories = self.file.__dict__.setdefault('_histories', {})
+                self._history = histories.get(self.key_path)
+                if self._history is None:
+                    self._history = histories[self.key_path] = History(self)
+            else:
+                self._history = History(self)
+        return self._history
+
+    @property
+    def commit(self):
+        if self._commit is not None or self.at in (None, 'disk', 'launch'):
+            return self._commit
+        self.file.ready()
+        return self.file.commit
+
+    @property
+    def branches(self):
+        refs = self.history._refs.get()
+        return refs.branches if refs else {}
+
+    @property
+    def tags(self):
+        refs = self.history._refs.get()
+        return refs.tags if refs else {}
+
+    @property
+    def worktrees(self):
+        refs = self.history._refs.get()
+        return refs.worktrees if refs else {}
+
+    @property
+    def committed(self):
+        refs = self.history._refs.get()
+        return refs.head if refs else None
+
+    @property
+    def launch(self):
+        return self._revision('launch')
 
     @property
     def tree(self) -> 'Branch':
