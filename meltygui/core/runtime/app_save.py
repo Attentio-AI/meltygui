@@ -41,11 +41,10 @@ class and the assignment, and an assignment to it splices the new literal over t
 (tree_model.py, native/source/src/tree.rs). Nothing in Python looks for the place.
 
 The layout of a field is kept: only the smallest places that changed are written (`places`), a
-number in a dict, an argument of a constructor, a list whose items changed. New code gets the
-default layout of `wrap` (tree_model.py; its levers: `WIDTH`, `TAB`): a list or dict written
-anew that does not fit where it stands has the whole field laid out by it. Before the
-file is replaced `compile` judges the new text (the judge of syntax everywhere:
-native/source/README.md) and the tree is read again to see that each value landed. Nothing is
+number in a dict, an argument of a constructor, a list whose items changed. Each changed place
+wraps independently (`WIDTH`, `TAB` in tree_model.py). Before the file is replaced `compile`
+judges the new text (the judge of syntax everywhere: native/source/README.md) and the tree is
+read again to see that each value landed. Nothing is
 read or parsed at launch, and nothing at exit when no field changed. A field is written when
 - the class body assigns it once, to one name, at the top of the class (not under an `if`),
 - the file still holds the value this run started from (its text is evaluated where the class
@@ -273,8 +272,7 @@ def places(value, branch, key, start, lost, out):
     """Collect in `out` the smallest places of the file that differ from `value`, as (branch, key,
     what to write there): `start` is what the file gives under `key` of `branch`. A number in a
     dict is one place and nothing around it moves; a list or dict whose keys changed is one
-    place, written anew (`write` lays the whole field out by `wrap` when that does not fit its
-    line). To keep more of a layout through a write, add a row that goes on down."""
+    place, wrapped at its original indentation. To keep more layout, descend another level."""
     if spelled(value) == spelled(start):
         return
     found = branch[key]
@@ -503,11 +501,6 @@ class Coded:
                     notes.append(f'{label} is `{now}` in the file, not the `{self.held[label]}` this run '
                                  f'started from: left as it is')
                     continue
-                if any(type(item) in (list, tuple, dict, set) and '\n' in wrap(item, *tree.margin(branch, key), spelled)
-                       for branch, key, item in spots):
-                    # What grew does not fit where it stands: the whole field is laid out anew.
-                    lost.clear()
-                    spots = [(body, name, kept(value, body[name], start, lost))]
                 notes += [f'{label}: `{code}` is written as its value, it changed' for code in lost]
                 wrote[label] = []
                 for branch, key, item in spots:

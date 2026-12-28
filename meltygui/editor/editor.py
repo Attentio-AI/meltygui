@@ -23,7 +23,6 @@ did not make in `sync` (rows, marks, and its caret stays on its character)
 and takes its own folds and search hits out of every reading (`land`).
 """
 import re
-import sys
 import time
 
 from meltygui.editor import inline, marks
@@ -628,8 +627,7 @@ class Editor:
         doc.splice(low, high, new)
         doc.select(caret, anchor)
         self.step = None
-        if 'meltygui.editor.history' in sys.modules:
-            sys.modules['meltygui.editor.history'].rebase(self.source, low, high, len(new))
+        self.source._rebase(low, high, len(new))
         self.sync()
 
     # --- undo ------------------------------------------------------------

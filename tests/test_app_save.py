@@ -666,13 +666,13 @@ def test_a_write_changes_the_values_and_keeps_the_layout_and_the_comments(tmp_pa
     expected = expected.replace("[1, 2,\n                  3]", '[1, 2, 3, 4]').replace("{'c': 3}", "{'c': 3, 'd': 5}")
     assert path.read_text(encoding='utf-8') == expected
 
-    # What grew past its line has no place there: the field gets the default layout.
+    # Wrapping a nested list must leave sibling expressions and comments alone.
+    prefix, suffix = expected.split('[1, 2, 3, 4]')
     data['cells'].extend(range(100, 140))
     assert app_save.write() is True
     assert capsys.readouterr().err == ''
     text = path.read_text(encoding='utf-8')
-    assert "    data = {\n        'width': 272, 'height': 70, 'name': 'tiles',\n        'cells': [\n            1, 2, 3, 4, 100," in text
-    assert "        'nested': {\n            'a': 1,\n            'b': {\n                'c': 3,\n                'd': 5,\n            },\n        },\n    }\n" in text
+    assert text.startswith(prefix) and text.endswith(suffix)
     again, _ = module(tmp_path, monkeypatch, text, 'hand_again')
     assert again.Run.data == data
 
@@ -917,25 +917,10 @@ def test_a_literal_too_long_for_its_line_is_wrapped_and_read_back(tmp_path, monk
     assert app_save.write() is True
     assert capsys.readouterr().err == ''
     text = path.read_text(encoding='utf-8')
-    assert """
-    tree = {
-        'id': 0, 'axis': 'x',
-        'cells': [
-            {'id': 1, 'note': 'a note that takes some room'},
-            {
-                'id': 2,
-                'axis': 'y',
-                'cells': [
-                    {'id': 3, 'note': 'a note that takes some room'},
-                    {'id': 4, 'note': 'a note that takes some room'},
-                    {'id': 5, 'note': 'a note that takes some room'},
-                ],
-                'sizes': [0.30000000000000004, 300.5],
-            },
-        ],
-    }
-    tags = {'b', 'a'}
-""" in text
+    assert "    tree = {'id': 0, 'axis': 'x',\n            'cells': [" in text
+    assert "    tags = {'b', 'a'}" in text
+    reloaded, _ = module(tmp_path, monkeypatch, text, 'expanded')
+    assert reloaded.Look.tree == Look.tree
     assert "\n    items = [\n        1, 2, 3, 0, 1, 2," in text and " 98, 99,\n    ]\n" in text
     assert "\n        tab = [\n            {'id': 6, 'note'" in text and "\n        ]\n" in text    # by the indent of its own line
     from meltygui.model.tree_model import WIDTH
@@ -948,7 +933,7 @@ def test_a_literal_too_long_for_its_line_is_wrapped_and_read_back(tmp_path, monk
     Look.items.clear()
     assert app_save.write() is True
     assert capsys.readouterr().err == ''
-    assert "\n    tree = {\n        'id': 0, 'axis': 'x',\n        'cells': [{'id': 1}],\n    }\n" in path.read_text(encoding='utf-8')
+    assert "    tree = {'id': 0, 'axis': 'x',\n            'cells': [{'id': 1}]}" in path.read_text(encoding='utf-8')
     assert line(path, 'items') == 'items = []'
     again, _ = module(tmp_path, monkeypatch, path.read_text(encoding='utf-8'), 'look_again')
     assert again.Look.tree == Look.tree and again.Look.Editor.tab == Look.Editor.tab

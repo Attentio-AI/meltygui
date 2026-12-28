@@ -151,12 +151,8 @@ def test_a_fold_chord_keeps_the_carets_row_where_it_is_on_screen():
     assert ed.rows.row(24) == 24 - 16 and ed.scroll_to == 180. - 16 * 18., "16 lines above the caret were hidden"
 
 
-def test_the_old_bracket_chords_and_word_selection_chords_are_gone():
-    for chord in ((glfw.KEY_LEFT_BRACKET, CTRL | SHIFT), (glfw.KEY_RIGHT_BRACKET, CTRL | SHIFT),
-                  (glfw.KEY_LEFT, CTRL | SHIFT), (glfw.KEY_RIGHT, CTRL | SHIFT)):
-        assert chord not in keys.COMMANDS
+def test_word_navigation_and_character_selection():
     ed = session('one two three', column=4)
-    assert not press(ed, glfw.KEY_RIGHT, CTRL | SHIFT) and ed.doc.selection == (4, 4), "navigation undo's chord"
     assert press(ed, glfw.KEY_RIGHT, CTRL) and ed.doc.caret == 7
     assert press(ed, glfw.KEY_LEFT, CTRL) and ed.doc.caret == 4
     assert press(ed, glfw.KEY_RIGHT, SHIFT) and ed.doc.selection == (4, 5)

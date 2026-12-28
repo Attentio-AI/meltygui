@@ -243,12 +243,18 @@ class Source(_SourceMapping):
         if len(self.log) > LOG * 2:
             self.base = self.log[LOG - 1][0]
             del self.log[:LOG]
-        if by is None and 'meltygui.editor.history' in sys.modules:
-            sys.modules['meltygui.editor.history'].rebase(self, low, low + gone, came)
+        if by is None:
+            self._rebase(low, low + gone, came)
         for session in self.each():
             if session is not by and session.wake is not None:
                 session.wake()
         self.tell()
+
+    def _rebase(self, low, high, size):
+        # Syntax warms history on a worker. No undo steps exist until it finishes loading.
+        rebase = getattr(sys.modules.get('meltygui.editor.history'), 'rebase', None)
+        if rebase is not None:
+            rebase(self, low, high, size)
 
     def tell(self):
         """The text or the landed reading moved on: the models on it hear of it (any thread)."""

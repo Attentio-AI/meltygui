@@ -245,8 +245,9 @@ def test_wide_square_texture_has_the_expected_corners():
     assert np.allclose(sq[16, 0, :3], 1.0, atol=0.02)                 # seam, s=0: white
     assert np.allclose(sq[0, 0, :3], 16.0, rtol=0.05)                 # top-left: white(16)
     assert np.allclose(sq[63, :, :3], 0.0, atol=1e-3)                 # bottom row: black
-    red = sq[16, 63, :3]                                              # seam, s=1: P3 red in scRGB
-    assert red[0] > 1.2 and red[1] < 0 and red[2] < 0
+    # The seam and the exposed corner are the same Rec. 2020 primary at different intensities.
+    np.testing.assert_allclose(HC.linear_srgb_to_bt2020(sq[16, 63, :3]), (1., 0., 0.), atol=1e-5)
+    np.testing.assert_allclose(HC.linear_srgb_to_bt2020(sq[0, 63, :3]), (16., 0., 0.), atol=1e-5)
 
 
 def test_aa_feather_keeps_its_colour(gl_context):

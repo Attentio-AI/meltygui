@@ -130,7 +130,7 @@ def test_a_class_is_read_and_written_by_its_own_fields():
     class Look:
         radius = 6
         sizes: ClassVar[dict] = {'gap': 2}
-        kind = int                      # a class from elsewhere is no field
+        kind = int
         _hidden = 1
 
         class Glass:
@@ -146,12 +146,14 @@ def test_a_class_is_read_and_written_by_its_own_fields():
     Look.me = Look.Glass.above = Look   # (nor is the class itself: nothing to follow in a circle)
     sizes = Look.sizes
     rows = Rows(Look, 2, ())
-    shown = rows.window(0, 9)
-    assert [(node.depth, node.keys[index]) for _, node, index in shown] == \
-        [(0, 'radius'), (0, 'sizes'), (1, 'gap'), (0, 'Glass'), (1, 'blur'), (0, 'area'), (1, 'parameters'), (1, 'locals')]
-    for (_, node, index), value in zip(shown, (9, None, 4, None, 5)):
-        if value is not None:
-            node.put(node.keys[index], value)
+    shown = {(node.path, node.keys[index]): node for _, node, index in rows.window(0, rows.count)}
+    assert list(shown) == [
+        ((), 'radius'), ((), 'sizes'), (('sizes',), 'gap'), ((), 'kind'),
+        ((), 'Glass'), (('Glass',), 'blur'), ((), 'area'),
+        (('area',), 'parameters'), (('area',), 'locals')]
+    assert rows.top.item('kind') == 'int'
+    for path, key, value in [((), 'radius', 9), (('sizes',), 'gap', 4), (('Glass',), 'blur', 5)]:
+        shown[path, key].put(key, value)
     assert (Look.radius, Look.sizes, Look.Glass.blur) == (9, {'gap': 4}, 5) and Look.sizes is sizes
     # A class whose attributes cannot be set has no fields: a C type, an Enum, and what is no class.
     assert [class_view.fields(value) for value in (int, enum.Enum, None, 3)] == [None] * 4
@@ -181,17 +183,18 @@ def test_class_fields_follow_python_lookup_and_keep_their_positions():
         outline = 1
 
     rows = Rows(Prism, 1, ())
-    assert rows.top.keys == ['weight', 'radius', 'background', 'margin', 'outline']
+    assert rows.top.keys == ['weight', 'radius', 'background', 'margin', 'alias', 'outline']
     assert rows.top.item('radius') == 22
     assert rows.top.item('background') is Base.background
-    assert class_view.count(Prism) == 5
+    assert class_view.count(Prism) == 6
+    assert rows.top.item('alias') == 'Base'
     Base.level = 3
     rows.top = rows.check(rows.top)
-    assert rows.top.keys == ['weight', 'radius', 'background', 'level', 'margin', 'outline']
+    assert rows.top.keys == ['weight', 'radius', 'background', 'level', 'margin', 'alias', 'outline']
     del Left.radius
     assert rows.top.item('radius') == 12
     del Base.level
-    assert class_view.count(Prism) == 5
+    assert class_view.count(Prism) == 6
 
 
 def test_inherited_container_edits_stay_on_the_subclass():
@@ -241,6 +244,30 @@ def test_rows_match_a_naive_flattening_through_random_flips():
             if want:
                 rows.flip(random.randrange(len(want)))
 
+
+def test_tuple_keys_survive_a_restart_without_changing_existing_paths():
+    import os
+    import subprocess
+    import sys
+
+    script = r"""
+from meltygui.view.common.dict_view import named
+
+pair = ('x', 'y')
+paths = [named('', pair), named(named('', 'x'), 'y'), named('', (pair, 7)),
+         named('', repr(pair)), named(named('', pair), 'child')]
+assert len(set(paths)) == len(paths)
+# These suffixes were stable before the repair. Existing saved rows must still resolve.
+for stable in ((), (7, 8), ('', 1), ((7, ''),)):
+    assert named('', stable) == f'\x1f{stable!r}\x1f{hash(stable)}'
+print(repr(paths))
+"""
+    def rows(seed):
+        return subprocess.check_output(
+            [sys.executable, '-B', '-c', script], text=True, close_fds=False,
+            env={**os.environ, 'PYTHONHASHSEED': seed})
+
+    assert rows('7') == rows('103')
 
 def test_rows_restore_the_flipped_paths():
     data = {'a': {'x': 1, 'deep': {'y': 2}}, 'b': 3}

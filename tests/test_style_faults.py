@@ -625,26 +625,24 @@ def test_a_closed_window_keeps_none_of_the_styles_its_views_were_drawn_under(typ
     assert held(rules_made) == [False] * 3
 
 
-def test_a_collection_keys_its_rows_by_the_string_it_always_did(typeface, leaves, monkeypatch):
-    """The rows of a collection keep the identity they had before there were tables (the keys
-    from the top as text, which saved row states are found by). What a table reads, the keys
-    themselves, is carried by that string (keyed.py: `KeyPath`), so a row of a table reaches a
-    value under any key: one with the separator in it, a number, a tuple."""
+def test_collection_rows_keep_stable_names_and_distinct_paths(typeface, leaves, monkeypatch):
     called = row_keys(typeface, monkeypatch)
     assert all(isinstance(key, str) for key in called)
-    assert {str(key) for key in called} == set(KEYED)
+    names = {str(key) for key in called}
+    assert STABLE.keys() < names and len(names) == len(STABLE) + 1
     assert {tag: base.SEEN.get(tag) for tag in cases.CRATE} == cases.at(22, cases.CRATE)
 
 
 @pytest.mark.style_internal
 def test_the_string_of_a_row_carries_its_keys(typeface, leaves, monkeypatch):
-    """What a table reads of that string (keyed.py: `KeyPath.parts`): the keys themselves."""
-    assert {str(key): key.parts for key in row_keys(typeface, monkeypatch)} == KEYED
+    paths = {str(key): key.parts for key in row_keys(typeface, monkeypatch)}
+    assert STABLE.items() <= paths.items()
+    extra, = paths.keys() - STABLE.keys()
+    assert paths[extra] == (('x', 'y'),)
 
 
-GAP, PAIR = '\x1f', ('x', 'y')
-# The key of each row of `cases.crate()` as text, and the keys it carries.
-KEYED = {f"{GAP}'a/b'": ('a/b',), f'{GAP}7': (7,), f'{GAP}{PAIR!r}{GAP}{hash(PAIR)}': (PAIR,), f"{GAP}'x'{GAP}'y'": ('x', 'y')}
+GAP = '\x1f'
+STABLE = {f"{GAP}'a/b'": ('a/b',), f'{GAP}7': (7,), f"{GAP}'x'{GAP}'y'": ('x', 'y')}
 
 
 def row_keys(typeface, monkeypatch):

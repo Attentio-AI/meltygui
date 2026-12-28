@@ -91,9 +91,11 @@ def test_ribbons_follow_editor_input_between_seams_and_reverse():
         host.click(*left)
         host.frame(text='Z')
         assert 'Z' in old.text and 'Z' not in new.text
+        assert host.result == (True, old)
         host.click(*right)
         host.frame(text='Y')
         assert 'Y' in new.text and 'Y' not in old.text
+        assert host.result == (False, old)
     finally:
         host.close()
 

@@ -22,8 +22,8 @@ hosted     Each screen as an embedded app (gui_module) in a styled view, with an
            break the screen.
 
 A value is right, unknown (the tape says it cannot tell) or wrong (it claims a value that is not what
-happened). Wrong is the one that must stay at zero. solver and hosted first run a small control the
-solver is known to handle, so a zero over the gauntlet is not a broken readout. Each takes seconds.
+happened). Wrong is the one that must stay at zero. The controls check explicit solver placement
+and ordinary margin movement separately. Each takes seconds.
 Every screen is measured apart from the others (a child process, or for hosted a worker that is started again),
 so a screen that brings the process down costs only itself.
 """
@@ -62,7 +62,7 @@ BUILT = {'columns': 'columns', 'tables': 'begin_table', 'wrapped text': 'text_wr
 MARGIN = [0, (0, 4, 0, 6)]
 LOOP = '\n\nimport glfw\nwhile True:\n    glfw.wait_events()\n    imgui.new_frame()\n    draw()\n'
 HOSTED_FRAMES = 6
-# Controls, in the shape of a screen: lists the solver handles. A readout that finds nothing here is broken itself.
+# The first list exercises explicit placement, the second ordinary hosted margins.
 CONTROLS = {'solver': '''
 import meltygui_imgui as imgui
 TITLE = "control"
@@ -507,6 +507,8 @@ def hosted(name, source=None):
     if styled['error']:
         out[f'the margin breaks it: {styled["error"]}'] += 1
         return out
+    out['settled'] = int(plain['settled'] and styled['settled'])
+    out['kept'] = int(plain['kept'] and styled['kept'])
     out['never settles under the margin'] = int(plain['settled'] and not styled['settled'])
     out['STATE changed under the margin'] = int(not styled['kept'])
     moved = styled['frames'][-1] != plain['frames'][-1]

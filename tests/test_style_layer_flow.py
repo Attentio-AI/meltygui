@@ -183,21 +183,24 @@ def moved(prop, gain):
 @pytest.mark.parametrize('prop', ['background', 'radius', 'outline', 'margin'])
 @pytest.mark.parametrize('how', ['two styles', 'one style', 'rows'])
 def test_one_callable_moves_every_cached_view_it_styles(monkeypatch, prop, how):
-    """A setting drives two cached siblings through one callable: written into two different
-    styles (another radius or outline beside it), into one style used twice, or into the rows of a
-    table that name each sibling. The body that brings the styles into force runs; every view drawn
-    under the callable runs once in that frame or the next, the sibling under no style does not,
-    and then nothing runs. The same for every property a rule can answer."""
+    """Changing the same rule changes both styled siblings and leaves the third alone."""
     from editor_host import Host
     from meltygui.core.runtime.toggles import Toggles
     monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
-    gain, runs, rects = [1.0], [], {}
+    from test_gui_melty_colors import linear_pixels
+    gain, runs, nodes, gaps = [1.0], [], {}, {}
     adjust = moved(prop, gain)
     other = 'outline' if prop == 'radius' else 'radius'
 
     @gui(width=60, height=40)
     def face(input_value: int, cache=None):
         runs.append(input_value)
+        nodes[input_value] = cache.current
+        if prop == 'margin':
+            imgui.dummy(4, 3)
+            top = imgui.get_item_rect_min().y
+            imgui.dummy(4, 3)
+            gaps[input_value] = imgui.get_item_rect_min().y - top
         draw = imgui.get_window_draw_list()
         draw.add_rect_filled(0, 0, 60, 40, (0.2, 0.2, 0.2), 6)
         draw.add_rect(4, 4, 56, 36, (0.8, 0.8, 0.8), 6, 0, 2)
@@ -219,13 +222,29 @@ def test_one_callable_moves_every_cached_view_it_styles(monkeypatch, prop, how):
 
     host = Host(lambda tick=0: sample(tick, width=200, left=0, top=0))
     try:
+        def appearance():
+            cache = host.cache
+            if prop == 'margin':
+                return tuple(gaps[i] for i in range(3))
+            return tuple(linear_pixels(cache.gpu.texture(nodes[i]), 60, 40).tobytes() for i in range(3))
+
         for _ in range(3):
             host.frame()
+        host.cache.executor.end_frame()
+        original = previous = appearance()
         for tick, gain[0] in enumerate((3.0, 1.0, 1.5), 1):
             del runs[:]
             host.frame(tick=tick)
+            assert not host.cache.executor.end_frame()
             host.frame()
-            assert sorted(runs) == [0, 1], (gain[0], runs)
+            assert not host.cache.executor.end_frame()
+            current = appearance()
+            assert 2 not in runs
+            assert current[0] != previous[0] and current[1] != previous[1]
+            assert current[2] == original[2]
+            if tick == 2:
+                assert current == original
+            previous = current
             del runs[:]
             host.frame()
             assert not runs

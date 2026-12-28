@@ -6,8 +6,9 @@ from meltygui.core.melty import Melty
 from meltygui.core.runtime.toggles import Toggles
 
 
-@pytest.mark.parametrize('rebuild', [False, True])
-def test_mask_passes_only_run_when_geometry_changes(monkeypatch, rebuild):
+@pytest.mark.parametrize('change', [None, 'shadow', 'window'])
+def test_mask_passes_only_run_when_geometry_changes(monkeypatch, change):
+    from types import SimpleNamespace
     cache = tile_cache.TileCacheMasked()
     cache._ensure_glow_state()
     cache._full_mask_fbo = 7
@@ -16,10 +17,6 @@ def test_mask_passes_only_run_when_geometry_changes(monkeypatch, rebuild):
     cache._get_draw_xform = lambda: (0, 0, 1, 1, 100, 100)
     cache._ensure_programs = Mock()
     cache._build_window_mask = Mock()
-    class Unchanged:
-        def __ne__(self, other):
-            return rebuild
-    cache._mask_sig_prev = Unchanged()
     cache._shadow_rects.append((0, 0, 20, 20, 1, (2, 2, 2, 2), 5.0, 0.0, None, None, 0.0))
     fake_gl = Mock()
     for name in dir(tile_cache.gl):
@@ -29,9 +26,15 @@ def test_mask_passes_only_run_when_geometry_changes(monkeypatch, rebuild):
     saved_state = Mock()
     monkeypatch.setattr(tile_cache, '_GLState', lambda: saved_state)
     monkeypatch.setattr(tile_cache.imgui, 'is_mouse_down', lambda _: False)
-    monkeypatch.setattr(Melty, 'paint_ordered_ds', [], raising=False)
+    window = SimpleNamespace(abs_left=0., abs_top=0., width=50., height=30., closed=False)
+    monkeypatch.setattr(Melty, 'paint_ordered_ds', [window], raising=False)
     monkeypatch.setattr(Toggles.Melty, 'mask_rebuild_on_change', True)
-    if rebuild:
+    _, cache._mask_sig_prev = cache._mask_rebuild(100, 100, 0, 0, 1, 1)
+    if change == 'shadow':
+        cache._shadow_rects[0] = (1, *cache._shadow_rects[0][1:])
+    elif change == 'window':
+        window.abs_left += 1
+    if change:
         class DisplayMaskReached(Exception):
             pass
         def stamp(*args, **kwargs):

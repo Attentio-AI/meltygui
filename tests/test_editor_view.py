@@ -1,5 +1,4 @@
 """The native editor view end to end, on a hidden GL window (reserved desktop)."""
-from ast import literal_eval
 
 import pytest
 
@@ -298,7 +297,8 @@ def test_lead_cells_move_the_line_through_the_column_map(editor):
         editor.frame(point, down)
         assert not editor.cache.executor.end_frame(), 'an inline edit must not run a view twice in one frame'
     editor.frame()
-    assert min(literal_eval(ed.doc.line(4).removeprefix('TIxyNT = '))) > 1.
+    color = Source(ed.doc.line(4))['TIxyNT']
+    assert min(color) > 1. and all(c == round(c, 3) for c in color)
     assert declared(editor, 'draw_color_picker') and focus.keyboard == editor_node
     keys(editor, glfw.KEY_ESCAPE)
     editor.frame()
@@ -729,11 +729,15 @@ def test_a_large_text_gets_its_folds_from_the_source_thread(monkeypatch):
     import meltygui.editor.editor as session
     syntax.tools()
     monkeypatch.setattr(session, 'INLINE', 0)
+    # Simulate the first background read arriving only after the initial frame.
+    land = Source.land
+    monkeypatch.setattr(Source, 'land', lambda self: False)
     state = EditorState()
     host = Host(view.draw_editor, input_value=SOURCE, name='async', state=state, left=0., top=0., width=700., height=400.,
                 fold_defaults=False)
     try:
         ed = state.editor
+        monkeypatch.setattr(Source, 'land', land)
         ed.source.settle()
         host.frame()
         assert ed.rows.fold(7) == (0, False)

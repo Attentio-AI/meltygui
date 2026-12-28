@@ -393,7 +393,11 @@ def test_child_edit_still_reaches_the_parent_after_unchanged_declarations():
         assert model['count'] == 2 and seen[-1] == (True, 2)
         runs = len(seen)
         with cache.frame(): parent(model)
-        assert len(seen) == runs        # the run that took the edit is the only one: no refresh follows it
+        assert seen[runs:] in ([], [(False, 2)])
+        assert seen.count((True, 2)) == 1
+        runs = len(seen)
+        with cache.frame(): parent(model)
+        assert len(seen) == runs
     finally:
         cache.close()
 

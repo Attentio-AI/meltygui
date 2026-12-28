@@ -69,6 +69,10 @@ def test_normal_imports_open_inspector(widget):
         x, y = host.cache.position(next(iter(host.cache.root_ids)))
         right_click(host, (x + 5, y + 7))
         assert host.cache.focus.stack
+        target = host.cache.inspection.drawing.target
+        assert target is not None
+        if widget != 'retained':
+            assert target[0][0] == widget
     finally:
         host.close()
 
@@ -110,6 +114,7 @@ def test_text_between_glyphs():
         x, y = host.cache.position(next(iter(host.cache.root_ids)))
         right_click(host, (x + 21, y + 7))
         assert host.cache.focus.stack
+        assert host.cache.inspection.drawing.target[0][0] == 'text'
     finally:
         host.close()
 
@@ -174,11 +179,16 @@ def test_default_and_custom_inspector_edit_drawing_scope(tmp_path, floating):
         assert fields.width == 100 and 'levels["left"]' not in fields
         floats = nodes('draw_float')
         x, y = cache.position(floats[0])
-        for delta, down in [(0, True), (24, True), (43, True), (43, False)]:
-            host.frame((x + 34 + delta, y + 8), down)
-        host.frame()
-        assert levels['left'] == .5 and levels['right'] > .5
-        assert widths[-2:] == [100., 200 * levels['right']]
+        for delta in (0, 24, 43, 0, 24):
+            host.frame((x + 34 + delta, y + 8), True)
+            host.frame()
+            assert levels['left'] == .5
+            if delta:
+                assert levels['right'] > .5
+            else:
+                assert levels['right'] == pytest.approx(.5)
+            assert widths[-2:] == pytest.approx([100., 200 * levels['right']])
+        host.frame(down=False)
         # After a number took the keyboard, the popup can still move by its background.
         popup = cache.focus.stack[-1].node
         left, top = cache.position(popup)

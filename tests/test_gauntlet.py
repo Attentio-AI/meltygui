@@ -59,15 +59,24 @@ def test_readouts_run_on_a_screen():
     assert found['seeds'] and found['right'] and not found['wrong']
     app = gauntlet.load('19_cupti_activityopenmp_struct')
     with gauntlet.Host(app.SIZE) as host:
-        assert readout.finder(app, host)
-        assert readout.solver(app, host)['traced cleanly']
-        assert readout.unknowns(app, host)['readings']
+        found = readout.finder(app, host)
+        assert found['traced cleanly'] and not found['screens with a wrong replay']
+        solved = readout.solver(app, host)
+        assert solved['traced cleanly'] and not solved['screens with a wrong placement']
+        coverage = readout.unknowns(app, host)
+        assert coverage['readings'] > coverage['readings unknown']
 
 
-def test_readout_controls_are_placed_by_the_solver():
-    """A zero over the gauntlet means the solver found nothing only while it still handles the controls."""
+def test_explicit_solver_places_its_control():
     import readout
     found = readout.measured('solver', 'control', readout.CONTROLS['solver'])
     assert found['placed as predicted'] and not found['screens with a wrong placement']
-    assert readout.hosted('control', readout.CONTROLS['hosted'])['placed by the measured solver']
-    assert readout.hosted('05_print')['hosted']
+
+
+def test_ordinary_margins_move_hosted_content_and_preserve_state():
+    import readout
+    for name, source in [('control', readout.CONTROLS['hosted']), ('05_print', None)]:
+        result = readout.hosted(name, source)
+        assert result.get('hosted') and result.get('settled') and result.get('kept'), result
+        if name == 'control':
+            assert result['moved by the native rule'], result

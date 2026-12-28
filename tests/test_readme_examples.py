@@ -32,8 +32,8 @@ def runnable_examples():
 
 def test_readme_has_a_complete_first_example():
     blocks = readme_blocks()
-    assert blocks and '@meltygui.os_window' in blocks[0]
-    assert 'import meltygui' in blocks[0]
+    assert blocks and re.search(r'@(?:\w+\.)?os_window\b', blocks[0])
+    assert re.search(r'^(?:import meltygui\b|from meltygui import )', blocks[0], re.M)
 
 
 @pytest.mark.parametrize('name', sorted(runnable_examples()))
@@ -46,7 +46,18 @@ def test_readme_example_compiles(name):
 @pytest.mark.parametrize('name', sorted(runnable_examples()))
 def test_readme_example_draws_a_first_frame(name, tmp_path):
     script = tmp_path / f'{name}.py'
-    script.write_text(runnable_examples()[name])
+    script.write_text(runnable_examples()[name] + """
+from meltygui import on_error
+from meltygui.core.runtime.app import after_first_frame
+
+@on_error
+def report(failure):
+    print('Local error:', failure.summary, flush=True)
+
+@after_first_frame
+def presented():
+    print('First frame presented', flush=True)
+""")
     env = dict(os.environ, MELTY_BENCH='1')
     # Separate session/save paths: the run never touches a real app's state.
     for variable in ('XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME'):
@@ -58,4 +69,5 @@ def test_readme_example_draws_a_first_frame(name, tmp_path):
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     assert 'Traceback' not in output, output
-    assert 'window(s) created' in output, output
+    assert 'Local error:' not in output, output
+    assert 'First frame presented' in output, output

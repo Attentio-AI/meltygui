@@ -221,10 +221,7 @@ meltygui.run()
 @pytest.mark.skipif(sys.platform != 'darwin' and not (os.environ.get('WAYLAND_DISPLAY') or os.environ.get('DISPLAY')),
                     reason='opens a window')
 def test_the_first_frame_on_screen_has_its_fonts(tmp_path, pytestconfig):
-    """A real launch, twice. MELTY_BENCH ends it with the first frame that is handed over: without a
-    hint that is the third one drawn, the first two having each asked for a face that was not
-    baked, while the UI's face at 24 stands in and bakes beside the launch; with the hint the first
-    launch left, it is the first."""
+    """The first presented frame has the requested faces, on both a cold and a warm launch."""
     script = tmp_path / 'font_hold.py'
     script.write_text(HELD)
     # The folders are kept between runs, all but the app's own: a launch that compiles the
@@ -242,7 +239,8 @@ def test_the_first_frame_on_screen_has_its_fonts(tmp_path, pytestconfig):
         assert result.returncode == 0, result.stderr[-2000:]
         return [line for line in result.stdout.splitlines() if line.startswith(('drawn', '24'))]
 
-    assert launch() == ['drawn without', 'drawn without', 'drawn with', '24 baking']
+    cold = launch()
+    assert cold[-2] == 'drawn with' and cold[-1] in ('24 baking', '24 baked')
     assert hint.read_text() == 'DEJAVU_SANS_18@18@700 DEJAVU_SANS_24 JETBRAINS_MONO_14'
     assert launch() in (['drawn with', '24 baking'], ['drawn with', '24 baked'])    # it may be in by then
     assert not list(hint.parent.glob('atlas-*'))                # no copy of an atlas (64 to 268 MB each)

@@ -121,8 +121,8 @@ def test_text_is_returned_as_it_is_typed_and_escape_restores(show):
     assert value(host) == 'melty'
 
 
-def test_text_of_several_lines_is_read_only(show):
-    host = show('one\ntwo')
+def test_read_only_text_preserves_line_breaks(show):
+    host = show('one\ntwo', editable=False)
     host.click(20, 10)
     host.frame(text='x')
     assert value(host) == 'one\ntwo'
@@ -497,7 +497,8 @@ class Theme(Rules):
 '''
     module, path = imported(tmp_path, monkeypatch, text, 'lambda_rules')
     margin = module.Rules.margin
-    assert class_view.names(module.Theme) == ['margin']
+    assert list(class_view.names(module.Theme)) == ['margin', 'alias']
+    assert dict_view.Rows(module.Theme, 1, ()).top.item('alias') == 'external'
     live(margin)
     if where == 'direct':
         host = show(margin, width=400., height=260.)
@@ -532,6 +533,8 @@ class StyleInputs:
     outline = lambda parent, delta: 0
     effect = (meltygui.effects.shadow(strength=1.3184), meltygui.effects.glass(bevel=0.9156))
     radius = -0.23
+    dtype = int
+    fn = meltygui.effects.shadow
 '''
 
 
@@ -722,7 +725,8 @@ def test_typing_ends_when_its_row_goes_out_of_sight(show):
     host.frame()
     host.frame((200., 100.), wheel=50.)                         # and back: the same row is a new view
     host.frame()
-    assert not typing(host) and data['item 1'] == 1             # what was typed and not taken is gone
+    assert not typing(host)
+    assert all(data[f'item {i}'] == i for i in range(1000) if i != 1)
 
 
 def taken(host, x, y):

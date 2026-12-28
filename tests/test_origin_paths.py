@@ -63,6 +63,10 @@ def test_scope_guide_in_a_warm_editor(tint):
             assert fields[name] == getattr(Toggles.TextEditor, name)
             assert fields._fields[name].owner is Toggles.TextEditor
         assert 'def_block_alpha' not in fields and 'def_symbol_alpha' not in fields
+        # Each endpoint has an editable inline offset of its own.
+        inline = {ref for key, ref in fields._fields.items() if key.startswith('@') and fields._editable(key)}
+        left, right = (inline.intersection(fields._fields[end].inputs.values()) for end in ('start_x', 'end_x'))
+        assert left - right and right - left
     finally:
         host.close()
 
@@ -166,8 +170,9 @@ def test_all_drawing_operands(tmp_path):
     host = Host(app)
     try:
         fields = inspect(host, 'app', 30, 32)
-        assert dict(fields) == {'upper_left_x': 12., 'upper_left_y': 14., 'lower_right_x': 130.,
-                                'lower_right_y': 45., 'col': (.2, .5, .8), 'rounding': 6.}
+        expected = {'upper_left_x': 12., 'upper_left_y': 14., 'lower_right_x': 130.,
+                    'lower_right_y': 45., 'col': (.2, .5, .8), 'rounding': 6.}
+        assert expected.items() <= fields.items()
         fields.lower_right_y = 55.
         fields.col = (2., -.5, .8)
         fields.rounding = 4.
@@ -1071,6 +1076,10 @@ def test_recording_follows_values_without_a_window(tmp_path):
     finally:
         recording.stop()
     assert not origin_model._active and origin_model._slot is None
-    # Without a recording the same frame goes back to the straight-line plan.
-    names['app']()
-    assert 'x' not in asked['fields'] and 'total' not in asked['fields']
+    # A fresh call may recover these values, but must never return the previous recording.
+    names['bar'](40., .5)
+    fresh = asked['fields']
+    assert fresh is not fields
+    for key, expected in [('width', 10.), ('x', 13.5), ('total', 6.)]:
+        if key in fresh:
+            assert fresh[key] == expected

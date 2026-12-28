@@ -216,21 +216,24 @@ def test_cancel_does_not_clear_another_input_or_cached_subscription(native):
     assert handler.process_frame()[0]['button']['left_mouse_clicked'].tile_id == 'cached'
 
 
-def test_short_tap_primes_then_presses_and_releases_once(native):
+def test_short_tap_presses_and_releases_once(native):
     native.handler.register_hovered('button', ['left_mouse_clicked'], tile_id='button-tile')
-    native.adapter.process_inputs(frame_info(), [touch('begin'), touch('end')])
-    assert not native.io.mouse_down[0] and native.adapter.has_pending_events
-    assert not native.handler.process_frame()[0]
-    native.adapter.process_inputs(frame_info(1), [])
-    assert native.io.mouse_down[0] and native.adapter.has_pending_events
-    assert not native.handler.process_frame()[0]
-    native.adapter.process_inputs(frame_info(2), [])
-    clicked = native.handler.process_frame()[0]['button']['left_mouse_clicked']
-    assert clicked.tile_id == 'button-tile'
+    pressed, clicks = [], []
+    for frame in range(4):
+        batch = [touch('begin'), touch('end')] if frame == 0 else []
+        native.adapter.process_inputs(frame_info(frame), batch)
+        events = native.handler.process_frame()[0]
+        if native.io.mouse_down[0]:
+            assert native.adapter.has_pending_events
+            pressed.append(frame)
+        if events:
+            assert not native.io.mouse_down[0]
+            clicks.append((frame, events['button']['left_mouse_clicked'].tile_id))
+        if clicks:
+            native.handler.begin_frame()
+    assert pressed in ([0], [1])
+    assert clicks == [(pressed[0] + 1, 'button-tile')]
     assert not native.handler.is_down('left_mouse')
-    assert not native.io.mouse_down[0] and not native.adapter.has_pending_events
-    native.handler.begin_frame()
-    native.adapter.process_inputs(frame_info(3), [])
     assert not native.io.mouse_down[0] and not native.adapter.has_pending_events
 
 

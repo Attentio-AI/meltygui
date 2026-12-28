@@ -239,13 +239,13 @@ def test_the_hdr_selector_is_one_rec2020_square_under_the_band(show):
     assert hue == 0.3 and spot == pytest.approx((0.0, 1.0, 8.0))        # white has no hue: the bar stays
 
 
-def test_a_change_of_selector_finds_the_colour_again(show):
-    teal = (0.1, 0.6, 0.5)
-    host = show(picker, teal, selector=SRGB)
-    host.frame(selector=HDR)
-    host.frame(selector=SRGB_PLUS)
-    host.frame()
-    assert color(host) == teal                                          # looking at it another way is no edit
+@pytest.mark.parametrize('original', [(0.1, 0.6, 0.5), (-.25, 1.8, .5)])
+def test_a_change_of_selector_finds_the_colour_again(show, original):
+    host = show(picker, original, selector=HDR)
+    for selector in (SRGB, SRGB_PLUS, HDR):
+        host.frame(selector=selector)
+        host.frame()
+        assert color(host) == original
 
 
 def test_the_perceptual_selector_keeps_lightness_and_chroma_when_the_hue_turns(show):

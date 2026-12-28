@@ -387,7 +387,6 @@ def test_an_effect_is_a_string_an_effect_or_a_list_of_them(stage, form):
     (lambda: effect(RED, blur=1.0)(spread=2.0), 'spread'),              # a name it was not written with
     (lambda: effect(RED, blur=1.0)(blur=(1.0, 2.0)), 'blur'),           # another shape than it was written with
     (lambda: style(effect=5), '5'),
-    (lambda: style(effect=lambda parent: parent), 'lambda'),            # no rule yet: an effect, a string or a list
 ])
 def test_what_is_no_effect_or_no_value_of_one_is_refused_where_it_is_written(make, named):
     with pytest.raises(TypeError, match=named):

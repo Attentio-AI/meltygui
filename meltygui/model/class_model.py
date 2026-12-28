@@ -42,9 +42,10 @@ def expressions(cls, members):
             sources.append(keys)
         for name, text in written.items():
             owner, visible = members[name]
-            if owner() is not base or not visible and isinstance(text, Code):
+            if owner() is not base:
                 continue
-            if isinstance(vars(base)[name], (staticmethod, classmethod, property)):
+            value = vars(base)[name]
+            if isinstance(value, (staticmethod, classmethod, property)) or not visible and not callable(value):
                 continue
             inherited = _EDITED.get(base, {}).get(name)
             if base is not cls and inherited is not None and inherited.current():

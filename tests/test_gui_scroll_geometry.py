@@ -287,10 +287,11 @@ def test_window_drag_after_ancestor_scroll_preserves_relative_placement():
         cache.close()
 
 
-def test_column_hit_and_drag_follow_scrolled_owner_without_body_reexecution():
+@pytest.mark.parametrize('fill', [True, False])
+def test_column_hit_and_drag_follow_scrolled_owner(fill):
     cache = RetainedGui(graphics=False)
     ids, layouts, calls = {}, {}, Counter()
-    @cache.gui(width=100, height=40)
+    @cache.gui(width=1e8 if fill else 100, height=1e8 if fill else 40)
     def cell(input_value, cache=None):
         ids[input_value] = cache.current
     @cache.gui(width=200, height=40)
@@ -312,13 +313,18 @@ def test_column_hit_and_drag_follow_scrolled_owner_without_body_reexecution():
         assert cache.geometry.hit(100, 30)[1] == [layouts['row']]
         before = calls.copy()
         cache.geometry.pointer((100, 30), pressed=True, down=True)
-        cache.geometry.pointer((120, 30), down=True)
-        cache.geometry.pointer((120, 30), released=True)
+        for split in (120, 100):
+            cache.geometry.pointer((split, 30), down=True)
+            cache.flush()
+            assert cache.graph.rect(ids['a']) == (0, 0, split if fill else 100, 40)
+            assert cache.graph.rect(ids['b']) == (split, 0, 200 - split if fill else 100, 40)
+            assert cache.position(ids['a']) == (0, 20)
+            assert cache.geometry.hit(split, 30)[1] == [layouts['row']]
+        cache.geometry.pointer((100, 30), released=True)
         cache.flush()
-        assert cache.graph.rect(ids['a']) == (0, 0, 120, 40)
-        assert cache.graph.rect(ids['b']) == (120, 0, 80, 40)
-        assert cache.position(ids['a']) == (0, 20)
-        assert calls == before
+        assert cache.graph.rect(ids['b']) == (100, 0, 100, 40)
+        if fill:
+            assert calls == before
     finally:
         cache.close()
 

@@ -74,7 +74,7 @@ def _store_owners(path):
 
 
 
-@pytest.fixture(autouse=True, scope="module")
+@pytest.fixture
 def _accumulate_unwatched():
     """Headless: no live widget watches any key, so loop sites would park
     the 'Rerun to visualize …' hint instead of stacking. Flip the gate."""
@@ -123,7 +123,16 @@ def test_adopt_live_store_moves_once():
     assert c.__live_values__ == {("other",): 2} and "__live_values__" not in b.__dict__
 
 
-def test_reexec_per_edit_keeps_one_owner_and_no_stale_stacks(tmp_path):
+def test_unwatched_loop_does_not_keep_a_stack(tmp_path):
+    from meltygui.code.live_view import RerunHint
+
+    mod, path = _load_module(tmp_path)
+    _purge_resolver(path)
+    run_instrumented(mod.pass_fn, seq_len=5)
+    assert isinstance(live_values_for(mod.pass_fn)[("line:7#normed",)], RerunHint)
+
+
+def test_reexec_per_edit_keeps_one_owner_and_no_stale_stacks(tmp_path, _accumulate_unwatched):
     mod, path = _load_module(tmp_path)
     sizes = []
     for i, (seq, extra) in enumerate([(5, False), (9, True), (7, False), (5, False)]):

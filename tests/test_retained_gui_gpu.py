@@ -374,10 +374,8 @@ def test_gui_window_host_owns_capture_position_and_cleanup(gl_context, monkeypat
 
 def test_nested_capture_owns_python_texture_references(gl_context):
     import weakref
-    # Keep enough GL names alive that framework textures cannot rely on Python's
-    # interned small integers surviving the binding's shared keepalive clear.
-    reserved = gl.glGenTextures(300)
-    texture = int(reserved[-1])
+    # Use a weakly held Python object below. GL can recycle a texture name of any size.
+    texture = int(gl.glGenTextures(1))
     gl.glBindTexture(gl.GL_TEXTURE_2D, texture)
     gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, gl.GL_RGBA8, 1, 1, 0,
                     gl.GL_RGBA, gl.GL_UNSIGNED_BYTE, bytes([0, 255, 0, 255]))
@@ -418,7 +416,7 @@ def test_nested_capture_owns_python_texture_references(gl_context):
         parent()
         cache.flush()
         assert imgui.get_current_context() is host
-        assert cache.gpu.texture(ids['child']) > 256
+        assert gl.glIsTexture(cache.gpu.texture(ids['child']))
         result = pixels(cache.gpu.texture(ids['parent']), 40, 40)
         assert result[5, 25, 1] == 255
         assert result[35, 5, 0] == 255
@@ -436,7 +434,7 @@ def test_nested_capture_owns_python_texture_references(gl_context):
         np.testing.assert_array_equal(pixels(cache.gpu.texture(ids['parent']), 40, 40), result)
     finally:
         cache.close()
-        gl.glDeleteTextures(reserved)
+        gl.glDeleteTextures([texture])
     assert all(reference() is None for reference in refs)
 
 

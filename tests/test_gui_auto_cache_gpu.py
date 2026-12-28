@@ -71,26 +71,36 @@ def test_focus_and_text_survive_runtime_representation_changes(cache,monkeypatch
         assert cache.imgui_input.focus==node
         frame(cache,text=char)
         assert cache.captures[node] is context and cache.states[node] is state
-    assert len(text[0])==5
+    assert text[0] == 'oneXY'
 
 
 def test_reused_expensive_observation_promotes_without_body_execution(cache):
+    from test_gui_melty_colors import linear_pixels
+
+    cache.melty_colors()
     ids={};calls=[]
     @cache.gui(width=40,height=30)
     def child():
         ids['child']=cache.current;calls.append('child')
-        imgui.get_window_draw_list().add_rect_filled(0,0,40,30,0xFF00FF00)
+        imgui.get_window_draw_list().add_rect_filled(0,0,40,30,(-.2, 1.5, .25, 1.))
     @cache.gui(width=80,height=60)
     def root():
         ids['root']=cache.current;child()
     root();node=ids['child'];reference=cache.gpu.texture(node)
+    def sample():
+        return linear_pixels(cache.gpu.texture(ids['root']), 80, 60)[15, 20].copy()
+
+    original = sample()
+    assert original[0] < 0 and original[1] > 1
     cache.calibration.observe('replay',1200,1000,2_000_000,view=node)
     for _ in range(12):
         cache.graph.request_composition(ids['root']);cache.flush()
     assert cache.gpu.is_raster(node) and cache.raster_policy.promotions==1
     assert calls==['child'] and cache.gpu.texture(node)==reference
+    np.testing.assert_allclose(sample(), original, atol=.005)
     for _ in range(12): cache.invalidate_id(node);cache.flush()
     assert not cache.gpu.is_raster(node) and cache.raster_policy.demotions==1
+    np.testing.assert_allclose(sample(), original, atol=.005)
 
 
 def test_resized_child_draws_live_then_can_cache_again(cache):

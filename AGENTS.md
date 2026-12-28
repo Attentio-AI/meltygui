@@ -114,6 +114,15 @@ AST is banned from this project. *Do not add it as a dependency*
 
 ## Verify and report
 
+When changing behavior, search across the suite for tests and fixtures that assume the old
+result. If an expectation conflicts with Lukas’s instructions or a documented decision,
+repair it in the same change without asking. Remove the incorrect requirement wherever it
+is asserted. Test what the user needs to remain true. The regression must catch the
+original failure and accept a different correct implementation. Don’t pin a replacement
+detail or use the code under test to predict its own answer. Keep exact checks where the
+value itself is promised. If the test is right, fix the code. Explain what the repair
+protects.
+
 The global new-feature rules apply.
 For small, low-risk changes, follow the global default to skip verification, including running the UI.
 This applies throughout the project, even when another change in the same request needs testing.

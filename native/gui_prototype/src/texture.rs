@@ -187,14 +187,21 @@ struct Target {
     fbo: u32,
     w: i32,
     h: i32,
+    bytes: usize,
 }
 impl Target {
+    fn storage(w: i32, h: i32, format: u32) -> usize {
+        let pixel = if format == 0x881A { 8 } else { 4 }; // RGBA16F or RGBA8
+        w as usize * h as usize * pixel
+    }
+
     unsafe fn new(w: i32, h: i32, format: u32) -> PyResult<Self> {
         let mut t = Self {
             tex: 0,
             fbo: 0,
             w,
             h,
+            bytes: Self::storage(w, h, format),
         };
         glGenTextures(1, &mut t.tex);
         glBindTexture(TEX, t.tex);
@@ -617,11 +624,11 @@ impl TextureCache {
                 .targets
                 .iter()
                 .filter(|(k, _)| **k != id)
-                .map(|(_, t)| if t.fbo == 0 {0} else {(t.w * t.h * 4) as usize})
+                .map(|(_, t)| t.bytes)
                 .sum();
-            let next_bytes = (w * h * 4) as usize;
+            let next_bytes = Target::storage(w, h, self.format);
             let largest = self.targets.iter().filter(|(k, _)| **k != id)
-                .map(|(_, t)| if t.fbo == 0 {0} else {(t.w * t.h * 4) as usize})
+                .map(|(_, t)| t.bytes)
                 .max().unwrap_or(0).max(next_bytes);
             // Reserve enough space to replay any target, even after later allocations.
             if used + next_bytes + largest > self.budget {
@@ -648,6 +655,7 @@ impl TextureCache {
                 }
                 t.w = w;
                 t.h = h;
+                t.bytes = next_bytes;
                 return Ok(t.tex);
             }
             let t = Target::new(w, h, self.format)?;
@@ -671,7 +679,7 @@ impl TextureCache {
             let mut tex = 0;
             unsafe { glGenTextures(1, &mut tex); }
             self.references.insert(tex, id);
-            Target {tex, fbo: 0, w, h}
+            Target {tex, fbo: 0, w, h, bytes: 0}
         });
         t.w = w; t.h = h;
         Ok(t.tex)
@@ -687,6 +695,7 @@ impl TextureCache {
             unsafe {
                 let _guard = Guard::new();
                 glDeleteFramebuffers(1, &t.fbo); t.fbo = 0;
+                t.bytes = 0;
                 glBindTexture(TEX,t.tex);
                 glTexImage2D(TEX,0,0x8058,0,0,0,0x1908,0x1401,ptr::null());
             }
@@ -943,7 +952,7 @@ impl TextureCache {
             self.uploads,
             self.targets
                 .values()
-                .map(|t| if t.fbo == 0 {0} else {(t.w * t.h * 4) as usize})
+                .map(|t| t.bytes)
                 .sum(),
             self.packets
                 .values()
@@ -1027,7 +1036,7 @@ impl TextureCache {
         Ok(())
     }
     fn scratch_bytes(&self) -> usize {
-        self.scratch.iter().map(|t| if t.fbo == 0 {0} else {(t.w * t.h * 4) as usize}).sum()
+        self.scratch.iter().map(|t| t.bytes).sum()
     }
     /// The first backdrop read in a pass needs a copy the size of that pass.
     unsafe fn ready_looks(&mut self, wanted: &[(u64, u32)], w: i32, h: i32) -> PyResult<bool> {
@@ -1198,8 +1207,8 @@ impl TextureCache {
                 index
             } else {
                 self.sampler.cancel_probes();
-                let used: usize = self.targets.values().map(|t| if t.fbo == 0 {0} else {(t.w * t.h * 4) as usize}).sum();
-                let bytes = (w * h * 4) as usize;
+                let used: usize = self.targets.values().map(|t| t.bytes).sum();
+                let bytes = Target::storage(w, h, self.format);
                 if used + bytes > self.budget {
                     return Err(PyRuntimeError::new_err("prototype texture budget exceeded"));
                 }

@@ -1260,8 +1260,7 @@ def test_foreground_marks_follow_the_fill_under_a_moving_divider(split):
 
 
 def test_a_view_mounted_after_its_parent_ran_sits_on_the_parent_fill(rules, monkeypatch):
-    """A list that grows (a dict row opened): the view it mounts below its old height runs after it,
-    alone, and is styled on the box that holds it once the next frame has run it again."""
+    """A newly visible child inherits its parent's fill in both the opening and cached frames."""
     import meltygui_imgui as imgui
     from meltygui import gui
     from conftest import _ensure_gl_context
@@ -1269,13 +1268,12 @@ def test_a_view_mounted_after_its_parent_ran_sits_on_the_parent_fill(rules, monk
     from meltygui.core.runtime.toggles import Toggles
     monkeypatch.setattr(Toggles.Rust, 'auto_cache', False)
     _ensure_gl_context()
-    cache, nodes, opened, alone = RetainedGui(calibration=False), {}, [False], []
+    cache, nodes, opened = RetainedGui(calibration=False), {}, [False]
     cache.melty_colors()
 
     @cache.gui(width=20, height=20)
     def chip():
         nodes['chip'] = cache.current
-        alone.append(len(cache.stack) == 1)
         imgui.get_window_draw_list().add_rect_filled(0, 0, 20, 20, (0.2, 0.2, 0.2, 1.0))
 
     def column():
@@ -1299,12 +1297,13 @@ def test_a_view_mounted_after_its_parent_ran_sits_on_the_parent_fill(rules, monk
         frame()
         opened[0] = True
         cache.invalidate(column)
-        frame()
-        assert alone == [True]                              # the precondition: mounted after the column's run, alone
-        frame()
-        # The box is a step over the window, 0.3; the chip's own fill of the same colour one more over the box.
-        numpy.testing.assert_allclose(pixels(cache, nodes['column'], 120, math.ceil(cache.graph.rect(nodes['column'])[3]))[45, 60, :3], light(0.3), atol=0.02)
-        numpy.testing.assert_allclose(pixels(cache, nodes['chip'], 20, 20)[10, 10, :3], light(0.4), atol=0.02)
+        cache.executor.end_frame()
+        for _ in range(2):
+            frame()
+            assert not cache.executor.end_frame()
+            height = math.ceil(cache.graph.rect(nodes['column'])[3])
+            numpy.testing.assert_allclose(pixels(cache, nodes['column'], 120, height)[45, 60, :3], light(0.3), atol=0.02)
+            numpy.testing.assert_allclose(pixels(cache, nodes['chip'], 20, 20)[10, 10, :3], light(0.4), atol=0.02)
     finally:
         cache.close()
 
@@ -2960,7 +2959,7 @@ def test_painted_branch_has_room_for_its_label_and_a_matching_hit_area(rules, ty
     import meltygui_imgui as imgui
     from meltygui.view.common.dict_view import draw_collection, branch, ARROW, ROW, PAD
 
-    data = {'some_object': {'value': 'testtest', 'other_val': 191}}
+    data = {'some_object': {'value': 'testtest', 'other_val': 191}, 'active': True}
     widths = {}
 
     def app(step=6):
@@ -2976,8 +2975,10 @@ def test_painted_branch_has_room_for_its_label_and_a_matching_hit_area(rules, ty
         hit, = [host.cache.graph.rect(n) for n, r in host.cache.records.items()
                 if r[2] is branch.__gui_definition__[0]]
         x, _, w, h = hit
-        assert x + w <= 726 * .42 - PAD + 1
-        assert w == pytest.approx(min(ARROW * h / ROW + widths[step] + PAD, 726 * .42 - PAD - x), abs=1)
+        value_left, = [host.cache.graph.rect(n)[0] for n, r in host.cache.records.items()
+                       if r[2].__name__ == 'draw_bool']
+        assert x + w <= value_left
+        assert w == pytest.approx(min(ARROW * h / ROW + widths[step] + PAD, value_left - PAD - x), abs=1)
         assert h >= min(18 + 4 * step, 96) + 4
         assert not host.step()
 

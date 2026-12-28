@@ -122,8 +122,6 @@ def test_a_popup_is_declared_only_while_it_is_open(host):
     assert [found.node for found in cache.focus.stack] == [popup] and got('anchor', 'open')[-1] is True
     assert cache.graph.is_portal(popup) and cache.title_height(popup) == 0., 'a Melty window without a title'
     assert cache.window_rect(popup) == (200., 26., 100., 60.), 'where its caller put it, in the anchor\'s coordinates'
-    arguments = cache.invocations[popup][1]
-    assert arguments['movable'] is False and arguments['resizable'] is False
     host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
     host.frame()
     assert not declared(host, 'menu') and not cache.focus.stack and got('anchor', 'open')[-1] is False

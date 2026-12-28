@@ -70,9 +70,11 @@ def test_a_document_is_a_face_on_its_source_and_holds_no_text():
 
 
 @pytest.fixture(autouse=True)
-def undo_stack():
-    """The framework's undo stack is process wide: every test starts with it empty."""
+def undo_stack(monkeypatch):
+    """Each session starts with a fresh frame clock and an empty undo stack."""
+    from meltygui.core.melty import Melty
     from meltygui.state.core_undo import UndoManager
+    monkeypatch.setattr(Melty, 'frame_count', 0)
     UndoManager.stack.history.clear()
     UndoManager.stack.redo_stack.clear()
     return UndoManager
@@ -200,6 +202,21 @@ def test_one_command_is_one_step_and_a_step_holds_only_its_splices(undo_stack):
     undo_stack.undo()
     undo_stack.undo()
     assert doc.text == text and doc.selection == (doc.start(2000), doc.start(2000) + 3)
+
+
+@pytest.mark.parametrize('session', [False, True])
+def test_text_can_arrive_while_history_loads(monkeypatch, session):
+    import sys
+    from types import ModuleType
+
+    ed = Editor('one', language=None)
+    name = 'meltygui.editor.history'
+    monkeypatch.setitem(sys.modules, name, ModuleType(name))
+    if session:
+        ed.load('two')
+    else:
+        ed.source.text = 'two'
+    assert ed.source.text == 'two'
 
 
 def test_a_text_replaced_from_outside_is_a_splice_that_keeps_caret_and_steps(undo_stack):
@@ -663,12 +680,19 @@ def test_analysis_takes_undefined_names_from_the_source_and_tells_it_the_live_na
         analysis.close()
 
 
-def test_the_worker_compiles_only_the_statement_that_changed(monkeypatch):
+def test_the_worker_compiles_only_the_statement_that_changed(monkeypatch, tmp_path):
     import time
     from meltygui.model import editor_model
     compiled = []
     flaws = editor_model.flaws
-    monkeypatch.setattr(editor_model, 'flaws', lambda text, path=None: compiled.append(text.lstrip('\n')) or flaws(text, path))
+    target = str(tmp_path / 'chunk.py')
+
+    def observe(text, path=None):
+        if path == target:
+            compiled.append(text.lstrip('\n'))
+        return flaws(text, path)
+
+    monkeypatch.setattr(editor_model, 'flaws', observe)
 
     def settled(source, analysis):
         source.ask(now=True)
@@ -680,7 +704,7 @@ def test_the_worker_compiles_only_the_statement_that_changed(monkeypatch):
         assert analysis.checked == source.version
 
     text = ''.join(f'def f{n}(a):\n    return a + {n}\n\n' for n in range(400))
-    source = Source(text, version=1)
+    source = Source(text, target, version=1)
     analysis = editor_model.Analysis(source)
     try:
         settled(source, analysis)

@@ -30,7 +30,12 @@ def test_packaged_runtime_assets():
 
 
 def test_native_namespace():
+    from meltygui.core.rendering import _gui_native
+    from meltygui.model import _source_native
+
     assert meltygui.imgui.__name__ == 'meltygui_imgui'
+    for module in (_gui_native, _source_native):
+        assert Path(module.__file__).resolve().is_relative_to(Path(meltygui.__file__).resolve().parent)
 
 
 def test_moved_core_classes_restore_from_saved_names():

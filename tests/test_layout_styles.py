@@ -744,6 +744,9 @@ def test_unsupported_arithmetic_stays_on_the_original_body():
     try:
         assert host.result == (True, 95)
         assert not host.cache.graph.windows()
+        _, capture = scope_of(host, split.__gui_definition__[0])
+        assert [r[1] for r in fills(capture, 0xff334455)] == [
+            i * (48 + imgui.get_style().item_spacing.y + 3) for i in range(len(ROWS))]
     finally:
         host.close()
 
@@ -765,6 +768,9 @@ def test_numeric_loop_bounds_remain_integers():
     try:
         assert host.result == (True, 3)
         assert not host.cache.graph.windows()
+        _, capture = scope_of(host, grid.__gui_definition__[0])
+        assert [r[1] for r in fills(capture, 0xff334455)] == [
+            i * (48 + imgui.get_style().item_spacing.y + 4) for i in range(len(ROWS))]
     finally:
         host.close()
 

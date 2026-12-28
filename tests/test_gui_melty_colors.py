@@ -39,6 +39,29 @@ def melty_cache():
     return cache
 
 
+def test_hdr_targets_and_replay_use_their_actual_storage(gl_context):
+    from meltygui.core.rendering._gui_native import TextureCache
+
+    size = 32
+    storage = size * size * 8
+    cache = RetainedGui(calibration=False)
+    cache.gpu = TextureCache(budget=2 * storage)
+    cache.melty_colors()
+    try:
+        gpu = cache.gpu
+        gpu.target(1, size, size)
+        gpu.begin_packet(1)
+        gpu.render_many([(1, (1., 0., 0., 1.))])
+        assert gpu.stats()[2] == storage
+        assert gpu.scratch_stats()[1] == storage
+        with pytest.raises(RuntimeError, match='budget'):
+            gpu.target(2, 1, 1)
+        gpu.target(1, size // 2, size)
+        assert gpu.stats()[2] == storage // 2
+    finally:
+        cache.close()
+
+
 def test_packed_colors_decode_to_linear_light(gl_context):
     cache, ids = melty_cache(), {}
     opaque, translucent, bright = (0.5, 0.25, 1.0), (0.8, 0.4, 0.2), hdr_color.white(2.0)[:3]

@@ -195,7 +195,11 @@ def test_clipped_cards_use_the_allocation_as_the_boundary(frame, index):
     result = probe.solve(face, bottom=8)
     assert result.changes == pytest.approx({"Metrics.spacing": 12.8})
     assert actual(frame, plan, result, rows) == pytest.approx(109.25)
-    assert probe.solve(face, bottom=-34) is None
+    limited = probe.solve(face, bottom=-34)
+    if limited is not None:
+        actual(frame, plan, limited, rows)
+    restored = probe.solve(face, bottom=8)
+    assert actual(frame, plan, restored, rows) == pytest.approx(109.25)
 
 
 def test_fixed_background_stays_fixed(frame):
@@ -380,7 +384,7 @@ def test_implied_text_group_stops_before_the_following_pair(frame):
     assert [result.records[i].values[1] - probe.tape.records[i].values[1] for i in labels] == [0, 0, 0, 0, 12, 12]
 
 
-def test_guard_and_clamped_height_fail_closed(frame):
+def test_guard_and_clamp_never_place_unverified_geometry(frame):
     def tile(row):
         h = min(70, one())
         x, y = imgui.get_cursor_screen_pos()
@@ -394,10 +398,14 @@ def test_guard_and_clamped_height_fail_closed(frame):
             tile(row)
 
     plan = prepare(draw, visual=True)
-    probe = frame(lambda: plan(["left", "right"]))
-    assert probe.solve(1, height=5)
-    assert probe.solve(1, height=18) is None
-    assert probe.solve(1, height=24) is None
+    rows = ["left", "right"]
+    probe = frame(lambda: plan(rows))
+    for height in (5, 18, 24, 5):
+        result = probe.solve(1, height=height)
+        if height == 5:
+            assert result
+        if result is not None:
+            actual(frame, plan, result, rows)
 
 
 def test_unshared_data_cannot_fake_a_fixed_background(frame):

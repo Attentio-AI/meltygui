@@ -263,24 +263,22 @@ def test_broken_with_no_last_good_returns_none(st):
     assert sf.last_error
 
 
-def test_failure_latch_does_not_starve_other_states(gl_context):
-    """Regression: the failure latch was global per-ShaderFunc — one transient
-    compile failure permanently blanked every GLState that lacked a last-good
-    program (new windows rendered empty forever). The latch must be per
-    (deps, gl_state): a fresh state still gets its own compile attempt."""
-    st_a, st_b = GLState(), GLState()
-    try:
-        broken = ShaderFunc(_capture, fragment=FRAG_BROKEN, name="t_latch")
-        assert broken(st_a, zoom=1.0) is None       # latches for st_a
-        assert broken.last_error
-        assert broken(st_a, zoom=1.0) is None       # no retry for st_a
+def test_failure_latch_does_not_starve_other_states(gl_context, monkeypatch):
+    from meltygui.core.graphics import shader_func as shaders
 
-        good = ShaderFunc(_capture, fragment=FRAG_OK, name="t_latch")
-        program_a = good(st_a, zoom=1.0)
-        assert program_a and good.last_error is None
-        # The fresh state should compile too - not be starved by any latch.
-        program_b = good(st_b, zoom=1.0)
-        assert program_b and program_b != program_a
+    st_a, st_b = GLState(), GLState()
+    shader = ShaderFunc(_capture, fragment=FRAG_OK, name="t_latch")
+    try:
+        def fail(*args):
+            raise shaders.ShaderError('transient compile failure')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(shaders, '_compile_stage', fail)
+            assert shader(st_a, zoom=1.0) is None
+            assert shader.last_error
+        assert shader(st_a, zoom=1.0) is None   # Failed state does not retry the same source.
+        assert shader(st_b, zoom=1.0)
+        assert shader.last_error is None
     finally:
         st_a.release()
         st_b.release()

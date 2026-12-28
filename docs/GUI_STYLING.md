@@ -76,8 +76,9 @@ classes. Delete `Prism.radius` to follow `Dusk.radius` again.
 Editing an inherited value there creates an override on Prism. Edit
 `Dusk` to change the value for every preset that still inherits it.
 To keep an override with `@save`, declare the field in the subclass body.
-Callable effects like `effects.glass` apply in the preview even though
-the class inspector skips them.
+An assignment to an external function or type appears as its written
+expression. The inspector edits the assignment without expanding the
+referenced definition.
 
 Editing a class's list of stops in place takes effect on the next frame.
 From outside the UI, reassign the list to [wake an idle window](#when-a-live-edit-appears)

@@ -69,9 +69,8 @@ def test_table_move_resize_and_native_origin_changes(monkeypatch,moving,point,na
                 imgui.set_cursor_screen_pos((0,0))
                 root(width=width,height=height)
                 cache.flush()
-                if fill_cell:
-                    for graph,expected in zip(geometry.axes,settled):
-                        assert graph.values()==pytest.approx(expected)
+                for graph,expected in zip(geometry.axes,settled):
+                    assert graph.values()==pytest.approx(expected)
         geometry.pointer(point,drag_position=point,released=moving,right_released=not moving)
         cache.flush()
     finally:

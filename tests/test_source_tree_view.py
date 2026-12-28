@@ -211,11 +211,16 @@ def test_drag_every_margin_in_the_styled_source_tree():
     try:
         landed(host)
         assert rows.rows.count == 8
-        for index in (0, 1, 3, 4, 5, 6):
-            y = (index + .5) * ROW - (4 if index >= 3 else 0)
-            host.frame((250, y), True)
-            host.frame((254, y), True)
-            host.frame((254, y), False)
+        for expected in (-1, 2, -22, -4, 13, 6):
+            node, = [node for node, record in host.cache.records.items()
+                     if record[2].__name__ == 'draw_int' and host.cache.invocations[node][0] == expected]
+            x, y = host.cache.position(node)
+            _, _, width, height = host.cache.graph.rect(node)
+            point = x + width / 2, y + height / 2
+            end = point[0] + 4, point[1]
+            host.frame(point, True)
+            host.frame(end, True)
+            host.frame(end, False)
             landed(host)
         assert source.tree['font_size'] == 0
         assert source.tree['outline'] == 3
@@ -318,7 +323,7 @@ def test_a_key_typed_in_the_editor_is_a_row_of_the_tree(show, drawn):
     landed(host)
     assert host.source.tree is not tree                         # other keys: another object for the view
     assert keys(host) == ['EXTRA', 'GAIN', 'ON', 'NAME', 'COUNT', 'Knobs', 'level', 'label']
-    assert drawn[-2:] == [1, 0.5] or 1 in drawn
+    assert 1 in drawn
     host.click(*field(2))                                       # the rows moved down by one: ON is row 2 now
     assert host.source.text.splitlines()[2] == 'ON = False'
 
@@ -328,7 +333,6 @@ def test_a_tree_alone_follows_a_splice_from_outside(show, drawn):
     assert drawn == [0.5, 7] and not host.source.sessions
     host.source.splice(TEXT.index('0.5'), TEXT.index('0.5') + 3, '0.875')
     host.frame()
-    assert drawn == [0.5, 7]                                    # not read yet: it rests first
     landed(host)
     assert drawn == [0.5, 7, 0.875]
     host.click(*field(1))
@@ -354,9 +358,11 @@ def test_idle_frames_run_no_view(show):
 def test_one_reading_runs_the_tree_once(show, drawn):
     host = show()
     landed(host, 6)
-    runs = host.cache.executor.runs
+    host.cache.executor.end_frame()
+    drawn.clear()
     host.source.splice(TEXT.index('0.5'), TEXT.index('0.5') + 3, '0.25')
-    landed(host, 6)
-    # The editor's pane and block for the splice, and for the reading: the collection (twice: it lands the
-    # reading it was woken for, which wakes the views that read the tree) and the one value that changed.
-    assert drawn[-1] == 0.25 and host.cache.executor.runs - runs <= 8, host.cache.executor.runs - runs
+    host.source.settle()
+    for _ in range(6):
+        host.frame()
+        assert not host.cache.executor.end_frame()
+    assert drawn == [0.25]

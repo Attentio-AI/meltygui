@@ -6,9 +6,10 @@ import numpy as np
 import pytest
 
 
-def test_imgui_text_vertices_and_item_layout_follow_fractional_origin():
+def test_layout_keeps_fractional_origins_while_text_snaps_to_pixels():
     previous = imgui.get_current_context()
     context = imgui.create_context()
+    imgui.set_current_context(context)
     io = imgui.get_io()
     io.ini_file_name = None
     io.display_size = (300, 200)

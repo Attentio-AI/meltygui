@@ -4,9 +4,8 @@ import subprocess
 import sys
 
 RENDER_LIBRARIES = ('numpy', 'OpenGL.GL', 'PIL', 'pygments')
-CODE_STACK = ('libcst', 'meltygui.code.libcst_conversion', 'meltygui.code.chain_converters',
-              'meltygui.code.new_codecs', 'meltygui.code.new_converters', 'meltygui.editor.text_editor',
-              'meltygui.view.code_view')
+CODE_STACK = ('jedi', 'meltygui.editor.editor', 'meltygui.model.editor_model',
+              'meltygui.view.common.editor_view')
 # The GL side of the runtime: imported by the boot thread, never by a view.
 GL_MODULES = ('meltygui.core.cache.tile_cache', 'meltygui.core.windowing.surface',
               'meltygui.core.graphics.gl_state', 'meltygui.model.texture_model')
