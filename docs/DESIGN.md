@@ -157,11 +157,9 @@ function. MeltyGUI can deliver the event, wake cached drawing code, place
 the popup and keep it open. Once the drawing returns, looking up the
 enclosing view alone loses the distinction between the two calls.
 
-**Now move the breakpoint into the inspector's drag handler.** Drag the
-lower bar's gain. The inspector stays a child of the drawing operation
-throughout the gesture, even when the mixer is a floating Melty window.
-The [intended call stack](GUI_REQUIREMENTS.md#inputs-identity-and-edits)
-looks like this with framework frames omitted.
+**Now drag the lower bar's gain.** The inspector should feel like a child
+of that drawing operation throughout the gesture, even when the mixer is
+a floating Melty window. You can think of the calls this way.
 
 ```text
 app()
@@ -173,15 +171,14 @@ app()
                         mouse_drag()
 ```
 
-The popup can paint later. When its control handles input, the drawing
-and its callers are executing. Moving the pointer into the popup still
-leaves you inside the lower bar's call.
+A breakpoint in the drag handler can show only the popup's part of
+that chain. The [runtime](GUI_REQUIREMENTS.md#runtime) can schedule the
+popup independently. Its binding still leads to `levels["right"]`.
 
-By the time the drag handler changes `levels["right"]` from 0.5 to 0.6,
-`bar` has already calculated a width of 100 pixels. Let it finish.
-On the next frame, `mixer` reads 0.6 and `bar` draws 120 pixels.
-Drag back to 0.5 and the next frame shows 100 again. The upper bar
-stays at 100 throughout.
+Changing that gain from 0.5 to 0.6 leaves the width already computed
+by `bar` at 100 pixels. On the next draw, `mixer` reads 0.6 and `bar`
+draws 120 pixels. Drag back to 0.5 and the next draw shows 100 again.
+The upper bar stays at 100 throughout.
 
 ### Edit a result through a chosen input
 

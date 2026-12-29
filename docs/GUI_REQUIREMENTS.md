@@ -106,6 +106,14 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-29** — A developer should be able to use and test Inspect's
+  calculation and editing machinery through `derivatives()` without
+  opening a popup. This extends the December 26 scope decision and
+  supersedes treating the same shape of returned mapping as sufficient
+  for the December 27 inspection view. Keep live edits so the next
+  execution agrees with the edited code. See the [implementation
+  proposal](INSPECT_PLAN.md) for the remaining gaps.
+
 - **2026-12-28** — A style edit through Inspect must reach the running
   rule and its helpers on the next draw. Use the same live constant
   bindings as other Python calls. Reverse a drag to restore its starting
@@ -422,6 +430,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Runtime
 
+- **2026-12-29** — Give the person using Inspect the experience of
+  editing inside the selected call. The drawing and popup can run
+  independently. This clarifies the December 27 popup decision and
+  supersedes the December 26 requirement for the original Python
+  frames to be present on every drag. Keep explicit requests for
+  [live callers](GUI_VIEW_GUIDE.md#live-python-callers).
+
 - **2026-12-28** — Move or resize Inspect through a native window
   edge using the current bindings at every open level. Keep drawing
   the app at its new size. Refresh affected inspections on release.
@@ -482,6 +497,12 @@ contains open questions. A promising prototype alone does not settle them.
   2026-12-09.
 
 ## Color and styling
+
+- **2026-12-29** — Inspect should let people edit the result of a
+  style rule through the inputs that produced it. Background color
+  was the first example. This generalizes the December 28 resolved
+  color decision and supersedes treating backgrounds as the full scope
+  of that interaction. See [current support](SOURCE_BINDINGS.md#inspecting-a-styled-fill).
 
 - **2026-12-28** — Keep view colors on the live drawing stack so
   [Inspect](GUI_VIEW_GUIDE.md#right-click-inspection) can reach the tuple
