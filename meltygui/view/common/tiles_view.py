@@ -408,8 +408,6 @@ def steer(tree, hand, layouts, cache):
     elif not released:
         edited = begin(tree, parent, index, hand, layouts)
     if released:
-        if mode == 'split' and hand.get('layout') is not None:
-            hand['layout'].finish()
         hand.clear()
     if edited:
         cache.wake_next(cache.current)              # the next frame draws the new tree
@@ -522,6 +520,9 @@ def draw_tiles(input_value: dict, views=(blank,), hand=None, draw_state=None, ca
     hand.cells = {}
     hand.owner = cache.current
     cache.geometry.tiles[cache.current] = hand
+    # Release before reading sizes so this very frame publishes the final split.
+    if hand.get('released') and hand.get('mode') == 'split' and hand.get('layout') is not None:
+        hand['layout'].finish()
     layouts = {}
     changed = mend(input_value)
     if place(input_value, views, layouts):

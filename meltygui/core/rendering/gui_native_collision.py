@@ -13,10 +13,6 @@ class NativeCollision:
         self.mode=None; self.window_id=None
         self.os_frame=None
         self.last=None
-        self.drag_total=[0.,0.]
-        self.drag_index=[None,None]
-        self.drag_token=[0,0]
-        self.token=0
         self.contact=False
         # Solver state last committed to the platform adapter.
         self.committed=None
@@ -55,8 +51,7 @@ class NativeCollision:
             # not translate the gesture baseline or cancel sticky reversal.
             # Updated display walls still constrain the next solve. Fixed-bound
             # and idle surfaces continue to adopt observed allocations below.
-            dragging=mode!='walls' and (geometry.gesture is not None
-                                       or any(i is not None for i in self.drag_index))
+            dragging=mode!='walls' and (geometry.gesture is not None or self.contact)
             for axis,graph in enumerate(geometry.axes):
                 near,far=self.pairs[axis]
                 graph.set_positions(dict(zip(self.screen[axis],screen[axis])))
@@ -87,13 +82,11 @@ class NativeCollision:
         self.last=pairs
         for axis,items in enumerate(pending):
             for index,amount in items:
-                if self.drag_index[axis]!=index:
-                    self.token+=1;self.drag_total[axis]=0.;self.drag_index[axis]=index
-                    self.drag_token[axis]=self.token
-                    if not self.contact:self.contacts(True)
-                self.drag_total[axis]+=amount
-                graph=geometry.axes[axis];pair=self.pairs[axis]
-                graph.drag(self.drag_token[axis],pair[index],self.drag_total[axis],self.walls(axis),pair[1-index])
+                if not self.contact:
+                    self.contacts(True)
+                pair = self.pairs[axis]
+                geometry.axes[axis].drag(0, pair[index], amount, self.walls(axis),
+                                         pair[1-index], incremental=True)
         geometry.apply()
 
     def connect(self,node):
@@ -124,8 +117,7 @@ class NativeCollision:
         its frame follows that call instead of resizing the window; `connect` ties it again
         where it fills. Not during a drag, whose solve holds the tie."""
         geometry=self.geometry
-        if (self.hosted or not self.pairs or geometry.gesture is not None
-                or any(index is not None for index in self.drag_index)):return
+        if self.hosted or not self.pairs or geometry.gesture is not None or self.contact:return
         info=geometry.cache.graph.info(node)
         if not info['parent'] and not info['portal']:
             for graph in geometry.axes:graph.replace_cells(geometry.frames[node][0]+2*10**9,[])
@@ -203,7 +195,7 @@ class NativeCollision:
                     if self.mode=='walls' and self.hosted:
                         w,h=min(w,self.last[0][1]-x),min(h,self.last[1][1]-y)
                     rect=(x-geometry.offset[0],y-geometry.offset[1],max(1.,w),max(1.,h))
-                    graph.allocate(node,rect)
+                    geometry.allocate(node, rect)
                     value,args=geometry.cache.invocations[node]
                     geometry.cache.invocations[node]=(value,{**args,'width':rect[2],'height':rect[3]})
                     rooted[node]=graph.rect(node)
@@ -215,10 +207,10 @@ class NativeCollision:
     def cancel(self):
         for graph in self.geometry.axes:
             graph.end_drag();graph.remove(4)
-        self.drag_total=[0.,0.];self.drag_index=[None,None]
         self.geometry.gesture=None
         self.geometry.frozen.clear()
         if self.contact:self.contacts(False)
 
     def release(self):
-        self.cancel()
+        if self.contact:
+            self.cancel()

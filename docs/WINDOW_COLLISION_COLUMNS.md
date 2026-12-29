@@ -134,6 +134,20 @@ neighbors, frames and opposite-edge expansion. A stationary pointer
 must not accumulate motion. Compare the original, furthest and returning
 geometry before release. Check the first frame after release as well.
 
+**2026-12-29** — A surviving divider keeps its press and the positions of
+its neighbors when another split changes. Only a change of target starts
+counting travel anew. This extends the December 28 resize decisions and
+supersedes resetting the gesture on every change to the constraints.
+Apply the same rule to left and right drags, native frame drags and
+custom dividers. Each `layout.move(i, delta)` is relative to the current
+divider. `layout.finish()` saves changed sizes and wakes readers just
+like a release.
+
+A push can become a pull through a fixed or capped span, and vice versa.
+Limit travel by the least slack to any wall through all such connections.
+On a fixed surface the root stays flush even when the pressed divider
+is several levels deep.
+
 During a live resize keep the active recipient and its ancestors responsive.
 Where cached tile pixels are replayed, preserve scale, clip to the new
 tile, align controls and scrollbars, and redraw when input, renderer,

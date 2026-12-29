@@ -265,7 +265,16 @@ def measure(renderer, name, steps, view=tile):
         # size edit straight into the timed moves without a stationary sample.
         initial = None if apps else pixels()
         for fraction in (.25, .5, 1., .5, 0.):
-            frame(point(fraction, push), True)
+            at = point(fraction, push)
+            frame(at, True)
+            if fraction == 1. and not apps and surface.bounds != BOUNDS:
+                # Any split proportions are valid. Moving the origin must leave
+                # the same fills and hit areas as drawing at the new size.
+                image, hits = pixels(), surface.cells()
+                owner, = surface.cache.root_ids
+                surface.cache.invalidate_id(owner)
+                frame(at, True)
+                assert pixels() == image and surface.cells() == hits, name
         if name != 'continued':
             surface.settle(press, True)
         assert surface.cells() == original and surface.bounds == BOUNDS

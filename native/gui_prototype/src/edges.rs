@@ -1,7 +1,10 @@
 //! Retained, one-dimensional constraints. No renderer or platform dependencies.
-use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
+
+type Positions = BTreeMap<u64, f64>;
 
 type Cell = (u64, u64, f64, Option<f64>);
 #[derive(Clone)]
@@ -14,8 +17,12 @@ struct Edge {
 struct Gesture {
     token: u64,
     edge: u64,
+    travel: f64,
+    press: Rc<Positions>,
+    start: Rc<Positions>,
     version: u64,
-    start: BTreeMap<u64, f64>,
+    walls: BTreeSet<u64>,
+    paths: [Option<Rc<Positions>>; 2],
 }
 
 #[pyclass(unsendable)]
@@ -42,30 +49,12 @@ impl EdgeGraph {
             }
         }
     }
-    fn merged(&self) -> Vec<Cell> {
-        let mut cells: BTreeMap<(u64, u64), (f64, Option<f64>)> = BTreeMap::new();
-        for &(a, b, min, max) in self.cells.values().flatten() {
-            let entry = cells.entry((a, b)).or_insert((min, max));
-            entry.0 = entry.0.max(min);
-            entry.1 = match (entry.1, max) {
-                (Some(x), Some(y)) => Some(x.min(y)),
-                (x, None) => x,
-                (None, y) => y,
-            };
-        }
-        cells
-            .into_iter()
-            .map(|((a, b), (min, max))| (a, b, min, max))
-            .collect()
-    }
     fn feasible(&self) -> bool {
-        // Difference constraints: b-a >= min, b-a <= max. A negative
-        // cycle is contradictory even if no current drag happens to visit it.
-        let cells = self.merged();
+        // A positive cycle would let pressure travel forever.
         let mut distance: BTreeMap<u64, f64> = self.edges.keys().map(|&id| (id, 0.)).collect();
         for iteration in 0..self.edges.len() {
             let mut changed = false;
-            for &(a, b, min, max) in &cells {
+            for &(a, b, min, max) in self.cells.values().flatten() {
                 if distance[&a] > distance[&b] - min {
                     distance.insert(a, distance[&b] - min);
                     changed = true;
@@ -86,59 +75,39 @@ impl EdgeGraph {
         }
         true
     }
-    fn chain(
-        cells: &[Cell],
-        start: u64,
-        goal: u64,
-        walls: &BTreeSet<u64>,
-        forward: bool,
-        caps: bool,
-        stack: &mut BTreeSet<u64>,
-        memo: &mut BTreeMap<u64, Option<f64>>,
-    ) -> Option<f64> {
-        if start == goal {
-            return Some(0.);
-        }
-        if walls.contains(&start) || stack.contains(&start) {
-            return None;
-        }
-        if let Some(value) = memo.get(&start) {
-            return *value;
-        }
-        stack.insert(start);
-        let mut result: Option<f64> = None;
-        for &(a, b, min, max) in cells {
-            let (from, to) = if forward { (a, b) } else { (b, a) };
-            if from != start {
-                continue;
+    // Moving right pushes across a minimum and pulls back across a maximum.
+    // Moving left reverses both links. In the direction of travel the strongest
+    // offset from the moving edge gives the least slack along any path.
+    fn offsets(&self, edge: u64, forward: bool, walls: &BTreeSet<u64>) -> Positions {
+        let mut links: BTreeMap<u64, Vec<(u64, f64)>> = BTreeMap::new();
+        for &(a, b, min, max) in self.cells.values().flatten() {
+            let (a, b) = if forward { (a, b) } else { (b, a) };
+            links.entry(a).or_default().push((b, min));
+            if let Some(cap) = max {
+                links.entry(b).or_default().push((a, -cap));
             }
-            let weight = if caps {
-                match max {
-                    Some(v) => v,
-                    None => continue,
-                }
-            } else {
-                min
-            };
-            if let Some(rest) = Self::chain(cells, to, goal, walls, forward, caps, stack, memo) {
-                let value = weight + rest;
-                result = Some(match result {
-                    None => value,
-                    Some(old) => {
-                        if caps {
-                            old.min(value)
-                        } else {
-                            old.max(value)
+        }
+        let mut best = BTreeMap::from([(edge, 0.)]);
+        let mut queue = VecDeque::from([edge]);
+        while let Some(id) = queue.pop_front() {
+            let at = best[&id];
+            if let Some(neighbors) = links.get(&id) {
+                for &(next, offset) in neighbors {
+                    let wanted = at + offset;
+                    let prior = best.entry(next).or_insert(f64::NEG_INFINITY);
+                    if wanted > *prior + 1e-9 {
+                        *prior = wanted;
+                        if !walls.contains(&next) {
+                            queue.push_back(next);
                         }
                     }
-                });
+                }
             }
         }
-        stack.remove(&start);
-        memo.insert(start, result);
-        result
+        best
     }
-    fn run(&mut self, edge: u64, mut target: f64, walls: &BTreeSet<u64>) -> PyResult<()> {
+
+    fn run(&mut self, edge: u64, target: f64, walls: &BTreeSet<u64>) -> PyResult<()> {
         let old = self.position(edge)?;
         if !target.is_finite() {
             return Err(PyValueError::new_err("non-finite edge target"));
@@ -147,99 +116,43 @@ impl EdgeGraph {
             return Ok(());
         }
         let forward = target > old;
-        let cells = self.merged();
-        for &(a, b, min, max) in &cells {
-            if max.is_some_and(|v| v < min) {
-                return Err(PyValueError::new_err(format!(
-                    "contradictory span limits on {a}..{b}"
-                )));
+        let sign = if forward { 1. } else { -1. };
+        let cached = self
+            .gesture
+            .as_ref()
+            .filter(|g| g.edge == edge && g.version == self.version && g.walls == *walls);
+        let paths = match cached.and_then(|g| g.paths[forward as usize].clone()) {
+            Some(paths) => paths,
+            None => {
+                let paths = Rc::new(self.offsets(edge, forward, walls));
+                if cached.is_some() {
+                    self.gesture.as_mut().unwrap().paths[forward as usize] = Some(paths.clone());
+                }
+                paths
             }
-        }
-        for &wall in walls {
-            let at = self.position(wall)?;
-            if let Some(push) = Self::chain(
-                &cells,
-                edge,
-                wall,
-                walls,
-                forward,
-                false,
-                &mut BTreeSet::new(),
-                &mut BTreeMap::new(),
-            ) {
-                target = if forward {
-                    target.min(at - push)
-                } else {
-                    target.max(at + push)
-                };
-            }
-            if let Some(pull) = Self::chain(
-                &cells,
-                edge,
-                wall,
-                walls,
-                !forward,
-                true,
-                &mut BTreeSet::new(),
-                &mut BTreeMap::new(),
-            ) {
-                target = if forward {
-                    target.min(at + pull)
-                } else {
-                    target.max(at - pull)
-                };
-            }
-        }
-        // A contradictory external size may put the old position beyond its
-        // feasible range. Never move opposite to the requested direction here.
-        target = if forward {
-            target.max(old)
-        } else {
-            target.min(old)
         };
-        self.edges.get_mut(&edge).unwrap().value = target;
-        let mut pending = vec![edge];
-        let mut remaining = 64 * (self.edges.len() + 1);
-        while let Some(current) = pending.pop() {
-            if remaining == 0 {
-                return Err(PyRuntimeError::new_err(
-                    "cyclic or unsatisfiable edge constraints",
-                ));
+        let mut limit = sign * target;
+        for &id in walls {
+            let wall = self.position(id)?;
+            if let Some(offset) = paths.get(&id) {
+                limit = limit.min(sign * wall - offset);
             }
-            remaining -= 1;
-            self.visits += 1;
-            let value = self.edges[&current].value;
-            for &(a, b, min, max) in &cells {
-                let candidate = if forward {
-                    if a == current {
-                        Some((b, value + min, true))
-                    } else if b == current {
-                        max.map(|cap| (a, value - cap, true))
-                    } else {
-                        None
-                    }
-                } else if b == current {
-                    Some((a, value - min, false))
-                } else if a == current {
-                    max.map(|cap| (b, value + cap, false))
-                } else {
-                    None
-                };
-                if let Some((id, want, increase)) = candidate {
-                    if walls.contains(&id) {
-                        continue;
-                    }
-                    let item = self.edges.get_mut(&id).unwrap();
-                    if (increase && item.value < want) || (!increase && item.value > want) {
-                        item.value = want;
-                        pending.push(id);
-                    }
+        }
+        // A surface can already be smaller than the content it clips.
+        limit = limit.max(sign * old);
+        self.visits += paths.len();
+        for (&id, &offset) in paths.iter() {
+            if !walls.contains(&id) {
+                let value = &mut self.edges.get_mut(&id).unwrap().value;
+                if sign * *value < limit + offset {
+                    *value = sign * (limit + offset);
                 }
             }
         }
         Ok(())
     }
-    fn delta(&self, before: &BTreeMap<u64, f64>) -> Vec<(u64, f64)> {
+
+    fn delta(&self, before: &Positions) -> Vec<(u64, f64)> {
         self.edges
             .iter()
             .filter_map(|(&id, e)| (before.get(&id) != Some(&e.value)).then_some((id, e.value)))
@@ -309,7 +222,8 @@ impl EdgeGraph {
             .filter_map(|(&id, e)| (e.owner == owner).then_some(id))
             .collect()
     }
-    fn set_positions(&mut self, values: BTreeMap<u64, f64>) -> PyResult<Vec<(u64, f64)>> {
+    #[pyo3(signature=(values, *, carry=false))]
+    fn set_positions(&mut self, values: Positions, carry: bool) -> PyResult<Vec<(u64, f64)>> {
         for (&id, &value) in &values {
             self.position(id)?;
             if !value.is_finite() {
@@ -318,6 +232,23 @@ impl EdgeGraph {
         }
         let before = self.snapshot();
         self.mutations += 1;
+        // A caller carrying a fixed view changes the coordinate system of its
+        // dividers. Keep their press positions local to that view.
+        if carry {
+            if let Some(g) = self
+                .gesture
+                .as_mut()
+                .filter(|g| !values.contains_key(&g.edge))
+            {
+                let press = Rc::make_mut(&mut g.press);
+                for (&id, &at) in &values {
+                    if let Some(origin) = press.get_mut(&id) {
+                        *origin += at - before[&id];
+                    }
+                }
+                g.version = 0;
+            }
+        }
         self.restore(&values);
         Ok(self.delta(&before))
     }
@@ -354,7 +285,6 @@ impl EdgeGraph {
             ));
         }
         self.version += 1;
-        self.gesture = None;
         Ok(true)
     }
     fn remove(&mut self, owner: u64) -> Vec<u64> {
@@ -363,8 +293,10 @@ impl EdgeGraph {
             .iter()
             .filter_map(|(&id, e)| (e.owner == owner).then_some(id))
             .collect();
+        if self.cells.remove(&owner).is_none() && removed.is_empty() {
+            return Vec::new();
+        }
         self.mutations += 1;
-        self.cells.remove(&owner);
         // Registrations borrowing deleted edges retire with those edges.
         let dependents: Vec<u64> = self
             .cells
@@ -382,7 +314,13 @@ impl EdgeGraph {
             self.edges.remove(&id);
         }
         self.version += 1;
-        self.gesture = None;
+        if self
+            .gesture
+            .as_ref()
+            .is_some_and(|g| !self.edges.contains_key(&g.edge))
+        {
+            self.gesture = None;
+        }
         dependents
     }
     #[pyo3(signature=(edge, target, walls=Vec::new()))]
@@ -396,7 +334,7 @@ impl EdgeGraph {
         }
         Ok(self.delta(&before))
     }
-    #[pyo3(signature=(token, edge, displacement, walls=Vec::new(), opposite=None))]
+    #[pyo3(signature=(token, edge, displacement, walls=Vec::new(), opposite=None, *, incremental=false))]
     fn drag(
         &mut self,
         token: u64,
@@ -404,6 +342,7 @@ impl EdgeGraph {
         displacement: f64,
         walls: Vec<u64>,
         opposite: Option<u64>,
+        incremental: bool,
     ) -> PyResult<Vec<(u64, f64)>> {
         if !displacement.is_finite() {
             return Err(PyValueError::new_err("non-finite displacement"));
@@ -413,27 +352,69 @@ impl EdgeGraph {
             self.position(other)?;
         }
         self.mutations += 1;
-        if self.gesture.as_ref().map_or(true, |g| {
-            g.token != token || g.edge != edge || g.version != self.version
-        }) {
-            self.gesture = Some(Gesture {
-                token,
-                edge,
-                version: self.version,
-                start: self.snapshot(),
-            });
-        }
-        let mut start = self.gesture.as_ref().unwrap().start.clone();
-        // Sticky replay restores movable geometry, not external boundaries.
-        // Native acknowledgements can refine a display wall during a drag.
-        for wall in &walls {
-            start.insert(*wall, self.position(*wall)?);
+        let walls: BTreeSet<u64> = walls.into_iter().collect();
+        for &wall in &walls {
+            self.position(wall)?;
         }
         let before = self.snapshot();
+        let mut gesture = match self.gesture.take() {
+            Some(g) if g.token == token && g.edge == edge => g,
+            _ => {
+                let press = Rc::new(before.clone());
+                Gesture {
+                    token,
+                    edge,
+                    travel: 0.,
+                    press: press.clone(),
+                    start: press,
+                    version: self.version,
+                    walls: walls.clone(),
+                    paths: [None, None],
+                }
+            }
+        };
+        if gesture.version != self.version || gesture.walls != walls {
+            // Keep the press positions of surviving edges. A new minimum or
+            // anchor can make those positions impossible. In that case walk
+            // the live layout back towards them with the new constraints.
+            let mut start = before.clone();
+            for (&id, at) in &mut start {
+                if !walls.contains(&id) {
+                    if let Some(original) = gesture.press.get(&id) {
+                        *at = *original;
+                    }
+                }
+            }
+            self.restore(&start);
+            if !self._satisfied() {
+                self.restore(&before);
+                for (&id, &at) in &start {
+                    if id != edge && self.position(id)? != at {
+                        self.run(id, at, &walls)?;
+                    }
+                }
+                self.run(edge, start[&edge], &walls)?;
+                start = self.snapshot();
+            }
+            gesture.start = Rc::new(start);
+            gesture.version = self.version;
+            gesture.walls = walls.clone();
+            gesture.paths = [None, None];
+        }
+        let displacement = if incremental {
+            gesture.travel + displacement
+        } else {
+            displacement
+        };
+        let target = gesture.press[&edge] + displacement;
+        let start = gesture.start.clone();
+        gesture.travel = displacement;
+        self.gesture = Some(gesture);
         self.restore(&start);
+        for &wall in &walls {
+            self.edges.get_mut(&wall).unwrap().value = before[&wall];
+        }
         self.visits = 0;
-        let walls: BTreeSet<u64> = walls.into_iter().collect();
-        let target = start[&edge] + displacement;
         let result = (|| {
             self.run(edge, target, &walls)?;
             if let Some(other) = opposite {
@@ -454,7 +435,9 @@ impl EdgeGraph {
         Ok(self.delta(&before))
     }
     fn end_drag(&mut self) {
-        if self.gesture.is_some() { self.mutations += 1; }
+        if self.gesture.is_some() {
+            self.mutations += 1;
+        }
         self.gesture = None;
     }
     /// If all shared constraints hold, no divider needs projecting back into range.
@@ -466,16 +449,15 @@ impl EdgeGraph {
     }
     #[pyo3(signature=(near, far, maximum=false))]
     fn span(&self, near: u64, far: u64, maximum: bool) -> Option<f64> {
-        Self::chain(
-            &self.merged(),
-            near,
-            far,
-            &BTreeSet::new(),
-            true,
-            maximum,
-            &mut BTreeSet::new(),
-            &mut BTreeMap::new(),
-        )
+        if maximum {
+            self.offsets(far, true, &BTreeSet::new())
+                .get(&near)
+                .map(|at| -at)
+        } else {
+            self.offsets(near, true, &BTreeSet::new())
+                .get(&far)
+                .copied()
+        }
     }
     fn stats(&self) -> (usize, usize, u64, usize) {
         (

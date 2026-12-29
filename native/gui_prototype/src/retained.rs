@@ -266,6 +266,9 @@ impl RetainedGraph {
     }
     fn depth(&self, id:u64) -> usize { self.nodes.get(&id).map_or(0,|n|n.depth) }
     fn sync(&mut self, py: Python<'_>) {
+        self.sync_layout(py, None);
+    }
+    fn sync_layout(&mut self, py: Python<'_>, replay: Option<u64>) {
         for (id, flags) in self.geometry.sync(py) {
             if !self.nodes.contains_key(&id) {continue;}
             if flags != 0 {self.visibility_revision += 1;}
@@ -274,7 +277,10 @@ impl RetainedGraph {
             if parent!=0 && !self.nodes[&id].portal && flags & (POSITION|SIZE)!=0 {
                 self.placements.entry(parent).or_default().insert(id);
             }
-            if flags & (SIZE|CONTENT)!=0 && self.nodes[&id].declared.is_none() {self.invalidate_node(id);}
+            // A solved tile tree can place all its drawing at the new size.
+            // Preserve other invalidations, geometry readers and composition.
+            let redraw = flags & CONTENT != 0 || (flags & SIZE != 0 && replay != Some(id));
+            if redraw && self.nodes[&id].declared.is_none() {self.invalidate_node(id);}
             if flags & (SIZE|SCROLL|CONTENT)!=0 {self.composition(id);}
             if flags & POSITION!=0 && !self.nodes[&id].portal {self.composition(parent);}
         }
@@ -1076,7 +1082,8 @@ impl RetainedGraph {
         if target_content && target!=0 {let s=self.geometry.scroll(py,target);b.0-=s.0;b.1-=s.1;}
         Ok((point.0+a.0-b.0,point.1+a.1-b.1))
     }
-    fn allocate(&mut self,py:Python<'_>,id:u64,rect:(f64,f64,f64,f64))->PyResult<bool> {
+    #[pyo3(signature=(id, rect, *, replay=false))]
+    fn allocate(&mut self,py:Python<'_>,id:u64,rect:Rect,replay:bool)->PyResult<bool> {
         if ![rect.0,rect.1,rect.2,rect.3].iter().all(|v|v.is_finite()) || rect.2<=0. || rect.3<0. {return Err(PyRuntimeError::new_err("invalid layout allocation"));}
         if !self.nodes.contains_key(&id) {return Err(PyRuntimeError::new_err("retired layout child"));}
         // A layout frame is two edges on the surface, so its size comes back with float noise
@@ -1099,7 +1106,12 @@ impl RetainedGraph {
                 s.__setattr__(name, value.to_py(py).bind(py))?;
             }
         }
-        drop(s);self.sync(py);Ok(true)
+        drop(s);
+        if replay {
+            self.nodes.get_mut(&id).unwrap().rendered_size = (rect.2, rect.3);
+        }
+        self.sync_layout(py, replay.then_some(id));
+        Ok(true)
     }
     fn raise_window(&mut self, id: u64) {
         self.rank += 1;

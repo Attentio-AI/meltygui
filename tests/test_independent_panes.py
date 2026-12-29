@@ -220,6 +220,137 @@ def test_reuse_a_pane_and_reject_escaped_nested_group(cache):
     assert drawn == [(400, 400), (400, 400)]
 
 
+@pytest.mark.parametrize('make, across', [(columns, rows), (rows, columns)])
+@pytest.mark.parametrize('right', [False, True])
+def test_surviving_divider_reverses_after_a_sibling_changes(cache, make, across, right):
+    """An unrelated split can change limits or disappear without moving this row."""
+    layouts = {}
+    minimum = 60
+
+    @cache.gui(width=600, height=600)
+    def root():
+        first, second = across(2, padding=0)
+        with first:
+            layouts['active'] = make(('a', 'b', 'c'), mins=60, padding=0)
+        if minimum:
+            with second:
+                make(2, mins=minimum, padding=0)
+
+    def hand(travel, press=False, release=False):
+        at = (165 if right else 200) + travel
+        point = (at, 150) if make is columns else (150, at)
+        buttons = (dict(right_down=not release, right_pressed=press, right_released=release)
+                   if right else dict(down=not release, pressed=press, released=release))
+        cache.geometry.pointer(point, drag_position=point, **buttons)
+        cache.flush()
+        return layouts['active'].sizes()
+
+    root()
+    attach_native(cache, 600, 600)
+    start = hand(0, press=True)
+    for minimum in (70, None, 60):
+        assert hand(200) == [400, 60, 140]
+        cache.invalidate(root)
+        root()
+        assert hand(200) == [400, 60, 140]
+        assert hand(0) == start
+    assert hand(0, release=True) == start
+
+
+@pytest.mark.parametrize('make', [columns, rows])
+def test_fixed_outer_pane_stays_flush_on_a_fixed_surface(cache, make):
+    """The other axis can take any size. Pressure cannot open a gap at the origin."""
+    layouts = {}
+
+    @cache.gui(width=600, height=600)
+    def root():
+        outer = layouts['outer'] = make(2, fixed=(200, None), padding=0)
+        with outer[0]:
+            layouts['inner'] = make(2, mins=60, padding=0)
+
+    root()
+    attach_native(cache, 600, 600, mode='walls')
+    for i, at in enumerate((100, 200, 200, 100, 100)):
+        point = (at, 300) if make is columns else (300, at)
+        cache.geometry.pointer(point, pressed=i == 0, down=i < 4, released=i == 4)
+        cache.flush()
+        assert layouts['outer'].sizes() == [200, 400]
+        assert layouts['inner'].sizes() == ([140, 60] if at == 200 else [100, 100])
+
+
+@pytest.mark.parametrize('make', [columns, rows])
+def test_custom_moves_reverse_and_finish_like_a_divider(cache, make):
+    """The owner can redraw early. Its final reading and saved sizes must agree."""
+    seen = []
+
+    @cache.gui(width=600, height=600)
+    def root():
+        layout = make(3, mins=60)
+        seen.append((layout, layout.sizes()))
+
+    root()
+    layout, start = seen[-1]
+    layout.move(1, 200)
+    assert layout.sizes() == [400, 60, 140]
+    layout.move(1, -200)
+    assert layout.sizes() == start
+    layout.move(1, 30)
+    layout.finish()
+    cache.flush()
+    assert seen[-1][1] == [230, 170, 200]
+    saved = cache.graph.state(layout.owner).save_state()[0]['meltygui.dividers']
+    assert saved[layout.axis, make.__name__][1] == seen[-1][1]
+
+
+@pytest.mark.parametrize('make', [columns, rows])
+def test_native_travel_counts_once_across_new_constraints(cache, make):
+    """Any initial split is fine. Only the hand moves the native edge."""
+    minimum = 60
+
+    @cache.gui(width=600, height=600)
+    def root():
+        make(2, mins=minimum)
+
+    root()
+    native = attach_native(cache, 600, 600)
+    for step, expected in ((30, 730), (10, 740), (-40, 700)):
+        pending = (((1, step),), ())
+        if make is rows:
+            pending = pending[::-1]
+        native.observe((native.last, ((0, 1200), (0, 900)), 'feed', 1, pending))
+        cache.flush()
+        assert native.last[make is rows] == (100, expected)
+        minimum += 1
+        cache.invalidate(root)
+        root()
+    native.release()
+
+
+def test_changing_a_minimum_during_a_push_keeps_the_original_split(cache):
+    """Any feasible projected widths can hold a raised minimum until it's removed."""
+    minimum = 60
+    panes = []
+
+    @cache.gui(width=600, height=600)
+    def root():
+        panes.append(columns(3, mins=(60, minimum, 60), padding=0))
+
+    root()
+    attach_native(cache, 600, 600, mode='walls')
+    start = panes[-1].sizes()
+    cache.geometry.pointer((200, 120), down=True, pressed=True)
+    for at, minimum in ((400, 60), (400, 130), (200, 240), (200, 60)):
+        cache.invalidate(root)
+        root()
+        cache.geometry.pointer((at, 120), down=True)
+        cache.flush()
+        a, b, c = panes[-1].sizes()
+        assert a == at and b >= minimum and c >= 60 and a + b + c == 600
+    cache.geometry.pointer((200, 120), released=True)
+    cache.flush()
+    assert panes[-1].sizes() == start
+
+
 def test_persistence_does_not_subscribe_the_owner(cache):
     calls = []
     layouts = []

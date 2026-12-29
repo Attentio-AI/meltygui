@@ -290,8 +290,7 @@ def test_corner_drag_splits_and_follows_across_a_new_layout(stage, x, y, dx, dy)
     frame(x + dx, True, y + dy)
     assert cache.geometry.gesture is None
     frame(x + 2 * dx, True, y + 2 * dy)
-    frame(x + 2 * dx, False, y + 2 * dy)
-    frame()
+    assert frame(x + 2 * dx, False, y + 2 * dy) is None
     if dy:
         assert tree['cells'][0]['sizes'] == [332., 268.]
     else:

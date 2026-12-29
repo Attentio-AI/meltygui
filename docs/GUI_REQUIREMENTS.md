@@ -106,6 +106,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-29** — Keep [resize gestures reversible](WINDOW_COLLISION_COLUMNS.md#sticky-reversal)
+  when neighboring panes change. Keep the pressed edge and count the
+  hand's travel once, including through a chain of pushes and pulls.
+  Custom dividers settle on `finish()` like built-in ones on release.
+  This extends the December 28 resize decisions and supersedes starting
+  over when a different pane changes its limits.
 - **2026-12-29** — Use one rule for [keyed edits](GUI_VIEW_GUIDE.md#how-draw_any-picks-an-editor)
   in collections and Inspect. An edit returns the same owner after mutation
   or a replacement that travels up to the first writable owner or the caller.
