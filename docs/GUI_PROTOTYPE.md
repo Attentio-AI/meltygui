@@ -1,30 +1,21 @@
 # How the desktop runtime works
 
-For setup, [build both native extensions](DEVELOPMENT.md#setup).
-The historical name `gui_prototype` is still in paths. This is the
-desktop engine. Use the [view guide](GUI_VIEW_GUIDE.md) for the public
-contract and the [code map](repo-map.md) to locate an implementation.
+The desktop engine still uses the name `gui_prototype` in paths.
+[Build](DEVELOPMENT.md#setup) | [Public calls](GUI_VIEW_GUIDE.md) | [Code map](repo-map.md)
 
 ## One frame
 
-1. A root registered by `@os_window` owns a native surface. Each surface
-   has a window, retained graph, input routing and graphics resources.
-   The [core map](../meltygui/core/README.md) follows it from import to present.
-2. Deliver completed work and input. Flush affected nodes. A call declares
-   a child under the active parent. Its identity uses the renderer and
-   key, name or ordinal. It survives a value change. Conditional calls
-   need names and repeated calls need stable keys.
-3. A body that runs gets local bounds, state, events and its value.
-   An edit travels back through the call. A cached child can run by
-   itself. If it edits, the caller must still receive the result. On the
-   next frame confirm the caller's answer, including a declined edit.
-   Preserve the editor's handling of late replies during rapid typing.
-4. Resolve shared edges. Reuse the unchanged drawing of other views.
-   A move alone can replay at another position. A change of available
-   width can require reflow. Keep logical layout fractional and snap
-   at drawing. Maintain clips, input and scroll transforms together.
-5. Present and dispatch requested work. With no input, animation or new
-   data, let the host sleep. A wake requests a frame for a reason.
+1. An `@os_window` root owns a native surface, retained graph, input
+   router and graphics resources. [Import to present](../meltygui/core/README.md).
+2. Deliver results and input. Flush affected nodes. Each call declares
+   a child by [identity](GUI_VIEW_GUIDE.md#identity).
+3. A running body receives local bounds, state, events and value. Even
+   a child running alone must deliver its edit to the caller. Confirm
+   the answer next frame, including rejection. Typing can outrun replies.
+4. Resolve shared edges. A move can replay a capture. A width change can
+   require reflow. Keep layout fractional, snap at drawing and transform
+   clips, input and scrolling together.
+5. Present, dispatch work and sleep until input, animation or new data.
 
 ### Reads between views
 
@@ -53,22 +44,36 @@ has its own stack. See [drag and wake tests](../tests/test_live_callers.py).
 
 ### Drawing inspection
 
-On an unclaimed right-button release, [context_menu.click](../meltygui/core/input/context_menu.py) activates only the hit view. [Drawing](../meltygui/core/rendering/drawing.py) matches the emitted triangles and widget bounds to a live call path and occurrence. Empty space selects the view itself. [Inspection](../meltygui/core/rendering/gui_inspection.py) schedules a drawing pass and opens the popup inside that call, or at the view's return.
+[`context_menu.click`](../meltygui/core/input/context_menu.py) routes an
+unclaimed right release to the hit view. [Drawing](../meltygui/core/rendering/drawing.py)
+maps triangles and widget bounds to a call path and occurrence. Empty
+space selects the view. [Inspection](../meltygui/core/rendering/gui_inspection.py)
+opens a popup there on the next drawing pass.
 
-Each view keeps its own selection and recorder. The frame starts tracing callers before the root runs. The selected view starts tracing its drawing path when that instance runs. Once Inspect binds the selected call, it removes the instruction hooks before drawing the popup. The frame releases any remaining hooks if the call never ran. A right-click inside Inspect follows the same path, even when both levels draw with the same helper. Escape closes the innermost popup.
+Each view keeps its own selection and [recorder](../meltygui/model/origin_model.py).
+Caller tracing starts before the root. Drawing tracing starts with the
+selected instance. Binding removes hooks before the popup draws. Frame
+end removes any left over. Nested inspections repeat this even through
+the same helper. Escape closes the innermost. Retirement, dismissal,
+replacement or closing releases the recorder.
 
-Moving or resizing Inspect reuses each open popup's bindings. When the gesture pushes a native edge, resized views still draw at their new size. The runtime skips caller and drawing instruction recording during the gesture and refreshes the chain on release if a caller ran. The layout solver wakes owners of raw ImGui content only if their pane edges moved. Editing a field keeps live inspection.
+Moving or resizing Inspect reuses bindings. Resized views still draw.
+Raw ImGui owners wake only for moved pane edges. If a caller ran,
+refresh the trace on release. Field edits keep tracing live.
 
-[Recording](../meltygui/model/origin_model.py) tracks the selected code and its callers using local Python monitoring events. On CPython 3.12, independent loops can retain inputs at the end of each iteration. The same opcode handlers expand the requested rows, including tuples recognized by object identity. Other loops use ordinary instruction recording. Replacing or dismissing an inspection, retiring its view or closing its window releases the recorder. See [the design comparison](INSPECT_RECORDER_DESIGN.md).
+Local Python monitoring follows helpers, positional and keyword operands,
+both sides of limits and numeric module and class attributes. A guarded
+cache update can retain namedtuple fields. A skipped assignment links
+new inputs only to the compared attribute. On CPython 3.12 independent
+loops can retain inputs per iteration. The same opcode handlers expand
+rows and recognize tuples by identity. Other loops record instructions.
+See [recorder comparisons](INSPECT_RECORDER_DESIGN.md) and [editor experiments](INSPECT_EDITOR.md).
 
-The recorder follows direct Python helper calls and keeps the selected drawing’s positional and keyword operands. It traces both sides of a limit, follows numeric module and class attributes, and recognizes namedtuple fields kept by a guarded cache update. A skipped assignment links the new inputs only to the compared attribute. See [editor settings](INSPECT_EDITOR.md) for the experiments and [Source bindings](SOURCE_BINDINGS.md#inspecting-a-drawing) for editing behavior.
-
-When Inspect asks, the [native renderer](../native/gui_prototype/src/lib.rs)
-provides the active invocations, their entry arguments and where each
-parameter came from. [Runtime state bindings](../meltygui/model/inspect_state_model.py)
-pair those calls with the Python stack, including immediate views. They use
-the same state for edits, reset and inverse calculations. Saving is
-independent of discovery. See [runtime state](SOURCE_BINDINGS.md#runtime-state).
+[Native calls](../native/gui_prototype/src/lib.rs) supply entry arguments
+and their origins. [State bindings](../meltygui/model/inspect_state_model.py)
+pair them with Python frames, including immediate views. Edits, reset and
+inverse calculations share that [state](SOURCE_BINDINGS.md#runtime-state).
+Saving is independent.
 
 ## State lifetime
 
@@ -126,23 +131,52 @@ thread. Release handles on retirement and close.
 
 ## Relative layout
 
-A view call carries an ordered [style context](../meltygui/core/styling/relative_style.py).
-Cached children keep the intermediate results needed for a solo redraw.
-The native binding applies spacing when it places items. A child row can
-advance less than its painted height, leaving an overlap. A press outside
-a floating window reaches the view with the caller's current arguments.
+A child can advance less than its painted height. In an overlap, check
+[paint order and hits](../tests/test_style_flow_intervals.py) together.
+A press outside a floating window uses the caller’s current arguments.
 
-Use [prepare](../meltygui/core/styling/layout_basis.py) for explicit
-measurement, [inverse layout](../meltygui/core/styling/layout_inverse.py)
-to solve a requested change, and `inspect_layout` to explore its inputs.
-A recording describes one execution. A branch change, reorder, wrap or
-new clip can invalidate it. Ordinary styling never requests this solve.
+[`prepare`](../meltygui/core/styling/layout_basis.py) measures explicit
+layout. [Inverse layout](../meltygui/core/styling/layout_inverse.py) solves
+a requested change. `inspect_layout` shows inputs. Branches, reordering,
+wrap or clips can invalidate a recording. Ordinary styles skip the solve.
 
-`gui_module(path)` hosts an ordinary ImGui app. The wrapper owns window
-and frame integration. The app's own windows become regions of the
-view, its fonts are adapted and a surrounding style can adjust them.
-Check both hosted and ordinary paths when changing text, margins,
-scrolling or pointer capture. See [module tests](../tests/test_gui_module.py).
+### Follow a style rule
+
+Take [`(draw_tabs, draw_tab): style(radius=4)`](GUI_STYLING.md#which-calls-match).
+An **Open** tab gets rounder. An **Open** button beside it stays unchanged.
+
+1. [`Calls.call`](../meltygui/core/styling/relative_style.py) passes each
+   call through `stepped` to `Context.step`. In [the table](../meltygui/core/styling/style_table.py),
+   `Table.within` advances the path inside `draw_tabs`. `Table.ending`
+   finds the completed row at `draw_tab`. Captions alone never match this path.
+2. `rank` orders rows weakest first. `joined` takes the last supplied
+   value per property. A general `draw_tab: style(radius=1, weight=100)`
+   still supplies weight. The longer path wins radius.
+3. With `view=`, `Context.step` also matches the replacement.
+   `drawer` keeps the original identity for a [swap between views](../tests/test_style_inside.py).
+   The same arguments go in and the caller still expects `(pressed, label)`.
+   Remove the swap to recover the original renderer.
+4. A cached child keeps the context for a solo run. `Styles.refresh`
+   rechecks active block tables through `Asked.layer` on incoming frames.
+   A changed answer invalidates the owner. [Decorator rules](../tests/test_style_calls.py)
+   run as their view begins. An unrelated write needs a [wake](#results-from-other-threads).
+
+### From radius to a pixel
+
+`_radius` uses `_fills` to prepare an offset, callable or list of stops.
+`paint_layers` passes `Context.fills` to `DrawCapture.layers` in the
+[ImGui binding](DEVELOPMENT.md#the-imgui-binding). In `relative_style.h`,
+`Style::fold` combines layers at each painted corner. An 8 px corner
+plus 4 becomes 12. Spacing uses the Python `fold` during placement.
+Both reuse matching and layer order. A new property needs a consumer
+where its geometry or pixels are decided.
+
+| Drawing | What the selector reaches |
+| --- | --- |
+| Stock button | Python view call. The binding styles its painted shapes. |
+| Draw-list mark | Enclosing Python call. Native drawing functions have no selector. Use [decoration](GUI_STYLING.md#decoration). |
+| Collection leaf | [`Rows` and `_draw_rows`](../meltygui/view/common/dict_view.py) measure the row and draw its label. [`KeyPath`](../meltygui/core/rendering/keyed.py) selects the value editor with its own hit area. An empty editor leaves the row. |
+| [`gui_module(path)`](../tests/test_gui_module.py) | The wrapper hosts ImGui windows as regions and adapts fonts. Styles reach native paint and spacing. The app’s own coordinate math stays intact. |
 
 ## Frame pacing
 

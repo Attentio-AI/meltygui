@@ -1,20 +1,18 @@
 # HDR and color
 
-Use the full Rec. 2020 HDR picker by default. A saved color must survive
-a trip from the model through a picker and back, including negative
-channels and values above white.
+Start with `col = (-0.1, 0.6, 1.4)` on an opaque rectangle. A flat
+preview on an SDR monitor can hide both extremes.
 
-| Boundary | Representation |
+| Stage | What you have |
 | --- | --- |
-| Python app, tint and draw-list arguments | Extended sRGB float tuples `(r, g, b)` or `(r, g, b, a)`. A neutral 1 is SDR white. |
-| Picker gamut and relative background rules | Rec. 2020. Rules use extended channels with an sRGB transfer curve. |
-| Compositing, shader effects and texture samples | Linear light. Effects return premultiplied RGBA. |
-| Display | Determined by backend, negotiated color description and hardware limits |
+| Python, tint, draw list | `col` in extended sRGB floats. Neutral 1 is SDR white. Optional alpha. |
+| Resolved fill | [Background rules](GUI_STYLING.md#write-relative-rules) work in Rec. 2020 with an sRGB curve. [Inspect](SOURCE_BINDINGS.md#inspecting-a-styled-fill) shows this result as `background` and keeps `col` separate. |
+| Pixel | [Glass](GUI_STYLING.md#effects) mixes the fill with earlier pixels. Textures and compositing use linear light. Effects return premultiplied RGBA. Display negotiation and hardware limit the output. |
+| Saved edit | Editing `col` writes the authored tuple. Editing `background` fits the rule’s inputs. Sampling the display includes the backdrop and effects. |
 
-Pass floats directly. Let [the binding and color helpers](../meltygui/hdr_color.py)
-pack the values. Keep the original precision and gamut until an output
-boundary requires conversion. Preserve source image color profiles and
-transfer curves. A clipped preview must leave the saved value intact.
+Keep signed floats, image profiles and transfer curves until the output
+boundary. Let the [binding](../meltygui/hdr_color.py) pack them. An
+unchanged round trip through the HDR picker should keep all three channels.
 
 ## Picker
 

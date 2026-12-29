@@ -1,9 +1,7 @@
 # Write a view
 
-A view reads a Python value, draws it and returns the edit. A caller can
-use the result immediately. [Start an app](APPS.md) for the first time
-or try this mixer. Click the number to type, then press Reset before
-pressing Enter. Reset should win.
+A view draws a value and returns the edit. In this mixer, type a number,
+then press Reset before Enter. Reset wins. See [first app](APPS.md) for setup.
 
 ```python
 from meltygui import gui, imgui, os_window, save
@@ -34,32 +32,57 @@ def mixer():
 
 ## The contract of a view
 
-- The first parameter is the value, conventionally typed `input_value`.
-  Pass it as an ordinary argument. The caller owns the value and passes
-  the returned edit back. Passing a fixed value again restores it.
-- A value editor returns `(changed, value)`. Report a change only when the
-  value changes. Mutate a mutable input in place, preserving identity and
-  specialized types. A button reports a press. A read-only body may omit
+- Take a typed `input_value` first. The caller owns a supplied value.
+  Passing the old one again declines the edit.
+- Return `(changed, value)`. Mutate mutable inputs in place and preserve
+  specialized types. A button reports a press. Read-only views can omit
   the return.
-- Ask for framework inputs by name in the signature. Examples include
-  `width`, `height`, `canvas`, `event`, `draw_state` and `cache`.
-  Keep layout defaults on the decorator or the view call.
-- The framework checks the caller's answer to an edit on the next frame.
-  A selection group can return the new value directly. It needs no
-  scheduled wake to move its marker.
+- Ask for `width`, `height`, `canvas`, `event`, `draw_state` or `cache`
+  by name. Set layout defaults on the decorator or call.
+- Melty checks the caller’s answer next frame. Returning the new selection
+  is enough to move a marker.
 
 ## Controls on one line
 
-Prefer wrapped or fixed controls first, then the one that fills the
-remaining width. In the mixer, `draw_button` measures its own styled
-caption. `imgui.same_line()` puts the field after it. A later control
-cannot reserve space in an earlier call. Keep the calls visible and
-[immediate mode local](DESIGN.md#keep-immediate-mode-local).
-Styles must also work on views written in other orders.
+Draw fixed or wrapped items first. `imgui.same_line()` puts the filling
+field after the measured button. A later button can’t reserve space in
+an earlier field. Keep the [calls in order](DESIGN.md#keep-immediate-mode-local).
 
-Pressing a button can finish a field edit. Read both results. A
-replacement such as Reset wins. For an adjustment such as +1, start
-with the value just committed, or the caller's value if there was no edit.
+A press can commit text. Read both results. Reset replaces it. For **+1**,
+increment the committed value, falling back to `input_value`.
+
+### When the field moves during a drag
+
+To show Reset only in Expert mode, import `draw_bool` from `meltygui.rust`.
+Replace the first two lines of `gain` with these.
+
+```python
+imgui.text("Expert")
+imgui.same_line()
+_, expert = draw_bool(name="Expert")
+reset = False
+if expert:
+    reset, _ = draw_button("Reset", width=None)
+    imgui.same_line()
+```
+
+Start at zero. Drag right and back before releasing. With Expert fixed,
+gain returns to zero.
+
+Now remove the first three lines above and replace `if expert:` with
+`if input_value != 0:`. Repeat the drag. Reset appears mid-drag.
+The [test host](DEVELOPMENT.md#trace-a-press) recorded this drag in logical pixels.
+
+| Held pointer x | Field left at input | Gain |
+| ---: | ---: | ---: |
+| 188 | 8 | 0.00 |
+| 196 | 8 | 0.02 |
+| 204 | 63 | −0.09 |
+| 188 | 63 | −0.13 |
+
+**Current bug.** Reset moved the field 55 px. The pointer returned to
+the same window position, but its local x changed from 180 to 125.
+[Drag distance](repo-map.md#chat-symptoms) includes that shift.
 
 ## Width and height
 
@@ -73,14 +96,14 @@ Each axis is independent. `@gui` fills both by default.
 | `@gui(height=None)` | Fill across and wrap the height |
 | `min_width=`, `min_height=` | Lower bounds |
 
-`width` and `height` inside the body are resolved numbers. On a wrapped
-axis they are the room available. `canvas.width` and `canvas.height`
-give the original request. Wrap follows cursor movement. Draw-list shapes
-need a matching `imgui.dummy(w, h)`. Measure text in the font that draws
-it. Keep geometry local to the view. A child that has never had a
-position follows flow. One that was placed or was a window keeps that
-position while `left` and `top` are omitted. Pass `None` to return that
-axis to flow. An explicit position is relative to the parent's content origin.
+Inside the body, `width` and `height` give resolved space, or available
+room on a wrapped axis. `canvas.width` and `canvas.height` keep the request.
+Wrap follows the cursor. Pair draw-list shapes with `imgui.dummy(w, h)`
+and measure text in the drawing font.
+
+`left` and `top` are relative to the parent’s content origin. Omit them
+for flow on a new view or to keep a previous placement, including one
+from a window. Pass `None` to return an axis to flow.
 
 ## Change a call from outside the app
 
@@ -101,60 +124,73 @@ A replacement renderer keeps [the call's return contract](#the-contract-of-a-vie
 For example, `draw_int()` can return its [last edit](#state) when the
 caller omits the value. Passing `None` supplies an explicit value.
 
+[Change one control](GUI_STYLING.md#select-calls),
+[replace a renderer](GUI_STYLING.md#replace-a-renderer) or
+[trace the selector](GUI_PROTOTYPE.md#follow-a-style-rule).
+
 ## Public views
 
-Import controls from `meltygui.rust`. See the [live exports](../meltygui/rust.py)
-and [caller signatures](../meltygui/rust.pyi). The examples below are
-expressions within an app.
+Import from `meltygui.rust`. See [signatures](../meltygui/rust.pyi) and
+[live exports](../meltygui/rust.py).
 
-| Task | Current call |
+| Task | Call |
 | --- | --- |
-| Edit a scalar | `draw_bool(on)`, `draw_int(count)`, `draw_float(gain)`, `draw_str(title)` |
+| Edit a scalar | `draw_bool(on)`, `draw_int(n)`, `draw_float(gain)`, `draw_str(title)` |
 | Choose one | `draw_dropdown(value, choices=items)`, `draw_enum(mode)` |
-| Choose a preset | `draw_tabs(preset, options=presets)` |
-| Pick a file or folder | `changed, path = draw_file_browser(path)` |
-| Inspect values | `draw_any(value)`, `draw_collection(mapping)` |
-| Browse live [Hub conversations](HUB.md) | [Run the chat example](../examples/chat_demo.py) with `draw_chat(hub)` or pass one chat to `draw_chat(chat)` |
-| Inspect and edit code | `draw_any(source)`, `draw_editor(source)` on the same [Source](NATIVE_EDITOR.md) |
-| Compare editable revisions | [`draw_diff(before, after)`](DIFF_PAIR.md) with two Source objects |
-| Pick a color | `draw_color(rgb)` for a chip, `draw_color_picker(rgb)` for the field |
-| Inspect a Python function or a static method | `draw_any(f)` or `draw_function_locals(f)` |
-| Inspect a caught error or one traceback frame | `draw_error(failure)`, `draw_frame(failure.frames[-1])` |
-| Trigger an action | `draw_button("Run", width=None)`, `draw_function(f)` for a fast function with editable arguments |
-| Paint a background | `draw_texture("grid", scale=24.0)` before the content |
-| Apply glass, shadow or blur | Import `effects` and `style` from `meltygui`. Wrap a fill in [`with style(effect=effects.glass):`](GUI_STYLING.md#effects) |
-| Let the user split and join panes | `draw_tiles(tree, views=VIEWS)` |
+| Choose [tabs](#tabs) | `draw_tabs(preset, options=presets)` calls [`draw_tab`](GUI_STYLING.md#select-calls) per caption |
+| Pick a [file or folder](#file-browser) | `changed, path = draw_file_browser(path)` |
+| Inspect data | `draw_any(value)`, `draw_collection(mapping)`. [`draw_any_nested`](GUI_STYLING.md#levels-and-margins) keeps older collection state. |
+| Browse [Hub](HUB.md) | [`draw_chat(hub)` or `draw_chat(chat)`](../examples/chat_demo.py) |
+| Edit [code](NATIVE_EDITOR.md) | `draw_any(source)`, `draw_editor(source)` |
+| Compare revisions | [`draw_history(source)`](NATIVE_EDITOR.md#browse-history), [`draw_diff(before, after)`](DIFF_PAIR.md) |
+| Pick a [color](HDR_PORTABILITY.md) | `draw_color(rgb)` for a chip, `draw_color_picker(rgb)` for the field |
+| Inspect a function | `draw_any(f)` or `draw_function_locals(f)` |
+| Inspect a [failure](#error-windows) | `draw_error(failure)`, `draw_frame(failure.frames[-1])` |
+| Trigger an action | `draw_button("Run", width=None)`, `draw_function(f)` |
+| Right-click | [`draw_inspect`](#right-click-inspection), [`draw_context_menu` via `@context_menu`](#windows-and-popups) |
+| Paint a background | `draw_texture("grid", scale=24.0)` before content, [`style(effect=…)`](GUI_STYLING.md#effects) from `meltygui` |
+| Split and join panes | `draw_tiles(tree, views=VIEWS)` |
 
-`draw_any` chooses a view by name, shape or type. Use `@is_default_for(...)`
-above `@gui` to register a default. See [the dispatcher](../meltygui/core/rendering/gui_any.py)
-and [value views](../meltygui/view/common/value_view.py). Numeric RGB and
-RGBA tuples with at least one float get a color chip. Keep the default
-[HDR picker](HDR_PORTABILITY.md).
+### How draw_any picks an editor
 
-Class assignments in `draw_any(StylePresets)` use the same rows as
-`Source(StylePresets)`. Edit a lambda inline. For a tuple of effects,
-expand `effect`, then `0` or `1` to edit that call's arguments. Opening
-a field leaves its value alone. Editing an expression rebuilds that field.
+[`default_for`](../meltygui/core/rendering/gui_any.py) takes the first match.
 
-Inspect a lambda directly with `draw_any(StylePresets.margin)` to see
-`parameters` and drag a literal under `expression`. A static method shows
-`parameters` and `locals`. Inspecting a function does not call it.
-For a fast callable, `ran, _, form = draw_function(f, return_extras=True)`
-also returns the form's state. Read `form.result` when `ran` is true.
-The [to-do list](../examples/gui_todo.py) uses the arguments of `add` as its entry form.
+1. Registered name, such as `name="accent"` or a collection key.
+2. Best `Shaped` match. An RGB or RGBA tuple of numbers with a float gets `draw_color`.
+3. Nearest registered class or class name. Classes use `draw_class`, `None` uses `draw_none`.
+4. Keyed objects get `draw_collection`. Other objects get a short read-only `repr` via `draw_value`.
+
+Put `@is_default_for(Meter)` above `@gui` to register a view. Use
+[`view=`](GUI_STYLING.md#replace-a-renderer) for one scope. To show
+`Meter.gain` as a read-only row, register the keys and getter.
+
+```python
+from meltygui.rust import keyed_as
+
+keyed_as(Meter, keys=lambda m: ("gain",), get=getattr)
+```
+
+Add `put=setattr` to make the row editable. A setter takes `(object, key, value)`.
+
+`draw_any(StylePresets)` edits live class assignments using [Source rows](NATIVE_EDITOR.md#what-gets-written).
+Expand `effect` then `0` to edit a call. Opening preserves the value.
+Editing rebuilds that field. `draw_any(StylePresets.margin)` shows a lambda’s
+parameters and expression. A static method shows parameters and locals.
+
+Inspection never calls the function. For a fast action use
+`ran, _, form = draw_function(f, return_extras=True)`. Read `form.result`
+when `ran`. The [to-do list](../examples/gui_todo.py) uses `add` as a form.
 
 ### Error windows
 
-Click an error to inspect its source and locals. Shift-click a second
-frame tab to compare. The editor uses the same file-backed `Source` as
-other editors. Clicking a local selects its value at failure. Pin keeps
-the snapshot on screen after recovery. On Python 3.12+ with a free
-monitoring slot, a return from the same code in that view also shows
-the new value. Replacing the code requires a new pin.
+Click an error for source and locals. Shift-click a frame tab to compare.
+Select a local to see its value at failure. Pin keeps the snapshot after
+recovery. With a free Python 3.12+ monitoring slot, returning from the
+same code in that view also shows the new value. Replacing code needs
+a new pin.
 
-Melty calls `draw_error` in the local window by default. To replace the
-contents for the process, register a callable receiving one `Failure`.
-Use `meltygui.on_error(None)` to restore the default.
+The local window uses `draw_error`. Register a callable taking one `Failure`
+to replace it process-wide. `meltygui.on_error(None)` restores it.
 
 ```python
 import meltygui
@@ -172,39 +208,32 @@ def draw_custom_error(input_value: Failure):
 meltygui.on_error(draw_custom_error)
 ```
 
-For a caught exception use `Failure(exc)` in the handler. Its
-`summary` includes the view name when available. Its `traceback` is
-printable text. Its `frames` are the last 32 calls in caller order.
-Each `Frame` has a name, path, line, and read-only view of its locals.
+In an exception handler use `Failure(exc)`. It has a `summary` with the
+view name when known, a printable `traceback` and the last 32 `frames` in
+caller order. Frames expose name, path, line and read-only locals.
 Snapshots bound container size and depth, show tensor metadata and
 describe other objects by type. Copy traceback excludes locals.
 
 ### File browser
 
-`changed, path = draw_file_browser()` lets the view keep the selection.
-Pass a folder to start there or a file to show it in its folder. With an
-empty path the browser starts in the working directory. Click a file or
-folder once to select it and return its absolute path as a string or
-`pathlib.Path`, matching the input. Double-click a folder to enter it.
-Only the first click reports a new selection. Click a favorite or choose
-an ancestor from the folder menu to navigate without changing the selection.
-The circular arrow refreshes the listing.
+`changed, path = draw_file_browser()` remembers its selection. Pass a
+folder to start there or a file to show it. An empty path starts in the
+working directory. A click selects an absolute path, matching the input’s
+`str` or `pathlib.Path` type. A folder’s [double click](#input-and-scrolling)
+enters it without reporting another edit.
 
-The Favorites sidebar shows the GTK bookmarks shared by Nautilus and
-Nemo, in their saved order. Drag the divider to resize it. Refresh or
-open another folder to pick up changes. If there are no bookmarks the
-file list uses the full width. For network favorites, **Connect** asks
-GIO to mount the location. File picks still return a local filesystem path.
+Favorites and the ancestor menu navigate without selecting. Favorites
+uses the GTK bookmarks shared by Nautilus and Nemo, in saved order.
+Drag the divider to resize. Refresh with the circular arrow or change
+folders to reload bookmarks. An empty sidebar disappears. **Connect**
+asks GIO to mount network favorites. Picks still return local paths.
 
 ### Tabs
 
-Click a tab to show it alone. Shift-click another tab to open both
-pages in [columns](#columns-and-rows). Drag the divider to resize them.
-Shift-click an open tab to remove it from the comparison. The last
-page stays open.
-
-Use a separate `if` for each page. Testing a selected flag starts
-drawing in its column. The columns follow the order of the captions.
+Click a tab to show it alone. Shift-click to add or remove a page in
+[columns](#columns-and-rows). The last stays open. Drag a divider to
+resize. Testing each flag starts its column, in caption order. Use
+independent `if` statements.
 
 ```python
 from meltygui import tabs
@@ -216,31 +245,24 @@ with tabs("Edit", "Preview") as (edit, preview):
         draw_preview(source)
 ```
 
-The first page opens by default. Melty remembers open pages by caption
-across reordering and restarts. Use distinct captions. If all open pages
-disappear, the first available page opens. `tabs(*labels)` with no labels
-yields an empty tuple.
+`tabs` opens the first page initially or if all open pages disappear.
+Distinct captions preserve open pages across reordering and restarts.
+With no labels you get `()`. Give repeated groups a `key=`. Each page keeps
+its own controls and dividers, even if both call `draw_str()`.
+[Implementation](../meltygui/view/common/tabs_view.py).
 
-Each page gives its controls and dividers independent state. For example,
-both branches can call `draw_str()` without sharing a field. Give the
-group a `key=` when repeating it in a loop. The [implementation](../meltygui/view/common/tabs_view.py)
-calls the existing strip once and scopes the content without a wrapping view.
-
-For a selection you own or several choices at once, use `draw_tabs`.
-`_, state.tab = draw_tabs(state.tab, options=choices)` returns the selected
-value. The caller draws the corresponding content. A dictionary maps
-captions to values. With a sequence use `label=basename` to display short
-file names and return the full paths. A list as the selection enables
-multiple selection even when empty. A click replaces it in place.
-Shift-click toggles one item. The background shows selection.
-The [dropdown](../meltygui/view/common/choice_view.py) still uses `choices=`.
-There, a nested dictionary opens a submenu.
+For caller-owned selection use `_, state.tab = draw_tabs(state.tab, options=choices)`
+and draw the selected content yourself. A dict maps captions to values.
+For paths in a sequence, `label=basename` shortens captions only. A list
+selection, even `[]`, enables multiple choices. Click to replace it in
+place, Shift-click to toggle. Selected tabs have a highlighted background.
+[Dropdowns](../meltygui/view/common/choice_view.py) use `choices=` and
+open nested dictionaries as submenus.
 
 ## Columns and rows
 
-Use `columns` for side-by-side panes and `rows` for stacked panes.
-Unpack the layout and enter each pane with `with`. Here the sidebar
-starts at 240 px and the log at 120 px. Drag either divider to resize.
+`columns` places panes side by side. `rows` stacks them. This sidebar
+starts at 240 px and the log at 120 px. Drag either divider.
 
 ```python
 from meltygui import columns, rows
@@ -256,10 +278,8 @@ with main:
         draw_log()
 ```
 
-Nest a layout directly in its parent pane to share edges. Melty connects
-the layout to its window automatically. Try the [split editor](../README.md#try-it)
-or [Panes and tiles](../examples/panes.py) to compare a nested split
-with a layout you can rearrange by dragging tile corners.
+Nest a layout directly in a pane to share edges up to the window.
+Compare the [split editor](../README.md#try-it) with [rearrangeable tiles](../examples/panes.py).
 
 ### Starting sizes and limits
 
@@ -271,21 +291,18 @@ with a layout you can rearrange by dragging tile corners.
 | `rows(..., 80, ...)` | An 80 px middle row with the remaining height shared equally above and below |
 | `rows(2, fixed=(52, None))` | The first row stays 52 px tall as the window resizes |
 
-A single integer counts panes. Multiple numbers alone give proportions.
-With `...`, the numbers give starting sizes in logical pixels and each
-`...` gets an equal share of the remainder. The proportions apply only
-when the layout opens. Use `fixed=` to keep a size constant.
+One integer counts panes. Several numbers give proportions. With `...`,
+numbers specify initial pixels and each `...` gets an equal share of
+what remains. Only `fixed=` holds a size through resize.
 
-`mins=`, `maxes=` and `fixed=` accept one value for all panes or a value
-per pane. Limits include padding. The default minimum is 60 px per column
-and 40 px per row. Each pane has 4 px of padding on each side by default.
-Use `padding=0` for content flush with the edges.
+`mins=`, `maxes=` and `fixed=` take one value or one per pane, including
+padding. Default minima are 60 px per column and 40 px per row. Each
+side gets 4 px padding. Use `padding=0` for flush edges.
 
 ### Drawing in a pane
 
-Draw in any order, skip a pane or enter it again during the same view
-call. A nested pane belongs inside the parent scope that created it.
-`with canvas as (width, height):` gives the usable size after padding.
+Enter panes in any order, skip or revisit them within the parent scope.
+`with canvas as (width, height):` gives usable size after padding.
 
 ```python
 plots = columns(5)
@@ -294,19 +311,17 @@ for i, column in enumerate(plots):
         draw_plot(series[i], key=i)
 ```
 
-`len(plots)` counts the panes. `plots[0]` and `plots[-1]` select the first
-and last. A slice such as `plots[1:-1]` returns a tuple of the middle panes.
-Give repeated views stable [keys](#identity). To name the panes themselves,
-pass a sequence of unique keys, as in `left, right = columns(("old", "new"))`.
+Use `len(plots)`, `plots[-1]` or `plots[1:-1]` for a count, pane or tuple
+of panes. Give repeated views [keys](#identity). To name the panes too,
+use `left, right = columns(("old", "new"))`.
 
 ### Divider positions
 
-Melty remembers dragged sizes across restarts for the same view, layout
-and ordered pane keys. Use `key=` on the layout to distinguish separate
-splits on the same axis in one scope. To store sizes in your own model,
-pass `sizes=` with a count or keys, as in `columns(2, sizes=(240, None))`.
-This supplies the starting sizes in place of automatic persistence.
-[Tile layouts](../meltygui/view/common/tiles_view.py) keep them in the tile tree.
+Dragged sizes persist by view, layout and ordered pane keys. Give separate
+splits on the same axis distinct `key=` values. To manage persistence
+yourself, pass starting `sizes=` with a count or keys, as in
+`columns(2, sizes=(240, None))`. [Tiles](../meltygui/view/common/tiles_view.py)
+keep sizes in their tree.
 
 | Layout member | Use |
 | --- | --- |
@@ -316,29 +331,23 @@ This supplies the starting sizes in place of automatic persistence.
 | `layout.move(1, delta)` | Move the first divider by a pixel offset from its current position, subject to limits. Dividers are numbered from 1 to `len(layout) - 1`. |
 | `layout.finish()` | End a custom divider gesture after the last move. |
 
-Built-in dividers handle dragging and release automatically. For interactive
-splits and joins, pass `draw_tiles` a dictionary, even `{}`, and a stable
-tuple of tile views. The view supplies missing IDs and each tile picks
-its content.
+Built-in dividers handle release. For interactive splits and joins, pass
+`draw_tiles` a dict (even `{}`) and a stable tuple of views. Tiles supply
+missing IDs and let each cell choose its content.
 
 ## Identity
 
-Give conditional calls distinct `name=` values. Use `key=` in loops.
-Keys can be strings, integers, `None` or tuples of those. Use a stable
-item key that survives filtering and reordering. Unnamed calls are
-distinguished by order among calls of that view in the parent. Editing
-a value must leave its identity alone.
+Melty identifies a call by parent, renderer and then `key=`, nonempty
+`name=` or order among unnamed calls of that view. Name conditional
+calls. In loops use stable keys (strings, integers, `None` or tuples of
+these). Swap `draw_editor(source, key="left")` and its `"right"` sibling.
+Each cursor follows its key. Both edit one document.
 
 ## State
 
-**Shared values.** `draw_any(Dusk)` edits the class in memory. Apply the
-[same preset](DESIGN.md#start-with-the-interfaces) with `with style(Dusk):`.
-Leave the class undecorated for session-only values. Use `@save` to keep
-its attributes in `Dusk.pkl` or `@save(to_code=True)` to write changed
-literals into its Python file at [checkpoint or exit](NATIVE_EDITOR.md#what-gets-written).
-
-**Local state.** Declare a typed parameter after the input. Let `@gui`
-construct it. Pass changing inputs to methods on the same object.
+`draw_any(Dusk)` edits the [live class](APPS.md#where-state-lives).
+`with style(Dusk):` previews it. For local state, declare a typed
+parameter after the input. Pass changing data to its methods.
 
 ```python
 from meltygui import gui
@@ -364,149 +373,121 @@ def sidebar(input_value: tuple, directory: Directory):
     return False, input_value
 ```
 
-Call `sidebar(location)`. Keep the same sidebar identity while navigating.
-A second pane can use `sidebar(other_location, key="other")` for independent state.
+`sidebar(location)` keeps one `Directory` while navigating. Add
+`key="other"` for an independent one. Melty constructs a zero-argument
+class once per identity. An explicit `None` default disables construction.
+Types requiring arguments can show a constructor form.
 
-A zero-argument plain class is constructed once per identity. A default
-of `None` disables that construction. Values the session can serialize,
-including plain numbers, containers and `DictConversion` state, survive
-reopening. Other objects are rebuilt. List runtime-only fields in
-`no_save`. Initialize state fields in `__init__`.
+**Who keeps the value?** Try the same call with `items = ("A", "B")`.
 
-**Passed or omitted.** A supplied data argument wins while present,
-including an explicit `None`. `draw_state.option` reads the caller's
-`option` without saving it. A retained view can read it from declaration
-until the view retires. An immediate view can read it during its body.
-When omitted, the parameter uses the view's own edit, declared default
-or constructed value. Write `draw_state.option = value` to edit the local
-value. For the first parameter you can also return `(True, value)`,
-which delivers the edit to the caller when supplied. Handle empty and
-loading values.
-When a type needs constructor arguments, the view can show an argument
-form in its place until the user creates the value.
+| Call | After selecting B |
+| --- | --- |
+| `draw_tabs(options=items)` | Returns `(True, "B")` and remembers B. |
+| `draw_tabs(None, options=items)` | Returns the edit to you. Passing `None` again clears the displayed selection. |
+| Omit the first argument again | The earlier local B returns. |
+
+`draw_state.option` reads a supplied argument while present. Retained
+views can read it until retirement, immediate views during the call.
+Assign to edit local state. [Reset](SOURCE_BINDINGS.md#runtime-state)
+clears an override, exposing the default or constructed value. On reopen,
+serializable fields (numbers, containers, `DictConversion`) can return.
+Other objects rebuild. Exclude transient fields with `no_save`.
+Handle empty and loading values. [Lifetime](GUI_PROTOTYPE.md#state-lifetime).
 
 ## Input and scrolling
 
-Request `event` in a custom interactive view. Asking subscribes the view
-to the event. Ask on every run before any early return, especially for
-keyboard input. Use `listen=()` for passive drawing. Never poll global
-ImGui input inside a cached view.
+Request `event`. Each question subscribes the view, so ask on every run
+before early returns. Use `listen=()` for passive drawing. Avoid polling
+global ImGui input in cached views.
 
-| Ask | Meaning |
+| Gesture | Who receives it |
 | --- | --- |
-| `event.is_hovered()`, `event.is_focused()` | Persistent states |
-| `event.left_mouse_down()`, `event.left_mouse_clicked()` | Press, click on release |
-| `event.left_mouse_drag()` | Movement while held. Use `dx`, `dy` or `total_dx`, `total_dy` |
-| `event.keys()`, `event.text()` | Key events with modifiers, typed text |
-| `event.reach(x1, y1, x2, y2)` | Limit a gesture to a local region |
+| Press | The innermost subscriber in reach. `event.reach(x1, y1, x2, y2)` narrows the local area. `draw_button` acts on `event.left_mouse_down()`. |
+| Second press | `event.left_mouse_double_clicked()`. The [file browser](#file-browser) checks `event.clicks == 2` on the same folder. |
+| Drag | The grab stays with the press owner, even over another hit. Hover freezes. `event.left_mouse_drag()` gives `dx`, `dy` and totals. [Moving fields](#when-the-field-moves-during-a-drag) can affect them. |
+| Pause | No new drag. `event.left_mouse_held_outside()` asks for frames while held outside. |
+| Release | The owner gets `event.left_mouse_up()`. A short movement also gives `event.left_mouse_clicked()`. |
 
-See [event.py](../meltygui/core/input/event.py) for the vocabulary.
-Keep unclaimed left drags for window movement and right drags for resizing.
-`@gui(scroll=True)` scrolls child views in content coordinates. Content
-drawn by the viewport itself stays fixed. The saved offset adjusts when
-content shrinks. An explicit `scroll_offset=` stays under caller control.
+[Events](../meltygui/core/input/event.py) include `is_hovered()`, `is_focused()`,
+`keys()` with modifiers and `text()`. Free left drags move windows.
+Free right drags resize them.
 
-Use `on_scroll=move` on a view call to handle vertical wheel movement.
-`move(dy)` receives pixels, positive down. Return True to consume it or
-False to allow ordinary scrolling. A nested scroller takes its turn first.
-See [linked editors](DIFF_PAIR.md#linked-scrolling).
+`@gui(scroll=True)` scrolls children. The viewport’s own drawing stays
+fixed. Saved offsets adjust as content shrinks. `scroll_offset=` gives
+the caller control. For [linked scrolling](DIFF_PAIR.md#linked-scrolling)
+pass `on_scroll=move`. Inner views get first turn. `move(dy)` receives
+pixels, positive down. Return `True` to consume or `False` to pass on.
 
-**Mixing in ImGui.** Import `imgui` from `meltygui`. Inside a cached view,
-`changed, enabled = imgui.checkbox("Enabled", enabled)` works alongside
-the [stock controls](../examples/gui_todo.py).
-For scrolling, use `@gui(scroll=True)` with child views. Avoid
-`imgui.begin_child` in a cached body. A second capture in one frame has
-caused the process to abort without a Python traceback (open issue
-`fb94b9e2eed2`).
-
-An active ImGui item runs its view on release. If it needs one more
-frame after release, the render thread can request it once with
-`cache.wake_next(cache.current)`. Ordinary returned edits already get
-[confirmation](#the-contract-of-a-view).
+**ImGui.** Use `from meltygui import imgui`. A cached view can call
+`changed, enabled = imgui.checkbox("Enabled", enabled)`. A focused slider can
+run even while held still. It needs its release frame. For one extra frame on the render thread,
+use `cache.wake_next(cache.current)`. Returned edits already get
+[confirmation](#the-contract-of-a-view). Prefer scrolling child views
+to `imgui.begin_child` here. A second capture in one frame can abort
+without a traceback (issue `fb94b9e2eed2`).
 
 ## Windows and popups
 
-Any `@gui` view can be a window. Get `draw_view(value)` working inline,
-then add `melty_window=True` or `os_window=True` to the same call. Keep
-the view code the same. If a bug appears only in a window, fix it in
-the framework. See [the same scope inline and in a window](../examples/panes.py).
+Use bare `@os_window` for the root. Keep `_, Mixer.gain = gain(Mixer.gain)`
+in the caller. Only the [placement](../examples/panes.py) changes.
 
-Use bare `@os_window` for the desktop root. Use `melty_window=True` for a
-floating child inside it. Use
-`viewer(value, key=seat, name=seat, os_window=True)` for a separate desktop
-window. It keeps the call's arguments and enclosing styles. Its caller
-receives edits on its next run. With no input, the value is `None` until
-the window draws, then the view's resolved value. Use `initial` for width
-and height. The compositor positions it. Pass `open_requested=True` on
-a repeat click to raise it on Hyprland. The view can read its `name`.
-A desktop close request calls `on_close(surface)` and wakes the caller.
-Return `False` to keep the window open. Omitting the call closes the window,
-and closing its parent dismisses it without changing saved open state.
+| Add to the call | Where the edit arrives |
+| --- | --- |
+| Nothing | Inline, in the return pair |
+| `melty_window=True` | Same return pair from a floating child |
+| `popup=pressed, movable=True, resizable=True` | Same pair while open. Pass the opening press once. Keep calling every run. |
+| `os_window=True` | Separate desktop window with the same arguments and styles. The caller receives edits on its next run. An omitted value reads `None` until the first draw. |
 
-Supply starting geometry once on a floating child through
-`initial={"left": 12, "top": 12, "width": 320, "height": 180}` on the
-child. Passing positions or dimensions directly pins those axes.
-`@gui` rejects `window_pos`. Use relative `left` and `top`.
-A popup takes an opening event via `popup=pressed`. Call it every run
-with `movable=True, resizable=True` and `initial=`. Escape, another press
-on the anchor or an outside press closes it. After a pick it can call
-`cache.focus.close()`. For a standard list or color chip, use
-`draw_dropdown` or `draw_color` and let the control manage its popup.
+Omitting the call removes the child. Closing the parent dismisses its
+desktop children without changing saved open state. Use `key=seat, name=seat`
+for repeated windows. The view can read `name`. A desktop close wakes
+the caller and calls `on_close(surface)`. Return `False` to keep it open.
+`open_requested=True` raises it on Hyprland.
 
-Put `@context_menu({"Action": function})` above `@gui`. Actions receive
-the view parameters they name. A nested mapping gives a submenu. A right
-release without a drag opens the menu, innermost choices first.
-See the [task row’s Delete action](../examples/gui_todo.py).
+Set floating geometry once via `initial={"left": 12, "top": 12, "width": 320, "height": 180}`.
+Direct arguments pin axes. Use relative `left` and `top` in place of
+`window_pos`. For desktop windows supply only size. The compositor places them.
+
+Escape, another anchor press, an outside press or `cache.focus.close()`
+dismisses a popup. `draw_dropdown` and `draw_color` manage their own.
+For menus put `@context_menu({"Action": function})` above `@gui`.
+A right release without a drag opens the innermost choices first. Nest
+mappings for submenus. Actions receive the parameters they name.
+See [Delete](../examples/gui_todo.py).
 
 ## What runs a view
 
-A changed argument, state write, subscribed event, reported child edit
-or an explicit wake can run the body. Numbers, strings and booleans compare
-by value. Keep other arguments stable by identity. Rebuilding the same
-list or callback on every call can keep a view busy.
+Changed arguments, state writes, subscribed events and child edits can
+run the body. Numbers, booleans and strings compare by value. Keep lists
+and callbacks stable by identity.
 
-Return `(True, obj)` when a view edits its input in place. When other
-code mutates an ordinary object, call `cache.invalidate(obj)` there.
-Both reach views under the same desktop root, including child windows,
-that receive the object directly, even as a secondary argument like
-`options=records`. For a change inside a plain container, invalidate
-the container passed to the view.
-
-To redraw just one view on the render thread, call `cache.invalidate_node(node)`
-with its `cache.current` from the same window. A view already running or
-drawn this frame runs next frame. Repeated requests share one run.
-
-`Source` and [LiveDict](APPS.md#share-a-computed-result) wake their own
-readers. Avoid blanket invalidation and cache overrides. Show failures
-locally in a `melty_window=True` error view, leaving the rest usable.
+| What changed? | How the reader learns |
+| --- | --- |
+| Shared data or calculation | Read [`LiveDict`](APPS.md#share-a-computed-result) or `Source` in the body. Writes wake readers. |
+| Another view’s state or position | [Read its handle](#follow-another-view) in the same native window. |
+| Ordinary object edited in place | Return `(True, obj)` from its editor. Elsewhere call `cache.invalidate(obj)` on the object passed to views, including `options=records`. This reaches child windows under the same root. |
+| One view needs a redraw | On its render thread use `cache.invalidate_node(node)`. Repeated requests merge. Already drawing or drawn means next frame. |
+| Worker finished | [`cache.wake(node)`](#threads-and-slow-work) |
+| Nothing changed | Reuse the drawing. An idle window sleeps. |
 
 ### Follow another view
 
-Keep the third result of `_, _, a = draw_cloud(data, return_extras=True)`.
-In another cached view in the same native window, read `a.points` or
-other fields the first view keeps. Melty follows those reads automatically.
-For an overlay, `a.here` gives the first view’s box in the overlay’s
-coordinates. If available, `a.here(x, y)` translates a local point.
-See [connecting two views](DIFF_PAIR.md#use-another-producer).
+Keep `_, _, a = draw_cloud(data, return_extras=True)`. Another cached
+view can read `a.points`. For an overlay, `a.here` gives the producer’s
+box in the reader’s coordinates. When available, `a.here(x, y)` translates
+a point. Melty [tracks these reads](DIFF_PAIR.md#use-another-producer).
 
 ### Right-click inspection
 
-**Colors should live on the stack.** Put the RGB or RGBA tuple in the
-drawing function, or pass it directly to a helper. This lets Inspect
-follow a click back to the color you can edit. A cached palette hides
-how the color was made.
-
-Run [Linked points](../examples/point_pair.py). Right-click a dot and
-drag `yaw` to rotate just its cloud. The [two-bar mixer](DESIGN.md#inspect-a-drawing-while-it-runs)
+Right-click a dot in [Linked points](../examples/point_pair.py). Drag
+`yaw` to rotate just its cloud. The [two-bar mixer](DESIGN.md#inspect-a-drawing-while-it-runs)
 shows how equal values can have different owners.
 
-An unclaimed right-click on a drawing opens `draw_inspect` with the
-[editable mapping](SOURCE_BINDINGS.md) from the live drawing scope.
-Right-click the background or empty space to inspect the enclosing
-`@gui` view, even when it draws nothing.
-The default view calls `draw_any(input_value)`. To replace it for the
-process, register an ordinary view. Use `meltygui.inspect_gui(None)` to
-restore the default.
+Keep RGB or RGBA on the stack in the drawing or pass it to a helper.
+A cached palette can hide its origin. An unclaimed right-click opens
+`draw_inspect` with the drawing’s [bindings](SOURCE_BINDINGS.md).
+Empty space selects the enclosing view. To replace the default below
+process-wide, register your own view. `meltygui.inspect_gui(None)` restores it.
 
 ```python
 import meltygui

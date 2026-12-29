@@ -112,13 +112,38 @@ MELTY_BENCH=1 .venv/bin/python examples/gui_editor_tree.py
 tests/run -q tests/test_tabs_view.py tests/test_gui_edit_delivery.py
 ```
 
-`MELTY_BENCH=1` exits after the first frame. Also use the real app.
-Push a control past a limit, reverse and try a second edit. Test empty
-and previously saved values, independent instances and restored geometry.
-Try the affected native backends. On Cocoa, drag the actual border to
-exercise the modal resize path. Check body counts while idle and during
-resize. Enable `Toggles.developer_mode = True` for the red double-render
-marker. See [input replay](INPUT_RECORDING.md).
+`MELTY_BENCH=1` exits after one frame. On desktop, cross a limit and
+reverse, then edit again. Check empty and saved data, independent
+instances, restored geometry and idle and resize body counts. Try each
+affected backend. On Cocoa, drag the actual border for modal resize.
+See [input replay](INPUT_RECORDING.md).
+
+### Trace a press
+
+In a test using [Host](../tests/editor_host.py), find the control by
+stable key. For a collection, use `node = h.field("draw_float", "gain")`.
+Choose a point inside the painted field.
+
+```python
+x, y = h.cache.position(node)
+px, py = h.cache.origin
+point = (px + x + 8, py + y + 8)
+route = h.cache.imgui_input
+print(route.hit(point))
+h.frame(point, True)
+print(route.grab)
+h.frame(point, False)
+h.frame()
+```
+
+Wrong hit? Check clipping and placement. Right hit, wrong grab? Check
+[subscriptions and reach](GUI_VIEW_GUIDE.md#input-and-scrolling). Count
+body runs. Reusing an unchanged drawing is a cache hit. A changed input
+with a stale reader suggests a missed [wake](GUI_PROTOTYPE.md#results-from-other-threads).
+Check the owner’s value after the last frame.
+
+Host tests cover routing. Desktop interaction covers the compositor.
+Use [device timings](#measure-the-workload) for performance.
 
 ## Measure the workload
 

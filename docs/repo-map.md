@@ -16,7 +16,10 @@ the frame sequence and [Contributing](../CONTRIBUTING.md) for ownership.
 | `Source` and `Source.tree` | `model/source_model.py`, `model/source_file_model.py`, `model/tree_model.py`, `native/source/src/` |
 | The code editor | `view/common/editor_view.py`, `editor/editor.py`, `editor/keys.py`, `editor/suggest.py`, `model/editor_model.py` |
 | Live editing and hotswap | `core/definition_hotswap.py`, `code/hotswap.py`, `core/automation/mcp_hotswap.py` |
-| Relative styles | `core/styling/relative_style.py`, `core/styling/style_table.py`, `view/common/style_editor_view.py` |
+| [Choose a value editor](GUI_VIEW_GUIDE.md#how-draw_any-picks-an-editor) | [`default_for`](../meltygui/core/rendering/gui_any.py), [`keyed_as`](../meltygui/core/rendering/keyed.py) |
+| [Select or replace a call](GUI_PROTOTYPE.md#follow-a-style-rule) | [`Table.ending`](../meltygui/core/styling/style_table.py), [`Calls.call`, `Context.step`, `Asked.layer`](../meltygui/core/styling/relative_style.py) |
+| [Relative styles](GUI_PROTOTYPE.md#from-radius-to-a-pixel) | `core/styling/relative_style.py`, `view/common/style_editor_view.py` |
+| [Inspect writeback](SOURCE_BINDINGS.md#from-an-edit-to-its-owner) | `model/source_binding_model.py`, `model/source_expression_model.py`, `model/inspect_fill_model.py` |
 | Common style effects | [`meltygui.effects`](../meltygui/effects.py), [effects guide](GUI_STYLING.md#effects) and [pixel tests](../tests/test_style_effect.py) |
 | Colour and HDR | `hdr_color.py`, `view/common/color_picker_view.py`, `model/display_model.py`, `core/graphics/wayland_color.py` |
 | Tensors and volumes | `core/graphics/tensor_core.py`, `core/graphics/cuda_march_core.py`, `model/tensor_model.py`, `model/cuda_texture_model.py` |
@@ -27,16 +30,17 @@ the frame sequence and [Contributing](../CONTRIBUTING.md) for ownership.
 
 ## Chat symptoms
 
-Enable `Toggles.developer_mode = True` when looking for the red
-double-render marker. With diagnostics off, use body counts.
-
-These `@gui` cases come from MeltyGUI Hub conversations. Match the trigger first,
-then search the linked file for the symbol. Run the test with the file and
-`-k` fragment in the last column, for example
-`.venv/bin/pytest -q tests/test_tiles_view.py -k divider_released_while`.
+Match the trigger and run the last column’s test, for example
+`tests/run -q tests/test_tiles_view.py -k divider_released_while`.
+[Trace a press](DEVELOPMENT.md#trace-a-press) for a missed click.
+Use `Toggles.developer_mode = True` for the red double-render marker
+or count body runs with diagnostics off.
 
 | Symptom or request | Where to look and what to check | Focused test and `-k` fragment |
 | --- | --- | --- |
+| My number jumps when the field moves | [`ImGuiInput.deliver`](../meltygui/core/rendering/gui_imgui_input.py) subtracts local press x from current local x. [`number`](../meltygui/view/common/value_view.py) uses `total_dx`. | [Mixer reproducer](GUI_VIEW_GUIDE.md#when-the-field-moves-during-a-drag). Fixed field comparison in [test_gui_event.py](../tests/test_gui_event.py) `drag_has_its_delta` |
+| A replacement loses state when removed | [`drawer`](../meltygui/core/styling/relative_style.py) binds the replacement to the original view identity. | [test_style_inside.py](../tests/test_style_inside.py) `state_of_a_thing_is_kept` |
+| A rule changes after its view ran | Check [block and decorator timing](GUI_STYLING.md#when-a-live-edit-appears). | [test_style_calls.py](../tests/test_style_calls.py) `rule_of_a_table_above` |
 | Entry Points lists won’t scroll in the `gui_module` wrapper | [gui_module.py](../meltygui/core/rendering/gui_module.py) `App.extent` and `Imgui.begin` bound the hosted list to the available room. | [test_gui_module.py](../tests/test_gui_module.py) `hosted_apps_window_is_a_region` |
 | Right drag to resize opens a context menu on release in a hosted app | [gui_module.py](../meltygui/core/rendering/gui_module.py) `Imgui.clicked` checks drag distance for both item and window menus. | [test_gui_module.py](../tests/test_gui_module.py) `popups_and_tooltips_keep` |
 | A cached control or `melty_window=True` loses its Python call stack | [Live callers](GUI_VIEW_GUIDE.md#live-python-callers), then [RetainedGui](../meltygui/core/rendering/retained_gui_prototype.py) `with_callers` and `_prepare_callers`. | [test_live_callers.py](../tests/test_live_callers.py) `drag_runs_under_live_callers` |

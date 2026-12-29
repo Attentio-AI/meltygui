@@ -1,8 +1,8 @@
 # Build an app
 
-Use the Python environment where you [installed MeltyGUI](DEVELOPMENT.md#setup).
-Keep your app in its own folder. A musician wants to change the tempo and
-see how long each beat lasts.
+After [setup](DEVELOPMENT.md#setup), save this as `timing.py` in your app
+folder. Import decorators and ImGui from `meltygui`, [controls](GUI_VIEW_GUIDE.md#public-views)
+from `meltygui.rust`.
 
 ```python
 from meltygui import gui, imgui, os_window, save
@@ -28,18 +28,16 @@ def timing():
     _, Song.bpm = tempo(Song.bpm)
 ```
 
-Save this as `timing.py` and run it. Drag the number or click to type.
-At 120 beats per minute each beat takes 500 ms. Try 90, then close and
-reopen the window. `@save` keeps the tempo in `Song.pkl` beside the script.
+Run `.venv/bin/python /path/to/timing.py` from the checkout. At 120 BPM
+the window shows 500 ms per beat. Drag the number or click and type 90.
+Reopen it. `@save` restores 90 from `Song.pkl` beside the script.
 
-The caller uses `tempo` just like `draw_float`. You can change how the
-view displays the interval without changing how the app edits a number.
+`tempo` adds a readout to `draw_float` and returns the same pair.
+[Write a view](GUI_VIEW_GUIDE.md) to add a Reset button.
 
 ## Where state lives
 
-The decorator on `Song` tells you where a tempo edit should persist.
-All three versions work with the same `tempo(Song.bpm)` call. Preserve
-the author's choice when adding another view, including no decorator.
+The decorator sets persistence. All three use `tempo(Song.bpm)`.
 
 | Where the edit belongs | What to put above `class Song` | After changing 120 to 90 |
 | --- | --- | --- |

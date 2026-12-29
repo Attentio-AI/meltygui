@@ -4,19 +4,35 @@
 image crosses.** The design target is 80 GB at 120 fps. A small demo
 cannot establish that result.
 
+## Value and slope
+
+With [PyTorch installed](DEVELOPMENT.md#optional-tensor-support), try a CPU
+scalar in a [window](APPS.md). Type 2, then −2. Both give 4.
+The slope changes from 4 to −4.
+
+```python
+import torch
+from meltygui import imgui, os_window
+from meltygui.rust import draw_float
+
+
+@os_window
+def slope():
+    _, value = draw_float()
+    x = torch.tensor(value, requires_grad=True)
+    y = x.square()
+    (slope_x,) = torch.autograd.grad(y, x)
+    imgui.text(f"x² = {y.item():g}    slope = {slope_x.item():g}")
+```
+
 ## Implementation status
 
-The migration to Essential’s `@gui` is in progress. The legacy
-`@render_func` view `draw_voxels` and its automatic dispatch for volumes
-have not been migrated. [`meltygui.rust`](../meltygui/rust.py) does not
-export `draw_voxels`, and `draw_any` has no built-in voxel view.
-
-The rendering code remains in [tensor_core.py](../meltygui/core/graphics/tensor_core.py).
-`voxel_pass` draws a 3D OpenGL texture. `_cuda_render` runs the CUDA
-raymarcher on the tensor’s GPU. Both are internal rendering paths.
-
-Keep both renderers supported and test changes to shading, camera behavior,
-transfer functions and labels on both.
+`draw_float` edits the scalar. PyTorch computes the derivative.
+`meltygui.rust` has no `draw_voxels` yet and `draw_any` has no volume
+default. Both [renderers](../meltygui/core/graphics/tensor_core.py) are
+internal. `voxel_pass` draws an OpenGL 3D texture. `_cuda_render` marches
+on the tensor’s GPU. Check shading, camera, transfer functions and labels
+on both.
 
 ## Choose by location
 

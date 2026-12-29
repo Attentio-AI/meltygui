@@ -1,8 +1,7 @@
 # Relative styles
 
-Apply a look around a call. Keep its controls outside the scope so you
-can always edit the result. Dragging a field updates `Dusk` immediately.
-Its `@save(to_code=True)` decorator writes the literal at checkpoint or exit.
+Style the preview. Keep its controls outside so you can undo any edit.
+[Change one call in an imported app](#select-calls) or try a live preset.
 
 ```python
 from meltygui import columns, os_window, save, style
@@ -30,28 +29,23 @@ def studio():
         draw_any(Camera.settings, expand=1)
 ```
 
-Drag `radius` through zero, then change `font_size`. At a large offset,
-a narrow pane can clip the labels. Drag the divider back to give them
-room. Edit a camera field.
-The preview and the preset are independent. Add `outline = 1.0` to
-`Dusk` and run again. Neither the inspector nor the preview call changes.
+Drag `radius` through zero. Increase `font_size` until labels clip, then
+move the divider. Add `outline = 1.0` to `Dusk` and run again. Both panes
+pick it up. `@save(to_code=True)` writes preset edits at checkpoint or exit.
 
 ## Choose a scope
 
-| Form | Where it applies |
+| Scope | Applies to |
 | --- | --- |
-| `@style(...)` above `@gui` or `@os_window` | Every use of that definition. An `inside` table starts inside the decorated view. |
-| `with style(...):` | Drawing and view calls in the block, including calls with `os_window=True`. Put the block around the call you want to select. |
-| `style(inside={selector: style(...)})` | Calls that match while this table is in force. Each property has its own winner. |
-| `look.push()` and `look.pop()` | The same scope when a block is awkward. Pop in reverse order, using `try/finally`. |
+| `@style(...)` above `@gui` or `@os_window` | Every use of that definition. An `inside` table starts inside the view. |
+| `with style(...):` | Drawing and calls inside the block, including `os_window=True` |
+| [`style(inside={selector: style(...)})`](#select-calls) | Matching calls, one winner per property |
+| `look.push()` and `look.pop()` | Same as a block. Pop in reverse order in `finally`. |
 
-A decorated view's style takes effect inside its caller's style.
-For instance, a local `radius=lambda: 4` sets the radius to 4 inside
-`style(radius=10)`. Put `@style` above `@gui`. Each property, including
-[effects](#effects), continues down the hierarchy until changed.
-
-`style(Dusk)` reads supported class fields using Python attribute lookup.
-A subclass can replace selected fields while keeping the rest live.
+The caller’s style applies first. A decorated view can set
+`radius=lambda: 4` inside `style(radius=10)`. Omitted properties,
+including [effects](#effects), carry through. `style(Dusk)` uses Python
+attribute lookup, so subclasses can override individual fields.
 
 ```python
 from meltygui import effects
@@ -67,30 +61,25 @@ def preview():
         draw_any(Camera.settings)
 ```
 
-Here `Prism.radius` replaces the offset from `Dusk`. It adds 55 to the
-written radius. Use `radius = lambda: 55` for a fixed radius.
-An explicit keyword such as `style(Prism, radius=0)` wins over both
-classes. Delete `Prism.radius` to follow `Dusk.radius` again.
+`Prism.radius` replaces the inherited offset and adds 55 to the written
+radius. `lambda: 55` fixes it at 55. `style(Prism, radius=0)` overrides
+both classes. Delete `Prism.radius` to follow `Dusk` again.
 
-`draw_any(Prism)` shows inherited fields alongside Prism's own fields.
-Editing an inherited value there creates an override on Prism. Edit
-`Dusk` to change the value for every preset that still inherits it.
-To keep an override with `@save`, declare the field in the subclass body.
-An assignment to an external function or type appears as its written
-expression. The inspector edits the assignment without expanding the
-referenced definition.
+`draw_any(Prism)` also shows inherited fields. Editing one creates an
+override. To persist it with `@save`, declare it in the subclass. Edit
+`Dusk` for all presets still inheriting it. Assignments referring to an
+external function or type open as expressions. Use `style_editor(Prism)`
+for direct attribute editing or [Source](NATIVE_EDITOR.md#what-gets-written)
+for code.
 
-Editing a class's list of stops in place takes effect on the next frame.
-From outside the UI, reassign the list to [wake an idle window](#when-a-live-edit-appears)
-on CPython 3.12 or later. Reassign mappings when changing them.
-
-`style_editor(Look)` is also available for direct class-attribute editing.
-Use [Source](NATIVE_EDITOR.md#what-gets-written) for the code-backed inspector.
+Editing a list of stops in place takes effect next frame. Reassign
+mappings. Outside the UI, reassign the list to [wake its readers](#when-a-live-edit-appears)
+on CPython 3.12+.
 
 ## Write relative rules
 
-A number adds an offset once in its scope. A callable supplies a result.
-A list supplies successive stops. For corners written as 8, 6 and 4 px:
+A number adds once. A callable returns the result. A list sets successive
+stops. For three nested corners written as 8, 6 and 4 px, try these rules.
 
 ```python
 style(radius=2)                                          # 10, 8, 6
@@ -99,12 +88,12 @@ style(radius=lambda parent, delta: parent + delta + 2)    # 10, 10, 10
 style(radius=[4, 2, 0])                                  # 12, 8, 4
 ```
 
-For a fill, `parent` is the fill beneath it after the current layer.
-`delta` is the difference between the two fills as they entered this layer. A child at 0.25 on a parent at
-0.20 has a delta of 0.05. If the parent becomes 0.30, `parent + delta`
-gives 0.35. Returning a constant discards that relationship.
+`parent` is the surface beneath this one **after** the layer acts.
+`delta` is the child minus its parent **before** that layer. One rule
+like `background=lambda parent, delta: parent + delta * 0.5` halves
+every nested contrast in scope. [Work through two layers](#what-one-layer-keeps).
 
-Use Python comparisons to work on one component at a time.
+Use comparisons to change individual components.
 
 ```python
 style(decoration=lambda parent, delta: min(0.2, parent + delta))
@@ -112,15 +101,13 @@ style(radius=lambda parent, delta: max(0, parent + delta))
 style(background=lambda parent, delta: parent if delta < 0 else parent + delta)
 ```
 
-An ordering comparison (`<`, `<=`, `>`, `>=`, including `min` and `max`)
-on the whole value runs the rule again with floats for each RGB channel,
-corner or margin side. RGB comparisons preserve opacity. Keep rules free
-of side effects since the part before the comparison also runs on the
-whole value. Each stop in a list chooses independently.
+Ordering comparisons (`<`, `<=`, `>`, `>=`, `min`, `max`) on a whole
+value rerun the rule with floats per RGB channel, corner or margin side.
+RGB preserves alpha. Each stop decides independently. Keep rules pure
+because the code before the comparison runs more than once.
 
-For one decision about the entire color, compare a channel such as
-`parent.r`. Indexing, `.clip(high=0.2)`, equality and explicit RGBA
-returns still work on whole values.
+For one decision across a color compare `parent.r`. Indexing,
+`.clip(high=0.2)`, equality and explicit RGBA returns work on whole values.
 
 | Property | Meaning in this engine |
 | --- | --- |
@@ -134,16 +121,14 @@ returns still work on whole values.
 | `font` | A family name such as `"JetBrains Mono"`, or a list of families |
 | `level` | Offset or transform the position on the stops, e.g. `lambda parent: parent + 0.5` |
 
-Keep signed results through interpolation. At draw time negative radii
-and outline widths reach zero, alpha is bounded to 0–1, and font lookup
-uses 4–96 points and weights 100–900. The nearest available face may
-serve several weights.
+Interpolation keeps signs. Drawing floors radii and outline widths at
+zero and bounds alpha to 0–1. Font lookup uses 4–96 points and weights
+100–900. Several weights can share the nearest face.
 
-In [Style Studio](../tools/style_studio.py), expand **Studio** or
-**Dusk**, then **background**. The `tone` rule takes brightness in stops
-(+1 doubles the light, −1 halves it). Saturation scales the distance
-from neutral gray at the same luminance (−1 is grayscale, +1 doubles it).
-Both preserve alpha and the original background swatch.
+In [Style Studio](../tools/style_studio.py) open **Studio** or **Dusk**
+then **background**. In `tone`, +1 stop doubles light and −1 halves
+it. Saturation scales distance from neutral at equal luminance (−1
+grayscale, +1 twice as far). Both preserve alpha and the original swatch.
 
 ### Font color
 
@@ -154,24 +139,17 @@ style(font_color=lambda: (0.9, 0.7, 0.2))        # one color everywhere
 style(font_color=lambda parent, delta: parent + delta * 0.8)
 ```
 
-Each layer measures `delta` between the text and its opaque fill or tint
-as they enter that layer. It resolves the background, then passes that
-result as `parent` to the text rule. For example, take a button with text
-at 0.6 on a background of 0.2. If a hover layer raises the background to
-0.6, `parent + delta` gives 0.6 + 0.4 = 1.0. Removing the hover layer
-restores the original pair.
+Text at 0.6 on a 0.2 button has `delta = 0.4`. If hover lifts the
+background to 0.6, `parent + delta` gives 1.0. Remove hover to restore
+both. Omitting `font_color` or returning `None` keeps this difference.
+A constant fixes text for one layer. Later layers can still move it
+with the fill. Lists step with nested fills.
 
-Omitting `font_color` or returning `None` keeps the incoming difference.
-A constant rule sets the text color at its own layer. Later layers can
-still move it with the fill. Lists step with nested fills.
-
-Colors use the same extended Rec. 2020 channels as `background`. A gray
-or RGB offset preserves text opacity. A fourth component offsets opacity.
-Rules can return RGBA. The fill is measured before effects such as glass.
-The optional dynamic contrast adjustment still runs at display time.
-
-In Style Studio, open **Dusk** and edit **font_color**. Remove the
-assignment in Python to inherit the previous rule.
+Use the same extended Rec. 2020 channels as `background`. Gray and RGB
+preserve opacity. A fourth component offsets it. Rules can return RGBA.
+The opaque fill or tint is measured before effects. Dynamic contrast
+can still adjust the display. In Style Studio edit **Dusk** → **font_color**.
+Delete the assignment to inherit again.
 
 ## Decoration
 
@@ -184,129 +162,154 @@ with style(decoration=lambda: (0.82, 0.48, 0.58)):
         draw_tiles(tiles)
 ```
 
-This makes disclosure triangles and tile grips pink. Row dividers
-also use `decoration`. To color the rectangles behind the columns,
-put `with style(background=lambda: (0.12, 0.18, 0.24)):` around the
-`columns(2)` call. Drag the gap between them to resize.
+Disclosure triangles, row dividers and tile grips turn pink. For the
+column fills wrap `columns(2)` in `with style(background=lambda: (0.12, 0.18, 0.24)):`.
 
-Thin rectangles (under 4 px on either axis), open strokes, filled
-triangles and translucent fills are marks. Closed outlines keep their
-color difference from the fill beneath them. `outline` controls the width
-of rectangular borders. Text and glyph icons use `font_color`.
-A number or tuple adds to the incoming mark color. RGB offsets and
-rules returning RGB keep opacity, including the difference between idle
-and hovered grips. Supply RGBA to change opacity too.
-A rule receives the resolved fill under the mark as `parent` and
-the incoming difference as `delta`. Returning `parent + delta` keeps
-the default. A list follows the depth of the surrounding fills.
+Marks include open strokes, filled triangles, translucent fills and
+rectangles under 4 px on either axis. Numbers and tuples offset the
+mark. RGB preserves opacity changes on hover. RGBA can change opacity.
+`parent + delta` preserves the mark’s relationship to its fill. Lists
+follow fill depth. Closed outlines keep their color difference from the
+fill. `outline` sets rectangular border width. Text and glyphs use
+`font_color`. [Follow one HDR color](HDR_PORTABILITY.md).
 
 ## Levels and margins
 
-Sibling fills use the same stop. The last stop repeats. Each property
-advances on its own participants. Background and radius follow opaque
-fills. Outlines need an outline. Text follows font scopes and nested fills.
-A font pushed by a hosted app can retain its own offset.
+Siblings share a stop. The last repeats. Background and radius step
+with opaque fills, outlines with outlines, text with font scopes and
+nested fills. A hosted font can keep its own offset.
 
-Margins follow layout. With `style(margin=4)`, two buttons with a
-4 px gap start 4 px inside the block and have 12 px between them.
-Wrapping each button in a view, an ImGui group or a `push_id` / `pop_id`
-pair keeps those distances. The outer margin stays outside. Adding a
-second control inside a wrapper creates a new sibling gap.
+A flush outer edge starts at zero. Siblings split existing spacing.
 
-A **list** supplies successive stops. For example, `margin=[4, 1]`
-adds 4 px around a group and 1 px on each facing side of the items
-inside. A four-number **tuple** gives left, top, right and bottom.
-A flush outer edge starts at zero. Only siblings split existing spacing.
-With a 4 px gap, `margin=lambda: 4` gives a 4 px outer margin and an
-8 px gap. A numeric stop adds to each incoming share. A callable
-returns the new share and can use the resolved `parent` and incoming
-`delta` to compound through the hierarchy.
+```text
+                     left item    facing sides    right item
+written       edge 0    [ A ]       2 + 2 = 4        [ B ]
+margin=4      edge 4    [ A ]       6 + 6 = 12       [ B ]
+lambda: 4     edge 4    [ A ]       4 + 4 = 8        [ B ]
+```
 
-`draw_any` and `draw_collection` give each open branch its own layout
-scope. With `margin=[5, (6, 0, 0, 0)]` the collection starts 5 px in
-and each level of rows adds 6 px on the left. Siblings line up again
-when a branch ends. Use `[5, (6, 0, 0, 0), 0]` to stop after the first
-inset. Top and bottom spacing follow the first row level so the whole
-tree keeps a common row height for scrolling. Earlier `draw_any_nested`
-calls continue to work.
+Try −1, −2, −4, then zero. The gap shrinks to 2 px, closes, overlaps by
+4 px and returns to 4 px. In the overlap the later sibling takes the
+[press](../tests/test_style_flow_intervals.py). A filling field drawn
+before its button keeps the space it took. A margin can move it past
+the clip. [Call order](GUI_VIEW_GUIDE.md#controls-on-one-line) still matters.
 
-A new margin moves explicitly positioned content once. For example,
-`left=20, top=20, width=100, height=40` under `margin=10` draws a
-100 × 40 control at (30, 30). An overlay at (0, 0) inside it starts
-at that same point. An additional `style(margin=3)` around the overlay
-moves it to (33, 33). Sibling gaps still use both facing sides.
-
-A position supplied through `initial` or a later state edit moves like
-one supplied directly. The state keeps local coordinates so adding one
-to `state.left` moves the view one pixel. Use `here` to follow its
-placed rectangle from another view. The hit area moves with it. A wrapped
-parent measures the space after the control too. A filling view keeps
-the room it had before the margin moved it. At the edge of a fixed
-parent, content can clip or scroll.
-
-Draw a custom widget from its layout position. Ordinary margins leave
-draw-list coordinates alone, including when using a list of stops.
-To target drawing explicitly, select a painted kind and skip `view`.
-
-With a 4 px gap, adjusting both facing sides by −1 leaves 2 px. At −2
-they touch. At −4 the items overlap by 4 px. Compare with the style
-removed. A zero stop participates and a rule returning `None` skips
-an element. To select boxes use `margin=lambda kind: 4 if kind == "box" else None`.
-The current kinds are `view`, `box`, `rect` and `line`. Margin rules also
-accept `depth`. Prefer lists for successive levels.
+- **Groups.** Wrapping one item in a view, ImGui group or `push_id`/`pop_id`
+  keeps its outer margin. Add a sibling inside and `margin=[4, 1]` adds
+  4 around the group and 1 to each inner share. A tuple gives left,
+  top, right, bottom. A wrapped parent includes trailing space.
+- **Collections.** `draw_any` and `draw_collection` start a scope per open
+  branch. `[5, (6, 0, 0, 0)]` starts 5 px in and adds 6 on the left per
+  level. Append `0` to stop after one inset. Rows keep first-level vertical
+  spacing for scrolling. `draw_any_nested` still works.
+- **Placement.** With `margin=10` a 100 × 40 view at `left=20, top=20`
+  starts at (30, 30). Its overlay at (0, 0) shares that origin. Adding
+  `margin=3` inside moves the overlay to (33, 33). The hit area follows.
+  `initial` and later edits stay local. Add 1 to `state.left` to move
+  1 px. Read [`here`](GUI_VIEW_GUIDE.md#follow-another-view) for the placed box.
+- **Custom drawing.** Draw from the layout position. Margins leave raw
+  coordinates alone. `margin=lambda kind: 4 if kind == "box" else None`
+  selects boxes. Kinds are `view`, `box`, `rect` and `line`. A zero stop
+  participates. `None` skips. Rules can also ask for `depth`.
 
 ### What one layer keeps
 
-Each layer receives the result of the previous one. A 24 pt heading and
-16 pt caption are 8 pt apart. If a second layer lifts the heading to 26
-and keeps the difference, the caption becomes 18. A local offset of zero
-keeps it there. Removing the lift restores 24 and 16.
+Layer A lifts a parent and keeps the gap. Layer B holds that parent
+fixed and doubles the incoming `delta` for the child. Removing B restores column A.
 
-For regular item spacing, each facing side starts with half of the gap.
-A local ImGui spacing change supplies a new gap. Explicit spacers and
-cursor moves can produce whitespace that a rule cannot measure this way.
-The caller's earlier calculations, such as the starting position of a
-centered stack, keep their original values. Use [explicit layout
-measurement](GUI_PROTOTYPE.md#relative-layout) to explore those relationships.
+| Parent → child | Written | A only | A then B | Remove A, keep B |
+| --- | --- | --- | --- | --- |
+| Fill → inset | 0.20 → 0.25 | 0.30 → 0.35 | 0.30 → 0.40 | 0.20 → 0.30 |
+| Heading → caption (pt) | 24 → 16 | 26 → 18 | 26 → 10 | 24 → 8 |
+
+Local ImGui spacing sets a new gap. Cursor jumps, explicit spacers and
+earlier centering math can escape [layout measurement](GUI_PROTOTYPE.md#relative-layout).
+A wider label can push a pane through [shared edges](WINDOW_COLLISION_COLUMNS.md#connected-edges)
+when its minimum reflects the label. Touching edges alone carry nothing.
+Editing a shared minimum is a separate choice.
 
 ## Select calls
 
-For example, with `draw_tab` and `draw_tabs` imported from `meltygui.rust`:
+Save this as `preview.py` at the repository root. Run
+`.venv/bin/python preview.py`. [To-do](../examples/gui_todo.py) opens with
+brighter text fields. `embedded_imports()` keeps its saved tasks untouched.
 
 ```python
-with style(inside={(draw_tabs, draw_tab): style(radius=4)}):
-    _, state.preset = draw_tabs(state.preset, options=presets)
+from meltygui import embedded_imports, os_window, style
+from meltygui.rust import draw_str
+
+with embedded_imports():
+    from examples.gui_todo import Todo, task, todo
+
+look = {draw_str: style(background=0.25)}
+
+
+@os_window
+def preview():
+    with style(inside=look):
+        todo()
 ```
 
-A selector can be a view function, a plain Python function, a type, a nonempty string or a `Shaped` pattern from `meltygui.rust`. For example, `Shaped(tuple, (3,), float)` selects three-element tuples of float kind. A tuple of selectors is a path, outermost first. The last step names the target. Steps can have other calls between them.
+Change the key to `(task, draw_str)` and rerun. Only the task titles
+stay bright. The Add field returns to normal. Try `look = {}` to remove
+the rule.
 
-- A nonempty `name=` takes priority over a string `key=`. A collection supplies the actual keys of the path to a leaf. A literal slash in a key is just a slash.
-- Type matching includes subclasses. `object` matches views generally, including those called without a value. A plain function participates when the table names the function itself.
-- Resolve **each property separately**. First prefer a path ending in a name, then a longer path, then a more specific final match, then the later row. The current [matcher](../meltygui/core/styling/style_table.py) ranks a matching shape above an exact type, and a view ties an exact type at this step. Prefer unambiguous rows if those ties matter.
+### Replace a renderer
 
-A literal `inside={...}` **replaces** the surrounding table. `inside={}` clears its rows for that scope. To keep earlier rows, use `inside=lambda parent: parent | {'Distance': style(weight=lambda: 400)}`. The rule receives the surrounding table as a read-only mapping. Returning an existing row unchanged preserves how much of its path matched outside the block. A new row starts matching here. Clearing a table does not undo properties already applied to a surrounding view.
+Replace the `look = …` line with this. Toggle the first task under **All**.
+Checking it turns the dropdown into rounded tabs. Pick **Done**, then
+uncheck the task. The dropdown returns with **Done** still selected.
 
-A collection supplies the data path to a leaf. A flattened branch may
-have no separate view call to replace. Use `view=` on a matching row for
-a renderer swap. Preserve the call's key, compatible state fields,
-arguments and return contract. Subsequent steps see the replacement.
-Swapping one `@gui` view for another keeps an `os_window=True` call in its desktop window.
-If it calls the original, narrow the inner table to avoid recursive swaps.
-A plain Python function can be selected by function identity. A native
-ImGui function cannot.
+```python
+from meltygui.rust import draw_dropdown, draw_tabs
+
+
+def filters(value, *, choices, **kwargs):
+    return draw_tabs(value, options=choices, **kwargs)
+
+
+done = style(view=filters, font_size=2, radius=8)
+
+
+def look(parent):
+    first = next(iter(Todo.items.values()), None)
+    return parent | {draw_dropdown: done} if first and first["done"] else parent
+```
+
+`filters` adapts `choices=` to `options=` and returns the same pair.
+Drop `view=filters` to change just the look. Swapping two `@gui` views
+preserves the original identity, compatible state and desktop window.
+Further selectors see the replacement. If it calls the original, clear
+the swap around that call to avoid recursion.
+
+### Which calls match?
+
+`style(inside={(draw_tabs, draw_tab): style(radius=4)})` adds 4 px to tabs
+inside a strip. Import both from `meltygui.rust`. [Trace one tab](GUI_PROTOTYPE.md#follow-a-style-rule).
+
+- Paths run outermost first and can skip calls. The last step is the target.
+  Match a view, Python function, type (including subclasses), nonempty
+  string or `Shaped` pattern such as `Shaped(tuple, (3,), float)`.
+  `object` matches even a view called without a value.
+- `name=` wins over a string `key=`. Collections supply actual path keys,
+  including literal slashes. Replacing a leaf preserves its row and label.
+  A flattened branch may have no renderer of its own.
+- For each property prefer a final name, longer path, more specific
+  match, then later row. Shape beats exact type. View and exact type tie.
+- A literal table replaces outer rows. `{}` clears them, retaining changes
+  already applied. A function receives the read-only outer mapping.
+  `parent | {...}` extends it. Unchanged rows keep their progress through
+  a path. New ones start here. [When it updates](#when-a-live-edit-appears).
 
 ## Effects
 
-[Style Studio](../tools/style_studio.py) keeps its presets and preview
-in one file. Choose a sample and look using the two tab strips in the
-right column. Shift-click another look to layer it. Toggle **Background**
-below the tabs to see the sample with or without the pattern. Expand **Glass**
-and **effect** on the left and drag **blur**. The preview uses the new
-effect immediately. The preset's `@save(to_code=True)` writes the argument
-back to `tools/style_studio.py` at checkpoint or exit.
+In [Style Studio](../tools/style_studio.py) choose a sample and look on
+the right. Shift-click another look to layer it. Toggle **Background**.
+On the left expand **Glass** → **effect** and drag **blur**. The preview
+updates immediately. `@save(to_code=True)` writes to `tools/style_studio.py`
+at checkpoint or exit.
 
-Use a [built-in effect](../meltygui/effects.py) as it is or call it with
-keyword overrides. This draws a glass panel with a shadow over earlier content.
+Use [built-ins](../meltygui/effects.py) directly or override keywords.
 
 ```python
 from meltygui import effects, imgui, style
@@ -323,19 +326,15 @@ You can also import each effect directly from `meltygui.effects`.
 | `shadow(offset=(0, 6), blur=12, strength=0.35, tint=(0, 0, 0), reach=32)` | Draws a tinted shadow under the fill. Increase `reach` for large offsets and blur. Set `blur=0` for a hard edge. |
 | `blur(radius=8)` | Blurs earlier pixels inside the fill by a radius in pixels. Text drawn afterward stays sharp. |
 
-A `melty_window=True` view or popup can sample retained content underneath
-it, including lower windows and pixels beyond its own edges. This also
-works for an effect inside a child view. In [Glass](../tools/glass.py),
-drag Frost over Prism, then turn on **HDR loupe** and move the pointer
-across the overlap. Stripes mark pixels brighter than reference white.
-With automatic caching off, each view sees only its own earlier pixels.
-An `os_window=True` surface cannot sample the desktop or other native windows.
+Effects cover opaque rectangular fills and view tints. Replace an
+inherited effect or clear it locally with `effect=[]`. Interior stages
+run in order. A stage with `reach=` draws underneath. Clips still apply.
 
-Effects apply to opaque rectangular fills and view tints throughout the
-styled subtree. A nested style can replace the inherited effect or clear
-it with `effect=[]`. Leaving that scope restores the outer effect.
-Interior stages in a list run in order. An effect declared
-with `reach=` draws underneath. A view's own clip still matters.
+Floating views, popups and their children can sample lower windows and
+pixels beyond their edges. Try dragging Frost over Prism in [Glass](../tools/glass.py).
+**HDR loupe** stripes mark pixels above reference white. Without automatic
+caching each view sees only its own earlier pixels. A separate native
+window can’t sample other windows or the desktop.
 
 ### Custom effects
 

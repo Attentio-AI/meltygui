@@ -1,23 +1,19 @@
 # MeltyGUI
 
 MeltyGUI turns Python values into interactive views. Edit a number in a
-property pane and watch its literal change in the editor. Both views use
-the same object.
+property pane and watch its literal change in the editor.
 
-The goal is to give ordinary PyTorch code the same immediacy. **How does
-this tensor change with respect to a parameter, an axis or another
-tensor?**
-
-**Migration in progress.** Essential is now the base for desktop
-`@gui` apps. The [OpenGL and CUDA volume renderers](docs/TENSOR_RENDERING_REQUIREMENTS.md#implementation-status)
-are available internally. We haven’t ported the legacy `draw_voxels`
-view to `@gui` yet.
+In ordinary PyTorch, **how does this tensor change with respect to a
+parameter, axis or another tensor?** Try a
+[value and its derivative](docs/TENSOR_RENDERING_REQUIREMENTS.md#value-and-slope).
+Desktop apps use Essential’s `@gui`. The [volume renderers](docs/TENSOR_RENDERING_REQUIREMENTS.md#implementation-status)
+are internal while the legacy `draw_voxels` view awaits migration.
 
 ## Try it
 
-Run [`tools/setup`](docs/DEVELOPMENT.md#setup) in a checkout, then save this as
-`settings.py` and run it with the environment's Python. It edits an
-in-memory example. Try changing `gain` from each side, then drag the divider.
+After [setup](docs/DEVELOPMENT.md#setup), save this as `settings.py` and run
+`.venv/bin/python settings.py`. Change `gain` from either side, then drag
+the divider. This document lives in memory.
 
 ```python
 import meltygui
@@ -54,7 +50,8 @@ stands alone. Copy any one into your own app folder and run it there.
 | I want to… | Start here |
 | --- | --- |
 | Build my first app | [A number and a live result](docs/APPS.md) |
-| Write or reuse a view | [View guide](docs/GUI_VIEW_GUIDE.md) |
+| Write or reuse a view | [Mixer](docs/GUI_VIEW_GUIDE.md) and [public calls](docs/GUI_VIEW_GUIDE.md#public-views) |
+| Change one control in an imported app | [Select a call or replace a renderer](docs/GUI_VIEW_GUIDE.md#change-a-call-from-outside-the-app) |
 | Understand Melty's design | [Design principles](docs/DESIGN.md) and [decisions](docs/GUI_REQUIREMENTS.md) |
 | Edit code and inspect values | [Source and the editor](docs/NATIVE_EDITOR.md) |
 | Keep the Python call stack live while dragging a control | [`cache.with_callers()`](docs/GUI_VIEW_GUIDE.md#live-python-callers) and the [interactive tool](tools/inspection/live_callers.py) |

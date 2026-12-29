@@ -1,48 +1,85 @@
 # Editing a result through Source
 
-Call `derivatives()` after the calculation you want to inspect. It returns an editable Source mapping. Assigning a result gives the optimizer a target and writes the chosen input back to its owner.
+Two bars have the same gain. Which one moves when you edit the result?
+Save this as `bars.py` in a scratch folder. Run it with
+`.venv/bin/python -i /path/to/bars.py`. `derivatives()` returns an
+editable mapping. Edits here change that file.
 
 ```python
 from meltygui.model.derivatives_model import derivatives
 
 
-def bar(scale, gain):
-    width = scale * gain * gain
-    right = width + 12
+def meter(gain):
+    width = gain * 200
     return derivatives()
 
 
+def mixer(levels):
+    return meter(levels["left"]), meter(levels["right"])
+
+
 def app():
-    some_value = 200.0
-    some_value_two = 0.5
-    return bar(some_value, some_value_two)
+    levels = {"left": 0.5, "right": 0.5}
+    return mixer(levels)
+
+
+left, right = app()
 ```
 
-Save this snippet in a disposable file. In that file, `source = app()` gives a width of 50. Setting `source.width = 100` changes `some_value` to 400. The next run computes a right edge of 112.
+Both widths are 100. `right.gain = 0.6` edits the literal under `"right"`.
+`right.width` becomes 120. Set `right.width = 100` to solve back to 0.5.
+The left bar stays at 100. Both slopes are 200. The owners differ.
 
-Inside a view, use `draw_any(derivatives())` from `meltygui.rust`. The rows for `scale` and `some_value` edit the same literal. The view keeps those bindings during a drag. The current call finishes with its original locals. The next call reads the edited values.
+In a view, `draw_any(derivatives())` shows these rows. Or right-click
+the lower [bar](DESIGN.md#inspect-a-drawing-while-it-runs) and drag
+`gain`. The binding lasts through the drag. Running locals keep their
+values. The next draw reads the edit.
 
-Inspect updates the running function when it can identify the owner. Editing a signature default affects callers still using it. Explicit arguments, local state and decorator options keep precedence. A captured value edits its closure cell in memory. Other closures that share the cell see the edit.
+[Usage, slope and ownership](#input-metadata) answer different questions.
+In `min(width, limit)` a higher limit contributes with zero slope.
+An opaque operation can leave a dependency unknown. A known measurement
+can still lack a writable owner.
 
-For a body literal, Inspect can replace the constant used by that exact instruction without recompiling Python. Equal literals keep independent edits. A calculation folded away by Python may have no editable operand. If there is no known function or the replacement would need a wider instruction, a source edit waits for the edited code to load.
+## From an edit to its owner
 
-An omitted scalar argument can be edited at its literal default in the function signature. A supplied argument takes precedence even when it has the same value. When view state overrides a signature literal, `local` edits the view's value and `defaults` edits the shared definition.
+The [default inspector](GUI_VIEW_GUIDE.md#right-click-inspection) passes
+`Bindings` to `draw_any`. A custom inspector receives the same mapping.
 
-The nearest scope keeps the short name. If both the inspected function and its caller `editor_window` use `some_input`, use `source.some_input` for the local and `source["editor_window.some_input"]` for the caller. A plain Python caller contributes names used by the calculation. Enclosing views also expose their inputs under `callers`, including unused parameters.
+1. [`Bindings._assign`](../meltygui/model/source_binding_model.py) checks
+   writability and the source revision. Direct edits go to their owner.
+2. [`Expression.solve`](../meltygui/model/source_expression_model.py)
+   fits a scalar target. `_solve_components` groups outputs sharing inputs.
+   `_fit` finds a joint answer, as in [gray](#tuples-and-colors).
+   For a [styled fill](#inspecting-a-styled-fill), [`_Pins`](../meltygui/model/inspect_fill_model.py)
+   supplies other colors for `_pin` to preserve where possible.
+3. `_write` applies the result. Read the achieved value, then compare
+   the next draw and the [saved definition](NATIVE_EDITOR.md#what-gets-written).
+   For a new operation check both the [recording](GUI_PROTOTYPE.md#drawing-inspection)
+   and its [value and gradient](#explicit-bindings).
+
+Signature defaults affect callers still using them. Supplied arguments,
+local state and decorator options retain precedence. [`local`](#runtime-state)
+edits one view. `defaults` edits the shared definition. Captured cells
+change in memory for every closure sharing them.
+
+Inspect can replace a body constant at its exact instruction. Equal
+literals remain independent. Folding can remove an operand. An unknown
+function or a wider instruction can delay the edit until reload.
+
+The nearest name wins. Use `source.some_input` for the local and
+`source["editor_window.some_input"]` for its caller. Plain callers
+contribute names used in the calculation. Enclosing views expose even
+unused parameters under `callers`.
 
 ### Booleans and strings
 
-Use `fields.enabled = False` or `fields.label = "Open"` to edit a
-Boolean or a string. The popup uses the same controls as `draw_bool`
-and `draw_str`. Inspect can follow a switch or a string comparison in
-the drawing’s executed conditions. A label can come directly from an
-`add_text` argument or from a field used inside an f-string. Inspect
-keeps the original formatting expression.
+`fields.enabled = False` and `fields.label = "Open"` assign directly.
+The popup uses `draw_bool` and `draw_str`. Source preserves types,
+quotes and escaping. Mixed tuples can still fit numeric components.
 
-These are direct assignments. They keep their Python type, and Source
-quotes and escapes the text. In a mixed tuple, strings and booleans
-are edited directly while numeric components can still be fitted.
-Changing a condition can change the drawing on the next run.
+Inspect follows executed switches and comparisons. A label can come
+from `add_text` or a field inside an f-string. The formatting expression
+survives. Editing a condition can change the next drawing.
 
 ### Tuples and colors
 
@@ -56,36 +93,38 @@ def design():
     return derivatives()
 ```
 
-`fields = design()` returns the same editable mapping. `fields.point = (120, 210)` edits both coordinates in one splice, and `fields.x = 150` edits the first. `draw_any(fields)` uses the normal tuple rows and the HDR picker for numeric RGB and RGBA tuples containing a float.
+With `fields = design()`, `fields.point = (120, 210)` edits both
+coordinates in one splice. `fields.x = 150` edits the first. `draw_any`
+shows [tuple rows or a color chip](GUI_VIEW_GUIDE.md#how-draw_any-picks-an-editor).
 
-Tuples can nest, pass through calls and dictionary entries, and contain scalar calculations. Use constant integer indices, including negative ones, or unpack a tuple into names. A replacement needs the same shape and matching leaf types. Numbers must be finite. A live dictionary receives a replacement tuple at its original key.
+Nested tuples can cross calls and dictionary entries. Unpack them or
+use constant integer indices, including negative ones. Preserve shape
+and leaf types. Numbers must be finite. Live dictionaries receive a
+replacement tuple at the original key.
 
-Each component has its own inputs. An edit of several components sharing inputs fits the requested values together, including any channels left unchanged. For example, `fields.gray = (1., 0., 0.)` writes a gain of one third and leaves the three uses of `gain` intact. Read the tuple back to see the achieved result. Nonlinear fits use a bounded search and may find only a local approximation.
+`fields.gray = (1., 0., 0.)` asks one gain for three different values.
+The joint fit gives one third. All three uses of `gain` survive. Even
+unchanged channels count. Nonlinear fits can find a local approximation.
 
 ### Dictionary entries
 
-```python
-def meter(gain):
-    width = gain * 200
-    return derivatives()
+In the [mixer](#editing-a-result-through-source), `gain` and
+`levels["right"]` in the second call share one edit. Passing a live dict,
+as in `mixer(Mixer.levels)`, edits it in place under its [usual save
+policy](APPS.md#where-state-lives).
 
+Standalone `derivatives()` follows straight-line Python arithmetic, tuples,
+direct calls, `min`, `max`, numeric module values and constant string or
+integer keys through nested dictionaries and aliases. Custom lookups,
+dynamic keys, branches or a file still loading can leave rows missing.
+Without recording, class ownership can be lost across a finished helper
+call or a possible mutation. Fresh reads and independent inputs survive.
 
-def mixer(levels):
-    return meter(levels["left"]), meter(levels["right"])
-
-
-def app():
-    levels = {"left": 0.5, "right": 0.5}
-    return mixer(levels)
-```
-
-With `left, right = app()`, setting `right.gain = 0.6` edits the literal under `"right"`. The rows `gain` and `levels["right"]` share that edit. The mappings now report widths of 100 and 120. Drawing code sees the new literal when it runs the edited definition.
-
-A plain dictionary supplied as runtime state, such as `mixer(Mixer.levels)` with an `@save` class, receives the change in place. Its usual persistence policy applies. Discovery follows constant string and integer keys through nested dictionaries and aliases. It skips custom lookups and dynamic keys. A missing input can leave other arguments editable.
-
-A read such as `size = Theme.Editor.width` can expose both `size` and `Theme.Editor.width`. Editing either writes the definition through `Source` and updates the live class. This works without a decorator. Inherited values follow the class that defines them. A replacement class with the same value cannot take over an existing edit. Editing the live class with `draw_any(Theme)` still follows its [save policy](APPS.md#where-state-lives).
-
-A standalone `derivatives()` call follows straight-line arithmetic, numeric module values, tuples and direct calls in Python bytecode, including the built-in `min` and `max`. Without a recording it cannot recover a class owner across a completed helper call or a potentially mutating write. It omits that earlier setting while keeping fresh reads and independent inputs. It can also omit calculations after a branch. While a file loads, some or all rows can be absent.
+`size = Theme.Editor.width` can expose both names. Editing either updates
+the definition via Source and the live class, even without a decorator.
+Inherited fields follow their defining class. An equal replacement
+class can’t take over an existing edit. `draw_any(Theme)` still follows
+the class’s save policy.
 
 ## Inspecting a drawing
 
@@ -97,7 +136,11 @@ the fallback. [The palette](../meltygui/editor/python.py) saves edits
 to its defining file at checkpoint or clean exit. The displayed program
 stays untouched.
 
-On Python 3.12 and later, [right-click inspection](GUI_VIEW_GUIDE.md#right-click-inspection) can record the selected drawing's actual execution when a monitoring slot is available. The next run follows the branch taken and the assignments that produced the selected values. This can distinguish equal inputs, follow dynamic keys in ordinary dictionaries and recover a projected point through a depth sort. The same Source bindings handle edits. A literal edit changes its defining file. A live dictionary edit changes its existing owner.
+With a free Python 3.12+ monitoring slot, [Inspect](GUI_VIEW_GUIDE.md#right-click-inspection)
+records the next execution of the selected drawing. Following the actual
+branch distinguishes equal inputs, dynamic dictionary keys and projected
+points after a depth sort. Literals edit their file. Live dictionaries
+keep their owner.
 
 Right-click the background of a tinted definition or the highlight under
 a use of its name. The **tint** swatch edits the RGB channels at the
@@ -162,17 +205,14 @@ Rec. 2020 channels. One shared offset can force all three fills to move.
 A nonlinear rule may yield a local approximation. A fill whose calculation
 cannot be traced cannot participate in the fit.
 
-Inspect passes the values to `draw_any`. RGB and RGBA results get the
-same swatch and HDR picker as any other color.
-A custom inspector reads and writes `fields.background` as a Melty color
-tuple. A conflicting local keeps its name and the result is then called
-`styled background`. The color is the resolved fill before compositing and
-shader effects. The drawing's original `col` remains independent.
+A custom inspector edits `fields.background` as a Melty color tuple.
+If a local already uses that name, use `fields["styled background"]`.
+This [resolved fill](HDR_PORTABILITY.md) precedes effects and compositing.
+The original `col` stays separate.
 
-For a mark that follows a styled fill, such as an `add_rect` outline,
-**styled color** includes its original offset from the fill. Editing it
-changes the underlying rule. On an unstyled drawing, use the original
-color argument. Neither path requires a particular drawing function.
+For a mark such as an `add_rect` outline, **styled color** includes its
+offset from the fill. Editing it changes the rule. On unstyled drawings
+edit the original color argument.
 
 Style helpers and lambdas use the [same live literal edits](#editing-a-result-through-source)
 as drawing code. Equal numbers at different instructions stay independent.
