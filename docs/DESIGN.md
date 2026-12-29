@@ -180,6 +180,74 @@ by `bar` at 100 pixels. On the next draw, `mixer` reads 0.6 and `bar`
 draws 120 pixels. Drag back to 0.5 and the next draw shows 100 again.
 The upper bar stays at 100 throughout.
 
+### Follow a drawing back to the view
+
+**Layout proposal.** In `theming_lab.py`, right-click the wash behind
+`class SomeEnum` in tile 11. The editor is showing the lab's source.
+The line that drew the wash lives in [`paint`](../meltygui/view/common/editor_view.py#L388).
+
+```python
+dl.add_rect_filled(x, y0, width, y1, tone(tint and tint.color, look.block, look.scope))
+```
+
+Start with that call open. Give each caller one foldable row, nearest
+first, all at the same indentation. Reserve nesting for the code and
+values inside a call. In this example the four calls to `place` follow
+the tile splits. One fold can hold the four invocations in order.
+
+```text
+v dl.add_rect_filled        editor_view.py:388
+    x                       49
+    y0                      48
+    width                   571.742
+    y1                      120
+    col                     [swatch]
+    styled color            [swatch]
+> paint                     editor_view.py
+> block                     editor_view.py
+> pane                      editor_view.py
+> draw_editor               editor_view.py
+> main_view                 theming_lab.py   tile 11
+> pane                      tiles_view.py
+> place (4)                 tiles_view.py
+> draw_tiles                tiles_view.py
+> theme                     theming_lab.py
+```
+
+Use the label to reveal where a value came from. Leave the value
+control free for the usual drag or picker. If several arguments read
+the same setting, their labels lead to the same row.
+
+- Open `paint` to see parameters in signature order and locals in
+  source order. Selecting `x` reveals `x = left + indent * cw` inside
+  the active iteration of `for ... in rows.guides(head, tail)`.
+  Follow `left` to `left = gutter - ed.scroll_x` above that loop.
+  Keep `scroll_x` under `ed`. The `text` left over from a previous loop
+  stays with that loop. Keep **Unused** and **Unknown** on the values
+  they describe.
+- Pick the same wash behind `TestData`. The same call now uses the
+  class tint and `Toggles.TextEditor.def_block_alpha`. Follow `col`
+  to those inputs. Follow `styled color` to the enclosing
+  `with style(StyleInputs)` in `theme`, with `shadow` and `glass`
+  in the order written. Both swatches remain ordinary color controls.
+- Open `main_view` at `draw_editor(module_source)`. The neighboring
+  `draw_any(TestData.test_dict, ...)` is a sibling. Inspecting its
+  color should lead to `TestData.test_dict["color"]` in that same tile.
+
+Keep the call and source location with each binding while
+[`_recorded`](../meltygui/model/derivatives_model.py) still knows the
+invocation. Keep the entry argument distinct from a reassigned local.
+Use the recorded call path and view keys for identity. Two functions
+can both be called `pane`, and several tiles can run the same function.
+
+Start with the stack and the call arguments. Give
+[`draw_inspect`](../meltygui/view/common/inspect_view.py) a nested view
+of those same bindings. Let `draw_any` own folding and editing. Size
+the popup from the initially visible rows. On empty space start at the
+selected view. Add jumps from labels as the recorder can identify the
+source statements. When a location is missing, keep the value in its
+known frame.
+
 ### Edit a result through a chosen input
 
 Right-click the lower bar and ask for 120 pixels. Choose whether to

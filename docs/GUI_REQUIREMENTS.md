@@ -112,6 +112,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-29** — Let Inspect mirror the [call stack, code and nested
+  values](DESIGN.md#follow-a-drawing-back-to-the-view) behind the selection.
+  Keep all the inputs available. This extends the December 27 visibility
+  decision and supersedes using the flat list of binding names as the
+  default layout. Custom inspectors keep the editable mapping.
+
 - **2026-12-29** — Keep [resize gestures reversible](WINDOW_COLLISION_COLUMNS.md#sticky-reversal)
   when neighboring panes change. Keep the pressed edge and count the
   hand's travel once, including through a chain of pushes and pulls.
