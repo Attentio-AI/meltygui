@@ -7,6 +7,11 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
+- **2026-12-29** — [Locality](APPS.md#designing-a-feature) applies to
+  knowledge and machinery. Prefer a simple rule with far-reaching effects
+  over a more complex implementation that narrows those effects. This
+  clarifies the December 15 decision and supersedes the interpretation
+  that locality calls for minimizing downstream changes.
 - **2026-12-28** — Shift-click a tab to compare [pages](GUI_VIEW_GUIDE.md#tabs)
   in resizable columns. A plain click shows just that page. This supersedes
   the single-page limit in the earlier December 28 decision and keeps the
