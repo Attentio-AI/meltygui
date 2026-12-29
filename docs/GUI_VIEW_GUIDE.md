@@ -435,6 +435,32 @@ the caller control. For [linked scrolling](DIFF_PAIR.md#linked-scrolling)
 pass `on_scroll=move`. Inner views get first turn. `move(dy)` receives
 pixels, positive down. Return `True` to consume or `False` to pass on.
 
+### Drag past the edge of a control
+
+Call `event.expand(margin)` in a retained view to let a left drag push
+the [enclosing edges](WINDOW_COLLISION_COLUMNS.md#connected-edges).
+The four returned values are the extra pixels on each side, including
+earlier drags. The margin leaves room for the marker. A filling width
+already includes the growth. Include the added height when wrapping.
+
+```python
+@gui(height=None)
+def point(input_value: tuple, event, width):
+    left, top, right, bottom = event.expand(6)
+    imgui.dummy(width, top + 128 + bottom)
+    value = input_value
+    if event.left_mouse_down() or event.left_mouse_drag() or event.left_mouse_up():
+        value = (event.x - left, event.y - top)
+    x, y = value
+    imgui.get_window_draw_list().add_circle_filled(left + x, top + y, 6., (.24, 1., .84))
+    return value != input_value, value
+```
+
+The pointer stays local to the growing view. Use the original width
+`width - left - right` for a scale based on that width. Reversing before
+release gives space back. At a display limit the requested value can
+still lie outside the box.
+
 **ImGui.** Use `from meltygui import imgui`. A cached view can call
 `changed, enabled = imgui.checkbox("Enabled", enabled)`. A focused slider can
 run even while held still. It needs its release frame. For one extra frame on the render thread,

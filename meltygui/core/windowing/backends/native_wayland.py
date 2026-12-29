@@ -121,6 +121,9 @@ WAIT = 0.05
 class NativeWindow:
     native_wayland = True
     cursor_motion_generation = 0
+    # Cumulative resize offsets, in Wayland event order. A motion retains its own sample.
+    surface_shift = cursor_shift = (0, 0)
+    pending_shift = None
     viewport = None
     viewport_size = None
     resize_sample = None    # input sample that changed the buffer size during a right drag
@@ -200,6 +203,7 @@ class Backend:
         self.clock = time.CLOCK_MONOTONIC
         self.feedbacks = {}        # presentation feedback proxy -> (window, when its frame's input was read)
         self.callbacks_due = {}    # frame callback proxy -> window
+        self.shifts = {}           # display sync callback -> (window, surface offset)
         self.sampled = 0.          # when input was last read for a frame (pace)
         self.late = False          # that frame started late: it is judged when it is presented
         self.aim = None            # the refresh the frame being drawn started late for
@@ -241,6 +245,7 @@ class Backend:
                 ([U, I, I], lambda *args: None), ([], lambda: None), ([P], self.select_offer)])
         # A frame callback and a presentation feedback are made per frame: one listener table for each kind.
         self.frame_table = native.shared([([U], self.frame_done)], self.fail)
+        self.shift_table = native.shared([([U], self.shift_done)], self.fail)
         self.feedback_table = native.shared([([P], lambda proxy, output: None), ([U] * 7, self.presented),
                                              ([], self.discarded)], self.fail)
         if 'wp_viewporter' in self.globals:
@@ -598,11 +603,29 @@ class Backend:
             native.request(window.surface, 1, P(record.proxy), I(0), I(0))
             native.request(window.surface, 9, I(0), I(0), I(0x7FFFFFFF), I(0x7FFFFFFF))
             native.request(window.surface, 6)
+            if window.pending_shift:
+                self.mark_shift(window)
             native.flush(self.display)
             return
         if window.float:
             return      # no frame was drawn for it (scene_target.present found no buffer free): keep the last
         self.egl_check(self.egl.eglSwapBuffers(self.egl_display, window.egl_surface), 'eglSwapBuffers')
+        if window.pending_shift:
+            self.mark_shift(window)
+            self.native.flush(self.display)
+
+    def mark_shift(self, window):
+        # Queue wl_display.sync after the moving commit. Never wait for its callback.
+        proxy = self.native.request(self.display, 0, P(), interface='wl_callback', version=1)
+        self.shifts[proxy] = window, window.pending_shift
+        window.pending_shift = None
+        self.native.listen(proxy, self.shift_table, None)
+
+    def shift_done(self, proxy, stamp):
+        window, (dx, dy) = self.shifts.pop(proxy)
+        self.native.destroy(proxy)
+        x, y = window.surface_shift
+        window.surface_shift = x + dx, y + dy
 
     def _pace_resize(self, window):
         """A slow right drag can take a refresh to draw. Waiting for the compositor
@@ -766,7 +789,7 @@ class Backend:
             self.egl.eglDestroyContext(self.egl_display, window.context)
         if window.egl_window:
             self.egl_window_destroy(window.egl_window)
-        for proxies in (self.callbacks_due, self.feedbacks):
+        for proxies in (self.callbacks_due, self.feedbacks, self.shifts):
             for proxy in [proxy for proxy, held in proxies.items() if (held[0] if isinstance(held, tuple) else held) is window]:
                 del proxies[proxy]
                 self.native.destroy(proxy)
@@ -942,6 +965,7 @@ class Backend:
         self.pointer_window = window = self.by_surface.get(surface)
         if window:
             window.hovered = True
+            window.cursor_shift = window.surface_shift
             window.cursor_pos = (x / 256, y / 256)
             window.cursor_motion_generation += 1
             window.emit('cursor_enter', True)
@@ -957,6 +981,7 @@ class Backend:
 
     def pointer_motion(self, timestamp, x, y):
         if self.pointer_window:
+            self.pointer_window.cursor_shift = self.pointer_window.surface_shift
             self.pointer_window.cursor_pos = (x / 256, y / 256)
             self.pointer_window.cursor_motion_generation += 1
             self.pointer_window.emit('cursor_pos', *self.pointer_window.cursor_pos)

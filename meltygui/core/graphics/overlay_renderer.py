@@ -452,9 +452,15 @@ class SplitOverlayRenderer(WindowRenderer):
                 return
             if self._slide_screen_origin is None:
                 self._slide_screen_origin = origin
+                self._slide_shift = getattr(window, 'surface_shift', None) if generation is not None else None
             mx, my = io.mouse_pos
             if mx > -1e6 and my > -1e6:
                 ox, oy = self._slide_screen_origin
+                # A feed update can arrive on either side of the motion it describes.
+                # Use ordered offsets once this drag moves the surface on commit.
+                if self._slide_shift is not None and (window.pending_shift or window.surface_shift is not self._slide_shift):
+                    ox, oy = self._slide_shift
+                    origin = window.cursor_shift
                 io.mouse_pos = (mx + origin[0] - ox, my + origin[1] - oy)
                 if generation is not None:
                     self._slide_native_sample = (generation, tuple(io.mouse_pos))

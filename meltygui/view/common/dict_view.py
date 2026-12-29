@@ -478,7 +478,9 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
     dim = (.270788, .368516, .4581, .45)
     draw_list = imgui.get_window_draw_list()
     box(draw_list, 0.77, 0., width, height)
-    split = max(width * SPLIT, NARROW)
+    # An editor pushing the pane keeps all of the width it gained.
+    left_growth, _, right_growth, _ = event.growth
+    split = max((width - left_growth - right_growth) * SPLIT, NARROW)
     status = dim
     if isinstance(input_value, Bindings) and input_value._dependencies is not None:
         split = max(split, min(width / 2, 2 * NARROW + ARROW))

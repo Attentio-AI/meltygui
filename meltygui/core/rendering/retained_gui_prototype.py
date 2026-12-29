@@ -1302,6 +1302,7 @@ class RetainedGui:
     def _input(self, node):
         """The Event of a view whose body takes `event`, made on its first run (lib.rs asks for it)."""
         event = self.inputs[node] = Event()
+        event.growth = self.states[node]._peek('meltygui.growth', event.growth)
         event.keyboard = self.focus.keyboard == node
         return event
 
@@ -1900,6 +1901,7 @@ class RetainedGui:
         # Resolve actual widget ownership before allowing background gestures. While the layout
         # drags an edge, its last move below may still resize what this sample woke: they run
         # once, after it, in the host's flush.
+        growing = self.geometry.gesture and 'growth' in self.geometry.gesture
         if self.geometry.gesture is None and not held:
             self.flush()
         if self.geometry.gesture is None:
@@ -1917,7 +1919,7 @@ class RetainedGui:
                          down=imgui.is_mouse_down(0), released=imgui.is_mouse_released(0))
         if self.geometry.native and not imgui.is_mouse_down(1) and self.geometry.gesture is None:
             self.geometry.native.release()
-        return held
+        return held or bool(growing)
 
     def register_host_pointer(self, handler, position):
         """Keep from the host's OS window gestures what is not theirs here. Over a Melty window

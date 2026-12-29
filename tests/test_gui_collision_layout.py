@@ -112,6 +112,111 @@ def test_divider_pushes_native_frame_and_reverses_exactly():
     finally:cache.close()
 
 
+@pytest.mark.parametrize('mode', ['feed', 'walls'])
+def test_value_drag_pushes_collection_pane_and_window(mode):
+    """The split and padding may vary. Keep the original point and the moving hit area in sync."""
+    from editor_host import Host
+    from meltygui import columns, gui, imgui, style
+    from meltygui.rust import draw_any
+
+    data = {'point': (0., 0.), 'below': False}
+    layouts, drawn = [], []
+    native = None
+
+    @gui(height=None)
+    def plane(input_value: tuple, event, width):
+        left, top, right, bottom = event.expand(6.)
+        imgui.dummy(width, 80 + top + bottom)
+        middle = (width - left - right) / 2
+        value = input_value
+        if event.left_mouse_down() or event.left_mouse_drag() or event.left_mouse_up():
+            value = ((event.x - left) / middle - 1, event.y - top)
+        drawn.append((left + (value[0] + 1) * middle, top + value[1]))
+        return value != input_value, value
+
+    @gui
+    def scene():
+        panes = columns(..., 180, mins=(170, 140))
+        layouts.append(panes)
+        with panes[0]:
+            imgui.text("Above")
+            with style(inside={'point': style(view=plane)}):
+                draw_any(data)
+        with panes[1]:
+            imgui.text("Beside")
+
+    def app():
+        width, height = (b - a for a, b in native.last) if native else (550., 170.)
+        scene(width=width, height=height, left=0., top=0.)
+
+    host = Host(app)
+    cache = host.cache
+    try:
+        native = attach_native(cache, 550, 170, mode=mode)
+        node, = (n for n, (_, _, f) in cache.records.items() if f is plane.__wrapped__)
+        x, y = cache.position(node)
+        width = cache.graph.rect(node)[2]
+        original = native.last
+        sizes = layouts[-1].sizes()
+
+        def sample(at, down=True):
+            drawn.clear()
+            host.frame(at, down)
+            assert len(drawn) <= 1
+            if drawn:
+                # Host samples stay in press coordinates while native near edges move.
+                marker = tuple(p + bounds[0] - start[0] + local for p, bounds, start, local in
+                               zip(cache.position(node), native.last, original, drawn[0]))
+                assert marker == pytest.approx(at, abs=.01)
+
+        def toggle():
+            field = host.field('draw_bool', 'below')
+            a, b = cache.position(field)
+            return a + 9, b + 7
+
+        old = toggle()
+        press = (x + width / 2, y + 40)
+        sample(press)
+        sample((x + width + 14, y + 40))
+        assert layouts[-1].sizes()[1] < sizes[1] and native.last == original
+        beyond = x + width + 72, y + 188
+        sample(beyond)
+        assert data['point'] == pytest.approx((1 + 144 / width, 188), abs=.001)
+        if mode == 'feed':
+            assert native.last[0][1] > original[0][1] and native.last[1][1] > original[1][1]
+        else:
+            assert native.last == original
+        furthest = native.last
+        sample(beyond)
+        assert native.last == furthest
+        sample(press)
+        assert native.last == original and layouts[-1].sizes() == pytest.approx(sizes)
+        sample((x - 22, y - 15))
+        if mode == 'feed':
+            assert all(pair[0] < before[0] for pair, before in zip(native.last, original))
+        sample(press)
+        assert native.last == original and toggle() == pytest.approx(old)
+        at = x + width * .6, y + 108
+        sample(at)
+        value = data['point']
+        sample(at, False)
+        host.frame()
+        assert data['point'] == value
+        moved = toggle()
+        assert moved[1] > old[1]
+        host.click(*old)
+        host.frame()
+        assert not data['below']
+        host.click(*moved)
+        host.frame()
+        assert data['below']
+        runs = cache.executor.runs
+        host.frame()
+        assert cache.executor.runs == runs
+    finally:
+        host.close()
+
+
 def test_right_drag_selects_cell_and_native_other_axis():
     cache,root,calls,ids,layouts,_=scene()
     try:

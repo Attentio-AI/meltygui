@@ -40,6 +40,13 @@ below them available for movement. Keep right-drag resizing over controls.
 Preserve pointer capture and stable hover during resize. A fixed popover
 must not hand a drag to the native background.
 
+An [expanding control](GUI_VIEW_GUIDE.md#drag-past-the-edge-of-a-control)
+owns its left drag too. Measure overflow on both axes from the box at
+press. Use space below a scrolling collection before pushing its bottom.
+Pass the remaining travel to the enclosing pane edges in the existing
+resize path. Report only the growth they grant. Keep the value under
+the pointer as the near edges move and keep that mapping on release.
+
 ## Connected edges
 
 Column width is right minus left. Row height is bottom minus top. The

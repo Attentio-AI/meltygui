@@ -47,6 +47,8 @@ SCROLL = 128
 KEYS = 256                       # key presses and typed text: the view can have the keyboard
 FOCUS = 512
 TOUCH = 1024
+EXPAND = 2048                    # a left drag can push the edges enclosing this view
+NO_GROWTH = (0., 0., 0., 0.)
 # Nothing happened: shared by every Event, never appended to.
 NONE = ()
 
@@ -55,10 +57,12 @@ class Event:
     __slots__ = ('asked', 'area', 'x', 'y', 'dx', 'dy', 'total_dx', 'total_dy', 'clicks', 'ctrl', 'shift', 'alt',
                  'over', 'keyboard', 'held', 'start_x', 'start_y', 'travel',
                  'downs', 'ups', 'taps', 'drags', 'rests', 'moves', 'wheel_x', 'wheel_y', 'scrolls',
-                 'pressed', 'typed', 'gained', 'lost', 'contacts')
+                 'pressed', 'typed', 'gained', 'lost', 'contacts', 'growth', 'margin')
 
     def __init__(self):
         self.asked = 0              # the bits above this view's body asked about, on any run
+        self.growth = NO_GROWTH
+        self.margin = 0.
         self.area = None            # (left, top, right, bottom) the view takes buttons in (`reach`), None: its box
         # The pointer in the view's own coordinates, as of the last button, drag or hover it was told.
         self.x = 0.0
@@ -114,6 +118,14 @@ class Event:
         self.gained = False
         self.lost = False
         self.contacts = NONE
+
+    def expand(self, margin=0.):
+        """Extend the view on a left drag. Return the added pixels (left, top, right, bottom).
+        Keep `margin` pixels around the pointer where space permits. A wrapping axis must
+        include the added space when measuring its content."""
+        self.asked |= LEFT | EXPAND
+        self.margin = max(0., margin)
+        return self.growth
 
     def reach(self, left, top, right, bottom):
         """Take the buttons only inside this part of the view's box, in its own coordinates. The

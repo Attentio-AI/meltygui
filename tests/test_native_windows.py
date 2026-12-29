@@ -266,6 +266,37 @@ def test_pointer_motion_generation_includes_identical_local_coordinates(backend)
         assert window.cursor_motion_generation == expected
 
 
+def test_motion_keeps_the_origin_of_its_own_commit(backend, monkeypatch):
+    """The feed may lead or lag. Both samples describe the same screen point."""
+    from meltygui.core.graphics.overlay_renderer import SplitOverlayRenderer
+    from meltygui.core.windowing import geometry_feed, wayland_move
+
+    window = backend.pointer_window = NativeWindow(backend, 700, 500, 'moving', {})
+    backend.native = SimpleNamespace(destroy=lambda proxy: None)
+    renderer = SimpleNamespace(window=window, _slide_screen_origin=None, _slide_native_sample=None)
+    origin = [400, 300]
+    monkeypatch.setattr(wayland_move, 'relative_motion_available', lambda: False)
+    monkeypatch.setattr(geometry_feed, 'frame_rect', lambda: tuple(origin))
+    io = SimpleNamespace(mouse_down=[True, False, False])
+
+    def sample(x, y):
+        backend.pointer_motion(0, x * 256, y * 256)
+        io.mouse_pos = window.cursor_pos
+        SplitOverlayRenderer._cancel_surface_slide(renderer, io)
+        return renderer.drag_mouse_pos
+
+    assert sample(100, 80) == (100, 80)
+    backend.shifts[7] = window, (-40, -20)
+    backend.pointer_motion(0, 80 * 256, 60 * 256)
+    backend.shift_done(7, 0)
+    origin[:] = [360, 280]
+    io.mouse_pos = window.cursor_pos
+    SplitOverlayRenderer._cancel_surface_slide(renderer, io)
+    assert renderer.drag_mouse_pos == (80, 60)
+    origin[:] = [400, 300]
+    assert sample(120, 80) == (80, 60)
+
+
 def test_destroyed_surface_in_shutdown_snapshot_is_not_destroyed_again(monkeypatch):
     from meltygui.core.windowing.surface import Surface
     # The frame loop already destroyed this surface; app.run's shutdown snapshot

@@ -8,6 +8,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 import math
 
+from meltygui.core.input.event import EXPAND, QUIET
 from meltygui.core.rendering.gui_size import UNBOUNDED
 
 
@@ -288,6 +289,67 @@ class Layout:
             imgui.set_cursor_screen_pos((x-ox, y-oy))
             imgui.dummy(w, h)
             self._cursor = imgui.get_cursor_screen_pos()
+
+
+class _Growth:
+    """Measure travel against the box at press, in the host's stable drag coordinates."""
+
+    def __init__(self, cache, node, event, pointer):
+        self.node, self.event = node, event
+        self.parent = cache.graph.parent(node)
+        self.start = event.growth
+        self.size = cache.graph.rect(node)[2:]
+        self.origin = pointer[0] - event.x, pointer[1] - event.y
+        self.slack = 0.
+        self.container = None
+        if self.parent and cache.graph.is_scrollable(self.parent):
+            height = cache.graph.rect(self.parent)[3]
+            self.slack = max(0., height - cache.states[self.parent]._peek('content_height', height))
+            self.container = cache.inputs.get(self.parent)
+            if self.container is QUIET:
+                self.container = None
+            if self.container:
+                self.outer = self.container.growth
+
+    def move(self, geometry, gesture, pointer):
+        event = self.event
+        local = [p - o for p, o in zip(pointer, self.origin)]
+        travel = []
+        for at, size in zip(local, self.size):
+            margin = min(event.margin, size / 2)
+            travel.append(at - min(max(at, margin), size - margin))
+
+        # Trailing space below a scroll list can take the edit before the pane has to grow.
+        free = min(self.slack, max(0., travel[1]))
+        travel[1] -= free
+        for axis, delta in enumerate(travel):
+            if delta and axis in gesture['targets']:
+                pair = gesture['paths'][axis][0]
+                gesture['targets'][axis] = pair[int(delta > 0)], None, pair[2]
+        travel = tuple(travel)
+        if travel != gesture['last']:
+            geometry.drive(gesture, travel)
+
+        # Only the distance the solver granted belongs in the new bounds.
+        added = [0.] * 4
+        for axis, (edge, _, _) in gesture['targets'].items():
+            amount = geometry.axes[axis].position(edge) - gesture['base'][axis][edge]
+            added[axis if amount < 0 else axis + 2] = abs(amount)
+        event.x, event.y = local[0] + added[0], local[1] + added[1]
+        if self.container:
+            self.container.growth = tuple(a + b for a, b in zip(self.outer, added))
+        added[3] += free
+        growth = tuple(a + b for a, b in zip(self.start, added))
+        if event.growth != growth:
+            event.growth = growth
+            if self.parent:
+                geometry.cache.graph.invalidate_node(self.parent)
+            geometry.cache.graph.invalidate_node(self.node)
+
+    def finish(self, cache):
+        for node, event in ((self.node, self.event), (self.parent, self.container)):
+            if event and node in cache.states:
+                cache.states[node].configure({'meltygui.growth': event.growth}, {}, {})
 
 
 class GuiGeometry:
@@ -1307,19 +1369,26 @@ class GuiGeometry:
         if not self.gesture:
             move=False
             paths={}
+            grab = self.cache.imgui_input.grab if pressed else None
+            expanding = grab and self.cache.inputs[grab].asked & EXPAND
             if pressed and divider:
                 layout,index=divider
                 targets[layout.axis]=(layout.edges[index],None,layout.owner)
             elif pressed and portal and not widget_claim[0] and self.cache.invocations[portal][1].get('movable',True):
                 move=True
                 targets={axis:(pair[0],pair[1],portal) for axis,pair in enumerate(self.windows[portal])}
-            elif right_pressed and not widget_claim[1] and (layouts or portal) and (
-                    not portal or self.cache.invocations[portal][1].get('resizable',True)):
+            elif expanding or (right_pressed and not widget_claim[1] and (layouts or portal) and (
+                    not portal or self.cache.invocations[portal][1].get('resizable',True))):
                 for axis in range(2):
-                    path=self.resize_path(axis,point[axis],layouts,portal,reverse)
+                    path = self.resize_path(axis, point[axis], layouts, portal, expanding or reverse)
                     if path:
-                        paths[axis]=path
-                        targets[axis]=path[0]
+                        paths[axis] = path
+                        targets[axis] = path[0]
+                if expanding:
+                    gesture = self.start_gesture(targets, 0, paths=paths)
+                    gesture['growth'] = _Growth(self.cache, grab, self.cache.inputs[grab], pointer)
+                    self.cache.graph.resize_targets([grab])
+                    return True
             if targets:
                 self.start_gesture(targets, int(right_pressed), pointer, paths=paths, move=move)
                 if portal:
@@ -1334,7 +1403,10 @@ class GuiGeometry:
         if not self.gesture:return any(self.claim)
         gesture=self.gesture
         self.claim=(gesture['button']==0,gesture['button']==1)
-        self.drive(gesture, pointer)
+        if growth := gesture.get('growth'):
+            growth.move(self, gesture, pointer)
+        else:
+            self.drive(gesture, pointer)
         button_down=right_down if gesture['button'] else down
         button_up=right_released if gesture['button'] else released
         if button_up or not button_down:self.end_gesture()
@@ -1414,6 +1486,8 @@ class GuiGeometry:
             if gesture['versions'][axis] == version:
                 continue
             gesture['versions'][axis] = version
+            if 'growth' in gesture:
+                gesture['last'] = None
             live = graph.values()
             if gesture['move']:
                 self.end_gesture()
@@ -1430,11 +1504,12 @@ class GuiGeometry:
                     if target[0] in live and target[1] in live:
                         gesture['paths'][axis] = path[i:]
                         gesture['targets'][axis] = target
-                        gesture['start'][axis] = gesture['last'][axis]
+                        if 'growth' not in gesture:
+                            gesture['start'][axis] = gesture['last'][axis]
                         break
                 else:
                     del gesture['targets'][axis]
-        if not gesture['targets']:
+        if not gesture['targets'] and 'growth' not in gesture:
             self.end_gesture()
 
     def descendant(self,node,ancestor):
@@ -1455,6 +1530,8 @@ class GuiGeometry:
     def end_gesture(self):
         gesture = self.gesture
         hidden = self.cancel_gesture()
+        if gesture and (growth := gesture.get('growth')):
+            growth.finish(self.cache)
         if self.native:
             self.native.move_policy(False)
         if gesture:
@@ -1565,6 +1642,8 @@ class GuiGeometry:
             if binding[0] is layout:self.bindings.pop(node,None)
 
     def retire(self,node):
+        if self.gesture and (growth := self.gesture.get('growth')) and growth.node == node:
+            self.cancel_gesture()
         self.tiles.pop(node, None)
         self.frozen.discard(node)
         self.release(node)

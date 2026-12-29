@@ -1045,7 +1045,10 @@ def set_surface_size(window, width, height, offset=None, box=True):
         if geometry_feed.hypr_honors_geometry():
             inset = int(window_inset())
             box_w, box_h = max(1, box_w - 2 * inset), max(1, box_h - 2 * inset)
-        geometry_feed.hypr_set_box(box_w, box_h, dx, dy)
+        sent = geometry_feed.hypr_set_box(box_w, box_h, dx, dy)
+        if (sent and (dx or dy) and glfw.is_native_window(window) and geometry_feed.hypr_honors_geometry()
+                and not wayland_move.relative_motion_available()):
+            window.pending_shift = dx, dy
 
 
 # An app-side resize requested mid-frame, applied at the next frame's start.
