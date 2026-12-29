@@ -112,6 +112,15 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-29** — Let the layout move to accommodate the edit. When
+  the pointer crosses an XY pad’s edge, keep the point under the pointer
+  and extend the pad in that direction. The existing [collision system](WINDOW_COLLISION_COLUMNS.md#connected-edges)
+  carries the push through enclosing views as far as the native window.
+  The old edge keeps its coordinate. If it marked +1, dragging past it
+  can select +1.2. Releasing there leaves +1.2 under the pointer.
+  This extends the December 28 nested resize decision to value drags
+  and supersedes the XY demo’s automatic rescaling on release.
+
 - **2026-12-29** — Let Inspect mirror the [call stack, code and nested
   values](DESIGN.md#follow-a-drawing-back-to-the-view) behind the selection.
   Make the depth of the hierarchy visible. A [relative style rule](DESIGN.md#what-a-rule-sees)
