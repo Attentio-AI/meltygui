@@ -35,6 +35,15 @@ The editor refactor is deferred.
 
 ## Design for the hundredth use
 
+Before adding a framework feature, try the closest version you can make
+with today's public calls on an existing, unchanged view. Trace it to the
+code that already makes the decision you need. Extend that rule where
+the example first falls short. Keep knowledge and machinery local.
+Let the effects reach every caller that uses the rule.
+
+Choose an example where using a control changes the conditions of the
+gesture itself. Try it in both directions without releasing.
+
 Start with the gesture and the Python call. What could someone do in one
 practiced gesture that takes a dozen edits today? Put the inputs beside
 the result. Build the simplest complete interaction and use it. Keep

@@ -82,6 +82,25 @@ position follows flow. One that was placed or was a window keeps that
 position while `left` and `top` are omitted. Pass `None` to return that
 axis to flow. An explicit position is relative to the parent's content origin.
 
+## Change a call from outside the app
+
+An imported view can take a style just like a view defined here.
+`style(inside={draw_button: style(radius=4)})(app.root)` styles buttons
+under `app.root`. A [selector](GUI_STYLING.md#select-calls) can name
+one call or a path. A row can even replace the renderer with `view=`.
+An `inside` function can change the table as the app runs.
+
+For the implementation, follow `Asked.layer` and `Calls.call` in
+[relative_style.py](../meltygui/core/styling/relative_style.py).
+The first checks a live table again. The second applies the matching
+rules before the view runs.
+
+Import `style` from `meltygui` and `draw_button` from `meltygui.rust`.
+Applying a style directly replaces any `@style` on that definition.
+A replacement renderer keeps [the call's return contract](#the-contract-of-a-view).
+For example, `draw_int()` can return its [last edit](#state) when the
+caller omits the value. Passing `None` supplies an explicit value.
+
 ## Public views
 
 Import controls from `meltygui.rust`. See the [live exports](../meltygui/rust.py)
