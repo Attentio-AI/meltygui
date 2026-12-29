@@ -28,6 +28,12 @@ same side of the nearest surviving enclosing pane or window. Count only
 new pointer travel from the transition. A newly appearing divider under
 the pointer cannot take over the gesture.
 
+**2026-12-29** — Keep a pressed split when its row leaves a scroll
+viewport mid-drag. The row remains clipped, and its divider still
+follows the hand. On release, settle the last movement before dropping
+the hidden row. This supersedes treating a clipped row omitted by a
+virtual list as a removed split.
+
 A control owns a left drag only over its own interactive region. For
 example, the editor selects text over its lines and leaves empty space
 below them available for movement. Keep right-drag resizing over controls.

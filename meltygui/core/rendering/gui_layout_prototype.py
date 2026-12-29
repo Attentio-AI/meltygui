@@ -1218,6 +1218,8 @@ class GuiGeometry:
 
     def start_gesture(self, targets, button, pointer=(0., 0.), *, paths=None, move=False):
         self.sequence += 1
+        if not move:
+            self.cache.graph.resize_targets([owner for _, _, owner in targets.values() if owner])
         self.gesture = {
             'targets': targets, 'paths': paths or {}, 'button': button, 'move': move,
             'token': self.sequence, 'start': list(pointer), 'last': pointer,
@@ -1451,25 +1453,27 @@ class GuiGeometry:
                 self.cache.graph.invalidate_node(layout.owner)
 
     def end_gesture(self):
-        self.settle()
-        self.cancel_gesture()
+        gesture = self.gesture
+        hidden = self.cancel_gesture()
         if self.native:
             self.native.move_policy(False)
+        if gesture:
+            self.settle(gesture, hidden)
 
     def cancel_gesture(self):
         for graph in self.axes:
             graph.end_drag()
             graph.remove(4)
+        hidden = self.cache.graph.resize_targets([]) if self.gesture else ()
         self.gesture = None
         self.retired_dividers.clear()
         self.frozen.clear()
         if self.native and self.native.contact:
             self.native.contacts(False)
+        return hidden
 
-    def settle(self):
+    def settle(self, gesture, hidden):
         """Save changed sizes on release and wake owners that read them."""
-        gesture=self.gesture
-        if not gesture or 'base' not in gesture:return
         graph=self.cache.graph
         owners=set()
         for layout in self.layouts.values():
@@ -1487,6 +1491,12 @@ class GuiGeometry:
         for owner in owners:
             if owner in self.cache.stack:
                 self.cache.wake_next(owner)
+            elif hidden and any(self.descendant(owner, row) for row in hidden):
+                # An ordinary wake waits for visibility. Let the reader take
+                # its final sizes before the list drops this row.
+                if not self.cache._defer(owner):
+                    with self.cache.capture_frame():
+                        self.cache._execute(owner, independent=True)
             else:
                 self.cache.invalidate_node(owner)
 

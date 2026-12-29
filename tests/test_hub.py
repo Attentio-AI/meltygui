@@ -445,6 +445,87 @@ def test_right_drag_crosses_both_chat_layout_changes_and_reverses(lens, drag, mo
         hub.close()
 
 
+@pytest.mark.parametrize('lens', ['Split', 'Values'])
+@pytest.mark.parametrize('release_hidden', [False, True])
+def test_resize_keeps_the_pressed_edit_when_it_leaves_the_viewport(lens, release_hidden, monkeypatch):
+    """Other edits may come and go. Track this edit even if its row moves."""
+    from test_gui_collision_layout import attach_native
+
+    hub = Hub(_feed=Sample(10))
+    chat = hub.chats['local:glass'].wait()
+    native = None
+
+    @gui
+    def conversations():
+        draw_chat(hub, selected=chat.key, browsing=False)
+
+    def show():
+        width, height = (b - a for a, b in native.last) if native else (1100., 610.)
+        conversations(left=0., top=0., width=width, height=height)
+
+    host = Host(show)
+    cache = host.cache
+    monkeypatch.setattr(host.io, 'mouse_double_click_time', 0.)
+
+    def edits():
+        return {cache.invocations[n][0].id: n for n, r in cache.records.items() if r[2].__name__ == '_change'}
+
+    def split():
+        node = edits()[key]
+        return next(l for l in cache.geometry.layouts.values()
+                    if l.axis == 0 and cache.geometry.descendant(l.owner, node))
+
+    try:
+        native = attach_native(cache, 1100, 610)
+        host.frame()
+        rows = edits()
+        key = max(rows, key=lambda k: cache.position(rows[k])[1])
+        cache.states[rows[key]].lens = lens
+        host.frame()
+        layout = split()
+        before = layout._sizes()
+        changes = next(l for l in cache.geometry.layouts.values()
+                       if cache.records[l.owner][2].__name__ == '_conversation')
+        widths = changes._sizes()
+        x, y = cache.position(layout.owner)
+        x += before[0] * .7
+        y += 24 if lens == 'Split' else 72
+        shrink = 610 - cache.position(rows[key])[1] + 50
+        host.io.mouse_down[1] = True
+        host.frame((x, y))
+        # Compress the left editor and push Chats before the row goes out of sight.
+        host.frame((x - before[0], y - 30))
+        for dx in (25, 60, 60):
+            host.frame((x + dx, y - shrink))
+            assert native.last == ((100, 1200), (100, 710 - shrink))
+            assert changes._sizes() == widths
+        if release_hidden:
+            host.io.mouse_down[1] = False
+            host.frame((x + 65, y - shrink))
+            host.frame()
+            assert key not in edits()
+            native.observe((((100, 1200), (100, 710)), ((0, 1200), (0, 900)), 'feed', 1, ((), ())))
+            host.frame()
+            assert split()._sizes()[0] == pytest.approx(before[0] + 65)
+        else:
+            host.frame((x + 60, y))
+            assert split()._sizes()[0] == pytest.approx(before[0] + 60)
+            host.frame((x, y))
+            assert split()._sizes() == pytest.approx(before)
+            host.io.mouse_down[1] = False
+            host.frame((x, y))
+            assert split()._sizes() == pytest.approx(before)
+        assert changes._sizes() == widths
+        host.frame()
+        runs = cache.executor.runs
+        host.frame()
+        assert cache.executor.runs == runs
+    finally:
+        host.io.mouse_down[1] = False
+        host.close()
+        hub.close()
+
+
 def test_thread_split_pushes_chats_and_changes_before_the_window():
     """Allow different initial split ratios and sidebar sizes. Check the order of motion."""
     from test_gui_collision_layout import attach_native

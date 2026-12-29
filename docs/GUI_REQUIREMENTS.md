@@ -128,7 +128,9 @@ contains open questions. A promising prototype alone does not settle them.
   Restore a returning divider by view, split and pane keys. Fit its
   position within the current enclosing edges. This extends the December
   28 resize decisions and supersedes both resetting on a changed limit
-  and treating a returning divider as new.
+  and treating a returning divider as new. [Clipping a row](WINDOW_COLLISION_COLUMNS.md#gestures)
+  keeps the pressed divider active even if the list skips drawing it.
+  This supersedes handing that drag to the enclosing pane.
 - **2026-12-29** — Use one rule for [keyed edits](GUI_VIEW_GUIDE.md#how-draw_any-picks-an-editor)
   in collections and Inspect. An edit returns the same owner after mutation
   or a replacement that travels up to the first writable owner or the caller.

@@ -132,6 +132,8 @@ pub struct RetainedGraph {
     rank: u64,
     aliases: HashMap<String, HashSet<u64>>,
     retired: Vec<u64>,
+    // Scroll rows containing a resize target, and whether the viewport omitted them.
+    resize_rows: HashMap<u64, bool>,
     geometry: Geometry,
     dirty_set: HashSet<u64>,
     unclipped_dirty: HashSet<u64>,
@@ -260,6 +262,7 @@ impl RetainedGraph {
             for (alias, _) in n.aliases {
                 unlink(&mut self.aliases, id, &alias);
             }
+            self.resize_rows.remove(&id);
             self.retired.push(id);
         }
         Ok(())
@@ -402,6 +405,7 @@ impl RetainedGraph {
             rank: 0,
             aliases: HashMap::default(),
             retired: vec![],
+            resize_rows: HashMap::default(),
             geometry: Geometry::default(),
             dirty_set: HashSet::default(),
             unclipped_dirty: HashSet::default(),
@@ -636,6 +640,26 @@ impl RetainedGraph {
         }
         (parent, if ancestor != 0 {owner} else {0})
     }
+    /// Hold only the branches from the pressed splits through their scroll viewports.
+    fn resize_targets(&mut self, targets: Vec<u64>) -> Vec<u64> {
+        let mut rows = HashMap::default();
+        for mut node in targets {
+            while self.nodes.get(&node).is_some_and(|n| n.in_scroll && !n.portal) {
+                let (_, row) = self.capture_owner(node);
+                if row == 0 || self.nodes[&row].portal { break; }
+                rows.entry(row).or_insert_with(|| self.resize_rows.remove(&row).unwrap_or(false));
+                node = self.nodes[&row].parent;
+            }
+        }
+        let mut hidden = Vec::new();
+        for (row, omitted) in std::mem::replace(&mut self.resize_rows, rows) {
+            if omitted {
+                self.mark(self.nodes[&row].parent);
+                hidden.push(row);
+            }
+        }
+        hidden
+    }
     /// What automatic raster selection needs for one observed view: whether a
     /// rasterized ancestor already covers it, its pixel count and whether it is
     /// a raster now. The surface chooses how roots and portals render.
@@ -753,14 +777,21 @@ impl RetainedGraph {
         independent: bool,
     ) -> PyResult<()> {
         let changed = result.get_item(0)?.is_truthy()?;
-        let n = self
-            .nodes
-            .get_mut(&id)
-            .ok_or_else(|| PyRuntimeError::new_err("retired view"))?;
-        let fresh = n
-            .declared
-            .take()
+        let mut fresh = self.nodes.get_mut(&id)
+            .ok_or_else(|| PyRuntimeError::new_err("retired view"))?
+            .declared.take()
             .ok_or_else(|| PyRuntimeError::new_err("commit without begin"))?;
+        // Virtual lists may omit rows beyond the clip. A missing row still
+        // inside the viewport was removed and should retire normally.
+        if !self.resize_rows.is_empty() && self.nodes[&id].scrollable {
+            let sight = self.sight(py, id);
+            for (&row, omitted) in &mut self.resize_rows {
+                if self.nodes[&row].parent != id { continue; }
+                *omitted = !fresh.contains(&row) && !intersects(self.geometry.rect(py, row), sight);
+                if *omitted { fresh.push(row); }
+            }
+        }
+        let n = self.nodes.get_mut(&id).unwrap();
         // The same children in the same order is the common run: nothing was removed, and the
         // scan below (quadratic in the children) is skipped.
         let removed: Vec<_> = if n.children == fresh { Vec::new() } else {
@@ -1203,6 +1234,7 @@ impl RetainedGraph {
         self.reads = reads::Reads::default();
         self.placements.clear();
         self.cascades.clear();
+        self.resize_rows.clear();
         self.retired.extend(self.nodes.keys().copied());
         for id in self.nodes.keys() {self.geometry.remove(py,*id);}
         self.dirty_set.clear();self.unclipped_dirty.clear();self.compose_set.clear();self.portals.clear();
@@ -1231,6 +1263,7 @@ impl RetainedGraph {
         self.reads = reads::Reads::default();
         self.placements.clear();
         self.cascades.clear();
+        self.resize_rows.clear();
         self.geometry=Geometry::default();self.dirty_set.clear();self.unclipped_dirty.clear();self.compose_set.clear();self.portals.clear();
         self.nodes.clear();
         self.delivered.clear();
