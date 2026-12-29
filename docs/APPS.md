@@ -122,12 +122,7 @@ Start in one file beside the code that uses it. Sketch the gesture and
 Get the entire interaction working, then
 [try the next edit](DESIGN.md#try-the-next-edit).
 
-Keep knowledge and machinery local. Put each part in the smallest scope
-that holds all its users. Its effects can reach the whole app. A single
-[style lambda](DESIGN.md#what-a-rule-sees) can change every view while
-knowing only its inputs. It needs no knowledge of the underlying data
-or how Melty draws the views. Prefer that one-line change over adding
-machinery just to limit its reach.
+Keep each part in the smallest scope that holds all its users.
 
 - **Code.** Keep a feature's state class, helpers and view together until
   another caller needs one of them. Move the shared part to its
