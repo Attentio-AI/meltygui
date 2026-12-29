@@ -170,7 +170,23 @@ from meltygui.rust import keyed_as
 keyed_as(Meter, keys=lambda m: ("gain",), get=getattr)
 ```
 
-Add `put=setattr` to make the row editable. A setter takes `(object, key, value)`.
+Add `put=setattr` to edit in place. For a type that returns a new value, use
+`replace=` instead. Both take `(object, key, value)`. Only `replace=` returns
+the updated object. Use `writable=lambda obj, key: ...` to restrict either writer.
+
+```python
+keyed_as(Meter, keys=lambda m: ("gain",), get=getattr,
+         replace=lambda m, key, value: m.with_gain(value))
+_, meter = draw_any(meter)
+```
+
+Tuples, namedtuples and frozen dataclasses already support replacement.
+A field edit rebuilds only its path to the first in-place writer. At the
+root, accept the result as above. A read-only parent blocks replacement,
+while a mutable child can still change in place. Inspect uses the same
+rule. Frozen dataclasses use `dataclasses.replace`, so derived fields
+with `init=False` stay read-only. Supply a custom writer for a constructor
+that needs extra arguments.
 
 `draw_any(StylePresets)` edits live class assignments using [Source rows](NATIVE_EDITOR.md#what-gets-written).
 Expand `effect` then `0` to edit a call. Opening preserves the value.

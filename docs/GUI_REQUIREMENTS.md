@@ -106,6 +106,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-29** — Use one rule for [keyed edits](GUI_VIEW_GUIDE.md#how-draw_any-picks-an-editor)
+  in collections and Inspect. An edit returns the same owner after mutation
+  or a replacement that travels up to the first writable owner or the caller.
+  This extends the December 18 return rule to nested values and supersedes
+  treating only plain tuples as replaceable in ordinary collections.
+
 - **2026-12-29** — A developer should be able to use and test Inspect's
   calculation and editing machinery through `derivatives()` without
   opening a popup. This extends the December 26 scope decision and

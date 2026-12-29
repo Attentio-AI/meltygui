@@ -249,6 +249,51 @@ def test_held_nested_rows_and_cycles(tmp_path):
         host.close()
 
 
+def test_replacing_a_held_inspect_branch(tmp_path):
+    """A new point may reuse any untouched fields. A stale handle cannot overwrite it."""
+    from meltygui.model.inspect_state_model import display
+
+    frames = []
+    app = scene(tmp_path / 'records.py', """
+        from collections import namedtuple
+        from dataclasses import dataclass
+        from meltygui import gui
+
+        Point = namedtuple('Point', 'x y')
+
+        @dataclass(frozen=True)
+        class Camera:
+            position: Point = Point(3, 4)
+
+        @gui(width=320, height=180)
+        def app(camera: Camera, draw_state=None):
+            frames.append((draw_state, derivatives()))
+    """, frames=frames)['app']
+    host = Host(app)
+    try:
+        state, fields = frames[-1]
+        stale = display(fields, 'camera')['position']
+        point = display(fields, 'camera')['position']
+        point['x'] = 8
+        point['y'] = 9
+        host.frame()
+        assert state.camera.position == (8, 9) and len(frames) == 2
+        with pytest.raises(ValueError):
+            stale['y'] = 10
+        assert state.camera.position == (8, 9)
+
+        # A session leaves None for a typed value it could not save.
+        state.camera = None
+        host.cache.invalidate_node(next(iter(host.cache.root_ids)))
+        host.frame()
+        restored = frames[-1][1]
+        assert restored.camera is state.camera and state.camera is not None
+        display(restored, 'camera')['position']['x'] = 5
+        assert state.camera.position.x == 5
+    finally:
+        host.close()
+
+
 def test_recursive_instances_and_selected_inverse_input(tmp_path):
     frames = []
     path = tmp_path / 'recursive.py'

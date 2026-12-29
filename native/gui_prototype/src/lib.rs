@@ -1133,12 +1133,15 @@ impl Renderer {
             // Authored state is only consulted (and converted) when no caller
             // value outranks it. The borrow ends before any later branch.
             let authored = if position || explicit.is_some() { None } else {
-                let ds = state.borrow(py);
-                // (A None held for a typed parameter is an object the session could not save: the
-                // type supplies it again.)
-                ds.overrides.get(&parameter.slot)
-                    .filter(|v| parameter.kind.is_none() || !matches!(v, Value::None))
-                    .map(|v| v.to_py(py))
+                let mut ds = state.borrow_mut(py);
+                match ds.overrides.get(&parameter.slot) {
+                    // Discard a missing saved object so local reads see the rebuilt value too.
+                    Some(Value::None) if parameter.kind.is_some() => {
+                        ds.overrides.remove(&parameter.slot);
+                        None
+                    }
+                    value => value.map(|v| v.to_py(py)),
+                }
             };
             let (value, origin) = if position {
                 (args.get(key)?.unwrap().unbind(), "layout")

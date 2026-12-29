@@ -426,7 +426,8 @@ class Plain:
 
 def read(value):
     found = keyed.keyed(value.__class__)
-    return list(found.keys(value)), [found.get(value, key) for key in found.keys(value)], bool(found.put), found.count(value)
+    keys = list(found.keys(value))
+    return keys, [found.get(value, key) for key in keys], all(found.editable(value, key) for key in keys), found.count(value)
 
 
 @pytest.mark.parametrize('value, keys, items, writable', [
@@ -438,10 +439,10 @@ def read(value):
     (Table(a=1, b=2), ['a', 'b'], [1, 2], True),
     ([5, 6], [0, 1], [5, 6], True),
     (collections.deque([5, 6]), [0, 1], [5, 6], True),
-    ((5, 6), [0, 1], [5, 6], False),
-    (Point(1, 2), ['x', 'y'], [1, 2], False),
+    ((5, 6), [0, 1], [5, 6], True),
+    (Point(1, 2), ['x', 'y'], [1, 2], True),
     (Camera(), ['name', 'fov'], ['main', 60.], True),
-    (Lens(), ['focal'], [35.], False),
+    (Lens(), ['focal'], [35.], True),
     (types.SimpleNamespace(a=1, _b=2), ['a'], [1], True),
 ])
 def test_what_looks_like_a_dict_is_read_by_keys(value, keys, items, writable):
@@ -477,6 +478,34 @@ def test_keyed_as_reads_a_type_by_name_and_a_view_of_its_own_still_wins(registry
         keyed.KEYED.update(was)
         for cache in keyed.DERIVED:
             cache.clear()
+
+
+def test_registered_replacement_stops_at_the_writer(monkeypatch):
+    """Any reconstruction is fine. Only the edited path may change, even with aliases."""
+    from meltygui.rust import keyed_as
+
+    class Box:
+        def __init__(self, item):
+            self.item = item
+
+    class Owner(dict):
+        pass
+
+    def assign(owner, key, item):
+        owner[key] = item
+        return 123  # Legacy setters never supplied replacements.
+
+    monkeypatch.setattr(keyed, 'KEYED', keyed.KEYED.copy())
+    keyed_as(Box, keys=lambda box: ['item'], get=getattr, replace=lambda box, key, item: Box(item))
+    keyed_as(Owner, keys=list, put=assign)
+    original = Box((Point(1, 2),))
+    data = Owner(left=original, right=original)
+    rows = Rows(data, 4, ())
+    row = next(node for _, node, _ in rows.window(0, rows.count) if node.path == ('left', 'item', 0))
+    row.put('x', 9)
+    assert rows.top.value is data and data['right'] is original
+    assert data['left'].item == (Point(9, 2),) and original.item == (Point(1, 2),)
+    assert type(data['left'].item[0]) is Point
 
 
 def test_rows_nest_through_every_keyed_type():

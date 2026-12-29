@@ -11,10 +11,8 @@ below stands for any such collection.
 A dict among the values is a branch: its row has a chevron, a press on its key (`branch`) opens or
 closes it and its entries follow, indented. Every other value is a leaf: the view `default_for`
 picks (core/rendering/gui_any.py: by the key's name, the value's shape, its type) in the right
-hand column. Ordinary edits use `Keyed.put`, preserving the dict's identity. Inspect sends edits
-to each binding's owner. The values of a dict that cannot be written
-(a mapping proxy, a frozen dataclass) are read only. Plain tuples rebuild up to the first writable
-parent or return as the new top value.
+hand column. Keyed edits stop at the first in-place writer or return the new root to the caller.
+Inspect sends edits to each binding's owner.
 `draw_any(a_dict)` comes here.
 
 The pointer: this view asks about none of its buttons, so a left drag over a key, between the rows
@@ -51,7 +49,7 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
-from meltygui.core.rendering.keyed import Keyed, KeyPath, LiveKeys, keyed
+from meltygui.core.rendering.keyed import Branch, Keyed, KeyPath, LiveKeys, keyed
 from meltygui.core.styling.relative_style import NO_SIDES, perimeter
 from meltygui.model.inspect_state_model import _Children, display, usage_label
 from meltygui.model.source_binding_model import Bindings
@@ -119,26 +117,24 @@ def nests(value, key):
     return branch_keys(value, default_for(value, key)) is not None
 
 
-class Node:
+class Node(Branch):
     """One open dict: its keys in order, the open dicts among its values (`open`: entry index to Node)
     and the rows it shows (`rows`, its own row excluded). `order` and `starts` are the open entries
-    and the row each one stands at, for `entry`. `path` is its keys from the top, `name` the same as
-    the prefix of its rows' view identities. `keyed` is how the dict is read and written."""
-    __slots__ = ('deepest', 'depth', 'inherited', 'keyed', 'keys', 'live', 'name', 'open', 'order',
-                 'parent', 'path', 'rows', 'starts', 'value', 'writable')
+    and the row each one stands at, for `entry`. `path` is the keys from the top, `name` the same as
+    the prefix of its rows' view identities."""
+    __slots__ = ('deepest', 'depth', 'inherited', 'keys', 'live', 'name', 'open', 'order', 'path', 'rows', 'starts')
 
     def __init__(self, value, path, name, parent):
-        self.keyed = fields(value) if isinstance(value, type) else coded(value) or keyed(value.__class__)
-        if self.keyed is None:
+        access = fields(value) if isinstance(value, type) else coded(value) or keyed(value.__class__)
+        if access is None:
             raise TypeError(f'draw_collection cannot read a {value.__class__.__name__} by keys: see keyed_as (core/rendering/keyed.py)')
-        self.value, self.keys, self.open = value, self.keyed.keys(value), {}
+        self.keys, self.open = access.keys(value), {}
         self.live = (self.keys,) if isinstance(self.keys, LiveKeys) else ()
         self.path, self.name, self.depth = path, name, len(path)
-        self.inherited = None
-        if parent is not None and type(value) in (dict, list, tuple):
-            self.inherited = parent._base_item(path[-1])
-        self.parent = parent if type(value) is tuple or self.inherited is not None else None
-        self.writable = (parent is None or parent.writable) if type(value) is tuple else self.keyed.put is not None
+        key = path[-1] if path else None
+        replaces = access.replace is not None
+        self.inherited = parent._base_item(key) if parent and (replaces or type(value) in (dict, list)) else None
+        super().__init__(value, access, parent if replaces or self.inherited is not None else None, key)
 
     def _base_item(self, key):
         """The same path in the base class, even under a partially edited override."""
@@ -146,25 +142,22 @@ class Node:
             return next((vars(base)[key] for base in self.value.__mro__[1:] if key in vars(base)), None)
         if type(self.inherited) is type(self.value):
             try:
-                return self.inherited[key]
-            except LookupError:
+                return self.access.get(self.inherited, key)
+            except (AttributeError, LookupError):
                 pass
         return None
 
+    def _editable(self, key, path=()):
+        if isinstance(self.value, (Bindings, _Children)):
+            return self.value._editable(key, path)
+        return super()._editable(key, path)
+
     def put(self, key, value):
-        node = self
-        # Copy only shared containers on the edited path up to the class.
-        while type(node.value) is tuple or node.value is node.inherited:
-            if type(node.value) is tuple:
-                value = node.value = node.value[:key] + (value,) + node.value[key + 1:]
-            else:
-                node.value = node.value.copy()
-                node.value[key] = value
-                value = node.value
-            if node.parent is None:
-                return
-            key, node = node.path[-1], node.parent
-        node.keyed.put(node.value, key, value)
+        # Detach only the shared containers on an inherited field's edited path.
+        detach = self.value is self.inherited and self.access.put is not None
+        self._edit(self.value.copy() if detach else self.value, key, value)
+
+    __setitem__ = put
 
     def saved_index(self, key):
         # range.index scans the whole sequence for a non-integer.
@@ -180,7 +173,7 @@ class Node:
         try:
             if isinstance(self.value, Bindings):
                 return display(self.value, key)
-            return self.keyed.get(self.value, key)
+            return self.access.get(self.value, key)
         except (LookupError, AttributeError):
             return MISSING
 
@@ -258,7 +251,7 @@ class Rows:
         if isinstance(node.keys, LiveKeys):
             changed = node.keys.changed()
         else:
-            changed = node.keyed.count(value) != len(node.keys)
+            changed = node.access.count(value) != len(node.keys)
         if changed:
             return self.grow(value, node.path, node.name, node.parent)
         for index, child in list(node.open.items()):
@@ -525,12 +518,11 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
         draw_list.add_text(x + left + arrow, y + text_y, ink, label)
         draw_list.pop_clip_rect()
         # (The identity as it always was, with the keys that lead to the value: keyed.py, KeyPath.)
-        writable = editable and node.writable
+        writable = editable and node._editable(key)
         room, via = wide, None
         if isinstance(node.value, Bindings):
             from meltygui.view.common.button_view import draw_button
             fields = node.value
-            writable = writable and fields._editable(key)
             slot = fields._actions.get(key)
             kind = fields._types.get(key)
             inputs = fields._inputs(key) if writable and fields._host is not None else {}
@@ -570,15 +562,6 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
                         slot.write(kind() if value is None else value)
                     changed = True
                     continue
-        elif isinstance(node.value, _Children):
-            writable = writable and node.value.writable()
-        elif writable and isinstance(node.value, tuple):
-            parent = node.parent
-            while parent is not None and isinstance(parent.value, tuple):
-                parent = parent.parent
-            if parent is not None and isinstance(parent.value, Bindings):
-                path = node.path[parent.depth:] + (key,)
-                writable = parent.value._editable(path[0], path[1:])
         edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row_top + GAP, width=room, height=tall,
                              **({} if writable else LOCKED))
         if edited and writable:

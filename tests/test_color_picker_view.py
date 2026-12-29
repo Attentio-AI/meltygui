@@ -104,6 +104,32 @@ def test_a_press_in_the_square_picks_an_srgb_colour_of_the_inputs_type(show):
     assert color(host) == pytest.approx((0.5, 0.25, 0.25), abs=0.01)
 
 
+def test_picking_a_named_color_keeps_its_type(show):
+    """The exact channels can vary with the picker. The original must remain usable."""
+    from collections import namedtuple
+    Color = namedtuple('Color', 'red green blue alpha')
+    original = Color(1., 0., 0., .5)
+    host = show(picker, original)
+    host.click(CORNER[0] + SQUARE * .5, CORNER[1] + SQUARE * .5)
+    host.frame()
+    assert type(color(host)) is Color and color(host).alpha == original.alpha
+    assert color(host).red < original.red == 1.
+
+
+@pytest.mark.parametrize('channels', [(1., 0.), (1., 0., 0., 1., 7.)])
+def test_fixed_color_only_edits_existing_channels(show, channels):
+    """Padding and extra fields can be displayed differently. Neither changes the record shape."""
+    from collections import namedtuple
+
+    Color = namedtuple('Color', list('rgbae'[:len(channels)]))
+    host = show(picker, Color(*channels))
+    assert not host.frame()[0]
+    host.click(CORNER[0] + SQUARE * .5, CORNER[1] + SQUARE * .5)
+    host.frame()
+    assert type(color(host)) is Color and color(host).r < 1.
+    assert color(host)[3:] == channels[3:]
+
+
 def test_a_list_is_edited_in_place_and_keeps_its_alpha(show):
     mine = [1.0, 0.0, 0.0, 0.5]
     host = show(picker, mine)
@@ -480,11 +506,11 @@ def test_the_display_can_be_told_to_the_picker(show, monkeypatch):
         return real(self, selector, hue, room)
     monkeypatch.setattr(Picture, 'show', show_picture)
     for selector in (HDR, SRGB_PLUS, PERCEPTUAL):
-        host = show(limited, (1.0, 0.0, 0.0), selector=selector, hardware_max=1000.0, sdr_white_max=250.0)
+        show(limited, (1.0, 0.0, 0.0), selector=selector, hardware_max=1000.0, sdr_white_max=250.0)
         assert rooms[-1].limit == 4.0                                   # 1,000 nits over a white of 250
-    host = show(limited, (1.0, 0.0, 0.0), selector=DYNAMIC_PERCEPTUAL, hardware_max=1000.0, sdr_white_max=500.0)
+    show(limited, (1.0, 0.0, 0.0), selector=DYNAMIC_PERCEPTUAL, hardware_max=1000.0, sdr_white_max=500.0)
     assert rooms[-1].limit == 2.0 and rooms[-1].full == 500.0 and rooms[-1].white == 500.0
-    host = show(limited, (1.0, 0.0, 0.0))
+    show(limited, (1.0, 0.0, 0.0))
     assert rooms[-1].limit == 0.0                                       # nothing told: nothing cut
     assert caption(list(hdr_color.white(4.0)), 250.0) == '4.0x  1000 nits  sRGB'
 

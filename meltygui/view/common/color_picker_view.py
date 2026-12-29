@@ -52,6 +52,7 @@ from meltygui import hdr_color
 from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.gui_any import is_default_for
 from meltygui.core.rendering.gui_prototype import gui
+from meltygui.core.rendering.keyed import FROZEN_SEQUENCE, keyed
 from meltygui.core.rendering.shaped import Shaped
 from meltygui.hdr_color import DYNAMIC_PERCEPTUAL, HDR, PERCEPTUAL, SRGB, SRGB_PLUS
 from meltygui.model import display_model
@@ -164,6 +165,22 @@ def whole(color):
     found.extend(START[len(found):])
     return found
 
+
+def _updated(value, channels):
+    """A fixed record can accept edits to its own fields even when the picker pads the color."""
+    if channels == list(value):
+        return False, value
+    if isinstance(value, list):
+        value[:] = channels
+        return True, value
+    access = keyed(type(value))
+    if access is not None and access is not FROZEN_SEQUENCE and access.replace is not None:
+        updated = value
+        for key, channel in zip(access.keys(value), channels):
+            if access.editable(value, key) and access.get(value, key) != channel:
+                updated = access.edit(updated, key, channel)
+        return updated is not value, updated
+    return True, type(value)(channels)
 
 def clamp(value):
     return min(max(value, 0.0), 1.0)
@@ -621,7 +638,7 @@ def caption(color, nits=None):
         nits = white()
     rgb = color[:3]
     if all(0.0 <= channel <= 1.0 for channel in rgb):
-        return '#' + ''.join(f'{int(round(channel * 255.0)):02x}' for channel in color)
+        return '#' + ''.join(f'{int(round(channel * 255.0)):02x}' for channel in color[:4])
     linear = tuple(hdr_color.srgb_to_linear(channel) for channel in rgb)
     peak = max(hdr_color.linear_srgb_to_bt2020(linear))
     gamut = 'sRGB'
@@ -640,10 +657,10 @@ def chip(draw_list, left, top, right, bottom, color):
     if alpha < 1.0:
         draw_list.push_clip_rect(left, top, right, bottom, True)
         draw_list.add_rect_filled(left, top, right, bottom, (1., 1., 1.), ROUND)
-        for row in range(int((bottom - top) / CHECK) + 1):
-            for column in range(row % 2, int((right - left) / CHECK) + 1, 2):
+        for stripe in range(int((bottom - top) / CHECK) + 1):
+            for column in range(stripe % 2, int((right - left) / CHECK) + 1, 2):
                 x = left + column * CHECK
-                y = top + row * CHECK
+                y = top + stripe * CHECK
                 draw_list.add_rect_filled(x, y, x + CHECK, y + CHECK, (.6, .6, .6))
         draw_list.pop_clip_rect()
     draw_list.add_rect_filled(left, top, right, bottom, (color[0], color[1], color[2], alpha), ROUND)
@@ -872,7 +889,7 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     # The layout. Under the field: the channels, the swatch and its caption. The field is the
     # shape of its colours (the selector's aspect, and the part of its width that has any), as
     # large as the rest of the size lets it be; an axis that wraps takes the field's size.
-    count = len(color)
+    count = min(len(color), len(CHANNELS))
     # A channel's number (a view of its own, at its own font), the swatch and its caption: as high as the larger font.
     tall = max(box_row(), box_row(2), row(1))
     line = tall + SPACE
@@ -941,13 +958,7 @@ def draw_color_picker(input_value: tuple, display: Display, selector=HDR, headro
     chip(draw_list, PAD, last, PAD + 2.0 * tall, last + tall, color)
     draw_list.add_text(PAD + 2.0 * tall + GAP, last + middle, ink, caption(color, full_white))
     draw_list.pop_clip_rect()
-    changed = color != list(input_value)
-    if not changed:
-        return False, input_value
-    if isinstance(input_value, list):
-        input_value[:] = color
-        return True, input_value
-    return True, type(input_value)(color)
+    return _updated(input_value, color)
 
 
 @is_default_for(Shaped(tuple, (3,), float), Shaped(tuple, (4,), float))
@@ -963,13 +974,12 @@ def draw_color(input_value: tuple, selector=HDR, headroom=PEAK, hardware_max=Non
         chip(imgui.get_window_draw_list(), 0.0, 0.0, width, height, color)
         return False, input_value
     pressed = event.left_mouse_down()
-    across, down = extent(len(color), headroom, selector)
+    across, down = extent(min(len(color), len(CHANNELS)), headroom, selector)
     changed, value = draw_color_picker(input_value, name='picker', popup=pressed, selector=selector,
                                        headroom=headroom, hardware_max=hardware_max, sdr_white_max=sdr_white_max,
                                        left=0.0, top=height + GAP, width=across, height=down)
     if not changed and len(value) < len(color):
         # The picker is closed and never ran: the colour is filled up here.
-        changed = True
-        value = type(input_value)(color)
-    chip(imgui.get_window_draw_list(), 0.47, 0.0, width, height, value)
+        changed, value = _updated(input_value, color)
+    chip(imgui.get_window_draw_list(), 0.47, 0.0, width, height, value if len(value) >= 3 else whole(value))
     return changed, value

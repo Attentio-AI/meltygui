@@ -15,7 +15,7 @@ from meltygui.core.rendering.gui_prototype import (
 )
 from meltygui.core.rendering.gui_size import Canvas
 from meltygui.core.rendering.injected_state import parameter_annotations
-from meltygui.core.rendering.keyed import ATTRS, keyed
+from meltygui.core.rendering.keyed import ATTRS, Branch, keyed
 from meltygui.core.runtime import dispatch
 from meltygui.model.inspect_literal_model import original
 from meltygui.model.source_binding_model import (
@@ -456,12 +456,12 @@ def _present(value, parent, key, path):
     return _Children(value, access, parent, key, (*path, id(value)))
 
 
-class _Children:
+class _Children(Branch):
     """A lazy collection used only by the inspector. Keep the original value in Bindings."""
 
     def __init__(self, value, access, parent, key, path):
-        self.value, self.access = value, access
-        self.parent, self.key, self.path = parent, key, path
+        super().__init__(value, access, parent, key)
+        self.path = path
         self._dependencies = parent._dependencies
 
     def metadata(self, key):
@@ -484,34 +484,19 @@ class _Children:
             return self.parent[self.key]
         return self.parent.access.get(self.parent.raw(), self.key)
 
-    def writable(self):
-        if self.access.put is not None:
-            return True
-        if not isinstance(self.value, tuple):
-            return False
-        if isinstance(self.parent, Bindings):
-            return self.parent._editable(self.key)
-        return self.parent.writable()
-
     def __setitem__(self, key, value):
         if self.raw() is not self.value:
             raise ValueError('The inspected object has changed')
-        if self.access.put is None:
-            if type(self.value) is tuple:
-                value = (*self.value[:key], value, *self.value[key + 1:])
-            else:
-                value = self.value._replace(**{key: value})
-            self.parent[self.key] = value
-            self.value = value
-            return
+        if not self._editable(key):
+            raise ValueError(f'{key!r} has no writable input')
         outer = self
         while not isinstance(outer.parent, Bindings):
             outer = outer.parent
         host = outer.parent._host
         if host:
             host.check()
-        self.access.put(self.value, key, value)
-        if host:
+        self._edit(self.value, key, value)
+        if host and self.access.put is not None:
             host.wake(outer.value)
 
 

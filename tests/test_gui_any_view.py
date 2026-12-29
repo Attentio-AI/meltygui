@@ -811,6 +811,58 @@ def test_tuple_edit_rebuilds_to_the_writable_parent(show):
     assert host.result[1] is data
 
 
+@pytest.mark.parametrize('owner', ['root', 'dict', 'inspect', 'proxy', 'disabled'])
+def test_named_field_in_a_frozen_record(show, owner):
+    """Allow any layout. Follow the named field through replacement and reversal on the same press."""
+    from collections import namedtuple
+    from dataclasses import dataclass, field
+    from types import MappingProxyType
+
+    from meltygui.model.source_binding_model import Bindings, _Observed
+
+    Point = namedtuple('Point', 'x y')
+
+    @dataclass(frozen=True, slots=True)
+    class Camera:
+        position: Point
+        derived: int = field(init=False, default=7)
+
+    original = Camera(Point(3, 4))
+    data = {'camera': original}
+    path = ('camera',)
+    if owner == 'root':
+        source, path = original, ()
+    elif owner == 'inspect':
+        source, path = Bindings({'data': _Observed(data)}), ('data', 'camera')
+    elif owner == 'proxy':
+        source = MappingProxyType(data)
+    else:
+        source = data
+    host = collection(show, source, expand=4, editable=owner != 'disabled')
+
+    def position(*parts):
+        node = host.field('draw_int', *path, *parts)
+        x, y = host.cache.position(node)
+        return x + 20, y + ROW / 2
+
+    assert not taken(host, *position('derived'))
+    start = position('position', 'x')
+    end = start[0] + 24, start[1]
+    host.frame(start, True)
+    host.frame(end, True)
+    host.frame()
+    first = value(host) if not path else data['camera']
+    if owner in ('proxy', 'disabled'):
+        assert first is original
+    else:
+        assert first.position.x > 3 and first.position.y == 4
+        assert type(first) is Camera and type(first.position) is Point
+    host.frame(start, True)
+    host.frame(start, False)
+    host.frame()
+    assert (value(host) if not path else data['camera']) == original == Camera(Point(3, 4))
+
+
 def test_what_cannot_be_written_is_read_only_and_a_dict_inside_it_is_not(show):
     import types
     inner = {'on': False}

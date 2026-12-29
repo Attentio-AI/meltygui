@@ -12,6 +12,7 @@ from inspect import getattr_static
 from types import CodeType, MemberDescriptorType, ModuleType
 from weakref import WeakSet, WeakValueDictionary
 
+from meltygui.core.rendering.keyed import FROZEN_SEQUENCE
 from meltygui.model.live_dict_model import LiveDict
 from meltygui.model.source_expression_model import (
     Deepest,
@@ -516,7 +517,7 @@ def _replace(value, indices, new):
     if not indices:
         return new
     key = indices[0]
-    return (*value[:key], _replace(value[key], indices[1:], new), *value[key + 1:])
+    return FROZEN_SEQUENCE.edit(value, key, _replace(value[key], indices[1:], new))
 
 
 class _ItemRef:
