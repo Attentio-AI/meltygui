@@ -7,6 +7,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## What belongs in a view
 
+- **2026-12-29** — Keep the [color picker](HDR_PORTABILITY.md#picker)
+  stateless. Draw from the inputs for this frame and return `(changed, color)`.
+  Melty supplies interaction state across frames. The caller or framework
+  applies the edit to its owner. This clarifies the December 29 keyed edit
+  decision and supersedes making the picker mutate or rebuild the caller's
+  container.
 - **2026-12-28** — Shift-click a tab to compare [pages](GUI_VIEW_GUIDE.md#tabs)
   in resizable columns. A plain click shows just that page. This supersedes
   the single-page limit in the earlier December 28 decision and keeps the
@@ -509,6 +515,12 @@ contains open questions. A promising prototype alone does not settle them.
   2026-12-09.
 
 ## Color and styling
+
+- **2026-12-29** — Resolve the [renderer of a nested value](GUI_STYLING.md#replace-a-renderer)
+  before deciding whether to flatten it into a collection. A replacement
+  gets its own height and sends edits to the same owner. Removing the rule
+  restores compatible expansion state. This extends the December 28 nested
+  layout decision and supersedes limiting replacements to collection leaves.
 
 - **2026-12-29** — Inspect should let people edit the result of a
   style rule through the inputs that produced it. Background color
