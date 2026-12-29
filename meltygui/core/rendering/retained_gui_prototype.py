@@ -468,16 +468,15 @@ class RetainedGui:
         # A control inside the inspector can wake without the inspector itself.
         if node in self._callers:
             return True
-        # Even under derivatives(), a popup can resize with its current bindings.
-        if node == self._dragged_inspector():
-            return False
-        if 0 in self._inspected:
-            return True
+        # During a resize the popup and rows entering its viewport share the held bindings.
+        moving = self._dragged_inspector()
         while node:
+            if node == moving:
+                return False
             if node in self._inspected:
                 return True
             node = self.graph.parent(node)
-        return False
+        return 0 in self._inspected
 
     def _prepare_callers(self):
         graph = self.graph

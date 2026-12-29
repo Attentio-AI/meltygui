@@ -218,7 +218,7 @@ class _Guard(NamedTuple):
 class Trace:
     """One running frame: its shadow operand stack and the origin of each local."""
     __slots__ = ('call', 'caller', 'code', 'conditions', 'direct', 'done', 'entry', 'frame', 'fresh', 'function', 'globals',
-                 'guards', 'handlers', 'kw', 'labels', 'loop', 'names', 'pending', 'reads', 'recording', 'result',
+                 'guards', 'handlers', 'kw', 'labels', 'lines', 'loop', 'names', 'pending', 'reads', 'recording', 'result',
                  'stack', 'table', 'values', 'version')
 
     def __init__(self, recording, frame, code):
@@ -229,6 +229,7 @@ class Trace:
         self.table, self.handlers = _table(self.version.base if self.version else code)
         self.globals = frame.f_globals
         self.loop = None
+        self.lines = {}
         self.stack, self.names, self.labels = [], {}, {}
         self.conditions, self.guards = {}, []
         self.reads = {} if code is recording.view and recording.site is None else None
@@ -337,16 +338,16 @@ def _load_clear(self, t, inst):
 
 
 def _store_fast(self, t, inst):
-    self.store(t, inst.argval, t.pop())
+    self.store(t, inst.argval, t.pop(), inst)
 
 
 def _store_pair(self, t, inst):
     for name in inst.argval:
-        self.store(t, name, t.pop())
+        self.store(t, name, t.pop(), inst)
 
 
 def _store_load(self, t, inst):
-    self.store(t, inst.argval[0], t.pop())
+    self.store(t, inst.argval[0], t.pop(), inst)
     t.stack.append(self.load(t, inst.argval[1]))
 
 
@@ -1030,6 +1031,7 @@ class _Loop:
                 t.conditions.update(row.conditions)
                 t.guards.extend(row.guards)
             t.names.update(row.names)
+            t.lines.update(row.lines)
             t.values = None
             self.shown = True
         if leaving:
@@ -1078,13 +1080,17 @@ def _dispatch(code, offset):
 
 def recorded(frame):
     """The trace of a live frame under an armed recording."""
+    # A nested popup can also be recording this caller. Prefer the selection binding now.
+    found = None
     for recording in _active.get(id(frame.f_code), ()):
         for trace in reversed(recording.frames):
             if trace.frame is frame:
-                if trace.loop:
-                    trace.loop.expose(False)
-                return trace
-    return None
+                if found is None or recording.drawing is not None:
+                    found = trace
+                break
+    if found is not None and found.loop:
+        found.loop.expose(False)
+    return found
 
 
 class Recording:
@@ -1096,6 +1102,7 @@ class Recording:
         self.inputs = self.function = None
         self.watching, self.helpers = {}, set()
         self.parameters = ()
+        self.drawing = None
         self.objects = {}  # Hold fresh objects until the next outermost call.
         self.thread = self.site = self.view = None
         self.events = 0
@@ -1378,7 +1385,8 @@ class Recording:
             t.note_read(origin, (name, origin is t.entry.get(name)))
         return origin
 
-    def store(self, t, name, origin):
+    def store(self, t, name, origin, inst):
+        t.lines[name] = inst.positions.lineno
         origin = t.guarded(origin)
         t.names[name] = origin
         t.values = None

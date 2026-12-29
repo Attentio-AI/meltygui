@@ -511,8 +511,6 @@ def test_extras_from_another_view_edit_the_producer(tmp_path):
 
 @pytest.mark.parametrize('lower', [False, True])
 def test_usage_belongs_to_the_selected_call(tmp_path, lower):
-    from meltygui.model.inspect_state_model import presentation
-
     path = tmp_path / 'bars.py'
     app = scene(path, """
         from meltygui import gui, imgui
@@ -541,7 +539,7 @@ def test_usage_belongs_to_the_selected_call(tmp_path, lower):
         assert fields.metadata('lower' if lower else 'upper').affects == ('lower_right_x',)
         assert fields.metadata('threshold' if lower else 'show').affects == ('visibility',)
         assert fields.metadata('spare').usage == 'unused'
-        assert fields.metadata('spare') == presentation(fields).metadata('spare')
+        assert fields.metadata('spare') == fields.stack['app']['parameters'].metadata('spare')
         assert fields._editable('spare')
         fields.spare = 22.
         flush()

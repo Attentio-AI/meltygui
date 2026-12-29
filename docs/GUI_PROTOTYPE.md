@@ -57,6 +57,11 @@ end removes any left over. Nested inspections repeat this even through
 the same helper. Escape closes the innermost. Retirement, dismissal,
 replacement or closing releases the recorder.
 
+[The stack](../meltygui/model/inspect_stack_model.py) keeps the locations
+and shared bindings after recording. The last store of each local places
+it under the editor’s scope guides. Opening a calculation asks for its
+immediate operands. Collection rows handle folding, scrolling and edits.
+
 Moving or resizing Inspect reuses bindings. Resized views still draw.
 Raw ImGui owners wake only for moved pane edges. If a caller ran,
 refresh the trace on release. Field edits keep tracing live.

@@ -529,8 +529,16 @@ shows how equal values can have different owners.
 Keep RGB or RGBA on the stack in the drawing or pass it to a helper.
 A cached palette can hide its origin. An unclaimed right-click opens
 `draw_inspect` with the drawing’s [bindings](SOURCE_BINDINGS.md).
-Empty space selects the enclosing view. To replace the default below
-process-wide, register your own view. `meltygui.inspect_gui(None)` restores it.
+Try `.venv/bin/python ../cleanslate/inspect_stack.py`. Right-click a bar.
+Open **right**, then **width** and drag **gain**. The result beside each
+label remains editable. Below the drawing, open **bar** to see its
+parameters and calculations, or **bars** to see the loop that called it.
+Empty space opens the enclosing view.
+
+The default passes a [nested view of the bindings](DESIGN.md#follow-a-drawing-back-to-the-view)
+to `draw_any`. A custom inspector still gets the original mapping.
+Use `draw_any(input_value)` for a flat list as below. Register a view
+process-wide with `inspect_gui`. `meltygui.inspect_gui(None)` restores the default.
 
 ```python
 import meltygui

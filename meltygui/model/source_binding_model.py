@@ -828,13 +828,14 @@ class _Dependencies:
 
 class Bindings(Mapping):
     """A fixed set of keys. Attribute and item assignment share the same write path."""
-    __slots__ = ('_actions', '_dependencies', '_fields', '_host', '_optimizer', '_revisions', '_types')
+    __slots__ = ('_actions', '_dependencies', '_fields', '_host', '_optimizer', '_revisions', '_stack', '_types')
 
     def __init__(self, fields, *, optimizer=Deepest):
         if not all(isinstance(v, (_Literal, _ItemRef, _Member, _Tuple, Expression, _Observed)) for v in fields.values()):
             raise TypeError('Each field must be a Source scalar, tuple or Expression')
         object.__setattr__(self, '_fields', fields.copy())
         object.__setattr__(self, '_optimizer', optimizer)
+        object.__setattr__(self, '_stack', None)
         object.__setattr__(self, '_revisions', {})
         object.__setattr__(self, '_actions', {})
         object.__setattr__(self, '_dependencies', None)
@@ -894,8 +895,12 @@ class Bindings(Mapping):
         field = self._fields[key]
         if not isinstance(field, Expression) or len(field._order) < 2:
             return {}
+        return self._choices(field, self._fields)
+
+    @staticmethod
+    def _choices(field, catalog):
         names = {}
-        for name, item in self._fields.items():
+        for name, item in catalog.items():
             if item in field._depths:
                 names.setdefault(item, name)
             elif isinstance(item, _Observed) and isinstance(item.value, Bindings):
@@ -938,6 +943,8 @@ class Bindings(Mapping):
             self._host.wake(getattr(field, 'owner', None))
 
     def __getattr__(self, name):
+        if name == 'stack' and name not in self._fields and self._stack is not None:
+            return self._stack
         try:
             return self[name]
         except KeyError:

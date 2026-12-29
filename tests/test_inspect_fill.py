@@ -52,7 +52,7 @@ def test_background_follows_the_same_rule_through_its_parent(tmp_path, nested):
 def open_color(host, name):
     """Open the same color control used for other RGB and RGBA entries."""
     cache = host.cache
-    chip = host.field('draw_color', name)
+    chip = host.field('draw_color', host.top_inspection.drawing.target[0][0], name)
     x, y = cache.position(chip)
     w, h = cache.graph.rect(chip)[2:]
     host.click(x + w / 2, y + h / 2)
@@ -220,13 +220,13 @@ def test_style_chip_keeps_its_owner_across_resize_and_return(tmp_path):
         original = inspect(host, 'app', 30, 30).background
         popup = cache.focus.stack[-1].node
         wide = cache.graph.rect(popup)[2]
-        key = cache.uniques[host.field('draw_color', 'background')]
+        key = cache.uniques[host.field('draw_color', 'add_rect_filled', 'background')]
         for width in (wide + 175, wide):
             x, y = cache.position(popup)
             _, _, w, h = cache.graph.rect(popup)
             right_click(host, (x + w - 14, y + h - 12), drag=(width - w, 0))
             host.frame()
-            chip = host.field('draw_color', 'background')
+            chip = host.field('draw_color', 'add_rect_filled', 'background')
             assert cache.uniques[chip] == key
             assert cache.invocations[chip][0] == pytest.approx(original)
             picker = open_color(host, 'background')

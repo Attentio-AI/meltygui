@@ -3,6 +3,7 @@ import meltygui_imgui as imgui
 import pytest
 from editor_host import Host
 from test_gui_context_menu import right_click
+from test_origin_paths import expand
 
 from meltygui import gui
 from meltygui.core.windowing import window_constants as glfw
@@ -76,7 +77,8 @@ def test_inspector_inside_inspector(floating):
         outer = cache.focus.stack[-1]
         assert outer.parent == panel
         assert cache.invocations[outer.node][0].gain == .5
-        field = host.field('draw_float', 'gain')
+        expand(host, 'add_rect_filled', 'lower_right_x')
+        field = host.field('draw_float', 'add_rect_filled', 'lower_right_x', 'gain')
         x, y = cache.position(field)
         right_click(host, (x + 12, y + 9))
         assert len(cache.focus.stack) == 2
@@ -188,8 +190,9 @@ def test_inspect_edge_push(nested, resize):
     try:
         right_click(host, (35, 35))
         outer, = cache.focus.stack
+        expand(host, 'add_rect_filled', 'span')
         if nested:
-            x, y = cache.position(host.field('draw_float', 'gain'))
+            x, y = cache.position(host.field('draw_float', 'add_rect_filled', 'span', 'gain'))
             right_click(host, (x + 12, y + 9))
             assert len(cache.focus.stack) == 2
         host.frame()
@@ -197,7 +200,7 @@ def test_inspect_edge_push(nested, resize):
         popup = stack[-1].node
         x, y = cache.position(popup)
         _, _, w, h = cache.graph.rect(popup)
-        at = (x + w - 24, y + h - 24) if resize else (x + 80, y + 10)
+        at = (x + w - 24, y + h - 24) if resize else (x + w - 45, y + 10)
         host.frame(at)
         host.io.mouse_down[int(resize)] = True
         host.frame(at)
@@ -221,7 +224,7 @@ def test_inspect_edge_push(nested, resize):
         assert cache.executor.runs == runs
         if nested:
             host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
-        x, y = cache.position(host.field('draw_float', 'gain'))
+        x, y = cache.position(host.field('draw_float', 'add_rect_filled', 'span', 'gain'))
         host.frame((x + 12, y + 9), True)
         host.frame((x + 36, y + 9), True)
         host.frame(down=False)
@@ -229,6 +232,73 @@ def test_inspect_edge_push(nested, resize):
         assert cache.invocations[outer.node][0].gain == levels['gain'] > .5
     finally:
         host.io.mouse_down[0] = host.io.mouse_down[1] = False
+        host.close()
+
+
+def test_expression_fold_moves_the_next_edit_and_returns(tmp_path):
+    """Any number of operands or intervening rows is fine. Follow the same edge by key."""
+    from test_derivatives_plan import scene
+    from test_origin_paths import inspect
+
+    from meltygui import Source
+
+    path = tmp_path / 'bars.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+
+        def bar(draw, levels):
+            for row in ('top', 'bottom'):
+                if row == 'bottom':
+                    left = levels['start'] + 1.
+                    x = left + 10.
+                    edge = levels['edge']
+                    draw.add_rect_filled(x, 40., edge, 100., (.2, .4, .7))
+
+        @gui(width=640, height=530)
+        def app(levels):
+            bar(imgui.get_window_draw_list(), levels)
+    """)['app']
+    _ = Source(path).tree
+    levels = {'start': 10., 'edge': 200.}
+    host = Host(app, levels=levels)
+    try:
+        fields = inspect(host, 'app', 40, 60)
+        stack = fields.stack
+        assert list(stack).index('bar') < list(stack).index('app')
+        body = stack['bar']
+        loop = next(body[k] for k in body if body.title(k, False).startswith('for '))
+        guard = next(loop[k] for k in loop if loop.title(k, False).startswith('if '))
+        assert guard['x'] == 21.
+        call = 'add_rect_filled'
+        cache = host.cache
+
+        def edge():
+            return host.field('draw_float', call, 'edge')
+
+        identity = cache.uniques[edge()]
+        start = cache.position(edge())
+        expand(host, call, 'x')
+        expand(host, call, 'x', 'left')
+        moved = cache.position(edge())
+        assert moved[1] > start[1]
+        for here, vacant in ((moved, start), (start, moved)):
+            assert cache.uniques[edge()] == identity and cache.position(edge()) == here
+            for point, owns in ((vacant, False), (here, True)):
+                x, y = point
+                for dx in (0, 24, 0):
+                    host.frame((x + 15 + dx, y + 8), True)
+                    host.frame()
+                    if owns and dx:
+                        assert levels['edge'] > 200.
+                    else:
+                        assert levels['edge'] == pytest.approx(200.)
+                host.frame(down=False)
+                host.frame()
+            if here == moved:
+                x, y = cache.position(host.field('branch', call, 'x'))
+                host.click(x + 4, y + 8)
+                host.frame()
+    finally:
         host.close()
 
 
@@ -434,7 +504,9 @@ def test_default_and_custom_inspector_edit_drawing_scope(tmp_path, floating):
         assert fields.width == 100
         if 'levels["left"]' in fields:
             assert fields.metadata('levels["left"]').usage == 'unused'
-        x, y = cache.position(host.field('draw_float', 'gain'))
+        expand(host, 'bar')
+        expand(host, 'bar', 'parameters')
+        x, y = cache.position(host.field('draw_float', 'bar', 'parameters', 'gain'))
         for delta in (0, 24, 43, 0, 24):
             host.frame((x + 34 + delta, y + 8), True)
             host.frame()
@@ -448,7 +520,7 @@ def test_default_and_custom_inspector_edit_drawing_scope(tmp_path, floating):
         # After a number took the keyboard, the popup can still move by its background.
         left, top = cache.position(popup)
         for dx, down in [(0, True), (28, True), (28, False)]:
-            host.frame((left + 60 + dx, top + 123), down)
+            host.frame((left + 6 + dx, top + 123), down)
         host.frame()
         assert cache.focus.stack and cache.focus.stack[-1].node == popup
         assert cache.position(popup) == (left + 28, top)
@@ -691,7 +763,11 @@ def test_style_effect_drag_keeps_one_popup_and_reverses(tmp_path):
         fields = inspect(host, 'app', 150, 110)
         glass = fields.style['effect 2']
         start = glass.blur
-        x, y = host.cache.position(host.field('draw_float', 'style', 'effect 2', 'blur'))
+        chain = ('app', 'with style', 'effect')
+        expand(host, *chain[:2])
+        expand(host, *chain)
+        expand(host, *chain, 'glass')
+        x, y = host.cache.position(host.field('draw_float', *chain, 'glass', 'blur'))
         for dx in (0, 35, 0):
             host.frame((x + 26 + dx, y + 8), True)
             host.frame()

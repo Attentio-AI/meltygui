@@ -182,7 +182,7 @@ The upper bar stays at 100 throughout.
 
 ### Follow a drawing back to the view
 
-**Layout proposal.** In `theming_lab.py`, right-click the wash behind
+In `theming_lab.py`, right-click the wash behind
 `class SomeEnum` in tile 11. The editor is showing the lab's source.
 The line that drew the wash lives in [`paint`](../meltygui/view/common/editor_view.py#L388).
 
@@ -214,12 +214,12 @@ v dl.add_rect_filled        editor_view.py:388
 > theme                     theming_lab.py
 ```
 
-Use the label to reveal where a value came from. Leave the value
+Open the label to reveal where a calculated value came from. Leave the
 control free for the usual drag or picker. If several arguments read
-the same setting, their labels lead to the same row.
+the same setting, each path edits the same binding.
 
-- Open `paint` to see parameters in signature order and locals in
-  source order. Selecting `x` reveals `x = left + indent * cw` inside
+- Open `paint` to see its active blocks, with parameters in signature order
+  and locals in source order. The label on `x` reveals `x = left + indent * cw` inside
   the active iteration of `for ... in rows.guides(head, tail)`.
   Follow `left` to `left = gutter - ed.scroll_x` above that loop.
   Keep `scroll_x` under `ed`. The `text` left over from a previous loop
@@ -244,9 +244,9 @@ Start with the stack and the call arguments. Give
 [`draw_inspect`](../meltygui/view/common/inspect_view.py) a nested view
 of those same bindings. Let `draw_any` own folding and editing. Size
 the popup from the initially visible rows. On empty space start at the
-selected view. Add jumps from labels as the recorder can identify the
-source statements. When a location is missing, keep the value in its
-known frame.
+selected view. When a location is missing, keep the value in its known
+frame. Try the [two bars](GUI_VIEW_GUIDE.md#right-click-inspection) to
+follow two calculations without leaving the result.
 
 ### Edit a result through a chosen input
 

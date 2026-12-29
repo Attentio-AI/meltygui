@@ -972,6 +972,8 @@ class _Origins:
         self.scopes, self.revisions = {}, {}
         self.extra = {}
         self.outputs = []
+        self.styles = []
+        self.members = {}
         self.located = {}
 
     @staticmethod
@@ -1162,6 +1164,8 @@ class _Origins:
             self.items[identity] = entry
             if type(owner) is type or origin.root.name or origin.name:
                 self.rows[self.item_label(origin)] = entry
+                if origin.root.name:
+                    self.members[entry] = origin.root, origin.keys
         for index in origin.indices:
             if not isinstance(entry, _Tuple):
                 return None
@@ -1296,8 +1300,12 @@ def _recorded(trace):
     views = runtime.active(trace.frame)
     origins = _Origins(views, trace.recording.factories)
     fields, placed = {}, set()
+    locals_by_frame = {}
 
-    def add(owner, name, field):
+    def add(frame, name, field):
+        owner = frame.f_code.co_name if frame is not None else 'input'
+        if frame is not None and field is not None:
+            locals_by_frame.setdefault(frame, {})[name] = field
         if field is None or (owner != 'input' and (owner, name) in placed):
             return
         placed.add((owner, name))
@@ -1324,7 +1332,6 @@ def _recorded(trace):
 
     scope = trace
     while scope is not None:
-        owner = scope.code.co_name
         code, values = scope.code, scope.frame.f_locals
         # In declaration order. The live mapping lists names as they were first read.
         for name in (*code.co_varnames, *code.co_cellvars, *code.co_freevars):
@@ -1335,9 +1342,9 @@ def _recorded(trace):
             if origin is None or not _same(origin.value, value):
                 continue
             if scope is trace:
-                add(owner, name, origins.bind(origin))
+                add(scope.frame, name, origins.bind(origin))
             else:
-                add(owner, name, origins.fields.get(origins.key(origin)))
+                add(scope.frame, name, origins.fields.get(origins.key(origin)))
         if scope is trace:
             if trace.call and trace.recording.site == (trace.code, trace.call[0]):
                 origins.outputs.append((trace.call[1], 'receiver'))
@@ -1352,7 +1359,7 @@ def _recorded(trace):
                     key = field.keys[-1]
                     if key not in fields and names.count(key) == 1:
                         label = key
-                add(owner, label, field)
+                add(scope.frame, label, field)
         scope = scope.caller
     revisions = origins.revisions
     # A parameter that no recorded call supplied went through its own scope and callers.
@@ -1363,12 +1370,12 @@ def _recorded(trace):
                 revisions[sites] = sites.external
             if scope.frame is not trace.frame:
                 for name, field in scope.fields.items():
-                    add(scope.code.co_name, name, field)
+                    add(scope.frame, name, field)
             scope = scope.caller
     shown = set(fields.values())
     for field, label in origins.extra.items():
         if field not in shown:
-            add('input', 'component' if label == '@' else label, field)
+            add(None, 'component' if label == '@' else label, field)
             shown.add(field)
 
     def received(frame):
@@ -1384,17 +1391,21 @@ def _recorded(trace):
                 continue
             field = origins.bind(origin)
             if field is not None:
-                add(trace.code.co_name, name, field)
+                add(trace.frame, name, field)
             elif name in trace.frame.f_locals:
                 observed = origins.fields[origins.key(origin)] = _Observed(trace.frame.f_locals[name])
-                add(trace.code.co_name, name, observed)
+                add(trace.frame, name, observed)
     result = runtime.finish(fields, views, lambda frame: _Scope(frame, views), received)
+    arguments = origins.outputs[1:]  # Before controls and view reads join the drawing arguments.
     dependencies = origins.dependencies(trace)
     if trace.recording.styles or trace.recording.paint:
         from meltygui.model.inspect_style_model import bind_styles
         bind_styles(result, trace, origins, dependencies)
     runtime.annotate(result, dependencies)
     object.__setattr__(result, '_revisions', revisions)
+    if trace.recording.drawing is not None:
+        from meltygui.model.inspect_stack_model import stack
+        stack(result, trace, origins, arguments, locals_by_frame)
     return result
 
 

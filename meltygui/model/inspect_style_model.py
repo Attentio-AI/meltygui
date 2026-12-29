@@ -232,6 +232,7 @@ def bind_styles(result, trace, origins, dependencies):
             continue
         count += 1
         branch = _group(result._fields, 'style' if count == 1 else f'style {count}', entries)
+        origins.styles.append((owner.frame, block, branch))
         pending = [branch]
         while pending:
             group = pending.pop()

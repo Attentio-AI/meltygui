@@ -270,6 +270,7 @@ class _View:
         options = inspect.signature(self.func).parameters
         annotations = None
         context, actions, types = {}, {}, {}
+        self.labels = {}
         for name, value in self.args.items():
             declared = name in options and options[name].kind is not inspect.Parameter.VAR_KEYWORD
             if name in _SERVICES:
@@ -307,6 +308,7 @@ class _View:
             if name in fields and fields[name] is not field:
                 label = f'input.{name}'
             fields[label] = field
+            self.labels[name] = label
             if declared and (name not in FILLED or name in self.overrides):
                 fallback = param.default if param.default is not inspect.Parameter.empty else value
                 if kind != 'caller' or name in self.overrides or self.state._local(name, ABSENT) is not ABSENT:
@@ -379,7 +381,7 @@ def finish(fields, views, scopes, origins=None):
             defaults = _group(target, 'defaults', view.defaults)
             object.__setattr__(defaults, '_host', view.host)
         _group(target, 'context', context)
-        binding = Bindings(target) if index else result
+        view.binding = binding = Bindings(target) if index else result
         object.__setattr__(binding, '_actions', actions)
         object.__setattr__(binding, '_types', types)
         object.__setattr__(binding, '_host', view.host)
@@ -512,27 +514,5 @@ def usage_label(fields, key):
 
 
 def presentation(fields):
-    """Keep the selected inputs together and put long tails of intermediate values behind a branch."""
-    if not isinstance(fields, Bindings) or fields._host is None or len(fields) < 16:
-        return fields
-    direct = fields._dependencies.direct.copy() if fields._dependencies else set()
-    first, main, more = {}, {}, {}
-    for key, field in fields._fields.items():
-        if field in direct:
-            first[key] = field
-            direct.remove(field)  # Leave aliases in the full list.
-        elif key.startswith(('@', 'input.')) and key not in fields._actions:
-            more[key] = field
-        else:
-            main[key] = field
-    if not first and not more:
-        return fields
-    first.update(main)
-    nested = _group(first, 'operands', more)
-    result = Bindings(first)
-    for attr in ('_host', '_revisions', '_types', '_actions', '_dependencies'):
-        value = getattr(fields, attr)
-        object.__setattr__(result, attr, value)
-        if nested is not None:
-            object.__setattr__(nested, attr, value)
-    return result
+    """The popup can also be given plain values or bindings without a recording."""
+    return fields._stack if isinstance(fields, Bindings) and fields._stack is not None else fields

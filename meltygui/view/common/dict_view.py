@@ -51,7 +51,13 @@ from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
 from meltygui.core.rendering.gui_size import FILL_FROM
 from meltygui.core.rendering.keyed import Branch, Keyed, KeyPath, LiveKeys, keyed
-from meltygui.core.styling.relative_style import NO_SIDES, collection_context, perimeter, select
+from meltygui.core.styling.relative_style import (
+    NO_SIDES,
+    collection_context,
+    perimeter,
+    select,
+)
+from meltygui.model.inspect_stack_model import Group
 from meltygui.model.inspect_state_model import _Children, display, usage_label
 from meltygui.model.source_binding_model import Bindings
 from meltygui.view.common.class_view import draw_class, fields
@@ -261,10 +267,11 @@ class Rows:
     def grow(self, value, path, name, parent=None, context=None):
         """The node of the open dict `value` at `path`, with the nodes of the dicts open below it."""
         node = Node(value, path, name, parent, context)
-        if len(path) + 1 < self.expand:
-            # Its dicts are open by default: every one that was not flipped shut.
+        expanded = value.expanded if isinstance(value, Group) else ()
+        all_open = len(path) + 1 < self.expand
+        if all_open or expanded:
             for index, key in enumerate(node.keys):
-                if path + (key,) not in self.flipped:
+                if (all_open or key in expanded) != (path + (key,) in self.flipped):
                     self.open(node, index)
         elif self.flipped:
             depth, missing = len(path) + 1, set()
@@ -289,8 +296,10 @@ class Rows:
             return False
         _, drawn, selection = node.resolve(value, key)
         if branch_keys(value, drawn) is None:
-            node.open.pop(index, None)
-            return True
+            value = node.value.detail(key) if isinstance(node.value, Group) else None
+            if value is None:
+                node.open.pop(index, None)
+                return True
         context = selection[0].body() if selection else None
         child = node.open.get(index)
         if child is not None and child.value is value and child.context is context:
@@ -529,7 +538,10 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
         key = node.keys[index]
         view, drawn, selection = node.resolve(value, key)
         inner = branch_keys(value, drawn)
-        label, name = str(key)[:LABEL], named(node.name, key)
+        group = node.value if isinstance(node.value, Group) else None
+        details = group.detail(key) if group is not None and inner is None else None
+        label = group.title(key, index in node.open) if group is not None else str(key)[:LABEL]
+        name = named(node.name, key)
         if scopes is not None:
             scopes.leave_to(node.depth)
             left, inset, right, _ = scopes.sides
@@ -540,13 +552,21 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
             split = start + column
             wide = max(edge - near - column - BAR - PAD, 1.)
         x = PAD + start
+        if scopes is None and isinstance(input_value, Group):
+            split, wide = column, max(width - column - BAR - PAD, 1.)
         usage = usage_label(node.value, key)
         label_right = split + left - PAD
         if usage:
             label_right -= imgui.core._box_text(usage).x + PAD
-        if inner is not None:
+        if inner is not None or details is not None:
             size = imgui.core._box_text(label, node.depth + 2)
             text_y = (body - size.y) * .5
+            if group is not None:
+                reserve = 122 if details is not None else 88
+                shift = max(0., min(arrow + size.x + 2 * PAD - (label_right - left - x), wide - reserve))
+                split += shift
+                label_right += shift
+                wide -= shift
             wide_key = min(arrow + size.x + PAD, max(label_right - left - x, 1.))
             flipped, _ = branch(index in node.open, label=label, key=name, left=x, top=row_top,
                                 width=wide_key, height=body)
@@ -566,18 +586,29 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
             box(draw_list, near, y - above, edge, stop * line + heights.before(stop) - top)
             if usage:
                 draw_list.add_text(label_right + PAD, y + text_y, status, usage)
-            held = inner.count(value)
-            draw_list.add_text(split + left + PAD, y + text_y, dim, f'{held} item{"s" * (held != 1)}')
-            if scopes is not None and below and at < len(shown):
-                scopes.enter(child)
-            continue
-        # A leaf's key, painted here in view coordinates: the body runs for every scroll.
-        text_y = (body - imgui.core._box_text('', node.depth + 1).y) * .5
-        if usage:
-            draw_list.add_text(label_right + PAD, y + text_y, status, usage)
-        draw_list.push_clip_rect(0., y, label_right, y + body, True)
-        draw_list.add_text(x + left + arrow, y + text_y, ink, label)
-        draw_list.pop_clip_rect()
+            if inner is not None:
+                held = inner.count(value)
+                caption = value.caption if isinstance(value, Group) else ''
+                draw_list.add_text(split + left + PAD, y + text_y, ink if caption else dim,
+                                   caption or f'{held} item{"s" * (held != 1)}')
+                if scopes is not None and below and at < len(shown):
+                    scopes.enter(child)
+                continue
+        else:
+            # A leaf's key, painted here in view coordinates: the body runs for every scroll.
+            text_y = (body - imgui.core._box_text('', node.depth + 1).y) * .5
+            if usage:
+                draw_list.add_text(label_right + PAD, y + text_y, status, usage)
+            draw_list.push_clip_rect(0., y, label_right, y + body, True)
+            draw_list.add_text(x + left + arrow, y + text_y, ink, label)
+            draw_list.pop_clip_rect()
+            if group is not None and not usage and (location := group.location(key)):
+                hint = label_right - imgui.core._box_text(location).x
+                shift = max(0., x + left + arrow + imgui.core._box_text(label).x + 2 * PAD - hint)
+                if shift <= wide - 150:
+                    split += shift
+                    wide -= shift
+                    draw_list.add_text(hint + shift, y + text_y, status, location)
         # (The identity as it always was, with the keys that lead to the value: keyed.py, KeyPath.)
         writable = editable and node._editable(key)
         room, via = wide, None
@@ -591,7 +622,7 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
                 size = imgui.core._box_text('Read only').x + 2 * PAD
                 if wide > 2 * size:
                     room = wide - size
-                    draw_list.add_text(split + room + PAD, y + text_y, dim, 'Read only')
+                    draw_list.add_text(split + left + room + PAD, y + text_y, dim, 'Read only')
             elif len(inputs) > 1 and editable:
                 from meltygui.view.common.choice_view import draw_dropdown
                 selected = getattr(tree, 'through', {}).get(name)
@@ -632,6 +663,8 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
         excess = max(0., imgui.get_item_rect_size().y - tall)
         heights.set(row, excess)
         extra += excess
+        if details is not None and scopes is not None and below and at < len(shown):
+            scopes.enter(child)
         if edited and writable:
             if via is not None:
                 node.value._assign(key, value, via)

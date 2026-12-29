@@ -35,6 +35,15 @@ def popup_fields(host):
     return cache.invocations[cache.focus.stack[-1].node][0]
 
 
+def expand(host, *path):
+    """Follow a folded caller or calculation by its visible key."""
+    node = host.field('branch', *path)
+    if not host.cache.invocations[node][0]:
+        x, y = host.cache.position(node)
+        host.click(x + 5, y + 7)
+        host.frame()
+
+
 def assert_unrelated(fields, *names):
     for name in names:
         if name in fields:
@@ -67,7 +76,7 @@ def test_inspect_collection_colors(row, x):
         assert isinstance(target, tuple) and target[0][0] == 'add_text'
         name = next(k for k in fields if 'col' in fields.metadata(k).affects and fields._editable(k)
                     and isinstance(fields[k], tuple) and len(fields[k]) in (3, 4))
-        chip = host.field('draw_color', name)
+        chip = host.field('draw_color', 'add_text', name)
         assert host.cache.invocations[chip][0] == fields[name]
     finally:
         host.close()
@@ -105,7 +114,7 @@ def test_editor_palette_lookup(monkeypatch):
         assert fields.piece == 'print' and fields.kind == 'builtin'
         key, = [k for k in fields if 'col' in fields.metadata(k).affects and fields[k] == colors['builtin']]
         assert fields._editable(key) and 'col' in fields.metadata('kind').affects
-        chip = host.field('draw_color', key)
+        chip = host.field('draw_color', 'add_text', key)
         assert cache.invocations[chip][0] == colors['builtin']
         host.click(*center(chip))
         host.frame()
@@ -345,7 +354,8 @@ def test_inspect_definition_and_use_share_source(use):
         fields = inspect(host, 'draw_editor', x, y)
         key = next(k for k in fields if fields[k] == (.82, .273, .336) and 'col' in fields.metadata(k).affects)
         assert fields.metadata(key).owner == 'source' and fields._editable(key)
-        assert host.field('draw_color', key)
+        expand(host, 'add_rect_filled', 'col')
+        assert host.field('draw_color', 'add_rect_filled', 'col', key)
         alpha = 'def_symbol_alpha' if use else 'def_block_alpha'
         assert 'col' in fields.metadata(alpha).affects
         old = doc.text
@@ -487,7 +497,8 @@ def test_live_edits_follow_an_occurrence_through_repeated_drags(tmp_path):
     try:
         fields = inspect(host, 'pair', 35., 20.)
         popup = host.cache.focus.stack[-1].node
-        x, y = host.cache.position(host.field('draw_float', 'gain'))
+        expand(host, 'add_rect_filled', 'edge')
+        x, y = host.cache.position(host.field('draw_float', 'add_rect_filled', 'edge', 'gain'))
         for dx in (0, 24, 0):
             host.frame((x + 30 + dx, y + 8), True)
             host.frame()
@@ -1198,6 +1209,7 @@ def app():
         fields = inspect(host, 'app', 15, 17)
         assert fields.visible is True and fields.mode == 'simple' and fields.text == 'Open'
         assert_unrelated(fields, 'unused')
+        expand(host, 'app')
         assert nodes(host.cache, 'draw_bool') and nodes(host.cache, 'draw_str')
         fields.text = "L'été"
         fields.visible = False

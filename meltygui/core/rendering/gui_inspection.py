@@ -9,9 +9,9 @@ from meltygui.core.runtime import dispatch
 from meltygui.core.styling import relative_style as styles
 from meltygui.model.derivatives_model import _callers, _derivatives
 from meltygui.model.inspect_literal_model import inspections
-from meltygui.model.inspect_state_model import annotate, usage_label
+from meltygui.model.inspect_state_model import annotate
 from meltygui.model.origin_model import Recording
-from meltygui.view.common.inspect_view import _expanded, _popup
+from meltygui.view.common.inspect_view import _opening, _popup
 
 
 def _parameters(name):
@@ -81,33 +81,23 @@ class Inspection:
         fields = self.held
         if fields is None:
             self.recording.paint = self.drawing.paint
+            self.recording.drawing = name if self.drawing.ordinal >= 0 else ''
             try:
                 fields = _derivatives(caller)
             finally:
-                self.recording.paint = None
+                self.recording.drawing = self.recording.paint = None
                 self.recording.pause()
             annotate(fields)
-        wide, tall = imgui.get_io().display_size
-        w, h = min(408, wide), min(144, tall)
-        if opening and fields:
-            from meltygui.view.common.dict_view import ARROW, PAD, SPLIT, pitch
-            label = 0.
-            for key in fields:
-                status = usage_label(fields, key)
-                extra = imgui.core._box_text(status).x + 2 * PAD if status else 0.
-                label = max(label, imgui.core._box_text(key).x + extra)
-            w = min(wide, max(w, (label + ARROW + 2 * PAD) / SPLIT))
-            rows = len(fields) + sum(count for _, count in _expanded(fields))
-            h = min(tall, max(h, (rows + 1) * pitch(1)))
-        x, y = self.drawing.point
-        if not self.node:
-            # Immediate roots emit in surface coordinates, including the title bar.
-            x, y = x - self.cache.origin[0], y - self.cache.origin[1]
-        x, y = self.cache._fit(self.node, x, y, w, h)
         before = styles.NOW[0]
-        # Render inspection controls outside the style they are measuring.
+        # Measure and render inspection controls outside the style they are measuring.
         styles.switch(styles.ROOT)
         try:
+            w, h = _opening(fields, *imgui.get_io().display_size) if opening else (0., 0.)
+            x, y = self.drawing.point
+            if not self.node:
+                # Immediate roots emit in surface coordinates, including the title bar.
+                x, y = x - self.cache.origin[0], y - self.cache.origin[1]
+            x, y = self.cache._fit(self.node, x, y, w, h)
             _, _, state = _popup(fields, key=(name, self.drawing.ordinal), popup=opening, return_extras=True,
                                  movable=True, resizable=True,
                                  initial={'left': x, 'top': y, 'width': w, 'height': h})

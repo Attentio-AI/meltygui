@@ -43,7 +43,9 @@ can still lack a writable owner.
 ## From an edit to its owner
 
 The [default inspector](GUI_VIEW_GUIDE.md#right-click-inspection) passes
-`Bindings` to `draw_any`. A custom inspector receives the same mapping.
+a stack of grouped bindings to `draw_any`. A custom inspector receives
+the original mapping. A recorded selection also exposes `fields.stack`
+unless a local already has that name. All paths share the same edits.
 
 1. [`Bindings._assign`](../meltygui/model/source_binding_model.py) checks
    writability and the source revision. Direct edits go to their owner.
@@ -246,7 +248,7 @@ only that input. This requires an explicit handoff of the recording.
 ### Style blocks
 
 Right-click empty space in a view with `with style(effect=effects.glass()):`.
-Drag **blur** under **style** and **effect**. This adds a keyword to that
+Open **with style**, **effect**, then **glass** and drag **blur**. This adds a keyword to that
 glass call. A bare `effects.glass` becomes a call on the first edit.
 Another glass call keeps its own defaults. An argument supplied
 from a live dictionary still edits that entry. A custom inspector can use
@@ -259,10 +261,10 @@ that drawing's own popup and shows the enclosing blocks there.
 ## Runtime state
 
 Inspect shows a view’s resolved parameters, including omitted and unused
-inputs. Open `local` for the view’s own values, `defaults` for shadowed
-signature literals, `callers` for enclosing views, and `context` for
-framework values. Large drawings group additional terms under `operands`
-in the default popup. A custom renderer still receives the flat names.
+inputs. Expand a caller, then `parameters` for its inputs, `local` for the
+view’s own values, `defaults` for shadowed signature literals and `context`
+for framework values. Additional terms appear under `operands`. The original
+mapping keeps `callers` and the flat names.
 A helper can overwrite a parameter. In that case `input.gain` names the
 original argument and `gain` the current calculation.
 
