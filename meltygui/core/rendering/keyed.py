@@ -38,9 +38,9 @@ class KeyPath(str):
     str, which a saved state is found by), with `parts`, the keys from the top that lead to the
     item, as the Python values they are. A view is declared under the text alone
     (RetainedGui's wrapper takes the parts off); who wants the keys reads them before that."""
-    def __new__(cls, text, parts):
+    def __new__(cls, text, parts, selection=None):
         made = str.__new__(cls, text)
-        made.parts = parts
+        made.parts, made.selection = parts, selection
         return made
 
 

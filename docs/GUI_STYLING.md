@@ -282,6 +282,22 @@ preserves the original identity, compatible state and desktop window.
 Further selectors see the replacement. If it calls the original, clear
 the swap around that call to avoid recursion.
 
+A selector can turn a whole branch into one editor. Given a dictionary of
+`Camera` objects, each with two `Point` fields, try either rule.
+
+```python
+with style(inside={Point: style(view=pad)}):
+    draw_any(cameras, expand=3)
+
+with style(inside={(Camera, "position"): style(view=pad)}):
+    draw_any(cameras, expand=3)
+```
+
+The first shows both points as pads. The second leaves the target as
+coordinates. A pad can use `@gui(height=128)` or `@gui(height=None)` to
+wrap its drawing. Return `(changed, point)` for the [usual writeback](GUI_VIEW_GUIDE.md#how-draw_any-picks-an-editor).
+Remove the rule to see the edited coordinates with their previous folds.
+
 ### Which calls match?
 
 `style(inside={(draw_tabs, draw_tab): style(radius=4)})` adds 4 px to tabs
@@ -293,7 +309,7 @@ inside a strip. Import both from `meltygui.rust`. [Trace one tab](GUI_PROTOTYPE.
   `object` matches even a view called without a value.
 - `name=` wins over a string `key=`. Collections supply actual path keys,
   including literal slashes. Replacing a leaf preserves its row and label.
-  A flattened branch may have no renderer of its own.
+  Branches match before flattening, including keys of closed branches.
 - For each property prefer a final name, longer path, more specific
   match, then later row. Shape beats exact type. View and exact type tie.
 - A literal table replaces outer rows. `{}` clears them, retaining changes

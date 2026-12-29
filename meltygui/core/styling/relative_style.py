@@ -51,7 +51,7 @@ from functools import partial
 
 from meltygui.core.rendering import gui_prototype
 from meltygui.core.rendering.gui_prototype import _renderer_name, _window
-from meltygui.core.rendering.keyed import KeyPath, keyed
+from meltygui.core.rendering.keyed import KeyPath
 from meltygui.core.runtime import dispatch
 from meltygui.core.styling import effect as effects, style_table
 from meltygui.core.styling.style_table import EMPTY, Table
@@ -889,7 +889,7 @@ class Context:
         """Pass the resolved style to descendants without reapplying call-specific rules."""
         return self if self.start is None else self.enter(None, self.table)
 
-    def step(self, function, thing, name, value, swaps=True):
+    def step(self, function, thing, name, value):
         """What a call of `function` for a thing (the type of its value, its name) runs under here:
         (the layer its rows give or None, the table inside it, the function run in its place or None).
         The rows that end with it give its style; one of them may give another function to draw
@@ -897,7 +897,7 @@ class Context:
         table = self.table
         applied = {row: rank for rank, row in table.ending(function, thing, name, value)}
         fresh, drawn = list(applied), function
-        while swaps:
+        while fresh:
             view = next((row.style.view for row in reversed(fresh) if row.style.view is not None), None)
             if view is None or view is drawn:
                 break
@@ -1261,36 +1261,12 @@ class Maker:
         return made
 
 
-def led(context, key, passed):
-    """A view is called with a key that carries the keys `key` (a KeyPath's parts): by a
-    collection, for the item of its value that they lead to. The values on the way are things
-    the item is in, each under its key as its name: the context after them."""
-    ran = running()
-    if ran is None:
-        return context
-    call = ran[0].owner.invocations.get(ran[2])
-    if call is None or call[0] is ABSENT:
-        return context
-    value, within = call[0], []
-    try:
-        for part in key:
-            value = keyed(value.__class__).get(value, part)
-            within.append((value, part))
-    except (LookupError, AttributeError, TypeError):
-        return context
-    if value is not passed:
-        return context
-    for value, part in within[:-1]:
-        context = stepped(context, None, value.__class__, part if part.__class__ is str else None, value, False)[0]
-    return context
-
-
-def stepped(context, function, thing, name, value, swaps=True, call=False):
+def stepped(context, function, thing, name, value, call=False):
     """(the context a call for a thing runs under, the function run in its place or None)."""
-    key = context.table.told(function, thing, name, value), swaps, call
+    key = context.table.told(function, thing, name, value), call
     step = context.steps.get(key, MISSING)
     if step is MISSING:
-        found_ = context.step(function, thing, name, value, swaps)
+        found_ = context.step(function, thing, name, value)
         step = None if found_ is None else (weakref.ref(context.enter(found_[0], found_[1], call)), found_[2], found_[:2])
         if found_ is None or found_[0] is None or not callable(found_[0].inside):
             context.steps[key] = step       # (a row whose table is a rule is asked at each call)
@@ -1302,6 +1278,17 @@ def stepped(context, function, thing, name, value, swaps=True, call=False):
         under = context.enter(step[2][0], step[2][1], call)
         context.steps[key] = (weakref.ref(under), step[1], step[2])
     return under, step[1]
+
+
+def collection_context():
+    """A collection without selectors needs no per-item style resolution."""
+    return NOW[0] if NOW[0].table is not EMPTY else None
+
+
+def select(context, view, value, key):
+    """Resolve the virtual call before deciding whether it can be flattened."""
+    name = key if type(key) is str else None
+    return stepped(context, view, value.__class__, name, value, True)
 
 
 class Calls:
@@ -1321,7 +1308,7 @@ class Calls:
 
     def call(self, record, args, kwargs):
         before, function = NOW[0], record.live()
-        context = before
+        selection = None
         if self.kind == 'function':
             thing = name = value = None
         else:
@@ -1340,10 +1327,11 @@ class Calls:
                 elif key.__class__ is KeyPath:
                     parts = key.parts
                     name = parts[-1] if parts and parts[-1].__class__ is str else None
-                    context = led(context, parts, value)
+                    # A plain replacement may forward this key to a different editor.
+                    selection, key.selection = key.selection, None
             thing = object if value is ABSENT else value.__class__
         retained = self.kind == 'view'
-        context, view = stepped(context, function, thing, name, value, True, retained)
+        context, view = selection or stepped(before, function, thing, name, value, retained)
         if context is before and view is None:
             return record.original(*args, **kwargs)
         target = record.original

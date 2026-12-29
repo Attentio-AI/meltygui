@@ -1115,13 +1115,21 @@ def test_draw_any_under_no_table_draws_no_card(typeface):
     assert set(DREW) == {'yard'}
 
 
-def test_a_row_swaps_the_view_a_collection_calls_for_a_value_and_no_more(typeface, leaves):
-    """The collection calls a view for each leaf: a row swaps it as it does any call. A Dog
-    nested in it is rows of the collection, for which it calls nothing: no row swaps that."""
-    settled(typeface, collection({(dict, Dog, Tag): swap(badge), (dict, Dog): swap(card)}))
+def test_a_row_swaps_a_nested_collection_editor_before_flattening(typeface, leaves):
+    """A card can lay out the puppy however it likes. The replaced fields cannot also be rows."""
+    host = settled(typeface, collection({(dict, Dog): swap(card), (card, Dog): BIG}))
+    assert DREW['card rex.name'] == DREW['card pip.name'] == 'card'
+    assert base.SEEN['card pip.name'] == 22
+    assert not (leaf('name', 'rex', 'pip') | leaf('age', 'rex', 'pip')) & DREW.keys()
+    assert {DREW[tag] for tag in leaf('name', 'tom', 'lone') | leaf('age', 'tom', 'lone')} == {'mark'}
+    assert host.step() == []
+
+
+def test_a_row_can_still_swap_only_the_leaves_inside_a_branch(typeface, leaves):
+    """The collection may flatten any intermediate values that keep their default renderer."""
+    settled(typeface, collection({(dict, Dog, Tag): swap(badge)}))
     assert {tag for tag, view in DREW.items() if view == 'badge'} == leaf('name', 'rex', 'pip') | leaf('age', 'rex', 'pip')
     assert {DREW[tag] for tag in leaf('name', 'tom', 'lone') | leaf('age', 'tom', 'lone')} == {'mark'}
-    assert not any(view == 'card' for view in DREW.values())
 
 
 def plainly():

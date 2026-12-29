@@ -175,7 +175,7 @@ where its geometry or pixels are decided.
 | --- | --- |
 | Stock button | Python view call. The binding styles its painted shapes. |
 | Draw-list mark | Enclosing Python call. Native drawing functions have no selector. Use [decoration](GUI_STYLING.md#decoration). |
-| Collection leaf | [`Rows` and `_draw_rows`](../meltygui/view/common/dict_view.py) measure the row and draw its label. [`KeyPath`](../meltygui/core/rendering/keyed.py) selects the value editor with its own hit area. An empty editor leaves the row. |
+| Collection item | [`Node.resolve`](../meltygui/view/common/dict_view.py) advances the style path before flattening. Open branches pass their context down. [`KeyPath`](../meltygui/core/rendering/keyed.py) carries a leaf’s selection into the original call. Tall editors add only their measured excess to the scroll range. |
 | [`gui_module(path)`](../tests/test_gui_module.py) | The wrapper hosts ImGui windows as regions and adapts fonts. Styles reach native paint and spacing. The app’s own coordinate math stays intact. |
 
 ## Frame pacing

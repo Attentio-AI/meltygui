@@ -33,14 +33,14 @@ Cost: what is in view, never the size of the dict.
   that is gone, another dict under an open branch. A dict whose keys were reordered in place with
   the same length shows the old order until it is passed anew.
 
-The keys, nested boxes and child fields share a row height. Size it from the
-open boxes, including the field inside the deepest one. The scroll range and
-hit rectangles then use one pitch independent of which rows are on screen.
+Rows start at the pitch of the deepest open box. Only editors that exceed it
+need a measurement. Keep those offsets for scrolling past a tall editor.
 
 Levers: the sizes below, `expand=` (levels open by default; opening one costs a pass over its values).
-Not here yet: rows of different heights, sets, add / delete / reorder, search, undo of an edit.
+Not here yet: sets, add / delete / reorder, search, undo of an edit.
 """
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
+from itertools import accumulate
 
 import meltygui_imgui as imgui
 
@@ -49,8 +49,9 @@ from meltygui.core.input import mouse_cursor
 from meltygui.core.rendering.core_decoration import no_save_exclude
 from meltygui.core.rendering.gui_any import default_for, is_default_for
 from meltygui.core.rendering.gui_prototype import gui
+from meltygui.core.rendering.gui_size import FILL_FROM
 from meltygui.core.rendering.keyed import Branch, Keyed, KeyPath, LiveKeys, keyed
-from meltygui.core.styling.relative_style import NO_SIDES, perimeter
+from meltygui.core.styling.relative_style import NO_SIDES, collection_context, perimeter, select
 from meltygui.model.inspect_state_model import _Children, display, usage_label
 from meltygui.model.source_binding_model import Bindings
 from meltygui.view.common.class_view import draw_class, fields
@@ -113,18 +114,15 @@ def branch_keys(value, view):
     return None
 
 
-def nests(value, key):
-    return branch_keys(value, default_for(value, key)) is not None
-
-
 class Node(Branch):
     """One open dict: its keys in order, the open dicts among its values (`open`: entry index to Node)
     and the rows it shows (`rows`, its own row excluded). `order` and `starts` are the open entries
     and the row each one stands at, for `entry`. `path` is the keys from the top, `name` the same as
     the prefix of its rows' view identities."""
-    __slots__ = ('deepest', 'depth', 'inherited', 'keys', 'live', 'name', 'open', 'order', 'path', 'rows', 'starts')
+    __slots__ = ('context', 'deepest', 'depth', 'inherited', 'keys', 'live', 'name', 'open', 'order', 'path', 'rows', 'starts')
 
-    def __init__(self, value, path, name, parent):
+    def __init__(self, value, path, name, parent, context):
+        self.context = context
         access = fields(value) if isinstance(value, type) else coded(value) or keyed(value.__class__)
         if access is None:
             raise TypeError(f'draw_collection cannot read a {value.__class__.__name__} by keys: see keyed_as (core/rendering/keyed.py)')
@@ -135,6 +133,12 @@ class Node(Branch):
         replaces = access.replace is not None
         self.inherited = parent._base_item(key) if parent and (replaces or type(value) in (dict, list)) else None
         super().__init__(value, access, parent if replaces or self.inherited is not None else None, key)
+
+    def resolve(self, value, key):
+        view = default_for(value, key)
+        selection = select(self.context, view, value, key) if self.context is not None else None
+        drawn = selection[1] if selection and selection[1] is not None else view
+        return view, drawn, selection
 
     def _base_item(self, key):
         """The same path in the base class, even under a partially edited override."""
@@ -207,25 +211,61 @@ class Node(Branch):
         return (index, inside) if inside < rows else (index + 1 + inside - rows, -1)
 
 
+class Heights:
+    """Sparse additions to the common pitch. Offscreen rows need no call or measurement."""
+
+    def __init__(self):
+        self.extra = {}
+        self.indices, self.sums = [], [0.]
+        self.dirty = False
+
+    def before(self, row):
+        return self.sums[bisect_left(self.indices, row)]
+
+    def first(self, y, line, count):
+        if not self.indices:
+            return max(0, int(y // line) + 1)
+        return bisect_right(range(count), y, key=lambda row: row * line + self.before(row + 1))
+
+    def set(self, row, extra):
+        if extra != self.extra.get(row, 0.):
+            if extra:
+                self.extra[row] = extra
+            else:
+                del self.extra[row]
+            self.dirty = True
+
+    def measure(self):
+        self.indices = sorted(self.extra)
+        self.sums = list(accumulate(map(self.extra.get, self.indices), initial=0.))
+        self.dirty = False
+
+    def shift(self, row, delta):
+        if self.extra and delta:
+            self.extra = {at if at <= row else at + delta: h for at, h in self.extra.items()
+                          if at <= row or at + delta > row}
+            self.measure()
+
+
 class Rows:
     """The rows of one collection: the tree of its open dicts. Made for a dict, a number of levels
     open by default and the paths whose state is flipped; `window` lists rows, `flip` opens and closes."""
 
-    def __init__(self, value, expand, flipped):
+    def __init__(self, value, expand, flipped, context=None):
         self.value, self.expand, self.flipped = value, expand, set(flipped)
-        self.top = self.grow(value, (), '')
+        self.heights = Heights()
+        self.top = self.grow(value, (), '', context=context)
 
     count = property(lambda self: self.top.rows)
 
-    def grow(self, value, path, name, parent=None):
+    def grow(self, value, path, name, parent=None, context=None):
         """The node of the open dict `value` at `path`, with the nodes of the dicts open below it."""
-        node = Node(value, path, name, parent)
+        node = Node(value, path, name, parent, context)
         if len(path) + 1 < self.expand:
             # Its dicts are open by default: every one that was not flipped shut.
             for index, key in enumerate(node.keys):
-                item = node.item(key)
-                if item is not MISSING and nests(item, key) and path + (key,) not in self.flipped:
-                    node.open[index] = self.grow(item, path + (key,), named(name, key), node)
+                if path + (key,) not in self.flipped:
+                    self.open(node, index)
         elif self.flipped:
             depth, missing = len(path) + 1, set()
             for found in self.flipped:
@@ -235,15 +275,29 @@ class Rows:
                 if index is None:
                     missing.add(found)
                     continue
-                key = node.keys[index]
-                item = node.item(key)
-                if item is not MISSING and nests(item, key):
-                    node.open[index] = self.grow(item, found, named(name, key), node)
+                self.open(node, index)
             # Live keys may still be loading. Otherwise forget the obsolete subtrees.
             if missing and not isinstance(node.keys, LiveKeys):
                 self.flipped = {p for p in self.flipped if p[:depth] not in missing}
         node.measure()
         return node
+
+    def open(self, node, index):
+        key = node.keys[index]
+        value = node.item(key)
+        if value is MISSING:
+            return False
+        _, drawn, selection = node.resolve(value, key)
+        if branch_keys(value, drawn) is None:
+            node.open.pop(index, None)
+            return True
+        context = selection[0].body() if selection else None
+        child = node.open.get(index)
+        if child is not None and child.value is value and child.context is context:
+            node.open[index] = self.check(child)
+        else:
+            node.open[index] = self.grow(value, node.path + (key,), named(node.name, key), node, context)
+        return True
 
     def check(self, node):
         """Follow the dicts where they changed under the tree: returns the node to use for `node`."""
@@ -252,20 +306,13 @@ class Rows:
             changed = node.keys.changed()
         else:
             changed = node.access.count(value) != len(node.keys)
-        if changed:
-            return self.grow(value, node.path, node.name, node.parent)
-        for index, child in list(node.open.items()):
-            key = node.keys[index]
-            item = node.item(key)
-            if item is MISSING:
-                return self.grow(value, node.path, node.name, node.parent)
-            if item is child.value:
-                node.open[index] = self.check(child)
-            elif nests(item, key):
-                node.open[index] = self.grow(item, child.path, child.name, node)
-            else:
-                del node.open[index]
-        node.measure()
+        previous = node.rows
+        if changed or not all(self.open(node, index) for index in tuple(node.open)):
+            node = self.grow(value, node.path, node.name, node.parent, node.context)
+        else:
+            node.measure()
+        if node.rows != previous and self.heights.extra:
+            self.heights = Heights()
         return node
 
     def window(self, first, count):
@@ -308,17 +355,17 @@ class Rows:
         if not found:
             return None
         _, node, index = found[0]
+        previous = self.count
         key = node.keys[index]
-        item = node.item(key)
-        if item is MISSING or not nests(item, key):
-            return None
-        path = node.path + (key,)
-        self.flipped ^= {path}
         if index in node.open:
             del node.open[index]
         else:
-            node.open[index] = self.grow(item, path, named(node.name, key), node)
+            self.open(node, index)
+            if index not in node.open:
+                return None
+        self.flipped ^= {node.path + (key,)}
         self.settle(self.top)
+        self.heights.shift(row, self.count - previous)
         return self.flipped
 
     def settle(self, node):
@@ -419,8 +466,10 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
     # Asked on every run: a scroll then runs this view, which declares the rows that came into sight.
     scrolled = event.scrolled()
     rows = tree.rows
-    if rows is None or rows.value is not input_value or rows.expand != expand:
-        rows = tree.rows = Rows(input_value, expand, map(tuple, tree.flipped))
+    context = collection_context()
+    fresh = rows is None or rows.value is not input_value or rows.expand != expand or rows.top.context is not context
+    if fresh:
+        rows = tree.rows = Rows(input_value, expand, map(tuple, tree.flipped), context)
     elif not scrolled or (rows.top.live and any(keys.updated() for keys in rows.top.live)):
         # Live keys can change under a scroll, including while the first reading arrives.
         rows.top = rows.check(rows.top)
@@ -428,29 +477,33 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
     ink = (0.338671284468076, 0.518608859055178, 0.680463712195426, 1.)
     dim = (.270788, .368516, .4581, .45)
     draw_list = imgui.get_window_draw_list()
-    box(draw_list, 0., 0., width, height)
+    box(draw_list, 0.77, 0., width, height)
     split = max(width * SPLIT, NARROW)
     status = dim
     if isinstance(input_value, Bindings) and input_value._dependencies is not None:
         split = max(split, min(width / 2, 2 * NARROW + ARROW))
         status = (.270788, .368516, .4581, .78)
     wide = max(width - split - BAR - PAD, 1.)
-    # Keep branch controls, leaf keys and fields on the same vertical pitch.
+    # The label and branch determine a row's minimum height.
     left, above, _, below_row = NO_SIDES if scopes is None else scopes.sides
     column, edge = split, width
-    start = near = 0.
+    start = near = 0.0
     body = _pitch(rows.top.deepest)
     line = max(1., body + above + below_row)
     tall = body - 2. * GAP
     arrow = ARROW * body / ROW
     changed = False
-    first = max(0, int((top - above - body) // line) + 1)
-    count = max(0, int((top + height - above) // line) + 2 - first)
+    heights = rows.heights
+    # On opening at a saved offset, include the preceding viewport for as-yet unmeasured editors.
+    start_y = top - height if fresh and top > 0 else top
+    first = heights.first(start_y - above - body, line, rows.count)
+    extra = heights.before(first)
+    count = max(0, int((top + height - above - extra) // line) + 2 - first)
     shown = rows.window(first, count)
     items = [node.item(node.keys[index]) for _, node, index in shown]
     if any(item is MISSING for item in items):
         # A key in view is gone: the dict changed outside.
-        rows.top = rows.grow(rows.value, (), '')
+        rows.top = rows.grow(rows.value, (), '', context=context)
         shown = rows.window(first, count)
         items = [node.item(node.keys[index]) for _, node, index in shown]
     save_flips = len(rows.flipped) != len(tree.flipped)
@@ -459,28 +512,32 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
         if scopes is not None:
             scopes.enter(node)
             near, edge = scopes.start, scopes.end
-        box(draw_list, near, row * line - top, edge, (row + 1 + node.rows) * line - top)
+        stop = row + 1 + node.rows
+        box(draw_list, near, row * line + heights.before(row) - top, edge, stop * line + heights.before(stop) - top)
     at = 0
     while at < len(shown):
         (row, node, index), value = shown[at], items[at]
         at += 1
         if value is MISSING:
             continue
+        row_top = row * line + extra
+        y = row_top + above - top
+        if y > height + line:
+            break
         key = node.keys[index]
-        view = default_for(value, key)
-        inner = branch_keys(value, view)
+        view, drawn, selection = node.resolve(value, key)
+        inner = branch_keys(value, drawn)
         label, name = str(key)[:LABEL], named(node.name, key)
-        row_top = row * line
         if scopes is not None:
             scopes.leave_to(node.depth)
             left, inset, right, _ = scopes.sides
-            # Placement adds the current sides. Keep the whole tree on one vertical pitch.
+            # Placement adds the current sides. Keep the label and value aligned.
             row_top += above - inset
             start = scopes.start
             near, edge = start + left, scopes.end - right
             split = start + column
             wide = max(edge - near - column - BAR - PAD, 1.)
-        y, x = row * line + above - top, PAD + start
+        x = PAD + start
         usage = usage_label(node.value, key)
         label_right = split + left - PAD
         if usage:
@@ -502,7 +559,9 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
                 items = [node.item(node.keys[index]) for _, node, index in shown]
             child = node.open.get(index)
             below = child.rows if child is not None else 0
-            box(draw_list, near, y - above, edge, y - above + (1 + below) * line)
+            heights.set(row, 0.)
+            stop = row + 1 + below
+            box(draw_list, near, y - above, edge, stop * line + heights.before(stop) - top)
             if usage:
                 draw_list.add_text(label_right + PAD, y + text_y, status, usage)
             held = inner.count(value)
@@ -562,8 +621,15 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
                         slot.write(kind() if value is None else value)
                     changed = True
                     continue
-        edited, value = view(value, key=KeyPath(name, node.path + (key,)), left=split, top=row_top + GAP, width=room, height=tall,
-                             **({} if writable else LOCKED))
+        definition = getattr(drawn, '__gui_definition__', None)
+        requested = definition[1].get('height', tall) if definition else tall
+        if requested is not None and requested >= FILL_FROM:
+            requested = tall
+        edited, value = view(value, key=KeyPath(name, node.path + (key,), selection), left=split, top=row_top + GAP,
+                             width=room, height=requested, **({} if writable else LOCKED))
+        excess = max(0., imgui.get_item_rect_size().y - tall)
+        heights.set(row, excess)
+        extra += excess
         if edited and writable:
             if via is not None:
                 node.value._assign(key, value, via)
@@ -574,7 +640,11 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
         scopes.leave_to(0)
     if save_flips:
         tree.flipped = sorted(rows.flipped, key=repr)
-    last = max(rows.count - 1, 0) * line
+    if heights.dirty:
+        heights.measure()
+        if rows.top.open:
+            cache.wake_next(cache.current)  # Repaint enclosing boxes drawn before the editor measured itself.
+    last = max(rows.count - 1, 0) * line + heights.sums[-1]
     extent = body + max(0., below_row)
     end(None, name='end', left=0., top=last, width=1., height=extent)
     reach = last + above + extent - height

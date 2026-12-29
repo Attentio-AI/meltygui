@@ -161,7 +161,8 @@ Import from `meltygui.rust`. See [signatures](../meltygui/rust.pyi) and
 4. Keyed objects get `draw_collection`. Other objects get a short read-only `repr` via `draw_value`.
 
 Put `@is_default_for(Meter)` above `@gui` to register a view. Use
-[`view=`](GUI_STYLING.md#replace-a-renderer) for one scope. To show
+[`view=`](GUI_STYLING.md#replace-a-renderer) for one scope, including
+a whole object inside a collection. To show
 `Meter.gain` as a read-only row, register the keys and getter.
 
 ```python

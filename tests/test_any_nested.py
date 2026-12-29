@@ -1,12 +1,136 @@
 """Collections preserve their hierarchy through the public dispatchers."""
+from dataclasses import dataclass
+from typing import NamedTuple
+
+import pytest
 from editor_host import Host
 
-from meltygui import style
+from meltygui import gui, imgui, style
 from meltygui.rust import draw_any, draw_any_nested
 from meltygui.view.common.dict_view import GAP, Tree
 from meltygui.view.common.value_view import LEAD
 
 ROW = 13. + 2 * (LEAD + GAP)
+
+
+class Point(NamedTuple):
+    x: int
+    y: int
+
+
+@dataclass(frozen=True)
+class Camera:
+    position: Point
+    enabled: bool = False
+
+
+@pytest.mark.parametrize('height', [128, None])
+def test_replace_open_branch_move_and_restore(height):
+    """Allow any row spacing. A moved toggle and its vacated spot must edit their current owner."""
+    cameras = {'other': Camera(Point(1, 2)), 'A/B': Camera(Point(1, 2))}
+    original = cameras['other']
+    tree = Tree()
+    tree.flipped = [('other', 'position')]
+
+    @gui(height=height)
+    def pad(input_value: Point, event, width, editable=True):
+        imgui.dummy(width, 128)
+        clicked = editable and event.left_mouse_down()
+        return clicked, Point(input_value.x + int(clicked), input_value.y)
+
+    def app(use):
+        with style(inside={(dict, 'A/B', Point): style(view=pad)} if use else {}):
+            return draw_any(cameras, expand=3, tree=tree, left=0, top=0, width=410, height=350)
+
+    def toggle():
+        node = host.field('draw_bool', 'A/B', 'enabled')
+        x, y = host.cache.graph.origin(node)
+        return x + 9, y + 7
+
+    host = Host(app, use=False)
+    try:
+        old = toggle()
+        host.frame(use=True)
+        host.frame()
+        moved = toggle()
+        assert moved[1] > old[1]
+        host.click(*old)
+        host.frame()
+        assert cameras['A/B'] == Camera(Point(2, 2))
+        host.click(*moved)
+        host.frame()
+        assert cameras['A/B'].enabled
+        host.frame(use=False)
+        host.frame()
+        assert toggle() == old
+        host.click(*moved)
+        host.frame()
+        assert cameras['A/B'] == Camera(Point(2, 2), True)
+        host.click(*old)
+        host.frame()
+        assert cameras['A/B'] == Camera(Point(2, 2)) and cameras['other'] is original
+        assert tree.flipped == [('other', 'position')]
+        runs = host.cache.executor.runs
+        host.frame()
+        assert host.cache.executor.runs == runs
+    finally:
+        host.close()
+
+
+@pytest.mark.parametrize('draw', [draw_any, draw_any_nested])
+@pytest.mark.parametrize('initial', [0., 68.])
+def test_clipped_replacement_and_collapsed_state(draw, initial):
+    """The editor may extend past either edge. A press on the visible part still belongs to it."""
+    tree = Tree()
+    tree.flipped = [('position',)]
+    data = Camera(Point(3, 4))
+
+    @gui(height=164)
+    def pad(input_value: Point, event):
+        pressed = event.left_mouse_down()
+        return pressed, Point(input_value.x, input_value.y + int(pressed))
+
+    def app(input_value, use, offset):
+        with style(inside={(Camera, 'position'): style(view=pad)} if use else {}):
+            return draw(input_value, tree=tree, expand=2, scroll_offset=(0., offset),
+                        left=0, top=0, width=360, height=90)
+
+    host = Host(app, input_value=data, use=True, offset=initial)
+    try:
+        host.frame(offset=68.)
+        host.frame()
+        host.click(220, 60)
+        host.frame()
+        assert host.arguments['input_value'] == Camera(Point(3, 5))
+        host.frame(use=False, offset=0.)
+        host.frame()
+        assert tree.rows.count == 2 and tree.flipped == [('position',)]
+    finally:
+        host.close()
+
+
+def test_an_adapter_can_forward_the_key_to_a_different_editor():
+    """A caller may use any widget for x. Its value receives a fresh selection."""
+    from meltygui.rust import draw_bool
+
+    def checkbox(point, **kwargs):
+        changed, checked = draw_bool(bool(point.x), **kwargs)
+        return changed, Point(int(checked), point.y)
+
+    data = {'point': Point(0, 7)}
+
+    def app():
+        with style(inside={Point: style(view=checkbox)}):
+            return draw_any(data, left=0, top=0, width=400, height=120)
+
+    host = Host(app)
+    try:
+        x, y = host.cache.graph.origin(host.field('draw_bool', 'point'))
+        host.click(x + 8, y + 6)
+        host.frame()
+        assert data['point'] == Point(1, 7)
+    finally:
+        host.close()
 
 
 def test_branch_inset_moves_the_click_and_reverses():
