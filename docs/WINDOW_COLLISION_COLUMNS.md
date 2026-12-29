@@ -143,6 +143,11 @@ custom dividers. Each `layout.move(i, delta)` is relative to the current
 divider. `layout.finish()` saves changed sizes and wakes readers just
 like a release.
 
+On a change to the layout, place enclosing edges before their contents.
+A divider returning to the same view, split and ordered panes recovers
+its position from the press as far as the current limits permit. A new
+divider keeps its starting position. Neither takes over the pointer.
+
 A push can become a pull through a fixed or capped span, and vice versa.
 Limit travel by the least slack to any wall through all such connections.
 On a fixed surface the root stays flush even when the pressed divider

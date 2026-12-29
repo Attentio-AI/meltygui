@@ -311,6 +311,7 @@ class GuiGeometry:
         self.page_scope = None
         self.serial = 1000000
         self.gesture = None
+        self.retired_dividers = {}  # only for the duration of a drag
         self.sequence = 0
         self.last_error = None
         self.offset = (0.,0.)
@@ -383,8 +384,8 @@ class GuiGeometry:
         for node in sorted(self.windows,key=self.depth):
             parent=self.cache.graph.parent(node)
             if not parent:continue
-            old=baseline[node]
             new=self.carry_origin(node)
+            old=baseline.setdefault(node,new)
             for axis in range(2):
                 delta=new[axis]-old[axis]
                 self.translate_window(node,axis,delta)
@@ -486,16 +487,25 @@ class GuiGeometry:
         if owner not in self.frames:return
         current=self.frame_rect(owner)
         desired=self.position(owner)
-        for axis,graph in enumerate(self.axes):
-            delta=desired[axis]-current[axis]
-            if not delta:continue
-            edges={e for child,(serial,_,_) in self.frames.items() if self._frame_owner(child)==owner
+        if current[:2] != desired:
+            self.translate_frame(owner, desired)
+            if owner in self.anchored:
+                self.anchor(owner)
+
+    def translate_frame(self, owner, position):
+        """Move bound frames and splits together, keeping their local offsets."""
+        for axis, graph in enumerate(self.axes):
+            near = self.frames[owner][1][axis][0]
+            shift = position[axis] - graph.position(near)
+            if not shift:
+                continue
+            ids = {e for child, (serial, _, _) in self.frames.items() if self._frame_owner(child) == owner
                    for e in graph.owner_edges(serial)}
-            edges.update(e for layout in self.layouts.values() if self._frame_owner(layout.owner)==owner
-                         for e in graph.owner_edges(layout.serial))
-            graph.set_positions({e:graph.position(e)+delta for e in edges})
-        if owner in self.anchored and current[:2]!=desired:
-            self.anchor(owner)
+            ids.update(e for layout in self.layouts.values() if self._frame_owner(layout.owner) == owner
+                       for e in graph.owner_edges(layout.serial))
+            base = self.gesture['base'][axis] if self.gesture and owner in self.anchored else {}
+            graph.set_positions({e: position[axis] + (base[e] - base[near]) if e in base and near in base
+                                 else graph.position(e) + shift for e in ids})
 
     def projection_delta(self, node):
         live=self.position(node);projected=self.projected_position(node)
@@ -555,19 +565,8 @@ class GuiGeometry:
                     # The caller placed the view anew: let go, `anchor` ties it again at the new gaps.
                     for graph in self.axes:graph.replace_cells(serial,[])
                 if self.native is not None:self.native.loose(node)
-                for axis, (graph, pair) in enumerate(zip(self.axes, pairs)):
-                    near, far = pair
-                    shift = rect[axis]-old[axis]
-                    # Translate the entire connected allocation, including bound
-                    # child frames. Leaving those frames at their old origin
-                    # violates their fixed padding constraints; each subsequent
-                    # capture then mistakes that offset for more content size.
-                    ids = {e for l in self.layouts.values() if self._frame_owner(l.owner)==node
-                           for e in graph.owner_edges(l.serial)}
-                    ids.update(e for child,(owner,_,_) in self.frames.items()
-                               if self._frame_owner(child)==node for e in graph.owner_edges(owner))
-                    if shift:
-                        graph.set_positions({e:graph.position(e)+shift for e in ids}, carry=node in self.anchored)
+                self.translate_frame(node, rect)
+                for axis, (graph, (near, far)) in enumerate(zip(self.axes, pairs)):
                     graph.solve(far, rect[axis]+rect[axis+2], [near])
                 self.frames[node] = (serial,pairs,rect)
                 if self.native is not None:self.native.connect(node)
@@ -744,10 +743,12 @@ class GuiGeometry:
             if not missing and sum(widths)>0:
                 widths = [v*(b-a)/sum(widths) for v in widths]
             edges = [pair[0]]
+            previous = self.retired_dividers.get((self.cache.uniques[owner], axis, key, keys))
             at = a
             for index, width in enumerate(widths[:-1]):
                 at += width
-                edges.append(graph.edge(serial, f'divider:{index}', at))
+                prior = previous and previous[index]
+                edges.append(graph.edge(serial, f'divider:{index}', at, pair[0], prior))
             edges.append(pair[1])
             layout = Layout(self,owner,identity,serial,axis,keys,edges,cross,float(padding),minima,maxima,
                             children=_Tracked(self.changes), _bounds=bounds)
@@ -1422,19 +1423,15 @@ class GuiGeometry:
                                      if a == edge and b in live), None)
                     gesture['targets'][axis] = edge, opposite, owner
             else:
-                for target in gesture['paths'].get(axis, ()):
+                path = gesture['paths'].get(axis, ())
+                for i, target in enumerate(path):
                     if target[0] in live and target[1] in live:
+                        gesture['paths'][axis] = path[i:]
                         gesture['targets'][axis] = target
                         gesture['start'][axis] = gesture['last'][axis]
                         break
                 else:
                     del gesture['targets'][axis]
-            for node in self.windows:
-                if node not in gesture['parents'] or edge not in live:
-                    origin = self.carry_origin(node)
-                    old = list(gesture['parents'].get(node, origin))
-                    old[axis] = origin[axis]
-                    gesture['parents'][node] = tuple(old)
         if not gesture['targets']:
             self.end_gesture()
 
@@ -1455,13 +1452,19 @@ class GuiGeometry:
 
     def end_gesture(self):
         self.settle()
-        for graph in self.axes:
-            graph.end_drag();graph.remove(4)
-        self.gesture=None
-        self.frozen.clear()
+        self.cancel_gesture()
         if self.native:
             self.native.move_policy(False)
-            self.native.release()
+
+    def cancel_gesture(self):
+        for graph in self.axes:
+            graph.end_drag()
+            graph.remove(4)
+        self.gesture = None
+        self.retired_dividers.clear()
+        self.frozen.clear()
+        if self.native and self.native.contact:
+            self.native.contacts(False)
 
     def settle(self):
         """Save changed sizes on release and wake owners that read them."""
@@ -1528,6 +1531,8 @@ class GuiGeometry:
     def remove_layout(self, identity):
         layout=self.layouts.pop(identity,None)
         if layout is None:return
+        if len(layout) > 1 and (self.gesture or self.native and self.native.contact):
+            self.retired_dividers[self.cache.uniques[layout.owner], *identity[1:], layout.keys] = layout.edges[1:-1]
         self.owner_layouts[layout.owner].discard(identity)
         if not self.owner_layouts[layout.owner]:self.owner_layouts.pop(layout.owner)
         dependents = self.axes[layout.axis].remove(layout.serial)

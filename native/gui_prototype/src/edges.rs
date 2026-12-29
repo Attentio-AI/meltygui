@@ -11,12 +11,14 @@ type Cell = (u64, u64, f64, Option<f64>);
 struct Edge {
     owner: u64,
     key: String,
+    near: Option<u64>,
     value: f64,
 }
 #[derive(Clone)]
 struct Gesture {
     token: u64,
     edge: u64,
+    origin: f64,
     travel: f64,
     press: Rc<Positions>,
     start: Rc<Positions>,
@@ -183,7 +185,15 @@ impl EdgeGraph {
     fn mutations(&self) -> u64 {
         self.mutations
     }
-    fn edge(&mut self, owner: u64, key: String, initial: f64) -> PyResult<u64> {
+    #[pyo3(signature=(owner, key, initial, near=None, previous=None))]
+    fn edge(
+        &mut self,
+        owner: u64,
+        key: String,
+        initial: f64,
+        near: Option<u64>,
+        previous: Option<u64>,
+    ) -> PyResult<u64> {
         if !initial.is_finite() {
             return Err(PyValueError::new_err("non-finite initial edge"));
         }
@@ -194,18 +204,27 @@ impl EdgeGraph {
         {
             return Ok(id);
         }
-        self.next += 1;
+        let (id, value) = match (previous, &self.gesture) {
+            (Some(id), Some(g)) if g.press.contains_key(&id) && !self.edges.contains_key(&id) => {
+                (id, g.press[&id])
+            }
+            _ => {
+                self.next += 1;
+                (self.next, initial)
+            }
+        };
         self.version += 1;
         self.mutations += 1;
         self.edges.insert(
-            self.next,
+            id,
             Edge {
                 owner,
                 key,
-                value: initial,
+                near,
+                value,
             },
         );
-        Ok(self.next)
+        Ok(id)
     }
     fn position(&self, id: u64) -> PyResult<f64> {
         self.edges
@@ -222,8 +241,7 @@ impl EdgeGraph {
             .filter_map(|(&id, e)| (e.owner == owner).then_some(id))
             .collect()
     }
-    #[pyo3(signature=(values, *, carry=false))]
-    fn set_positions(&mut self, values: Positions, carry: bool) -> PyResult<Vec<(u64, f64)>> {
+    fn set_positions(&mut self, values: Positions) -> PyResult<Vec<(u64, f64)>> {
         for (&id, &value) in &values {
             self.position(id)?;
             if !value.is_finite() {
@@ -232,23 +250,6 @@ impl EdgeGraph {
         }
         let before = self.snapshot();
         self.mutations += 1;
-        // A caller carrying a fixed view changes the coordinate system of its
-        // dividers. Keep their press positions local to that view.
-        if carry {
-            if let Some(g) = self
-                .gesture
-                .as_mut()
-                .filter(|g| !values.contains_key(&g.edge))
-            {
-                let press = Rc::make_mut(&mut g.press);
-                for (&id, &at) in &values {
-                    if let Some(origin) = press.get_mut(&id) {
-                        *origin += at - before[&id];
-                    }
-                }
-                g.version = 0;
-            }
-        }
         self.restore(&values);
         Ok(self.delta(&before))
     }
@@ -314,13 +315,6 @@ impl EdgeGraph {
             self.edges.remove(&id);
         }
         self.version += 1;
-        if self
-            .gesture
-            .as_ref()
-            .is_some_and(|g| !self.edges.contains_key(&g.edge))
-        {
-            self.gesture = None;
-        }
         dependents
     }
     #[pyo3(signature=(edge, target, walls=Vec::new()))]
@@ -358,12 +352,13 @@ impl EdgeGraph {
         }
         let before = self.snapshot();
         let mut gesture = match self.gesture.take() {
-            Some(g) if g.token == token && g.edge == edge => g,
+            Some(g) if g.token == token => g,
             _ => {
                 let press = Rc::new(before.clone());
                 Gesture {
                     token,
                     edge,
+                    origin: before[&edge],
                     travel: 0.,
                     press: press.clone(),
                     start: press,
@@ -373,30 +368,34 @@ impl EdgeGraph {
                 }
             }
         };
+        if gesture.edge != edge {
+            gesture.edge = edge;
+            gesture.origin = before[&edge];
+            gesture.travel = 0.;
+            gesture.version = 0;
+        }
         if gesture.version != self.version || gesture.walls != walls {
-            // Keep the press positions of surviving edges. A new minimum or
-            // anchor can make those positions impossible. In that case walk
-            // the live layout back towards them with the new constraints.
-            let mut start = before.clone();
-            for (&id, at) in &mut start {
-                if !walls.contains(&id) {
-                    if let Some(original) = gesture.press.get(&id) {
-                        *at = *original;
-                    }
+            // Fit the press into today's constraints from the outside in.
+            // A reattached child must never drag an enclosing edge back with it.
+            let mut held = walls.clone();
+            // Newly introduced dividers already have their starting positions.
+            held.extend(self.edges.iter().filter_map(|(id, e)| {
+                (e.near.is_some() && !gesture.press.contains_key(id)).then_some(id)
+            }));
+            for (&id, &at) in gesture.press.iter() {
+                if let Some(item) = self.edges.get(&id) {
+                    // A divider keeps its offset within a carried pane.
+                    let shift = item
+                        .near
+                        .and_then(|near| {
+                            Some(self.edges.get(&near)?.value - gesture.press.get(&near)?)
+                        })
+                        .unwrap_or(0.);
+                    self.run(id, at + shift, &held)?;
+                    held.insert(id);
                 }
             }
-            self.restore(&start);
-            if !self._satisfied() {
-                self.restore(&before);
-                for (&id, &at) in &start {
-                    if id != edge && self.position(id)? != at {
-                        self.run(id, at, &walls)?;
-                    }
-                }
-                self.run(edge, start[&edge], &walls)?;
-                start = self.snapshot();
-            }
-            gesture.start = Rc::new(start);
+            gesture.start = Rc::new(self.snapshot());
             gesture.version = self.version;
             gesture.walls = walls.clone();
             gesture.paths = [None, None];
@@ -406,7 +405,7 @@ impl EdgeGraph {
         } else {
             displacement
         };
-        let target = gesture.press[&edge] + displacement;
+        let target = gesture.origin + displacement;
         let start = gesture.start.clone();
         gesture.travel = displacement;
         self.gesture = Some(gesture);

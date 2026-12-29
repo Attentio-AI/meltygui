@@ -36,7 +36,7 @@ class NativeCollision:
         pairs,screen,mode,window_id,pending=snapshot
         changed_mode=(self.mode,self.window_id)!=(mode,window_id)
         if changed_mode:
-            self.cancel()
+            geometry.cancel_gesture()
         self.mode,self.window_id=mode,window_id
         geometry.offset=self.origin(tuple(pair[0] for pair in pairs))
         if not self.pairs:
@@ -59,7 +59,7 @@ class NativeCollision:
                     continue
                 shift=pairs[axis][0]-graph.position(near)
                 if shift:
-                    self.cancel()
+                    geometry.cancel_gesture()
                     graph.set_positions({e:p+shift for e,p in graph.values().items()
                                          if e not in self.screen[axis]})
                     graph.end_drag()
@@ -204,13 +204,6 @@ class NativeCollision:
         self.last=pairs
         self.committed=stamp
 
-    def cancel(self):
-        for graph in self.geometry.axes:
-            graph.end_drag();graph.remove(4)
-        self.geometry.gesture=None
-        self.geometry.frozen.clear()
-        if self.contact:self.contacts(False)
-
     def release(self):
         if self.contact:
-            self.cancel()
+            self.geometry.cancel_gesture()
