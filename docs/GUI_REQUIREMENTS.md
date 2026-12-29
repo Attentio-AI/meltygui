@@ -114,9 +114,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 - **2026-12-29** — Let Inspect mirror the [call stack, code and nested
   values](DESIGN.md#follow-a-drawing-back-to-the-view) behind the selection.
-  Keep all the inputs available. This extends the December 27 visibility
-  decision and supersedes using the flat list of binding names as the
-  default layout. Custom inspectors keep the editable mapping.
+  Make the depth of the hierarchy visible. A [relative style rule](DESIGN.md#what-a-rule-sees)
+  can express each parent-child relationship without knowing the absolute
+  depth of the call. Keep all the inputs available. This extends the
+  December 27 visibility decision and supersedes using the flat list of
+  binding names as the default layout. Custom inspectors keep the editable
+  mapping.
 
 - **2026-12-29** — Keep [resize gestures reversible](WINDOW_COLLISION_COLUMNS.md#sticky-reversal)
   when neighboring panes change. Keep the pressed edge and count the
