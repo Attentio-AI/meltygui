@@ -392,8 +392,11 @@ def sidebar(input_value: tuple, directory: Directory):
 
 `sidebar(location)` keeps one `Directory` while navigating. Add
 `key="other"` for an independent one. Melty constructs a zero-argument
-class once per identity. An explicit `None` default disables construction.
-Types requiring arguments can show a constructor form.
+class once per identity. For a plain class, a `None` default disables
+construction. `DictConversion` classes can still be injected with that
+default. Types requiring arguments can show a constructor form.
+[Follow state injection through Inspect](STATE_INJECTION.md) to see
+which objects survive a redraw and where an edit goes.
 
 **Who keeps the value?** Try the same call with `items = ("A", "B")`.
 
