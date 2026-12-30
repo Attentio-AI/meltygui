@@ -8,9 +8,9 @@ about instructions from CPython. Give each question about a value's origin
 one handwritten answer in MeltyGUI. Judge the work by edits that land on
 the right owner and rules we can delete. Leave performance tuning for later.
 
-The [next proposal](INSPECT_PROVENANCE.md) tackles ownership through
-calls, temporary containers and composed iterators. It includes measured
-cases where the current recorder edits the wrong destination.
+[Following an edit](INSPECT_PROVENANCE.md) covers ownership through calls,
+temporary containers and iterators. It includes a runnable diagnostic
+for the cases that previously changed the wrong destination.
 
 ## The first edit to protect
 
@@ -59,8 +59,11 @@ python3.13 tools/inspection/instructions.py /path/to/Python-3.13.12
 The default checks for drift. Pass `--write` to regenerate and review
 [_stack12.py](../meltygui/model/_stack12.py) or
 [_stack13.py](../meltygui/model/_stack13.py). Use `--audit` in a matching
-MeltyGUI environment to list instructions without a rule. A normal wheel
-contains both tables. Generation never runs when installing or drawing.
+MeltyGUI environment to compare the real recorder with CPython on distinct
+and aliased inputs and list instructions without a rule. Use `--suggest COPY`
+or `--suggest MATCH_SEQUENCE` to see which operands transfer and which
+need more evidence. A normal wheel contains both tables. Generation never
+runs when installing or drawing.
 
 For a new release update `RELEASES` and inspect the differences.
 Add an operation to `OPAQUE` only when an unknown result and its possible
@@ -76,10 +79,14 @@ each interpreter's `dis.opmap`, excluding instrumented and pseudo opcodes.
 Unclassified entries include reserved slots and operations such as
 generator suspension. These counts describe instructions only.
 
-| CPython | Origin handlers | Generated stack effects | Unclassified |
+| CPython | Handled operations | Generic stack effects | Unclassified |
 | --- | ---: | ---: | ---: |
-| 3.12.3 | 42 | 32 | 37 |
-| 3.13.12 | 48 | 33 | 38 |
+| 3.12.3 | 53 | 23 | 35 |
+| 3.13.12 | 59 | 23 | 37 |
+
+Handled operations include 13 generated transfers on 3.12 and 16 on
+3.13. Some handlers use generated counts as well. Each opcode appears
+in only one column.
 
 - A two-row `for key, gain in levels.items()` loop followed by a return
   skipped `END_FOR` on both interpreters. The instruction itself pops two
@@ -90,9 +97,14 @@ generator suspension. These counts describe instructions only.
   conditions and formatted strings without repeating the conversion.
 - A shared input/output prefix stays in place. For example, `GET_LEN`
   keeps the object and pushes a new result. For a variable count such as
-  `UNPACK_EX`, the generated table gives the fixed side. At decode time
+  `MAKE_FUNCTION` on 3.12, the generated table gives the fixed side. At decode time
   [dis.stack_effect](https://docs.python.org/3.13/library/dis.html#dis.stack_effect)
   determines the other side from the actual argument.
+
+- [Shared transfers](../meltygui/model/instruction_model.py) move labels
+  through copies, swaps, packing and unpacking. A starred target receives
+  a list. Its neighbors retain their original positions even when all
+  the labels refer to the same object.
 
 ## One instruction, one offset
 

@@ -246,11 +246,13 @@ class Inspection:
 
     def run(self, draw, *args, **kwargs):
         cache = self.cache
-        picking = self.drawing.target is None
+        picking = self.recording.picking = self.drawing.target is None
         if picking:
             view = cache.records[self.node][2] if self.node else draw.__gui_definition__[0]
             self.pins.clear()
             self.recording.view = dispatch.code(view)
+            self.recording.site = None
+            self.recording.arm((self.recording.view,))
             self.exits = 0
         elif self.sites:
             try:

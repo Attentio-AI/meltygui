@@ -1061,8 +1061,12 @@ class Bindings(Mapping):
     def assign(self, key, target, *, through):
         """Fit a result using only the named input, as in the collection's input selector."""
         field = self._fields[key]
-        if not isinstance(field, Expression) and self._fields.get(through) is field:
+        selected = self._fields.get(through)
+        if not isinstance(field, Expression) and selected is field:
             self._assign(key, target)
+        elif isinstance(field, Expression) and id(selected) in field._depths:
+            # The selector shows one label per slot. A caller can use any alias of that slot.
+            self._assign(key, target, selected)
         else:
             self._assign(key, target, self._inputs(key)[through])
 

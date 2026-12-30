@@ -9,10 +9,11 @@ import math
 import operator
 import sys
 from _collections import _tuplegetter
+from collections import deque
 from copy import copy
 from dis import Bytecode, opmap, stack_effect
 from functools import lru_cache
-from inspect import getattr_static
+from inspect import CO_GENERATOR, getattr_static
 from operator import itemgetter
 from threading import get_ident
 from types import (
@@ -39,12 +40,9 @@ from meltygui.model.source_binding_model import (
     _Located,
 )
 
-if sys.version_info[:2] == (3, 13):
-    from meltygui.model._stack13 import EFFECTS, STORES
-elif sys.version_info[:2] == (3, 12):
-    from meltygui.model._stack12 import EFFECTS, STORES
-else:
-    EFFECTS, STORES = {}, {}
+from meltygui.model.instruction_model import (
+    EFFECTS, LOADS, PACK, SHUFFLE, STORES, UNPACK, WRITES, local_access, shuffle, unpack,
+)
 MISSING = object()
 _NUMBER = (int, float)
 _BINARY = {'+': operator.add, '-': operator.sub, '*': operator.mul, '/': operator.truediv, '**': operator.pow}
@@ -57,10 +55,10 @@ MATH = {
 
 class Origin:
     """`value` is what this run computed. `name` is the first local that held it."""
-    __slots__ = ('links', 'name', 'value')
+    __slots__ = ('links', 'name', 'row', 'value')
 
     def __init__(self, value):
-        self.value, self.name = value, None
+        self.value, self.name, self.row = value, None, ()
         self.links = ()  # Non-arithmetic dependencies, including guards and lookup keys.
 
 
@@ -242,7 +240,7 @@ class Trace:
     """One running frame: its shadow operand stack and the origin of each local."""
     __slots__ = ('call', 'caller', 'code', 'conditions', 'direct', 'done', 'entry', 'frame', 'fresh', 'function', 'globals',
                  'guards', 'handlers', 'kw', 'labels', 'lines', 'loop', 'names', 'pending', 'reads', 'recording', 'result',
-                 'stack', 'table', 'values', 'version')
+                 'stack', 'table', 'values', 'version', 'producer', 'sort')
 
     def __init__(self, recording, frame, code):
         self.recording, self.frame, self.code = recording, frame, code
@@ -251,7 +249,7 @@ class Trace:
         self.version = literals.layout(code)
         self.table, self.handlers = _table(self.version.base if self.version else code)
         self.globals = frame.f_globals
-        self.loop = None
+        self.loop = self.producer = self.sort = None
         self.lines = {}
         self.stack, self.names, self.labels = [], {}, {}
         self.conditions, self.guards = {}, []
@@ -259,6 +257,15 @@ class Trace:
         self.entry = {}
         self.call, self.kw, self.pending = None, (), []
         self.result, self.done, self.caller, self.direct = None, False, None, False
+
+    def release(self):
+        # A completed segment retains the calculation and source sites only.
+        self.frame = self.caller = self.call = self.loop = self.reads = self.values = None
+        self.producer = self.sort = None
+        self.names.clear()
+        self.stack.clear()
+        self.pending.clear()
+        self.fresh.clear()
 
     def note_read(self, item, key):
         """Keep each accessed slot even when a loop reuses its local name."""
@@ -331,9 +338,10 @@ def _folded(t, inst, value, indices=()):
 
 
 def _load_const(self, t, inst):
-    value, p = inst.argval, inst.positions
-    if t.version:
-        value = t.code.co_consts[t.version.slots.get(inst.offset, inst.arg)]
+    # Equal code in two files may share the instruction plan, never the actual constants.
+    p = inst.positions
+    slot = t.version.slots.get(inst.offset, inst.arg) if t.version else inst.arg
+    value = t.code.co_consts[slot]
     if (type(value) in _SCALARS and p.lineno is not None and p.col_offset is not None
             and (p.lineno == p.end_lineno or type(value) is str)):
         t.stack.append(Site(t.code, p, value, (), t, inst.offset))
@@ -347,18 +355,6 @@ def _load_const(self, t, inst):
 
 def _load_fast(self, t, inst):
     t.stack.append(self.load(t, inst.argval))
-
-
-def local_access(inst):
-    """Names written and then read at one physical instruction offset."""
-    if inst.opname in STORES:
-        split = STORES[inst.opname]
-        return inst.argval[:split], inst.argval[split:]
-    if inst.opname in ('LOAD_FAST', 'LOAD_FAST_CHECK', 'LOAD_DEREF', 'LOAD_NAME'):
-        return (), (inst.argval,)
-    if inst.opname in ('STORE_FAST', 'STORE_DEREF', 'STORE_NAME'):
-        return (inst.argval,), ()
-    return (), ()
 
 
 def _pair(self, t, inst):
@@ -420,7 +416,7 @@ def _attribute(obj, name):
             held = value.__get__(obj)
         except (AttributeError, TypeError):
             return MISSING
-        return held if type(held) in _VALUES or _namedtuple(type(held)) else MISSING
+        return held if type(held) in (*_VALUES, list, dict, LiveDict) or _namedtuple(type(held)) else MISSING
     if type(value) is type:
         return value if kind in (type, ModuleType) else MISSING
     if value is MISSING or type(value) in (*_VALUES, FunctionType, BuiltinFunctionType):
@@ -435,7 +431,15 @@ def _load_attr(self, t, inst):
     if isinstance(base, Vector) and inst.argval in ('r', 'g', 'b', 'a'):
         t.stack.append(base.parts['rgba'.index(inst.argval)])
         return
-    if inst.argval in ('get', 'items', 'keys') and (
+    if (type(base) is _List or isinstance(base, Live) and type(base.value) is list) and inst.argval in (
+            'append', 'extend', 'reverse', 'copy', 'pop', 'clear', 'sort', 'insert', 'remove'):
+        if inst.arg & 1:
+            t.stack.append(None)
+        method = Live(getattr(list, inst.argval))
+        method.bound = base
+        t.stack.append(method)
+        return
+    if inst.argval in ('get', 'items', 'keys', 'values', 'copy') and (
             type(base) is Map or isinstance(base, Live) and type(base.value) in (dict, LiveDict)):
         method = Live(getattr(dict, inst.argval))
         method.root = base
@@ -457,6 +461,15 @@ def _load_attr(self, t, inst):
         t.stack.append(origin if origin is not None else _Opaque(base))
         return
     found = _attribute(base.value, inst.argval) if isinstance(base, Live) and base.value is not MISSING else MISSING
+    if found is MISSING and isinstance(base, Live) and type(type(base.value)) is type:
+        descriptor = getattr_static(type(base.value), inst.argval, None)
+        if (type(descriptor) is property and type(descriptor.fget) is FunctionType
+                and type(base.value).__getattribute__ is object.__getattribute__):
+            # Receive the real getter's return. Never call it during discovery.
+            if inst.arg & 1:
+                t.stack.append(None)
+            _invoke(self, t, inst, Live(descriptor.fget), [base], {})
+            return
     origin = None if found is MISSING else Live(found)
     if type(base) is _Record:
         origin = base.field(inst.argval)
@@ -489,9 +502,6 @@ def _load_attr(self, t, inst):
             origin.route = (*base.route, (base.value, field, owner), (owner, inst.argval, found))
             if type(owner) is type:
                 origin.namespace = t.frame.f_globals
-    elif inst.argval == 'append' and isinstance(base, Live) and type(base.value) is list:
-        origin = Live(list.append)
-        origin.bound = base
     if origin is None:
         # Attribute access requires the receiver even when the descriptor is opaque.
         origin = _Opaque()
@@ -537,8 +547,38 @@ def _negative(self, t, inst):
         t.stack.append(Calc('neg', (a,), (t.labels.get(id(a)),), -a.value))
 
 
-def _build_tuple(self, t, inst):
-    t.stack.append(Pack(t.take(inst.arg), True))
+def _pack(self, t, inst):
+    parts = t.take(inst.arg)
+    t.stack.append(_List(parts) if PACK[inst.opname] is list else Pack(parts, True))
+
+
+def _slice(self, t, inst):
+    bounds = t.take(2 if inst.opname == 'BINARY_SLICE' else inst.arg)
+    valid = all(b is not None and (b.value is None or type(b.value) is int) for b in bounds)
+    key = slice(*(b.value for b in bounds)) if valid else MISSING
+    if inst.opname == 'BUILD_SLICE':
+        t.stack.append(Live(key))
+    else:
+        t.stack.append(self.entry(t.pop(), key))
+
+
+def _extend(self, t, inst):
+    arg = t.pop()
+    target = t.stack[-inst.arg] if len(t.stack) >= inst.arg else None
+    if type(target) is _List:
+        if inst.opname == 'LIST_APPEND':
+            target.parts.append(arg)
+        else:
+            rows = _rows(self, arg)
+            if rows is None:
+                t.stack[-inst.arg] = _Opaque(target, arg)
+            else:
+                t.pending.append(('extend', target, rows))
+
+
+def _to_tuple(self, t, inst):
+    items = t.pop()
+    t.stack.append(Pack(tuple(items.parts), True) if type(items) is _List else _Opaque(items))
 
 
 def _constant_key(origin):
@@ -573,8 +613,11 @@ def _map_add(self, t, inst):
 
 def _starred(self, t, inst):
     last = t.pop()
-    t.pop()
-    t.stack.append(_Tail((last,), False))
+    prefix = t.pop()
+    if type(prefix) is _List:
+        t.stack.append(Pack((*prefix.parts, last), True))
+    else:
+        t.stack.append(_Tail((last,), False))
 
 
 def _merge(self, t, inst):
@@ -590,11 +633,11 @@ def _merge(self, t, inst):
 
 def _call_ex(self, t, inst):
     kw = t.pop() if inst.arg & 1 else Map({})
-    args, callee = t.pop(), t.pop()
-    t.pop()
-    if isinstance(args, Live) and type(args.value) is tuple:
-        args = Pack([self.entry(args, i) for i in range(len(args.value))], False)
-    if type(args) is Pack and type(kw) is Map:
+    args, b, a = t.pop(), t.pop(), t.pop()
+    callee = b if b is not None else a
+    if not isinstance(args, Pack) and (cursor := _rows(self, args)) is not None:
+        args = Pack(tuple(cursor), False)
+    if isinstance(args, Pack) and type(args) is not _Tail and type(kw) is Map:
         _invoke(self, t, inst, callee, args.parts, kw.parts)
     else:
         t.stack.append(_Opaque(callee, args, kw))
@@ -607,6 +650,8 @@ def _subscript(self, t, inst):
 
 
 def _indexed(self, base, index, default=MISSING):
+    if index is not None and type(index.value) is slice:
+        return self.entry(base, index.value)
     key = _constant_key(index)
     if key is MISSING:
         return None
@@ -655,6 +700,11 @@ def stores(code):
 def _store_subscript(self, t, inst):
     index, base, value = t.pop(), t.pop(), t.pop()
     key = _constant_key(index)
+    if type(base) is _List:
+        if index is not None and type(index.value) is slice:
+            key = index.value
+        t.pending.append(('write', base, key, value))
+        return
     if type(value) in (Calc, Pack) or self.site is not None:
         slot = stores(t.code).get(t.table[inst.offset][2])
         if slot and (type(base) is Map or isinstance(base, Live) and type(base.value) is dict):
@@ -662,31 +712,41 @@ def _store_subscript(self, t, inst):
         elif type(value) in (Calc, Pack) and key is not MISSING and isinstance(base, Live) and type(base.value) in (dict, list):
             t.pending.append(('item', base.value, key, value))
     if type(base) is Map:
-        if key is MISSING:
-            base.parts.clear()
+        t.pending.append(('write', base, key, value))
+    elif isinstance(base, Live) and type(base.value) in (list, dict) and key is not MISSING:
+        t.pending.append(('slot', base.value, key, value))
+
+
+def _store_slice(self, t, inst):
+    stop, start, base, value = t.pop(), t.pop(), t.pop(), t.pop()
+    if type(base) is _List:
+        if all(x is not None and (type(x.value) is int or x.value is None) for x in (start, stop)):
+            t.pending.append(('write', base, slice(start.value, stop.value), value))
         else:
-            base.parts[key] = value
+            t.pending.append(('write', base, MISSING, None))
+
+
+def _delete_item(self, t, inst):
+    index, base = t.pop(), t.pop()
+    if type(base) in (Map, _List):
+        key = index.value if index is not None and type(index.value) is slice else _constant_key(index)
+        t.pending.append(('delete', base, key))
 
 
 def _unpack(self, t, inst):
     base = t.pop()
-    for i in reversed(range(inst.arg)):
-        part = self.entry(base, i)
-        t.stack.append(part if part is not None else _Opaque(base))
+    if isinstance(base, (_View, _Stream)) or isinstance(base, Live) and type(base.value) is dict:
+        t.pending.append(('unpack', _rows(self, base), inst))
+    else:
+        for i in unpack(inst):
+            part = self.entry(base, i)
+            if type(i) is slice and type(part) is Pack:
+                part = _List(part.parts)
+            t.stack.append(part if part is not None else _Opaque(base))
 
 
-def _copy(self, t, inst):
-    stack = t.stack
-    if len(stack) < inst.arg:
-        stack[:0] = [None] * (inst.arg - len(stack))
-    stack.append(stack[-inst.arg])
-
-
-def _swap(self, t, inst):
-    stack = t.stack
-    if len(stack) < inst.arg:
-        stack[:0] = [None] * (inst.arg - len(stack))
-    stack[-1], stack[-inst.arg] = stack[-inst.arg], stack[-1]
+def _shuffle(self, t, inst):
+    shuffle(t.stack, inst)
 
 
 def _kw_names(self, t, inst):
@@ -701,6 +761,8 @@ def _arguments(t, inst):
         kw, t.kw = t.kw, ()
     args = t.take(inst.arg)
     b, a = t.pop(), t.pop()
+    if type(a) is _Nested and b is not None:
+        return a, [b], {}
     callee = b if b is not None else a
     split = len(args) - len(kw)
     return callee, args[:split], dict(zip(kw, args[split:]))
@@ -712,14 +774,32 @@ def _call(self, t, inst):
 
 def _invoke(self, t, inst, callee, args, kw):
     t.call = inst.offset, callee, args, kw
-    if (isinstance(callee, Live) and callee.value is list.append and callee.bound is not None
+    if (isinstance(callee, Live) and callee.value is list.append and isinstance(callee.bound, Live)
             and len(args) == 1 and type(args[0]) in (Calc, Pack)):
         t.pending.append(('item', callee.bound.value, -1, args[0]))
-    source = _iterable(callee, args, kw)
+    function = callee.value if isinstance(callee, Live) else None
+    if (type(callee) is _Nested and callee.code.co_flags & CO_GENERATOR
+            or type(function) is FunctionType and function.__code__.co_flags & CO_GENERATOR):
+        code = callee.code if type(callee) is _Nested else dispatch.code(function)
+        self.helper(code)
+        t.stack.append(_Producer(code, function, args, kw))
+        return
+    if function is list.copy and callee.bound is not None:
+        t.stack.append(_List(_rows(self, callee.bound)))
+        return
+    if isinstance(callee, Live) and type(callee.bound) is _List:
+        if function is list.sort:
+            source = _iterable(self, t, sorted, callee, [callee.bound], kw)
+            t.pending.append(('sorted', callee.bound))
+            t.stack.append(source)
+        else:
+            t.pending.append(('mutate', function, callee.bound, args))
+            t.stack.append(_Opaque(*args))
+        return
+    source = _iterable(self, t, function, callee, args, kw)
     if source is not None:
         t.stack.append(source)
         return
-    function = callee.value if isinstance(callee, Live) else None
     if function is dict.get and callee.root is not None and not kw and len(args) in (1, 2):
         found = _indexed(self, callee.root, args[0], args[1] if len(args) == 2 else Live(None))
         if found is not None:
@@ -806,103 +886,270 @@ def _condition(self, t, inst):
         t.conditions[inst.offset] = choices
 
 
-def _iterable(callee, args, kw):
-    """Origins shared by the full recording and the picker. Never invoke a factory."""
-    function = callee.value if isinstance(callee, Live) else None
-    if ((function is dict.items or function is dict.keys) and not (args or kw)
-            and callee.root is not None and type(callee.root.value) is dict):
-        return _Items(callee.root, function is dict.items)
-    if len(args) == 1 and (function is iter or function is list or function is tuple or function is reversed):
-        source = args[0]
-        if type(source) in (_Items, _Columns):
-            return source
-        if isinstance(source, Live) and type(source.value) is dict:
-            return _Items(source, False)
-    if function is zip:
-        return _Columns(args, _range_column(args))
-    if function is enumerate and args:
-        start = args[1] if len(args) > 1 else kw.get('start', MISSING)
-        first = 0 if start is MISSING else getattr(start, 'value', None)
-        return _Columns((None, args[0]), (0, first, 1) if type(first) is int else None)
+class _List(Pack):
+    """Slots in a temporary list point to the reads that filled them."""
+    __slots__ = ()
+
+    def __init__(self, parts=()):
+        Origin.__init__(self, MISSING)
+        self.parts, self.fresh = list(parts), False
 
 
-def _range_column(columns):
-    """A range in zip supplies a row number just like the counter in enumerate."""
-    for index, column in enumerate(columns):
-        if isinstance(column, Live) and type(column.value) is range:
-            return index, column.value.start, column.value.step
-        if type(column) is _Opaque and column.possible:
-            function, *args = column.possible
-            if isinstance(function, Live) and function.value is range and args:
-                start = 0 if len(args) == 1 else getattr(args[0], 'value', None)
-                step = 1 if len(args) < 3 else getattr(args[2], 'value', None)
-                if type(start) is int and type(step) is int and step:
-                    return index, start, step
+class _Deferred(Origin):
+    """An already recorded row. Expand its arithmetic only on a component read."""
+    __slots__ = ()
 
+class _View(Origin):
+    """Reusable view of a dictionary. Snapshot individual reads only when pulled."""
+    __slots__ = ('mapping', 'method')
 
-class _Items(Origin):
-    """A plain dictionary exposes exactly the same slots through items() and indexing."""
-    __slots__ = ('mapping', 'pairs')
-
-    def __init__(self, mapping, pairs):
+    def __init__(self, mapping, method):
         super().__init__(MISSING)
-        self.mapping, self.pairs, self.links = mapping, pairs, (mapping,)
+        self.mapping, self.method, self.links = mapping, method, (mapping,)
 
     def entry(self, recorder, key):
-        if Identities.is_key(key):
-            return Pack((Live(key), recorder.entry(self.mapping, key)), False) if self.pairs else Live(key)
+        label = Live(key)
+        label.row = (key,)
+        if self.method is dict.keys:
+            return label
+        stored = self.mapping.value
+        if self.method is dict.values and type(stored) is dict:
+            row = stored[key]
+            saved = recorder.objects.get(id(row))
+            if saved and type(saved[1]) is tuple and saved[2]:
+                value = _Deferred(row)
+                value.row = label.row
+                return value
+        value = recorder.entry(self.mapping, key)
+        if self.method is dict.items:
+            return Pack((label, value), False)
+        if value is not None:
+            value = copy(value)
+            value.row = label.row
+        return value
 
 
-class _Columns(Origin):
-    """Parallel iterables contribute independent origins. Never run a user iterator."""
-    __slots__ = ('counter', 'sources')
+class _Stream(Origin):
+    """An iterator over labels. All aliases advance the same cursor."""
+    __slots__ = ('cursor',)
 
-    def __init__(self, sources, counter):
+    def __init__(self, cursor, links):
         super().__init__(MISSING)
-        self.sources = self.links = tuple(sources)
-        self.counter = counter
+        self.cursor, self.links = cursor, links
 
 
-_DICT_ITEMS = type({}.items())
-_DICT_KEYS = type({}.keys())
-
-
-def _entry_keys(source, path=()):
-    """Paths to dictionary keys in one result, including a view saved in a local."""
-    if type(source) is _Columns:
-        for i, column in enumerate(source.sources):
-            yield from _entry_keys(column, (*path, i))
-    elif type(source) is _Items:
-        yield (*path, 0) if source.pairs else path
-    elif isinstance(source, Live):
-        if type(source.value) is _DICT_ITEMS:
-            yield (*path, 0)
-        elif type(source.value) in (dict, _DICT_KEYS):
-            yield path
-
-
-class _Iteration(Origin):
-    """Track the index of a plain sequence without advancing the user's iterator."""
-
-    __slots__ = ('index', 'offset', 'source')
-
-    def __init__(self, source, offset):
+class _Nested(Origin):
+    def __init__(self, code):
         super().__init__(MISSING)
-        self.source, self.index, self.offset = source, 0, offset
-        self.links = (source,)
+        self.code = code
 
-    def entry(self, recorder, index):
-        source = self.source
-        if source is None or type(source.value) not in (tuple, list):
+
+def _function(self, t, inst):
+    code = t.pop()
+    if inst.opname == 'SET_FUNCTION_ATTRIBUTE':
+        t.pop()
+        t.stack.append(code)
+        return
+    t.take(_effect(inst)[0] - 1)
+    if code is not None and type(code.value) is CodeType:
+        t.stack.append(_Nested(code.value))
+    else:
+        t.stack.append(_Opaque(code))
+
+
+class _Producer(_Stream):
+    """A yield appends one label. Only the real program resumes the generator."""
+    def __init__(self, code, function, args, kw):
+        self.queue = deque()
+        super().__init__(self, args)
+        self.code, self.function, self.kw = code, function, kw
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if not self.queue:
+            raise StopIteration
+        return self.queue.popleft()
+
+
+def _yield(self, t, inst):
+    if t.producer is not None:
+        t.producer.queue.append(t.pop())
+    t.stack.append(None)
+
+
+def _producers(source):
+    if type(source) is _Producer:
+        yield source
+    elif isinstance(source, _Stream):
+        for arg in source.links:
+            yield from _producers(arg)
+
+
+def _rows(recorder, source, reverse=False):
+    """Only advance private cursors and read exact builtin containers."""
+    if isinstance(source, _Stream):
+        return None if reverse else source.cursor
+    if isinstance(source, Pack):
+        return reversed(source.parts) if reverse else iter(source.parts)
+    if type(source) is Map or isinstance(source, Live) and type(source.value) is dict:
+        source = _View(source, dict.keys)
+    if type(source) is _View:
+        owner = source.mapping
+        mapping = owner.parts if type(owner) is Map else owner.value
+        if not all(map(Identities.is_key, mapping)):
             return None
-        item = recorder.entry(source, index)
-        if type(item) is Live and isinstance(source, Live):
-            item.links = (source,)
-        return item
+        keys = reversed(mapping) if reverse else iter(mapping)
+        return (source.entry(recorder, key) for key in keys)
+    if not isinstance(source, (Live, Site)):
+        return None
+    data = source.value
+    if type(data) in (str, range, bytes):
+        return map(Live, reversed(data) if reverse else data)
+    if type(data) in (list, tuple):
+        return _sequence(recorder, source, len(data) - 1 if reverse else 0, -1 if reverse else 1)
+
+
+def _sequence(recorder, source, index, step):
+    while 0 <= index < len(source.value):
+        yield recorder.entry(source, index)
+        index += step
+
+
+def _orderable(value):
+    return type(value) in (int, float, str, bytes, bool) or type(value) is tuple and all(map(_orderable, value))
+
+
+def _collect(function, cursor, option, keys):
+    if function is next:
+        return next(cursor, option)
+    parts = list(cursor)
+    if function is sorted:
+        keys = [p.value if p is not None else MISSING for p in parts] if keys is None else keys
+        if len(keys) != len(parts) or not all(map(_orderable, keys)):
+            return _Opaque(Live(sorted))
+        parts = [parts[i] for i in sorted(range(len(parts)), key=keys.__getitem__, reverse=option)]
+    return Pack(parts, True) if function is tuple else _List(parts)
+
+
+def _sort_key(code, offset, value):
+    # Only the real key function runs. Save its answer in input order.
+    parent = sys._getframe(1).f_back
+    for recording in _active.get(id(code), ()):
+        if recording.thread != get_ident():
+            continue
+        for t in reversed(recording.frames):
+            if t.frame is parent and t.sort is not None and t.sort[0] is code:
+                t.sort[1].append(value)
+                break
+
+
+def _numbered(index, item):
+    result = Pack((Live(index), item), False)
+    if item is not None and not item.row and Identities.is_key(item.value) and type(item.value) is not float:
+        result.row = (item.value,)
+    return result
+
+
+def _iterable(recorder, trace, function, callee, args, kw):
+    if function is dict.items or function is dict.keys or function is dict.values:
+        if not (args or kw) and callee.root is not None:
+            return _View(callee.root, function)
+    if not args and not kw and (function is list or function is tuple):
+        return _List() if function is list else Pack((), True)
+    if function is dict.copy or function is dict:
+        base = callee.root if function is dict.copy else args[0] if len(args) == 1 else None
+        if type(base) is Map:
+            return Map(base.parts | kw)
+        if isinstance(base, Live) and type(base.value) is dict and all(map(Identities.is_key, base.value)):
+            return Map({key: recorder.entry(base, key) for key in base.value} | kw)
+        if not args and function is dict:
+            return Map(kw.copy())
+    if function is len and len(args) == 1 and args[0] is not None:
+        source = args[0]
+        if type(source) in (Pack, _List, Map):
+            return Live(len(source.parts))
+        if type(source.value) in (dict, list, tuple, str, bytes, range):
+            return Live(len(source.value))
+    if function is range and 0 < len(args) <= 3 and all(a is not None and type(a.value) is int for a in args):
+        if len(args) < 3 or args[2].value:
+            return Live(range(*(a.value for a in args)))
+    if function is zip:
+        strict = kw.get('strict')
+        if strict is not None and type(strict.value) is not bool:
+            return
+        streams = [_rows(recorder, arg) for arg in args]
+        if all(stream is not None for stream in streams):
+            rows = zip(*streams, strict=strict.value if strict else False)
+            return _Stream((Pack(parts, False) for parts in rows), args)
+    if not args or len(args) > 2:
+        return
+    if function is enumerate:
+        start = args[1] if len(args) == 2 else kw.get('start')
+        cursor = _rows(recorder, args[0])
+        if cursor is not None and (start is None or type(start.value) is int):
+            rows = enumerate(cursor, start.value if start else 0)
+            return _Stream((_numbered(i, item) for i, item in rows), args)
+    if function is iter or function is reversed:
+        if len(args) == 1:
+            cursor = _rows(recorder, args[0], function is reversed)
+            if cursor is not None:
+                return _Stream(cursor, args)
+    if function is next or function is list or function is tuple or function is sorted:
+        cursor = _rows(recorder, args[0])
+        if cursor is not None:
+            option = args[1] if len(args) == 2 else None
+            keys = None
+            if function is sorted:
+                key, reverse = kw.get('key'), kw.get('reverse')
+                if reverse is not None and type(reverse.value) not in (bool, int):
+                    return
+                option = bool(reverse.value) if reverse is not None else False
+                if key is not None and key.value is not None:
+                    if type(key) is _Nested:
+                        code = key.code
+                    elif type(key.value) is FunctionType:
+                        code = key.value.__code__
+                    elif type(key.value) is MethodType:
+                        code = key.value.__func__.__code__
+                    else:
+                        return
+                    if not any(_producers(args[0])):
+                        # sorted materializes before calling its key. A key may mutate the input.
+                        cursor = list(cursor)
+                    recorder.arm((code,), returns=True)
+                    keys = []
+                    trace.sort = code, keys
+            # A generator can still yield, or the real call can raise.
+            trace.pending.append(('collect', function, cursor, option, keys))
+            return _Opaque(*args)
+
+
+class _Iteration(_Stream):
+    __slots__ = ('source', 'offset', 'index', 'current')
+
+    def __init__(self, recorder, source, offset):
+        super().__init__(_rows(recorder, source), (source,))
+        self.source, self.offset = source, offset
+        self.index, self.current = 0, None
+
+    def advance(self):
+        self.index += 1
+        self.current = next(self.cursor, None) if self.cursor is not None else None
+        return self.current
+
+
+def _keys(item):
+    if item is not None:
+        yield from item.row
+        if type(item) is Pack and not item.row:
+            for part in item.parts:
+                yield from _keys(part)
 
 
 def _get_iter(self, t, inst):
-    t.stack.append(_Iteration(t.pop(), inst.offset))
+    t.stack.append(_Iteration(self, t.pop(), inst.offset))
 
 
 def _for_iter(self, t, inst):
@@ -919,14 +1166,17 @@ def _return_const(self, t, inst):
 
 
 _OPS = {
-    'LOAD_CONST': _load_const, 'LOAD_FAST': _load_fast, 'LOAD_FAST_CHECK': _load_fast, 'LOAD_DEREF': _load_fast,
-    'LOAD_NAME': _load_fast, 'LOAD_FAST_AND_CLEAR': _load_clear, **dict.fromkeys(STORES, _pair),
-    'STORE_FAST': _store_fast, 'STORE_DEREF': _store_fast, 'STORE_NAME': _store_fast,
+    'LOAD_CONST': _load_const, 'LOAD_FAST_AND_CLEAR': _load_clear, 'LOAD_CLOSURE': _load_fast,
+    'MAKE_FUNCTION': _function, 'SET_FUNCTION_ATTRIBUTE': _function, 'YIELD_VALUE': _yield,
+    **dict.fromkeys(LOADS, _load_fast), **dict.fromkeys(WRITES, _store_fast), **dict.fromkeys(STORES, _pair),
     'DELETE_FAST': _delete_fast, 'TO_BOOL': _convert, 'CONVERT_VALUE': _convert,
     'LOAD_GLOBAL': _load_global, 'LOAD_ATTR': _load_attr, 'BINARY_OP': _binary_op, 'UNARY_NEGATIVE': _negative,
-    'BUILD_TUPLE': _build_tuple, 'BUILD_MAP': _build_map, 'BUILD_CONST_KEY_MAP': _build_const_key_map,
-    'BINARY_SUBSCR': _subscript, 'STORE_SUBSCR': _store_subscript, 'UNPACK_SEQUENCE': _unpack,
-    'COPY': _copy, 'SWAP': _swap, 'KW_NAMES': _kw_names, 'CALL': _call, 'CALL_KW': _call,
+    **dict.fromkeys(PACK, _pack), **dict.fromkeys(SHUFFLE, _shuffle), **dict.fromkeys(UNPACK, _unpack),
+    'BUILD_MAP': _build_map, 'BUILD_CONST_KEY_MAP': _build_const_key_map,
+    'BUILD_SLICE': _slice, 'BINARY_SLICE': _slice, 'STORE_SLICE': _store_slice,
+    'LIST_APPEND': _extend, 'LIST_EXTEND': _extend,
+    'BINARY_SUBSCR': _subscript, 'STORE_SUBSCR': _store_subscript, 'DELETE_SUBSCR': _delete_item,
+    'KW_NAMES': _kw_names, 'CALL': _call, 'CALL_KW': _call,
     'GET_ITER': _get_iter, 'FOR_ITER': _for_iter, 'RETURN_VALUE': _return_value, 'RETURN_CONST': _return_const,
     'MAP_ADD': _map_add, 'CALL_FUNCTION_EX': _call_ex, 'DICT_MERGE': _merge, 'DICT_UPDATE': _merge,
     'COMPARE_OP': _compare, 'IS_OP': _compare, 'CONTAINS_OP': _compare,
@@ -978,7 +1228,10 @@ def _table(code):
             jump = rows[i+1]
             table[inst.offset] = (0, 0), inst, jump.offset
             table[jump.offset] = _cache, jump, rows[i+2].offset
-        elif inst.argrepr == 'INTRINSIC_LIST_TO_TUPLE' and rows[i-1].opname == 'LIST_APPEND':
+        elif inst.argrepr == 'INTRINSIC_LIST_TO_TUPLE':
+            if rows[i-1].opname != 'LIST_APPEND':
+                table[inst.offset] = _to_tuple, inst, rows[i+1].offset
+                continue
             append = rows[i-1]
             table[append.offset] = _starred, append, inst.offset
             table[inst.offset] = (0, 0), inst, rows[i+1].offset
@@ -998,7 +1251,7 @@ def _independent(steps, assigned):
             if inst.argval in reads or inst.argval in assigned:
                 return False
             assigned.add(inst.argval)
-        elif handler not in (_load_global, _load_const, _binary_op, _negative, _call, _build_tuple):
+        elif handler not in (_load_global, _load_const, _binary_op, _negative, _call, _pack):
             return False
     return True
 
@@ -1008,8 +1261,8 @@ def _targets(steps):
     pending = [()]
     for index, step in enumerate(steps):
         op, inst, _ = step
-        if op is _unpack or (inst.opname == 'UNPACK_EX' and op):
-            size = inst.arg if op is _unpack else op[1]
+        if op is _unpack:
+            size = len(unpack(inst))
             parent = pending.pop()
             pending.extend((*parent, i) for i in reversed(range(size)))
         elif names := local_access(inst)[0]:
@@ -1022,97 +1275,14 @@ def _targets(steps):
 
 
 @lru_cache(maxsize=256)
-def _stores_for_row(code, offset):
+def _iterations(code):
     rows = list(_table(code)[0].values())
-    start = next(i for i, (_, inst, _) in enumerate(rows) if inst.offset == offset)
-    targets = tuple(_targets(rows[start:]))
-    if targets:
-        # Repeated targets such as _, (_, gain) expose only their last store.
-        last = {name: path for path, name, _ in targets}
-        return rows[start + targets[-1][2] - 1][2], last
-
-
-def _bind_row(recorder, trace, iterator, targets):
-    """Use the keys Python actually stored, even after next() on a saved iterator."""
-    values = {path: trace.local(name) for name, path in targets.items()}
-
-    def read(column, path, packed=MISSING, position=None):
-        value = values.get(path, packed)
-        if type(column) is _Columns:
-            # A saved iterator may already have advanced. Only use its actual counter.
-            if column.name is not None:
-                position = None
-            if column.counter:
-                index, start, step = column.counter
-                counter = value[index] if type(value) is tuple else values.get((*path, index))
-                if type(counter) is int:
-                    position = (counter - start) // step
-            return Pack(tuple(read(part, (*path, i), value[i] if type(value) is tuple else MISSING, position)
-                              for i, part in enumerate(column.sources)), False)
-        if isinstance(column, Live) and type(column.value) in (tuple, list) and position is not None and position >= 0:
-            item = recorder.entry(column, position)
-            if item is not None and (value is MISSING or item.value is value):
-                return item
-        if type(column) is _Items and column.pairs:
-            if value is MISSING:
-                return column.entry(recorder, values.get((*path, 0), MISSING))
-            if type(value) is tuple and len(value) == 2:
-                pair = column.entry(recorder, value[0])
-                # A materialized pair can predate a change to the dictionary.
-                if pair is not None and pair.value is not MISSING and pair.value[1] is value[1]:
-                    return pair
-        return recorder.live(value) if value is not MISSING else None
-
-    row = read(iterator.source, (), position=iterator.index - 1)
-    for name, path in targets.items():
-        item = row
-        for index in path:
-            item = recorder.entry(item, index)
-        if item is not None and (type(item) is Pack or item.value is values[path]):
-            trace.names[name] = item
-
-
-def _header(rows, end):
-    """Keep the iterator expression and the local assignments it reads, in execution order."""
-    blocks, needed = [], set()
-    for i in range(end - 1, -1, -1):
-        op, inst, _ = rows[i]
-        if end is not None:
-            if op is _for_iter or inst.opname.startswith('STORE_') or inst.opname == 'POP_TOP':
-                blocks.append(rows[i+1:end])
-                end = None
-            else:
-                needed.update(local_access(inst)[1])
-                continue
-        if not needed or op is _for_iter:
-            break
-        if op is _store_fast and inst.argval in needed:
-            needed.remove(inst.argval)
-            if i and rows[i-1][0] in (_call, _load_fast):
-                end = i + 1
-    if end is not None:
-        blocks.append(rows[:end])
-    return tuple(step for block in reversed(blocks) for step in block)
-
-
-@lru_cache(maxsize=512)
-def _iterations(code, offset):
-    """The locals carrying data at a repeated use. Ignore synthetic positions."""
-    rows = list(_table(code)[0].values())
-    result = []
+    loops = []
     for i, (op, inst, _) in enumerate(rows):
-        if op is not _for_iter or not inst.offset < offset < inst.argval:
-            continue
-        header = _header(rows, i)
-        functions = {load.argval for op, load, _ in header
-                     if op is _load_global or load.opname in ('LOAD_DEREF', 'LOAD_NAME')}
-        methods = {load.argval for op, load, _ in header if op is _load_attr}
-        targets = tuple(_targets(rows[i+1:]))
-        names = tuple(name for path, name, _ in targets
-                      if 'enumerate' not in functions or not path or path[0] != 0)
-        ordered = bool(functions & {'sorted', 'reversed'} or 'values' in methods)
-        result.append((targets, names, ordered, 'values' in methods, 'range' in functions, header))
-    return result
+        if op is _for_iter:
+            names = tuple(name for _, name, _ in _targets(rows[i+1:]))
+            loops.append((inst.offset, inst.argval, names))
+    return loops
 
 
 def _row(body):
@@ -1128,7 +1298,7 @@ def _row(body):
     item = copy = draw = None
     if body[-1][0] is _store_subscript:
         item = _subscript_slot(body[-3][1], body[-2][1])
-        if not item or body[-4][0] is not _build_tuple:
+        if not item or body[-4][0] is not _pack:
             return
         body = body[:-3]
     else:
@@ -1178,9 +1348,11 @@ def _install_loops(table):
 
 def _begin(end, spec):
     def begin(recorder, t, inst):
-        loop = _Loop(t, end, spec, _Iteration(t.pop(), inst.offset))
-        if recorder.site and loop.valid():
+        loop = _Loop(t, end, spec, _Iteration(recorder, t.pop(), inst.offset))
+        if (recorder.site or recorder.picking) and loop.valid():
             t.loop = loop
+            if type(loop.iterator.source) is _List:
+                loop.iterator.current = next(loop.iterator.cursor, None)
         else:
             # Restore disabled offsets when an operand or the selected call changed.
             t.stack.append(loop.iterator)
@@ -1205,19 +1377,26 @@ class _Loop:
                         for op, i, _ in self.steps if op is _load_global}
 
     def valid(self):
-        if type(self.iterator.source) is _Columns:
+        # Only restartable, indexable sources can be expanded from a checkpoint.
+        if isinstance(self.iterator.source, _Stream):
+            return False
+        if type(self.iterator.source) is _List and self.item:
+            return False
+        if type(self.iterator.source) is _View and (self.draw or self.iterator.source.method is dict.values):
             return False
         if self.item:
             target = self.item[0]
             if type(self.t.local(target)) is not dict or type(self.names.get(target)) is Map:
                 return False
-        elif self.t.code is not self.t.recording.site[0] or self.draw[-1][1].offset != self.t.recording.site[1]:
+        elif not self.t.recording.picking and (self.t.code, self.draw[-1][1].offset) != self.t.recording.site:
             return False
         return all(type(v) in _SCALARS or type(v) is BuiltinFunctionType and v in MATH
                    for v in self.globals.values())
 
     def checkpoint(self):
         self.iterator.index += 1
+        if type(self.iterator.source) is _List:
+            self.iterator.current = next(self.iterator.cursor, None)
         if self.shown:
             return
         values = self.t.frame.f_locals
@@ -1232,10 +1411,16 @@ class _Loop:
         row.names = self.names.copy()
         row.globals = self.globals
         # The checkpoint already holds the real key. Use the ordinary unpack handlers.
-        if type(self.iterator.source) is _Items:
-            entry = self.iterator.source.entry(recorder, inputs[0] if self.iterator.source.pairs else inputs)
-        else:
-            entry = self.iterator.entry(recorder, index) if index is not None else None
+        source_labels = self.iterator.source
+        entry = None
+        if type(source_labels) is _View:
+            if source_labels.method is dict.items:
+                entry = source_labels.entry(recorder, inputs[0])
+            elif source_labels.method is dict.keys:
+                entry = source_labels.entry(recorder, inputs)
+        elif index is not None and (isinstance(source_labels, Pack) or
+                                    isinstance(source_labels, Live) and type(source_labels.value) in (tuple, list)):
+            entry = recorder.entry(source_labels, index)
         if entry is not None:
             row.stack.append(entry)
             for handler, inst, _ in self.head:
@@ -1349,6 +1534,7 @@ def recorded(frame):
 class Recording:
     def __init__(self):
         self.codes, self.frames = (), []
+        self.suspended, self.writes = {}, {}
         self.styles = []
         self.declarations = {}
         self.factories = {}
@@ -1359,6 +1545,7 @@ class Recording:
         self.watching, self.helpers = {}, set()
         self.parameters = ()
         self.drawing = None
+        self.picking = False
         self.objects = {}  # Hold fresh objects until the next outermost call.
         self.thread = self.site = self.view = None
         self.events = 0
@@ -1372,10 +1559,13 @@ class Recording:
         self.inputs, self.function = inputs, target
         kwargs = kwargs or {}
         self.completed = []
-        if bind is not None:
-            count = min(self.view.co_argcount, len(args) + (target is not function))
-            self.supplied = set(self.view.co_varnames[:count]).union(kwargs)
         try:
+            if bind is not None:
+                labels = (None,) * (len(args) + (target is not function))
+                try:
+                    self.supplied = dispatch.bind(target, labels, dict.fromkeys(kwargs))
+                except TypeError:
+                    return function(*args, **kwargs), None
             if not self.arm((self.view,)):
                 return function(*args, **kwargs), None
             value = function(*args, **kwargs)
@@ -1387,20 +1577,16 @@ class Recording:
                 return value, Segment(inputs, root.result, calls)
             return value, None
         finally:
-            # Only literal locations and parameter ownership survive the call.
-            for trace in (*self.frames, *self.completed):
-                trace.frame = trace.caller = trace.call = trace.loop = trace.reads = trace.values = None
-                trace.names.clear()
-                trace.stack.clear()
-                trace.fresh.clear()
-            self.completed = self.supplied = self.inputs = self.function = None
             self.stop()
+            self.completed = self.supplied = self.inputs = self.function = None
 
     def helper(self, code, *, plain=True):
-        if id(code) not in self.watching and self.arm((code,)) and plain:
+        if id(code) in self.watching and sys.monitoring.get_local_events(_slot, code) & sys.monitoring.events.INSTRUCTION:
+            return
+        if self.arm((code,)) and plain:
             self.helpers.add(id(code))
 
-    def arm(self, codes):
+    def arm(self, codes, *, returns=False):
         """Record these code objects from their next call on. Returns False without sys.monitoring."""
         global _slot
         monitor = getattr(sys, 'monitoring', None)
@@ -1412,6 +1598,7 @@ class Recording:
                 return False
             monitor.use_tool_id(slot, 'MeltyGUI origins')
             monitor.register_callback(slot, monitor.events.INSTRUCTION, _dispatch)
+            monitor.register_callback(slot, monitor.events.PY_RETURN, _sort_key)
             _slot = slot
             dispatch.trace_target = _replacement
         self.thread = get_ident()
@@ -1420,11 +1607,13 @@ class Recording:
                 code = entry.original.__code__
             owners = _active.setdefault(id(code), [])
             if self not in owners:
-                if owners:  # Another inspector may have disabled some offsets.
-                    monitor.set_local_events(_slot, code, 0)
                 owners.append(self)
                 self.watching[id(code)] = code
-                monitor.set_local_events(_slot, code, monitor.events.INSTRUCTION)
+            event = monitor.events.PY_RETURN if returns else monitor.events.INSTRUCTION
+            previous = monitor.get_local_events(_slot, code)
+            if previous & event:
+                monitor.set_local_events(_slot, code, 0)
+            monitor.set_local_events(_slot, code, previous | event)
         return True
 
     def pause(self, *, keep_items=False):
@@ -1432,11 +1621,16 @@ class Recording:
         global _slot
         if not keep_items:
             self.objects.clear()
+        if self.frames:
+            self.codes = tuple(self.watching.values())
+        for trace in (*self.frames, *(self.completed or ()), *self.suspended.values()):
+            trace.release()
+        self.frames.clear()
+        self.suspended.clear()
+        self.writes.clear()
         if not self.watching:
             return
         monitor = sys.monitoring
-        if self.frames:
-            self.codes = tuple(self.watching.values())
         for key, code in self.watching.items():
             owners = _active[key]
             owners.remove(self)
@@ -1449,9 +1643,9 @@ class Recording:
         self.factories.clear()
         self.watching.clear()
         self.helpers.clear()
-        self.frames.clear()
         if not _active:
             monitor.register_callback(_slot, monitor.events.INSTRUCTION, None)
+            monitor.register_callback(_slot, monitor.events.PY_RETURN, None)
             monitor.free_tool_id(_slot)
             _slot = None
             dispatch.trace_target = None
@@ -1464,7 +1658,20 @@ class Recording:
         if t.loop:
             t.loop.expose(True)
         stack = t.stack
-        if t.pending:
+        if offset in t.handlers:
+            # A failed pull still advances a shared iterator. A failed store never commits.
+            for kind, *args in t.pending:
+                try:
+                    if kind == 'iter' and stack and type(stack[-1]) is _Iteration:
+                        stack[-1].advance()
+                    elif kind == 'collect' and args[0] in (next, list, tuple):
+                        _collect(*args)
+                except (ValueError, RuntimeError, StopIteration):
+                    pass
+            t.sort = None
+            t.pending.clear()
+            stack.clear()
+        elif t.pending:
             self.settle(t, offset)
         while t.guards:
             guard = t.guards[-1]
@@ -1474,8 +1681,6 @@ class Recording:
             if len(stack) > guard.depth and stack[-1] is not guard.condition:
                 stack[-1] = t.guarded(stack[-1])
             t.guards.pop()
-        if offset in t.handlers:
-            stack.clear()
         t.call = None
         handler, inst, _ = t.table.get(offset, _UNKNOWN)
         if handler is None:
@@ -1513,8 +1718,18 @@ class Recording:
             frames.pop()
         if not frames:
             self.objects.clear()
-        t = Trace(self, frame, code)
-        self.receive(t)
+        if frame in self.suspended:
+            t = self.suspended[frame]
+        else:
+            t = Trace(self, frame, code)
+            if code.co_flags & CO_GENERATOR and frames:
+                parent = frames[-1]
+                inputs = parent.call[2] if parent.call else parent.stack[-1:]
+                sources = {p for source in inputs for p in _producers(source) if p.code is code}
+                if len(sources) == 1:
+                    t.producer = sources.pop()
+                    self.suspended[frame] = t
+            self.receive(t)
         frames.append(t)
         return t
 
@@ -1547,15 +1762,19 @@ class Recording:
                 # A bound method receives the same path as an explicit first argument.
                 if receiver is not None and (not names or values.get(names[0]) is receiver.value):
                     positional = (receiver, *positional)
-                given.update(zip(names, positional))
-                given.update((k, keywords[k]) for k in positional_names + keywords_only if k in keywords)
-                if extra:
-                    t.names[extra] = Pack(positional[len(names):], False)
-                if rest:
-                    t.names[rest] = Map({k: v for k, v in keywords.items() if k not in positional_names + keywords_only})
+                given = dispatch.bind(target, positional, keywords, view=not direct)
         if self.inputs is not None and not self.frames and code is self.view:
             t.function = self.function
-            given.update(zip(names, self.inputs))
+            if self.inputs:
+                given = dispatch.bind(self.function, self.inputs, {})
+        if t.producer is not None:
+            p = t.producer
+            t.function = p.function
+            given = dispatch.bind(p.function, p.links, p.kw) if p.function else {'.0': p.links[0]}
+        if extra in given:
+            t.names[extra] = Pack(given.pop(extra), False)
+        if rest in given:
+            t.names[rest] = Map(given.pop(rest))
         for name in names + keywords_only:
             value = values.get(name, MISSING)
             origin = given.get(name)
@@ -1564,7 +1783,9 @@ class Recording:
                 continue
             if type(origin) is _Partial and origin.value is MISSING:
                 origin.value = value
-            if origin is not None and origin.value is MISSING and type(origin) in (Pack, Map):
+            if type(origin) is _Opaque and type(value) is list:
+                origin.value = value
+            if isinstance(origin, (Pack, Map, _Stream, _View)) and origin.value is MISSING:
                 self.note(value, origin)
             if origin is None or origin.value is MISSING or not (origin.value is value or _same(origin.value, value)):
                 origin = self.live(value)
@@ -1599,64 +1820,33 @@ class Recording:
     stores = staticmethod(stores)
 
     def iterations(self, frame, offset):
-        for targets, names, ordered, values_only, positional, header in _iterations(frame.f_code, offset):
-            keys = []
-            source = self.iterator_source(frame, header) if not values_only and header else None
-            for key in _entry_keys(source):
-                for path, name, _ in targets:
-                    if key[:len(path)] == path:
-                        keys.append((name, key[len(path):]))
-                    elif path[:len(key)] == key:
-                        # The dictionary key itself was unpacked.
-                        keys.append((name, ()))
-            if keys or not positional:
-                yield names, ordered, values_only, keys
-
-    def iterator_source(self, frame, header):
-        """Read the running iterator. The initial pick has no arithmetic trace yet."""
-        offset = header[-1][1].offset
-        for trace in reversed(self.frames):
-            if trace.frame is frame:
-                if trace.loop and trace.loop.iterator.offset == offset:
-                    return trace.loop.iterator.source
-                for item in trace.stack:
-                    if type(item) is _Iteration and item.offset == offset:
-                        return item.source
-                break
-
-        trace = Trace(self, frame, frame.f_code)
-        for op, inst, _ in header[:-1]:
-            if op is _call:
-                trace.stack.append(_iterable(*_arguments(trace, inst)))
-            elif op in (_load_fast, _pair, _load_global, _load_attr, _load_const, _kw_names, _store_fast):
-                op(self, trace, inst)
-            elif op is _subscript:
-                index, base = trace.pop(), trace.pop()
-                mapping = isinstance(base, Live) and type(base.value) is dict
-                trace.stack.append(_indexed(self, base, index, None) if mapping else None)
-            elif type(op) is tuple:
-                self.instruction(trace, inst.offset)
-            else:
-                trace.stack.clear()
-        return trace.pop()
+        trace = next((t for t in reversed(self.frames) if t.frame is frame), None)
+        for start, stop, names in _iterations(frame.f_code):
+            if start < offset < stop:
+                cursor = None
+                if trace:
+                    cursor = next((x for x in trace.stack if type(x) is _Iteration
+                                   and trace.table[x.offset][2] == start), None)
+                if trace and trace.loop and trace.table[trace.loop.iterator.offset][2] == start:
+                    cursor = trace.loop.iterator
+                if cursor is not None and cursor.source is not None and type(cursor.source.value) is range:
+                    continue
+                yield names, cursor
 
     def item(self, loops):
-        """One key per enclosing iteration. A stored row survives unpacking and sorting."""
+        """Prefer the actual producer's row. Keys survive filtering and reordering."""
         parts, witnesses = [], []
-        for frame, (names, ordered, values_only, entries) in loops:
+        for frame, (names, cursor) in loops:
             values = frame.f_locals
-            if entries:
-                keys = []
-                for name, path in entries:
-                    key = values.get(name, MISSING)
-                    for index in path:
-                        key = key[index] if type(key) is tuple and index < len(key) else MISSING
-                    if not Identities.is_key(key):
-                        return None, ()
-                    keys.append(key)
-                parts.append(('item', tuple(keys)))
-                continue
+            item = cursor.current if cursor is not None else None
+            ordered = cursor is not None and type(cursor.source) is _Opaque and any(
+                isinstance(arg, Live) and arg.value is sorted for arg in cursor.source.possible)
             keys, row = [], None
+            if item is not None:
+                keys = list(_keys(item))
+                if keys:
+                    parts.append(('item', tuple(keys)))
+                    continue
             for name in names:
                 value = values.get(name, MISSING)
                 found = self.objects.get(id(value))
@@ -1673,7 +1863,7 @@ class Recording:
                         keys.append(tag)
                     else:
                         witnesses.append(Identity(value))
-                elif not values_only and type(value) is not float and Identities.is_key(value):
+                elif not ordered and type(value) is not float and Identities.is_key(value):
                     keys.append(value)
                 elif type(value) not in (int, float, tuple, bool, type(None)) and value is not MISSING:
                     witnesses.append(Identity(value))
@@ -1744,6 +1934,11 @@ class Recording:
         if type(origin) is Calc:
             if type(value) is float and value == origin.value:
                 self.remember(value, origin)
+        elif type(origin) is _List and type(value) is list:
+            origin.value = value
+            self.remember(value, origin)
+        elif isinstance(origin, (_Stream, _View)):
+            origin.value = value
         elif type(origin) is Pack:
             if origin.fresh and type(value) is tuple and len(value) == len(origin.parts):
                 self.remember(value, origin)
@@ -1771,23 +1966,75 @@ class Recording:
                 if offset == rest[0]:
                     iterator = t.stack[-1] if t.stack else None
                     entry = None
-                    if isinstance(iterator, _Iteration):
-                        source = iterator.source
-                        if type(source) is _Columns or (type(source) is _Items and source.pairs):
-                            if plan := _stores_for_row(t.code, offset):
-                                t.pending.append(('row', *plan, iterator))
-                        else:
-                            entry = iterator.entry(self, iterator.index)
-                        iterator.index += 1
+                    if type(iterator) is _Iteration:
+                        entry = iterator.advance()
                     t.stack.append(entry)
                 else:
-                    t.pop()
-            elif kind == 'row':
-                after, targets, iterator = rest
-                if offset == after:
-                    _bind_row(self, t, iterator, targets)
-                elif offset < after:
-                    t.pending.append((kind, *rest))
+                    # A short zip can consume from its earlier columns even on exhaustion.
+                    iterator = t.pop()
+                    if type(iterator) is _Iteration and isinstance(iterator.source, _Stream):
+                        iterator.advance()
+            elif kind == 'collect':
+                t.sort = None
+                t.stack[-1] = _collect(*rest)
+            elif kind == 'sorted':
+                target, = rest
+                result, t.stack[-1] = t.stack[-1], Live(None)
+                target.parts[:] = result.parts if type(result) is _List else []
+            elif kind == 'extend':
+                target, rows = rest
+                target.parts.extend(rows)
+            elif kind == 'unpack':
+                rows, inst = rest
+                parts = list(rows) if rows is not None else []
+                for index in unpack(inst):
+                    t.stack.append(_List(parts[index]) if type(index) is slice else
+                                   parts[index] if -len(parts) <= index < len(parts) else None)
+            elif kind == 'slot':
+                owner, key, item = rest
+                if type(owner) is list:
+                    key %= len(owner)
+                elif any(not Identities.is_key(k) for k in owner):
+                    continue
+                value = owner[key]
+                if item is not None and item.value is MISSING:
+                    self.note(value, item)
+                self.writes[id(owner), key] = owner, value, item
+            elif kind == 'delete':
+                target, key = rest
+                if key is MISSING:
+                    target.parts.clear()
+                else:
+                    del target.parts[key]
+            elif kind == 'write':
+                target, key, item = rest
+                if type(key) is int or type(target) is Map and key is not MISSING:
+                    target.parts[key] = item
+                elif type(key) is slice:
+                    target.parts[key] = list(_rows(self, item) or ())
+                else:
+                    target.parts.clear()
+            elif kind == 'mutate':
+                function, target, args = rest
+                if function is list.append:
+                    target.parts.append(args[0])
+                elif function is list.extend:
+                    target.parts.extend(list(_rows(self, args[0]) or ()))
+                elif function is list.remove:
+                    # Matching values could require user comparisons.
+                    target.parts.clear()
+                elif function is list.insert:
+                    if args[0] is None or type(args[0].value) is not int:
+                        target.parts.clear()
+                    else:
+                        target.parts.insert(args[0].value, args[1])
+                elif function is list.pop:
+                    if args and (args[0] is None or type(args[0].value) is not int):
+                        target.parts.clear()
+                    else:
+                        t.stack[-1] = target.parts.pop(args[0].value if args else -1)
+                else:
+                    function(target.parts)
             elif kind == 'load':
                 t.stack.append(self.load(t, rest[0]))
             else:
@@ -1799,23 +2046,25 @@ class Recording:
 
     def load(self, t, name, *, reading=True):
         origin = t.names.get(name)
-        if origin is None or type(origin) is _Opaque:
+        if origin is None or type(origin) in (_Opaque, _Nested):
             lost = origin
             value = t.local(name)
             if value is MISSING:
                 return None
             origin = t.names[name] = self.live(value)
+            if type(origin) is Live and type(lost) is _Opaque and type(value) is list:
+                # An unobserved transformation cannot give a temporary a writable address.
+                lost.value = value
+                t.names[name] = lost
+                return lost
             if type(origin) is Live and lost is not None:
                 origin.links = (lost,)
             if origin.name is None:
                 origin.name = name
         if type(origin) is _Partial and origin.value is MISSING:
             origin.value = t.local(name)
-        elif (type(origin) in (_Items, _Columns) and type(value := t.local(name)) in (tuple, list)
-              and origin.value is not value):
-            # Materialized rows support indexing as well as iteration.
-            origin = t.names[name] = copy(origin)
-            origin.value = value
+        elif isinstance(origin, (_Stream, _View, _List)) and origin.value is MISSING:
+            self.note(t.local(name), origin)
         t.labels[id(origin)] = name
         if reading and t.reads is not None and t.code is self.view:
             t.note_read(origin, (name, origin is t.entry.get(name)))
@@ -1838,9 +2087,17 @@ class Recording:
         """One element of a tuple or one entry of a plain dictionary, by the key this run used."""
         if key is MISSING or base is None:
             return None
-        if type(base) in (_Items, _Columns) and type(base.value) in (tuple, list):
-            base = Live(base.value)
-        if type(base) in (Pack, Vector):
+        if type(base) is _Deferred:
+            base = self.live(base.value)
+        if type(key) is slice:
+            if isinstance(base, Pack):
+                parts = base.parts[key]
+                return _List(parts) if type(base) is _List else Pack(parts, False)
+            if isinstance(base, Live) and type(base.value) in (list, tuple):
+                parts = [self.entry(base, i) for i in range(len(base.value))[key]]
+                return _List(parts) if type(base.value) is list else Pack(parts, False)
+            return None
+        if isinstance(base, Pack):
             if type(key) is int and -len(base.parts) <= key < len(base.parts):
                 return base.parts[key]
             return None
@@ -1854,6 +2111,16 @@ class Recording:
         if not isinstance(base, Live):
             return None
         owner = base.value
+        if self.writes and type(owner) in (list, dict):
+            if type(owner) is list and type(key) is int and -len(owner) <= key < 0:
+                key += len(owner)
+            stored = self.writes.get((id(owner), key))
+            if stored is not None and stored[0] is owner:
+                try:
+                    if owner[key] is stored[1]:
+                        return stored[2]
+                except (LookupError, TypeError):
+                    return None
         if type(owner) in (dict, LiveDict):
             if key not in owner:
                 return None

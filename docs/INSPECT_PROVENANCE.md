@@ -1,6 +1,6 @@
 # Follow an edit through ordinary Python
 
-Implementation proposal, 30 December 2026. [Current recorder](INSPECT_INSTRUCTIONS.md)
+Implementation and design, 30 December 2026. [Instruction audit](INSPECT_INSTRUCTIONS.md)
 and [editing contract](SOURCE_BINDINGS.md#editing-the-return-value).
 
 **Success means a new way of writing the same calculation needs zero
@@ -9,7 +9,7 @@ their composition should determine where the edit goes. Spend engineering
 effort on the mechanism we can keep. Preserve the public calls and stock
 Python installation.
 
-## The first result to demand
+## Try the edit
 
 ```python
 from meltygui import derivatives
@@ -29,20 +29,18 @@ fields.assign("return", 20., through="gain")
 assert levels == [5., 5.]
 ```
 
-Today both slots contain the very same float. The recorder reports 24,
-writes `[6., 5.]` and leaves the result at 20. Change `zip("ab", levels)`
-to `enumerate(levels)` and the edit works. The counter happens to survive
-reversal. The letter carries no such index. The call to `total` in the
-assertion is an independent check in a pure fixture. The recorder must
-execute the application only once.
+Both slots contain the same float. The old recorder changed slot 0
+because the consuming loop started at position 0. The fresh calculation
+still returned 20. The recorder now carries the label for slot 1 through
+zip, materialization and reversal. Only this pure fixture runs `total`
+again to verify the edit.
 
-There is a second failure even without a loop. With a live dictionary,
-`pair = [levels["a"], levels["b"]]` followed by `gain = pair[1]` can edit
-the temporary list. The next call rebuilds it from the unchanged dictionary.
-Using a tuple works. Conversely, if the caller supplied the list itself,
-editing its second entry is correct.
+With `pair = [levels["a"], levels["b"]]`, an edit through `pair[1]` used to
+change the temporary copy. Each position in a constructed list now carries
+the origin of the value that filled it. An actual caller-supplied list
+still owns its entries.
 
-### Measured starting point
+### Baseline before the change
 
 [The diagnostic](#reproduce-the-baseline) runs 20 ways to read the
 second entry with three pairs of values. The pairs share one float object,
@@ -64,11 +62,44 @@ category is useful during development. It does not complete the feature.
 
 ### Reproduce the baseline
 
-Download `inspect_provenance.py` alongside this document from Hub Files.
-Use a development environment containing the MeltyGUI version under test.
-Run `.venv/bin/python /path/to/inspect_provenance.py`. The diagnostic
-prints one line per spelling. It also runs the binding and label experiments
-below. The examples and probes use only disposable inputs.
+Use the [diagnostic](../tools/inspection/provenance.py) in a matching
+environment. It runs the original 60 cases plus seeded compositions
+against the real recorder, using a disposable file per case.
+
+```sh
+.venv/bin/python tools/inspection/provenance.py --check
+.venv/bin/python tools/inspection/provenance.py --seed 30556 --cases 600 --check
+.venv/bin/python tools/inspection/provenance.py --explain 18
+```
+
+The last command traces the opening example through its actual instructions.
+The challenge chooses the destination before composing the program. For
+each failure kind it searches shorter combinations for the same symptom
+and prints the smallest reproducer it finds.
+
+### Implementation status
+
+[Recording](../meltygui/model/origin_model.py) uses the actual instruction
+path and generated [transfers](../meltygui/model/instruction_model.py).
+`_rows` creates inert iterators, `_Iteration` carries a yielded row into
+the drawing and `_Producer` links Python yields to their consumer.
+`Recording.settle` applies successful mutations. A later read through a
+temporary uses that slot's producer. Dynamic targets, prior pulls and
+stable Python sort keys no longer require reconstructing a loop header.
+A point with a saved computation can carry its key through sorting while
+deferring arithmetic until a component is read.
+
+[Dispatch.bind](../meltygui/core/runtime/dispatch.py) uses a cached
+signature on an inert function returning its own locals. The callee body
+and actual defaults never execute in the binder. Both recorded and late
+inspection use it. `Trace.release` detaches frames and pending work at
+the end of a capture, including suspended generators.
+
+The remainder of this document records the design and acceptance criteria.
+Unknown native transformations still need producer evidence. The
+implementation uses monitoring, with no bytecode rewriting or replacement
+evaluator. The instruction tool can propose a transfer or name the missing
+evidence. It does not synthesize trusted handlers for arbitrary C code.
 
 ## The design
 
@@ -173,7 +204,7 @@ Focus on repeated changes. [Recording.receive](../meltygui/model/origin_model.py
 changed in seven of the ten recorder revisions preceding the first generator.
 The old stack effect table changed in none.
 
-Use [dispatch.layout and dispatch.dispatcher](../meltygui/core/runtime/dispatch.py)
+Use [dispatch.layout and dispatch.bind](../meltygui/core/runtime/dispatch.py)
 to create a separate function with the same parameter layout and an inert
 body that returns the bound labels. Each supplied argument, receiver and
 default gets its own label. Feed it the already expanded arguments from
@@ -183,7 +214,7 @@ Never expand a user iterator twice. Keep written arguments distinct from
 values supplied by the framework. Cache the template by layout, with
 current defaults and receiver supplied per invocation.
 
-**Feasibility check.** The diagnostic tried two signatures and 80 argument
+**Feasibility check.** The original experiment tried two signatures and 80 argument
 combinations apiece. On each interpreter the existing dispatcher matched
 all 72 valid bindings and rejected the same 88 invalid calls. The 3.12.3
 `inspect.Signature.bind` comparison rejected eight valid calls involving
@@ -231,9 +262,9 @@ consumer and restore the suspended state on resume.
 enumerate, list materialization and reversal for lengths two through eight.
 The label-only experiment preserved all 8,960 slot identities across 1,792
 pipelines on each interpreter. The expected index follows solely from the
-number of reversals. This proves the routing for these shapes. Recognizing
-the operations in a real program and synchronizing shared iterators remain
-implementation work.
+number of reversals. This only tests the labels. The new generated
+challenge exercises the real recorder, including two references to the
+same iterator.
 
 For value-dependent ordering, use observed keys and stable order where
 that determines a unique permutation. A Python callback supplies its

@@ -59,18 +59,17 @@ Follow a dot in [Point Pair](../examples/point_pair.py) through these steps.
 1. [Dispatch](../meltygui/core/runtime/dispatch.py) identifies the written
    caller and the body that ran. Drawing, recording and derivatives follow
    the same verified forwarding steps, even after a style block exits.
-2. [Recording](../meltygui/model/origin_model.py) follows the dictionary key
-   through the iterator and any unpacking. The initial pick reads the loop
-   header and its local assignments without running the iterator. Binding
-   uses the key Python stored in this row. For `items()`, `_bind_row`
-   links the value to that key after unpacking. A prior `next()` needs no
-   special handling. For a sort, the stored tuple and its components lead
-   back to the key. These object references last one pass.
+2. [Recording](../meltygui/model/origin_model.py) follows each
+   [label](INSPECT_PROVENANCE.md) through the real execution. Picking and
+   binding read the same producer keys. Structural operations transform
+   inert labels. A Python sort key supplies its actual return value once.
+   A recorded point can travel through the sort before its coordinates
+   need to be expanded.
 3. [Drawing](../meltygui/core/rendering/drawing.py) matches the operation,
-   call path, emitting view and item. Each layer binds while its helper is
-   live. Once all selected layers bind, stop recording arithmetic.
-   Keep watching stores in active and newly called helpers until the
-   view returns. A later duplicate cancels that layer's edit.
+   call path, emitting view and item. Bind each layer in its helper.
+   Keep following active loops until the producer returns so a later
+   duplicate can cancel the edit. Outside loops, release arithmetic
+   monitoring once the selected layers are bound.
 4. [Selection](../meltygui/model/selection_model.py) checks the current
    owner. [Bindings](../meltygui/model/source_binding_model.py) and styled
    fill preservation share `_slot`, including component paths. A

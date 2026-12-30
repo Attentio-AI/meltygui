@@ -18,6 +18,7 @@ from meltygui.core.runtime import dispatch
 from meltygui.model import inspect_call_model as calls
 from meltygui.model import inspect_literal_model as literals
 from meltygui.model import inspect_state_model as runtime
+from meltygui.model.instruction_model import PACK, SHUFFLE, UNPACK, shuffle, unpack
 from meltygui.model.live_dict_model import LiveDict
 from meltygui.model.origin_model import (
     MATH,
@@ -209,7 +210,7 @@ def _scan(code, here, instructions, version=None):
     # The last instruction is the live call. A completed helper could have
     # replaced any earlier class owner, even with an equal-valued one.
     steps = list(takewhile(lambda i: i.offset <= here, instructions))
-    writes = ('STORE_ATTR', 'DELETE_ATTR', 'STORE_GLOBAL', 'DELETE_GLOBAL', 'STORE_SUBSCR', 'DELETE_SUBSCR')
+    writes = ('STORE_ATTR', 'DELETE_ATTR', 'STORE_GLOBAL', 'DELETE_GLOBAL', 'STORE_SUBSCR', 'DELETE_SUBSCR', 'STORE_SLICE')
     last_change = next((i.offset for i in reversed(steps[:-1])
                         if i.opname.startswith('CALL') or i.opname in writes), -1)
 
@@ -252,28 +253,30 @@ def _scan(code, here, instructions, version=None):
                 stack.append(_Keys(arg, (p.lineno, p.col_offset), inst.offset))
             else:
                 stack.append(None)
-        elif op == 'BUILD_TUPLE':
+        elif op in SHUFFLE:
+            shuffle(stack, inst)
+        elif op in PACK:
             if len(stack) >= arg:
                 start = len(stack) - arg
-                stack[start:] = [tuple(stack[start:])]
+                stack[start:] = [PACK[op](stack[start:])]
             else:
                 stack.clear()
-        elif op == 'UNPACK_SEQUENCE' and stack:
+        elif op in UNPACK and stack:
             term = stack.pop()
             if isinstance(term, _Unpack):
                 base, indices = term
             else:
                 base, indices = term, ()
-            stack.extend(_Unpack(base, (*indices, i)) for i in reversed(range(arg)))
+            stack.extend(_Unpack(base, (*indices, i)) if type(i) is int else None for i in unpack(inst))
         elif op in ('BUILD_MAP', 'BUILD_CONST_KEY_MAP'):
             stack.append(_mapping(stack, arg, op == 'BUILD_CONST_KEY_MAP'))
         elif op == 'BINARY_SUBSCR' and len(stack) >= 2:
             index, base = stack.pop(), stack.pop()
             stack.append(_subscript(base, index))
-        elif op in ('STORE_SUBSCR', 'DELETE_SUBSCR'):
+        elif op in ('STORE_SUBSCR', 'DELETE_SUBSCR', 'STORE_SLICE'):
             if stores is not None:
                 for key, term in stores.items():
-                    if isinstance(term, dict):
+                    if type(term) in (dict, list):
                         stores[key] = None
             stack.clear()
         elif op == 'BINARY_OP' and len(stack) >= 2:
@@ -420,7 +423,7 @@ class _Scope:
         self.origin = None
 
     def arguments(self):
-        self.inputs = {}
+        self.inputs, self.packed = {}, {}
         caller = _caller(self.frame.f_back, self.code, self.views)
         if caller is None:
             return
@@ -428,19 +431,17 @@ class _Scope:
         name, positional, keywords, position = caller.call
         # The argument was read before any of the callee's work.
         caller.allow_settings = self.allow_settings and not self.may_have_written
-        self.caller = caller
-        code = self.code
         site = position.lineno, position.col_offset
-        for index, (key, term) in enumerate(zip(code.co_varnames[:code.co_argcount], positional)):
-            self.inputs[key] = term, _Argument(name, site, index)
-        if keywords:
-            end = code.co_argcount + code.co_kwonlyargcount
-            for key in code.co_varnames[code.co_posonlyargcount:end]:
-                if key in keywords:
-                    self.inputs[key] = keywords[key], _Argument(name, site, key)
-            if code.co_flags & 8 or self.view is not None:
-                for key, term in keywords.items():
-                    self.inputs.setdefault(key, (term, _Argument(name, site, key)))
+        args = [(term, _Argument(name, site, i)) for i, term in enumerate(positional)]
+        kw = {key: (term, _Argument(name, site, key)) for key, term in keywords.items()}
+        self.inputs = dispatch.bind(self.function, args, kw, view=self.view is not None)
+        self.caller = caller
+        before, _, _, extra, rest = dispatch.layout(self.code)
+        for key in (extra, rest):
+            if key in self.inputs:
+                self.packed[key] = self.inputs.pop(key)
+        if self.view is not None:
+            self.inputs.update((key, label) for key, label in kw.items() if key not in before)
 
     def default(self, name, value):
         if type(value) not in _VALUES:
@@ -671,10 +672,26 @@ class _Scope:
             field, value = self.bind(term.base, written=written)
         return _component(field, value, term.indices)
 
+    def forwarded(self, label, keys):
+        arg, site = label
+        if not keys:
+            return self.caller.bind(arg, site)
+        if isinstance(arg, _Item) or (type(arg) is str and arg.isidentifier()):
+            self.caller.expression(site, arg)
+            base, prefix = (arg, ()) if isinstance(arg, str) else arg
+            return self.caller.item(_Item(base, prefix + keys))
+
     def item(self, item):
         """Follow a subscript through aliases and parameters to a literal or live dictionary."""
         name, keys = item
         root = self.locals.get(name, self.frame.f_globals.get(name))
+        if name not in self.stores and name in dispatch.layout(self.code)[-2:]:
+            # *args and **kwargs are temporary. Follow the individual argument into its caller.
+            if self.inputs is None:
+                self.arguments()
+            if name not in self.packed or (type(root) is dict and self.may_have_written):
+                return None, None
+            return self.forwarded(self.packed[name][keys[0]], keys[1:]) or (None, None)
         owner, route = root, []
         for i, key in enumerate(keys):
             if type(owner) is tuple and i == len(keys) - 1:
@@ -708,19 +725,21 @@ class _Scope:
                 self.expression(name, term)
                 base, prefix = (term, ()) if isinstance(term, str) else term
                 return self.item(_Item(base, prefix + keys))
-            for key in keys:
-                if type(term) is not dict:
-                    return None, None
-                term = term.get(key)
             doc, path = self.source()
             body = doc.tree.down(path)
             if f'{name}#1' in body:
                 return None, None
             branch = body[name]
             for key in keys:
-                if getattr(branch, 'kind', None) != 'dict':
+                if type(term) not in (dict, list) or getattr(branch, 'kind', None) != type(term).__name__:
                     return None, None
-                branch = branch[key]
+                if type(term) is list and self.may_have_written:
+                    return None, None
+                term = term[key]
+                parent, branch = branch, branch[key]
+            if isinstance(term, (_Item, Calc)):
+                _, low, high = parent.tree.spot(parent, keys[-1])
+                return self.bind(term, written=(low, doc.native.slice(low, high)))
             if _packed(term):
                 return self.pack(term, None, (*path, name, *keys))
             if isinstance(term, str) and branch == term:
@@ -732,11 +751,9 @@ class _Scope:
         if self.inputs is None:
             self.arguments()
         if name in self.inputs:
-            arg, site = self.inputs[name]
-            if isinstance(arg, _Item) or (type(arg) is str and arg.isidentifier()):
-                self.caller.expression(site, arg)
-                base, prefix = (arg, ()) if isinstance(arg, str) else arg
-                return self.caller.item(_Item(base, prefix + keys))
+            incoming = self.forwarded(self.inputs[name], keys)
+            if incoming is not None:
+                return incoming
         identity = _path_key(owner, keys[-1], value, route)
         if identity not in self.items:
             self.items[identity] = _ItemRef(root, keys, owner).bind_path(self.items, tuple(route))

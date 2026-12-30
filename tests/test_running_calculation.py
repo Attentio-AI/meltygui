@@ -363,6 +363,8 @@ def test_replaced_receiver(tmp_path, access, override):
     ('row in zip(range(len(levels)), levels.items())', 'i, (key, gain) = row'),
     ('i, pair in enumerate(levels.items())', 'key, gain = pair'),
     ('pair in pairs', 'key, gain = pair'),
+    ('pair in reversed(list(pairs))', 'key, gain = pair'),
+    ('key, gain in sorted(levels.items(), key=lambda row: row[0])', ''),
     ('row in enumerate(levels)', 'key, gain = row[1], levels[row[1]]'),
 ])
 def test_drag_follows_the_entry_after_reorder(tmp_path, iteration, read):

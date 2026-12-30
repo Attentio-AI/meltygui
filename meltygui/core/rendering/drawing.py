@@ -270,7 +270,7 @@ class Drawing:
                 else:
                     # Bind in the emitting helper. A second use cancels that layer.
                     self.matches[key] = None if key in self.matches else self.capture(key, caller)
-                    if (self.finish and self.slot is not None and self.recording.watching
+                    if (self.finish and not self.loops and self.slot is not None and self.recording.watching
                             and len(self.matches) == len(self.wanted)):
                         # A later store can still cancel a layer. Arithmetic is already bound.
                         self.recording.pause(keep_items=True)

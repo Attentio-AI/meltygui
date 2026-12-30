@@ -168,6 +168,19 @@ Inherited fields follow their defining class. An equal replacement
 class can’t take over an existing edit. `draw_any(Theme)` still follows
 the class’s save policy.
 
+### Following a temporary list
+
+An edit through `gain = list(levels.values())[1]` reaches the dictionary
+slot that supplied the second value. A list created during the call keeps
+the origin of each element. A list passed into the calculation still
+provides writable inputs. See [the example and diagnostic](INSPECT_PROVENANCE.md).
+
+The recorder can follow ordinary structural operations on exact builtins,
+including shared iterator pulls, unpacking, slicing and reversal. Sorting
+can use observed Python key results with ordinary scalar and tuple order.
+When a native callback hides a permutation, that route can remain read-only.
+Inspection never calls a user key function again to recover the order.
+
 ## Inspecting a drawing
 
 Right-click `print` in `draw_editor`. Open the purple swatch beside

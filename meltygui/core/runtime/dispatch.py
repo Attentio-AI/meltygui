@@ -34,6 +34,7 @@ import types
 import unicodedata
 import warnings
 import weakref
+from functools import lru_cache
 
 VARARGS, VARKEYWORDS = 0x04, 0x08       # code flags: the function takes *args, **kwargs
 # What stands in the dispatcher's source for the three objects it holds as constants.
@@ -137,6 +138,44 @@ def layout(code):
     rest = iter(names[count + only:])
     return (names[:code.co_posonlyargcount], names[code.co_posonlyargcount:count], names[count:count + only],
             next(rest) if code.co_flags & VARARGS else None, next(rest) if code.co_flags & VARKEYWORDS else None)
+
+
+_OMITTED = object()
+
+
+def _slots():
+    return locals()
+
+
+@lru_cache(maxsize=256)
+def _binder(shape, defaults, kwdefaults):
+    """Keep just the parameter layout. No reference to the target, its defaults or its closure."""
+    before, positional, only, star, stars = shape
+    names = before + positional + only + tuple(name for name in (star, stars) if name)
+    body = _slots.__code__
+    flags = body.co_flags | (VARARGS if star else 0) | (VARKEYWORDS if stars else 0)
+    template = body.replace(co_varnames=names, co_nlocals=len(names), co_flags=flags,
+                            co_argcount=len(before) + len(positional), co_posonlyargcount=len(before),
+                            co_kwonlyargcount=len(only))
+    binder = types.FunctionType(template, {}, argdefs=(_OMITTED,) * defaults)
+    binder.__kwdefaults__ = dict.fromkeys(kwdefaults, _OMITTED)
+    return binder
+
+
+def bind(function, args, kwargs, *, view=False):
+    """Let Python place supplied origin labels in parameter slots, leaving defaults absent."""
+    shape = layout(code(function))
+    before, positional, only, _, rest = shape
+    if view:
+        # The renderer can fill any parameter and consume additional view options.
+        defaults, kwdefaults = len(before) + len(positional), only
+        if rest is None:
+            kwargs = {key: value for key, value in kwargs.items() if key in positional + only}
+    else:
+        defaults = len(function.__defaults__ or ())
+        kwdefaults = tuple(key for key in function.__kwdefaults__ or () if type(key) is str and key in only)
+    bound = _binder(shape, defaults, kwdefaults)(*args, **kwargs)
+    return {name: label for name, label in bound.items() if label is not _OMITTED}
 
 
 def source(code, written, scoped):
