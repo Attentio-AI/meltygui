@@ -538,6 +538,13 @@ label remains editable. Below the drawing, open **bar** to see its
 parameters and calculations, or **bars** to see the loop that called it.
 Empty space opens the enclosing view.
 
+Set `meltygui.toggles.inspect_min_size` to change the minimum width
+and height of rectangular inspection targets. The default is 14 logical
+pixels. Zero restores exact picking. Try right-clicking beside a thin
+bar in `../cleanslate/inspect_size.py`. Change the minimum and click
+again. Each rectangle grows around its center within its clip. Letters
+use the same rule. This only affects new inspections.
+
 The default passes a [nested view of the bindings](DESIGN.md#follow-a-drawing-back-to-the-view)
 to `draw_any`. A custom inspector still gets the original mapping.
 Use `draw_any(input_value)` for a flat list as below. Register a view

@@ -76,6 +76,8 @@ def test_inspect_collection_colors(row, x):
         assert isinstance(target, tuple) and target[0][0] == 'add_text'
         name = next(k for k in fields if 'col' in fields.metadata(k).affects and fields._editable(k)
                     and isinstance(fields[k], tuple) and len(fields[k]) in (3, 4))
+        # On a cold pick the child still shows "col" when the binding first resolves to "ink".
+        host.frame()
         chip = host.field('draw_color', 'add_text', name)
         assert host.cache.invocations[chip][0] == fields[name]
     finally:
@@ -350,7 +352,8 @@ def test_inspect_definition_and_use_share_source(use):
     host = Host(app)
     try:
         ed = state.editor
-        x, y = (ed.gutter + 5., 4 * ed.lh + 1.) if use else (310., ed.lh * 2.5)
+        # Pick the exposed wash above the middle of "demo", clear of the tall d.
+        x, y = (ed.gutter + 2 * ed.cw, 4 * ed.lh + 1.) if use else (310., ed.lh * 2.5)
         fields = inspect(host, 'draw_editor', x, y)
         key = next(k for k in fields if fields[k] == (.82, .273, .336) and 'col' in fields.metadata(k).affects)
         assert fields.metadata(key).owner == 'source' and fields._editable(key)
@@ -374,7 +377,7 @@ def test_inspect_definition_and_use_share_source(use):
     ('use', 'def_symbol_alpha'),
     ('plain', None),
 ])
-def test_inspect_editor_tint(kind, expected):
+def test_inspect_editor_tint(kind, expected, monkeypatch):
     from meltygui.core.runtime.toggles import Toggles
     from meltygui.editor import syntax
     from meltygui.editor.marks import tints
@@ -393,6 +396,9 @@ def test_inspect_editor_tint(kind, expected):
     host = Host(app)
     try:
         ed = state.editor
+        if kind == 'use':
+            # Exact picking still reaches the wash just above the d.
+            monkeypatch.setattr(Toggles, 'inspect_min_size', 0)
         x, y = (ed.gutter + 5., 3 * ed.lh + 1.) if kind == 'use' else (310., ed.lh * 1.5)
         fields = inspect(host, 'draw_editor', x, y)
         assert host.top_inspection.drawing.target[0][0] == 'add_rect_filled'

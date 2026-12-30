@@ -46,8 +46,12 @@ has its own stack. See [drag and wake tests](../tests/test_live_callers.py).
 
 [`context_menu.click`](../meltygui/core/input/context_menu.py) routes an
 unclaimed right release to the hit view. [Drawing](../meltygui/core/rendering/drawing.py)
-maps triangles and widget bounds to a call path and occurrence. Empty
-space selects the view. [Inspection](../meltygui/core/rendering/gui_inspection.py)
+maps triangles and widget bounds to a call path and occurrence. During
+the initial pick, rectangular pairs of triangles and widget bounds share
+a [minimum size](GUI_VIEW_GUIDE.md#right-click-inspection). A nearby
+foreground rectangle wins over an enclosing fill. A direct hit on a
+neighbor wins over the extra area. Empty space selects the view.
+[Inspection](../meltygui/core/rendering/gui_inspection.py)
 opens a popup there on the next drawing pass.
 
 Each view keeps its own selection and [recorder](../meltygui/model/origin_model.py).

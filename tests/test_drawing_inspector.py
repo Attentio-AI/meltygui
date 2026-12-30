@@ -89,14 +89,14 @@ def frame():
             row_view(row, gain)
         return clicked
 
-    def run(x, y, *, right=False, gain=.5):
+    def run(x, y, *, right=False, gain=.5, body=scene):
         io.mouse_pos = x, y
         io.mouse_down[1] = right
         ui.new_frame()
         ui.set_next_window_position(0, 0)
         ui.set_next_window_size(*io.display_size)
         with ui.begin('Test', flags=ui.WINDOW_NO_DECORATION):
-            assert inspection.inspect(scene, gain) is False
+            assert inspection.inspect(body, gain) is False
         ui.render()
         return selected.copy()
 
@@ -121,6 +121,59 @@ def test_picking_and_live_call(frame, x, y, operation, row):
     assert not frame(x, y)
     assert frame(x, y) == [(operation, row, .5)]
     assert frame(400, 250, gain=.7)[-1] == (operation, row, .7)
+
+
+@pytest.mark.parametrize(('x', 'y', 'minimum', 'owner'), [
+    (147, 50, 14, 'left'),       # The closer bar is painted first.
+    (149, 50, 14, 'right'),
+    (145, 50, 20, 'left'),       # Its neighbor's expansion reaches a direct hit.
+    (147, 50, 0, 'paper'),
+    (147, 50, 2, 'paper'),
+    (143, 62, 14, 'paper'),      # Only the narrow axis grows.
+    (190, 40, 14, 'flat'),       # A short horizontal rectangle.
+    (205, 48, 14, 'paper'),      # Its long axis stays put.
+    (219, 50, 14, 'paper'),      # Outside the command clip.
+    (224, 50, 14, 'clipped'),
+    (244, 50, 14, 'paper'),      # A hidden rectangle cannot grow into the clip.
+    (267, 50, 14, 'paper'),      # Zero area.
+    (288, 50, 14, 'cover'),      # A later fill covers the smaller drawing.
+    (317, 50, 14, 'widget'),     # Beside the whitespace between two lines.
+    (317, 50, 0, 'paper'),
+])
+def test_inspect_min_size(frame, monkeypatch, x, y, minimum, owner):
+    """Any triangulation works. The selected owner must follow the visible rectangles."""
+    from meltygui import toggles
+
+    monkeypatch.setattr(toggles, 'inspect_min_size', minimum)
+
+    def scene(gain):
+        draw = ui.get_window_draw_list()
+
+        def bar(row, left, top, right, bottom):
+            draw.add_rect_filled(left, top, right, bottom, 0xffffffff)
+
+        bar('paper', 130, 25, 360, 100)
+        bar('left', 143, 30, 145, 60)
+        bar('right', 151, 30, 153, 60)
+        bar('flat', 170, 44, 200, 46)
+        draw.push_clip_rect(220, 25, 245, 80, True)
+        bar('clipped', 220, 30, 222, 60)
+        bar('hidden', 246, 30, 248, 60)
+        draw.pop_clip_rect()
+        bar('empty', 267, 30, 267, 60)
+        bar('under', 290, 30, 292, 60)
+        bar('cover', 278, 25, 306, 75)
+
+        def lines(row):
+            ui.set_cursor_screen_pos((320, 30))
+            ui.text('I\n\nI')
+
+        lines('widget')
+        return False
+
+    assert not frame(x, y, right=True, body=scene)
+    assert not frame(x, y, body=scene)
+    assert frame(x, y, body=scene)[-1][1] == owner
 
 
 def test_right_drag_out_and_back_and_empty_space(frame):

@@ -429,6 +429,53 @@ def test_inspect_uses_the_editors_own_drawing_frame(monkeypatch):
         host.close()
 
 
+@pytest.mark.parametrize('floating', [False, True])
+def test_inspect_gap_keeps_the_nearest_call_and_its_edit(monkeypatch, floating):
+    """Either label can win a tie. A nearer or directly hit letter owns its color."""
+    from meltygui import toggles
+
+    @gui
+    def panel(colors):
+        draw = imgui.get_window_draw_list()
+        draw.add_rect_filled(5., 5., 116., 60., (.1, .2, .3), 5.)
+        for name, x in (('left', 20.), ('right', 28.)):
+            ink = colors[name]
+            draw.add_text(x, 20., ink, 'I')
+
+    @gui(width=520, height=320)
+    def app(colors):
+        panel(colors, melty_window=floating, initial={'left': 12, 'top': 12, 'width': 160, 'height': 90})
+
+    original = {'left': (.6, .2, .1), 'right': (.2, .6, .1)}
+    colors = original.copy()
+    host = Host(app, colors=colors)
+    try:
+        cache = host.cache
+        node, = (n for n, r in cache.records.items() if r[2].__name__ == 'panel')
+        x, y = cache.position(node)
+        # The test font draws I from 2 to 5 in a seven-pixel cell.
+        for dx, owner in ((26, 'left'), (29, 'right'), (25, 'left')):
+            right_click(host, (x + dx, y + 27))
+            fields = cache.invocations[cache.focus.stack[-1].node][0]
+            assert host.top_inspection.drawing.target[0][0] == 'add_text'
+            assert fields.ink == original[owner]
+            monkeypatch.setattr(toggles, 'inspect_min_size', 0)
+            fields.ink = (.1, .4, .8)
+            host.frame()
+            assert colors == {**original, owner: (.1, .4, .8)}
+            fields.ink = original[owner]
+            host.frame()
+            assert colors == original
+            host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+            host.frame()
+            monkeypatch.setattr(toggles, 'inspect_min_size', 14)
+        monkeypatch.setattr(toggles, 'inspect_min_size', 0)
+        right_click(host, (x + 26, y + 27))
+        assert host.top_inspection.drawing.target[0][0] == 'add_rect_filled'
+    finally:
+        host.close()
+
+
 def test_text_between_glyphs():
     @gui(width=410, height=210)
     def app():

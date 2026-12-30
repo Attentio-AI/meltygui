@@ -1198,6 +1198,9 @@ class Toggles:
     # flipping it back shows the history. The GPU readout is unaffected.
     # also live.
     developer_mode = False
+    # Minimum width and height for right-click inspection in logical pixels.
+    # Read on the next pick. Zero keeps the exact drawing geometry.
+    inspect_min_size = 14.
     # imgui's frame rate and the render-thread frame time, in a fixed-width
     # pill in the titlebar strip of every OS window, parents and children
     # alike. Painted by the root loop (Surface.frame -> gui_titlebar.paint_fps),

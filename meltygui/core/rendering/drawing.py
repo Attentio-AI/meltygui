@@ -6,38 +6,123 @@ from threading import get_ident
 from types import BuiltinFunctionType, CodeType, MethodDescriptorType
 
 
-def _triangle(a, b, c):
-    # Coordinates are relative to the pointer. Ignore zero-area triangles.
-    ab = a[0] * b[1] - a[1] * b[0]
-    bc = b[0] * c[1] - b[1] * c[0]
-    ca = c[0] * a[1] - c[1] * a[0]
-    return (ab + bc + ca != 0 and
-            (min(ab, bc, ca) >= 0 or max(ab, bc, ca) <= 0))
+def _distance(box, x, y, minimum, clip):
+    """Squared distance to the original rectangle, within its centered pick area."""
+    left, top, right, bottom = box
+    if not minimum:
+        return 0. if left <= x < right and top <= y < bottom else None
+    if not (left < right and top < bottom):
+        return None
+    if not left <= x <= right and abs(2 * x - left - right) > minimum:
+        return None
+    if not top <= y <= bottom and abs(2 * y - top - bottom) > minimum:
+        return None
+    a, b, c, d = clip
+    if right <= a or bottom <= b or left >= c or top >= d:
+        return None
+    dx, dy = max(left - x, x - right, 0.), max(top - y, y - bottom, 0.)
+    return dx * dx + dy * dy
 
 
-def _pick(ui, draw, point, spans):
+def _layers(draw, spans, x, y):
+    """Intersect drawing occurrences with their clipped commands, front to back."""
+    span = len(spans) - 1
+    end = draw.idx_buffer_size
+    for command in reversed(draw.commands):
+        stop = end
+        end -= command.elem_count
+        left, top, right, bottom = clip = command.clip_rect
+        if not (left <= x < right and top <= y < bottom):
+            continue
+        while stop > end:
+            while span >= 0 and stop <= spans[span][0]:
+                span -= 1
+            if span < 0:
+                return
+            lo, hi, key = spans[span]
+            if stop > hi:
+                lo, key = hi, None
+            first = max(lo, end)
+            yield first, stop, key, clip
+            stop = first
+
+
+def _contains(outer, inner):
+    return (outer[0] <= inner[0] and outer[1] <= inner[1] and
+            outer[2] >= inner[2] and outer[3] >= inner[3])
+
+
+def _pick(ui, draw, point, spans, items=None):
     """Read the same flat index buffer as the GLFW renderer, before framebuffer scaling."""
     if not spans:
         return None
+    from meltygui.core.runtime.toggles import Toggles
+
+    minimum = max(0., Toggles.inspect_min_size)
     x, y = point
     index = {2: c_uint16, 4: c_uint32}[ui.INDEX_SIZE]
     indices = (index * draw.idx_buffer_size).from_address(draw.idx_buffer_data)
-    vertices = (c_float * (draw.vtx_buffer_size * ui.VERTEX_SIZE // 4)).from_address(draw.vtx_buffer_data)
+    stride = ui.VERTEX_SIZE // 4
+    offset = ui.VERTEX_BUFFER_POS_OFFSET // 4
+    vertices = (c_float * (draw.vtx_buffer_size * stride)).from_address(draw.vtx_buffer_data)
 
-    def vertex(i):
-        at = (indices[i] * ui.VERTEX_SIZE + ui.VERTEX_BUFFER_POS_OFFSET) // 4
-        return vertices[at] - x, vertices[at + 1] - y
+    def triangle(i, px=x, py=y):
+        a, b, c = indices[i] * stride + offset, indices[i + 1] * stride + offset, indices[i + 2] * stride + offset
+        ax, bx, cx = vertices[a] - px, vertices[b] - px, vertices[c] - px
+        if (ax < 0 and bx < 0 and cx < 0) or (ax > 0 and bx > 0 and cx > 0):
+            return False
+        ay, by, cy = vertices[a + 1] - py, vertices[b + 1] - py, vertices[c + 1] - py
+        # All three edges must face the same way around the point. Ignore zero area.
+        ab, bc, ca = ax * by - ay * bx, bx * cy - by * cx, cx * ay - cy * ax
+        return ab + bc + ca != 0 and (min(ab, bc, ca) >= 0 or max(ab, bc, ca) <= 0)
 
-    end = draw.idx_buffer_size
-    for command in reversed(draw.commands):
-        start = end - command.elem_count
-        left, top, right, bottom = command.clip_rect
-        if left <= x < right and top <= y < bottom:
-            for i in range(end - 3, start - 1, -3):
-                if _triangle(vertex(i), vertex(i + 1), vertex(i + 2)):
-                    return next((key for lo, hi, key in reversed(spans) if lo <= i < hi), None)
-        end = start
-    return None
+    def rectangle(i):
+        # ImDrawList emits two triangles sharing the diagonal AC: ABC, ACD.
+        if indices[i] != indices[i + 3] or indices[i + 2] != indices[i + 4]:
+            return None
+        a, c = indices[i] * stride + offset, indices[i + 2] * stride + offset
+        b, d = indices[i + 1] * stride + offset, indices[i + 5] * stride + offset
+        left, top, right, bottom = vertices[a], vertices[a + 1], vertices[c], vertices[c + 1]
+        if ((vertices[b] == right and vertices[b + 1] == top and vertices[d] == left and vertices[d + 1] == bottom)
+                or (vertices[b] == left and vertices[b + 1] == bottom and vertices[d] == right and vertices[d + 1] == top)):
+            if right < left:
+                left, right = right, left
+            if bottom < top:
+                top, bottom = bottom, top
+            return left, top, right, bottom
+
+    def covers(box, first, stop):
+        # A rounded background can enclose the foreground across several triangles.
+        x0, y0, x1, y1 = box
+        return all(any(triangle(j, px, py) for j in range(first, stop, 3))
+                   for px, py in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
+
+    # A foreground near miss beats a containing background. A directly hit peer wins.
+    best, nearest, bounds = None, float('inf'), None
+    for first, stop, key, clip in _layers(draw, spans, x, y):
+        if items and stop in items:
+            box, item_clip = items[stop]
+            distance = _distance(box, x, y, minimum, item_clip)
+            if minimum and distance == 0 and best and _contains(box, bounds):
+                return best
+            if distance is not None and distance < nearest:
+                best, nearest, bounds = key, distance, box
+        i = stop
+        while i > first:
+            if minimum and i - first >= 6 and (box := rectangle(i - 6)) is not None:
+                i -= 6
+                distance = _distance(box, x, y, minimum, clip)
+                if distance == 0:
+                    return best if best and _contains(box, bounds) else key
+                if key and distance is not None and distance < nearest:
+                    best, nearest, bounds = key, distance, box
+                continue
+            i -= 3
+            if triangle(i):
+                if best and best is not key and minimum and covers(bounds, first, stop):
+                    return best
+                return key
+    return best
 
 
 class Drawing:
@@ -147,26 +232,27 @@ class Drawing:
         # Widget bounds include whitespace, such as the gaps between words.
         item = self.ui.get_item_rect_min(), self.ui.get_item_rect_max()
         if item != self.item:
-            (x0, y0), (x1, y1) = item
             a, b = draw.get_clip_rect_min()
             c, d = draw.get_clip_rect_max()
             x, y = self.point
-            if max(a, x0) <= x < min(c, x1) and max(b, y0) <= y < min(d, y1):
-                self.widget = key
+            if a <= x < c and b <= y < d:
+                if self.items is None:
+                    self.items = {}
+                self.items[stop] = ((*item[0], *item[1]), (a, b, c, d))
 
     def run(self, body, *args, **kwargs):
-        self.start = self.draw = self.widget = None
+        self.start = self.draw = None
         self.paint_start, self.paint = 0, None
         self.site = self.checked = self.receiver = None
         self.remaining = self.target[1] if isinstance(self.target, tuple) else 0
-        self.spans, self.counts = [], {}
+        self.spans, self.counts, self.items = [], {}, None
         self.contexts = {}
         self.thread = get_ident()
         self.visible = False
         try:
             result = self._observe(body, *args, **kwargs)
             if self.target is None:
-                self.target = _pick(self.ui, self.draw, self.point, self.spans) or self.widget
+                self.target = _pick(self.ui, self.draw, self.point, self.spans, self.items)
                 self.opening = self.target is not None
                 if self.opening:
                     self.ordinal = next(i for i, (_, _, key) in enumerate(self.spans) if key == self.target)
@@ -178,7 +264,8 @@ class Drawing:
             if self.paint_start:
                 self.ui.core._end_paint(self.paint_start)
             self.paint = None
-            self.contexts = self.checked = self.receiver = self.called = self.draw = self.spans = self.counts = None
+            self.contexts = self.checked = self.receiver = self.called = self.draw = None
+            self.spans = self.counts = self.items = None
 
     def _return(self, code, offset, value, frame=None):
         # The view has finished painting, but its arguments, locals and callers are still live.
