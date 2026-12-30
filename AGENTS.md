@@ -10,6 +10,9 @@ question.**
 
 **Let me see how this tensor changes with respect to _____.**
 
+The tensor side is prototyped and settled outside this repo. Current
+work is the framework.
+
 ## Start here
 
 Use `~/Desktop/meltygui` for new work on `@gui`. Keep legacy apps out
