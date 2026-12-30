@@ -9,7 +9,7 @@ import meltygui_imgui as imgui
 from meltygui import hdr_color
 from meltygui.core.runtime import dispatch
 from meltygui.core.styling import relative_style as styles
-from meltygui.model.origin_model import Live, Pack, Recording, Vector
+from meltygui.model.origin_model import Live, Recording, Vector
 from meltygui.model.source_binding_model import (
     Bindings,
     _ItemRef,
@@ -20,6 +20,7 @@ from meltygui.model.source_binding_model import (
 from meltygui.model.source_expression_model import Expression, _Observed
 
 _INCOMPLETE = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError, TokenError, IndentationError)
+CORNERS = ('top left', 'top right', 'bottom right', 'bottom left')
 
 
 def _site(rule):
@@ -27,7 +28,7 @@ def _site(rule):
     return code.co_filename, code.co_firstlineno
 
 
-def _uses(selected):
+def _uses(selected, name):
     """The same rule can style several retained views and desktop windows."""
     for surface in tuple(styles.SURFACES):
         if surface.kind is None or surface.owner is None:
@@ -36,7 +37,7 @@ def _uses(selected):
             if type(scope) is not surface.kind:
                 continue
             layers = (*scope.context.layers, *scope.opened)
-            if any(type(layer.background) is FunctionType and layer.background in selected for layer in layers):
+            if any(type(rule := getattr(layer, name)) is FunctionType and rule in selected for layer in layers):
                 yield (surface, node), scope, layers
 
 
@@ -47,11 +48,12 @@ class Calls:
         self.inspections = {inspection.recording: inspection for inspection in inspections}
         self.sites = sites
         if not imgui.is_mouse_down(0):
-            selected = {rule for view in inspections for _, rule in view.drawing.layers
+            selected = {rule for view in inspections for layer in view.drawing.layers for rule in layer.rules
                         if type(rule) is FunctionType}
-            for _, _, layers in _uses(selected):
-                self.sites.update(_site(rule) for layer in layers
-                                  if type(rule := styles.entry(layer.background)) is FunctionType)
+            for name in ('background', 'radius'):
+                for _, _, layers in _uses(selected, name):
+                    self.sites.update(_site(rule) for layer in layers
+                                      if type(rule := getattr(layer, name)) is FunctionType)
         self.answers = {}
         self.pending = {}
         for recording in self.inspections:
@@ -63,24 +65,27 @@ class Calls:
             imgui.core._observe_styles(self.previous)
         for recording in self.inspections:
             recording.answers = None
-        for inspection, (field, picked, rules, bound, origins) in self.pending.items():
+        for (inspection, slot), (field, picked, rules, bound, origins) in self.pending.items():
             if field.edited:
                 continue
             try:
-                colors = list(_neighbors(inspection, picked, rules, bound, origins, self.answers))
-                inspection.pins = field.pins = _Pins(field, colors)
+                # Finish binding sibling inputs before _Pins chooses the available coefficients.
+                others = list(_neighbors(inspection, picked, rules, bound, origins, self.answers, field.name))
+                inspection.pins[slot] = field.pins = _Pins(field, others)
             except _INCOMPLETE:
-                inspection.pins = None
+                inspection.pins.pop(slot, None)
         self.pending.clear()
         self.answers.clear()
 
     def collect(self, recording, field, picked, rules, bound, origins):
         inspection = self.inspections[recording]
-        field.pins = inspection.pins
+        # Literal edits replace the caller code while the gesture still owns this result.
+        slot = recording.drawing, field.name, picked
+        field.pins = inspection.pins.get(slot)
         field.dragging = imgui.is_mouse_down(0)
         if field.pins is None or not field.dragging:
             # A later drawing can share an input with this one. Finish after the frame.
-            self.pending[inspection] = field, picked, rules, bound, origins
+            self.pending[inspection, slot] = field, picked, rules, bound, origins
 
     def __call__(self, rule, arguments):
         if type(rule) is not FunctionType or _site(rule) not in self.sites:
@@ -105,10 +110,12 @@ def _convert(rgb, matrix):
     return tuple(hdr_color.linear_to_srgb(c) for c in matrix(tuple(map(hdr_color.srgb_to_linear, rgb))))
 
 
-class _StyleColor(_Tuple):
-    """Styles calculate in Rec. 2020. Melty color controls exchange extended sRGB."""
-    def __init__(self, channels, layers):
-        super().__init__(channels if _refs(channels[3]) else channels[:3])
+class _Result(_Tuple):
+    """The selected output and its contributing layers, in the engine's units."""
+    def __init__(self, name, channels, layers):
+        self.name = name
+        self.color = name == 'background'
+        super().__init__(channels[:3] if self.color and not _refs(channels[3]) else channels)
         self.used = {ref for part in self.parts for ref in _refs(part)}
         self.pins = None
         self.dragging = self.edited = False
@@ -124,6 +131,10 @@ class _StyleColor(_Tuple):
 
     @property
     def value(self):
+        if not self.color:
+            if self.name in ('radius', 'outline'):
+                return tuple(max(0., part) for part in super().value)
+            return super().value
         r, g, b, *alpha = super().value
         return (*_convert((r, g, b), hdr_color.linear_bt2020_to_srgb), *alpha)
 
@@ -133,16 +144,39 @@ class _StyleColor(_Tuple):
             # fit had to move them. Feeding that movement back makes a drag drift.
             target = tuple(start if requested == current else requested for requested, current, start in
                            zip(target, self.value, self.pins.start, strict=True))
-        r, g, b, *alpha = target
-        goal = (*_convert((r, g, b), hdr_color.linear_srgb_to_bt2020), *alpha)
+        goal = target
+        if self.color:
+            r, g, b, *alpha = target
+            goal = (*_convert((r, g, b), hdr_color.linear_srgb_to_bt2020), *alpha)
         self.edited = True
         active = {ref: ref for ref in self.active}
         selected = self if not active else _Tuple(_restrict(part, active) for part in self.parts)
         pins = self.pins.bind(self.active) if self.pins else ()
+        if self.pins and self.dragging and target == self.pins.start and self.pins.matches(self.active):
+            return {ref: self.pins.initial[_slot(ref)] for ref in self.active}
         values = _Tuple.solve(selected, goal, optimizer, pins=pins)
         # Keep the generated numbers legible at the precision of a native color.
         return {ref: float(f'{value:.7g}') if ref in self.literals else value for ref, value in values.items()
                 if abs(ref.value - value) > 1e-13 * max(1., abs(ref.value))}
+
+
+class _Measure(Expression):
+    """A numeric editor for a scalar result or one corner."""
+    def __init__(self, result, index=None):
+        self.result, self.index = result, index
+        super().__init__(lambda value: value, value=result.parts[index or 0])
+
+    @property
+    def value(self):
+        return self.result.value[self.index or 0]
+
+    def solve(self, target, optimizer, *, pins=()):
+        values = list(self.result.value)
+        if self.index is None:
+            values = [target] * len(values)
+        else:
+            values[self.index] = target
+        return self.result.solve(tuple(values), optimizer)
 
 
 def _restrict(part, active):
@@ -174,6 +208,7 @@ class _Pins:
     def __init__(self, field, colors):
         self.start = field.value
         self.slots = {ref: _slot(ref) for ref in field.active}
+        self.initial = {_slot(ref): ref.value for ref in field.active}
         # Other branches of this same rule may have their own existing literals.
         # Leave drawing inputs, other layers and other settings alone.
         self.extra = {ref for refs in field.layer.values() for ref in refs
@@ -181,6 +216,9 @@ class _Pins:
         identity = {ref: ref for ref in field.active | self.extra}
         self.rows = [(_restrict(part, identity), part.value)
                      for color in colors for part in color.parts if not field.active.isdisjoint(_refs(part))]
+
+    def matches(self, active):
+        return set(self.initial) == {_slot(ref) for ref in active}
 
     def bind(self, active):
         now = {_slot(ref): ref for ref in active}
@@ -193,24 +231,24 @@ class _Pins:
         return [(_restrict(part, mapping), target) for part, target in self.rows]
 
 
-def _neighbors(inspection, picked, rules, bound, origins, answers):
+def _neighbors(inspection, picked, rules, bound, origins, answers, name):
     """Walk finished captures once, joining a child's ground to the actual parent fill."""
     picked_view = inspection.cache.levels, inspection.node
     snapshots, resolved = {}, {}
-    if not bound:
+    if not bound or name not in ('background', 'radius'):
         return
-    for node, scope, layers in _uses(set(bound)):
-        snapshot = scope._paint_levels()
+    for node, scope, layers in _uses(set(bound), name):
+        snapshot = scope._paint_levels(name)
         if not snapshot:
             continue
         snapshots[node] = snapshot
         for layer in layers:
-            if layer.background is None:
+            if getattr(layer, name) is None:
                 continue
-            rule = styles.entry(layer.background)
+            rule = styles.entry(getattr(layer, name))
             if callable(rule):
                 if rule not in bound:
-                    bound[rule] = _connect(rule, answers, origins, {}), {}
+                    bound[rule] = _connect(rule, answers, origins, {}, name), {}
                 rules[layer.id] = bound[rule][0]
             else:
                 amount = _fixed(rule)
@@ -249,7 +287,7 @@ def _fixed(value):
 
 
 class Tone(_Tuple):
-    """Let the normal layer fold form a delta from two bound colors."""
+    """Keep native samples with the bound components used in the ordinary layer fold."""
 
     def __init__(self, parts, sample=None):
         super().__init__(parts)
@@ -261,11 +299,11 @@ class Tone(_Tuple):
         return Tone((Expression(lambda own, under: own - under, own=a, under=b)
                      for a, b in zip(self.parts, other.parts, strict=True)), sample)
 
-    def offset(self, amount):
+    def offset(self, amount, count=3):
         if isinstance(amount, _Tuple):
             parts = amount.parts
         else:
-            parts = (amount,) * 3
+            parts = (amount,) * count
         return Tone(Expression(lambda own, shift: own + shift, own=c, shift=parts[i]) if i < len(parts) else c
                     for i, c in enumerate(self.parts))
 
@@ -278,18 +316,25 @@ def _key(field):
     return field.sample if isinstance(field, Tone) else field.value
 
 
-def _connect(rule, answers, origins, inputs):
+def _connect(rule, answers, origins, inputs, name, history=None):
     names = styles.named(rule)
 
     def resolve(arguments, key):
         segment = answers[rule, key]
         call = origins.connect(segment, arguments)
-        result = segment.result
-        if isinstance(result, Pack):
-            result = _Tuple(call.operand(part) if part is not None and part.value is not None else None
-                            for part in result.parts)
-        else:
-            result = call.operand(result)
+        result = call.result
+        if history is not None:
+            for label, caption, args in call.history():
+                if label == '<lambda>':
+                    label = rule.__qualname__.replace('.<lambda>', '.' + name).split('<locals>.')[-1]
+                    if label == '<lambda>':
+                        label = name
+                if name == 'radius':
+                    for param, item in args.items():
+                        if isinstance(item, _Observed) and type(item.value) is tuple:
+                            values = item.value
+                            args[param] = _Observed(values[0] if len(set(values)) == 1 else dict(zip(CORNERS, values)))
+                history.append((label, caption, args))
         for part, label in call.extra.items():
             entry = part.entry if isinstance(part, _Member) else part
             if part in arguments or (part,) in inputs.values():
@@ -309,18 +354,23 @@ def _connect(rule, answers, origins, inputs):
 
     def apply(parent, delta, own, depth):
         given = {'parent': parent, 'delta': delta, '_written': own, 'depth': _Observed(depth)}
-        args = tuple(given[name] for name in names)
+        args = tuple(given[key] for key in names)
+        count = len(own.parts)
+        if count == 1:
+            args = tuple(arg.parts[0] if isinstance(arg, Tone) else arg for arg in args)
         key = tuple(map(_key, args))
         if (rule, key) in answers:
             answer = resolve(args, key)
-            parts = answer.parts if isinstance(answer, _Tuple) else (answer,) * 3
-            if len(parts) == 3:
+            parts = answer.parts if isinstance(answer, _Tuple) else (answer,) * (3 if name == 'background' else count)
+            if len(parts) == 3 and name == 'background':
                 parts = (*parts, _Observed(1.))
         else:
             # The binding may have selected the per-component comparison path.
             parts = tuple(resolve(tuple(a.parts[i] if isinstance(a, Tone) else a for a in args),
                                   tuple(k[i] if isinstance(k, tuple) else k for k in key))
-                          for i in range(3)) + (None,)
+                          for i in range(3 if name == 'background' else count))
+            if name == 'background':
+                parts += (None,)
         return Tone(p if p is not None else incoming for p, incoming in zip(parts, own.parts, strict=True))
     return apply
 
@@ -352,72 +402,84 @@ def _trail(level, below, rules):
 
 
 def bind_paint(result, recording, origins, dependencies, offsets):
-    """Expose the resolved color alongside the drawing's original arguments."""
-    path, offset, picked = recording.paint
+    """Bind the properties the renderer reported for this particular use."""
+    for name, (path, offset, picked) in recording.paint.items():
+        _property(result, recording, origins, dependencies, offsets, name, path, offset, picked)
+
+
+def _property(result, recording, origins, dependencies, offsets, name, path, offset, picked):
     observer = recording.answers
     answers = observer.answers if observer else {}
     context = styles.NOW[0]
-    if not context.fills or not any(layer.background is not None for layer in context.layers):
+    layers, rules, bound, blocks, history = [], {}, {}, [], []
+    if not any(getattr(layer, name) is not None for layer in context.layers):
         return
-    layers, rules, bound, blocks = [], {}, {}, []
     try:
         position = 0
         for index, layer in enumerate(context.layers):
-            if layer.background is None and not (layer.font_color is not None or layer.decoration is not None):
+            value = getattr(layer, name)
+            if value is None:
+                if name == 'background' and (layer.font_color is not None or layer.decoration is not None):
+                    rules[position, layer.id] = None
+                    position += 1
                 continue
             slot = position, layer.id
             position += 1
-            if layer.background is None:
-                rules[slot] = None
-                continue
-            rule = styles.entry(layer.background)
+            rule = styles.entry(value)
+            field = offsets.get((index, layer.id, name))
             inputs = {}
             if callable(rule):
                 if rule not in bound:
-                    bound[rule] = _connect(rule, answers or {}, origins, inputs), inputs
+                    bound[rule] = _connect(rule, answers, origins, inputs, name, history), inputs
                 rules[slot], inputs = bound[rule]
-                block = offsets.get((index, layer.id))
-                if isinstance(block, _Observed) and callable(block.value):
-                    blocks.append((block, inputs))
+                if isinstance(field, _Observed) and callable(field.value):
+                    blocks.append((field, inputs))
             else:
-                field = offsets.get((index, layer.id))
                 if field is None or isinstance(field, _Observed):
                     field = _fixed(rule)
-                _inputs(inputs, f'Background {index + 1}', field)
-                rules[slot] = lambda parent, delta, own, depth, amount=field: own.offset(amount)
+                _inputs(inputs, name, field)
+                count = 3 if name == 'background' else len(path[-1][0])
+                rules[slot] = lambda parent, delta, own, depth, amount=field, n=count: own.offset(amount, n)
             layers.append(inputs)
         below = None
         for level in path:
             below = _trail(level, below, rules)
-        color = below.styled
+        value = below.styled
     except _INCOMPLETE:
-        color = _fixed_color(path[-1][1])
-        layers = []
-    name = 'background'
+        value = _fixed_color(path[-1][1])
+        layers, history = [], []
+    label = name
     if offset is not None:
-        color = color.offset(_fixed(offset))
-        color = Tone((*color.parts[:3], _Observed(1.)))
-        name = 'styled color'
-    field = _StyleColor(color.parts, layers)
+        value = value.offset(_fixed(offset))
+        value = Tone((*value.parts[:3], _Observed(1.)))
+        label = 'styled color'
+    field = _Result(name, value.parts, layers)
     if observer and field.active:
         observer.collect(recording, field, picked, rules, bound, origins)
-    while name in result._fields:
-        name = 'styled ' + name
-    result._fields[name] = field
-    dependencies.direct.add(field)
-    dependencies.follow(field, name)
-    # Expand a rule to the inputs which actually reached the fill. A tuple in the
-    # definition is in style space, so expose its numbers individually here.
+    if field.color:
+        output = field
+    elif len(field.parts) == 1 or all(part.value == field.parts[0].value and _refs(part) == _refs(field.parts[0])
+                                       for part in field.parts[1:]):
+        output = _Measure(field)
+    else:
+        from meltygui.model.inspect_stack_model import Group
+        group = Group(result)
+        for i, corner in enumerate(CORNERS):
+            group.add(corner, _Measure(field, i))
+        output = _Observed(group)
+        for part in group._fields.values():
+            dependencies.follow(part, label)
+    origins.publish(result, dependencies, label, output, history)
     for block, inputs in blocks:
         rows = {}
-        for label, refs in inputs.items():
+        for key, refs in inputs.items():
             if field.used.isdisjoint(refs):
                 continue
             if len(refs) == 1:
-                rows[label] = refs[0]
+                rows[key] = refs[0]
             else:
-                for channel, part in zip('RGBA', refs):
-                    rows[f'{channel}  {label}'] = part
+                for channel, part in zip('RGBA' if field.color else range(len(refs)), refs):
+                    rows[f'{channel}  {key}'] = part
         if rows:
             block.value = Bindings(rows)
             object.__setattr__(block.value, '_host', result._host)

@@ -316,8 +316,27 @@ class _View:
                     self.slots[name].fallback = value if kind == 'option' else fallback
                     if kind != 'caller':
                         actions[label] = self.slots[name]
+        # The renderer also reads retained options that the Python body omitted.
+        self.options = {}
+        if self.host.retained:
+            cache, node = self.host.cache(), self.host.node
+            supplied = cache.caller_keys[node]
+            arguments = cache.invocations[node][1]
+            for key in arguments.keys() - self.args.keys() - _CORE - _SERVICES:
+                if key not in FILLED or key in ('name', 'key', 'min_height', 'max_height'):
+                    continue
+                value = self.state._peek(key, arguments[key])
+                kind = 'caller' if key in supplied else 'option'
+                self.kinds[key] = kind
+                if key in self.overrides:
+                    field = self.slot(key, value)
+                else:
+                    field = scope.received(key, value)[0] or _Observed(value)
+                self.options[key] = field
+                label = key if key not in fields else f'view.{key}'
+                fields[label] = field
         for name, value in self.state.as_dict().items():
-            if name in self.args or name in _SERVICES:
+            if name in self.args or name in self.options or name in _SERVICES:
                 continue
             if name in _CORE and name not in self.overrides:
                 if context:

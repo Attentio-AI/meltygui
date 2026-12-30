@@ -538,6 +538,13 @@ label remains editable. Below the drawing, open **bar** to see its
 parameters and calculations, or **bars** to see the loop that called it.
 Empty space opens the enclosing view.
 
+Right-click the empty part of a tinted view. The `tint` swatch follows
+the supplied argument or the `@gui(tint=...)` declaration even when the
+body omits that parameter. Try `.venv/bin/python ../cleanslate/inspect_results.py`.
+Pick a card for its radius, its edge for outline width or its label
+for font size. Expand **Behind** under the label to edit the card in
+the same popup. These edits can change the example's Python source.
+
 Set `meltygui.toggles.inspect_min_size` to change the minimum width
 and height of rectangular inspection targets. The default is 14 logical
 pixels. Zero restores exact picking. Try right-clicking beside a thin

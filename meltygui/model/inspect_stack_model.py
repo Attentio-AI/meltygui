@@ -84,6 +84,17 @@ class Group(Bindings):
         self.add(key, child, label or name)
         return child
 
+    def calls(self, key, calls):
+        details = self.detail(key) or Group(self)
+        for label, caption, inputs in calls:
+            call = Group(self, caption)
+            for param, value in inputs.items():
+                call.add(param, value)
+            if call:
+                details.add(label, call)
+        self.details[key] = details or None
+        return details
+
     def _inputs(self, key):
         field = self._fields[key]
         if isinstance(field, Expression) and len(field._order) > 1:
@@ -147,6 +158,9 @@ def _effects(style, branch, result):
     for key, field in branch._fields.items():
         if key == 'effect' or key.startswith('effect '):
             result.child('effect').add(next(chain, key), field)
+        elif key == 'radius' and isinstance(field, _Tuple):
+            for corner, part in zip(('top left', 'top right', 'bottom right', 'bottom left'), field.parts):
+                result.child(key).add(corner, part)
         else:
             result.add(key, field)
 
@@ -187,6 +201,8 @@ def _frame(frame, current, entries, view, root, styles, members, origins):
     if view:
         binding = view.binding
         object.__setattr__(group, '_host', binding._host)
+        for name, field in view.options.items():
+            group.add(name, field)
         params = group.child('parameters')
         for name, label in view.labels.items():
             field = binding._fields[label]
@@ -271,6 +287,7 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
     drawn = Group(root, _frame_title(trace.frame, None))
     names = {item: name for name, item in reversed(fields._fields.items())}
     packed = set()
+    helpers = {}
     for origin, parameter in arguments:
         if origin is None or parameter in packed:
             continue
@@ -286,12 +303,15 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
                 name = origin.name
             if name.startswith('@') or name in drawn:
                 name = parameter
-            drawn.add(name, field)
-    for name, field in fields._fields.items():
-        if field in fields._dependencies.direct and hasattr(field, 'layer'):
             key = drawn.add(name, field)
-            if styles:
-                details = Group(root)
+            if recording.returned and (calls := list(origins.history(origin, recording.returned))):
+                helpers[key] = calls
+    for name, field in fields._fields.items():
+        if name in origins.results:
+            key = drawn.add(name, field)
+            if origins.results[name] or styles:
+                drawn.details[key] = Group(root)
+                details = drawn.calls(key, origins.results[name])
                 for blocks in styles.values():
                     for label, branch in blocks:
                         details.add(label, branch)
@@ -299,7 +319,7 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
         elif name in trace.lines and name not in entries:
             entries[name] = field
 
-    if drawn:
+    if drawn and recording.drawing:
         receiver = trace.call[1] if trace.call else None
         owner = getattr(getattr(receiver, 'root', None), 'name', None)
         name = recording.drawing
@@ -307,6 +327,7 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
     shown = set(drawn._fields.values())
     for view in origins.views.values():
         shown.update(view.binding._fields[label] for label in view.labels.values())
+        shown.update(view.options.values())
     for values in locals_by_frame.values():
         shown.update(values.values())
     for _, invocations in groupby(frames, key=lambda f: id(f.f_code)):
@@ -322,7 +343,12 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
 
     # Opening the emitting function reveals the active blocks, including a call with no locals.
     root.expanded.add(next(iter(root)))
-    if drawn:
+    if drawn and not recording.drawing:
+        for name, item in drawn._fields.items():
+            key = selected.add(name, item)
+            if name in drawn.details:
+                selected.details[key] = drawn.details[name]
+    elif drawn:
         target = selected
         for head, label in _Code(trace.code).path(trace.frame.f_lineno):
             key = f'line {head}'
@@ -338,4 +364,7 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
         selected.child('operands')._fields.update(remaining)
         for name, field in remaining.items():
             _index(root, name, field)
+    # Detail rows need the names of the completed stack, including tuple aliases.
+    for key, calls in helpers.items():
+        drawn.calls(key, calls)
     object.__setattr__(fields, '_stack', root)

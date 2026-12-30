@@ -54,6 +54,13 @@ neighbor wins over the extra area. Empty space selects the view.
 [Inspection](../meltygui/core/rendering/gui_inspection.py)
 opens a popup there on the next drawing pass.
 
+The pick keeps the nearest earlier drawing at the same point in the
+same view. Bind it when its own call returns, then attach that stack
+to the foreground selection. A unique loop key takes precedence over
+the occurrence on subsequent passes. When the key disappears, the
+popup closes. The [result bindings](SOURCE_BINDINGS.md#following-a-result)
+share the same Source and runtime owners as the call arguments.
+
 Each view keeps its own selection and [recorder](../meltygui/model/origin_model.py).
 Caller tracing starts before the root. Drawing tracing starts with the
 selected instance. Binding removes hooks before the popup draws. Frame

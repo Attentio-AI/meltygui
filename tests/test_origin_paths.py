@@ -353,6 +353,19 @@ def test_inspect_definition_and_use_share_source(use):
     try:
         ed = state.editor
         # Pick the exposed wash above the middle of "demo", clear of the tall d.
+        if use:
+            from meltygui.core.windowing import window_constants as glfw
+
+            # An expanded letter may win here. Its wash is an earlier sibling.
+            front = inspect(host, 'draw_editor', ed.gutter + 5., 4 * ed.lh + 1.)
+            assert 'add_text' in front.stack
+            wash = front.stack['behind']['add_rect_filled'].detail('col')
+            old = doc.text
+            wash['tint'] = (1.25, -.3, .4)
+            assert doc.text == old.replace('0.82, 0.273, 0.336', '1.25, -0.3, 0.4', 1)
+            wash['tint'] = (.82, .273, .336)
+            host.frame(keys=[(glfw.KEY_ESCAPE, 0)])
+            host.frame()
         x, y = (ed.gutter + 2 * ed.cw, 4 * ed.lh + 1.) if use else (310., ed.lh * 2.5)
         fields = inspect(host, 'draw_editor', x, y)
         key = next(k for k in fields if fields[k] == (.82, .273, .336) and 'col' in fields.metadata(k).affects)

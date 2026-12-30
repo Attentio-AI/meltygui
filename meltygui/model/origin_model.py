@@ -143,6 +143,7 @@ class Segment(NamedTuple):
     """A completed call. The next consumer supplies the origins of its arguments."""
     inputs: tuple
     result: Origin
+    calls: tuple = ()
 
 
 class Map(Origin):
@@ -1097,9 +1098,12 @@ class Recording:
     def __init__(self):
         self.codes, self.frames = (), []
         self.styles = []
+        self.declarations = {}
         self.factories = {}
         self.paint = self.answers = None
         self.inputs = self.function = None
+        self.completed = None
+        self.returned = {}
         self.watching, self.helpers = {}, set()
         self.parameters = ()
         self.drawing = None
@@ -1111,15 +1115,25 @@ class Recording:
         """Observe one actual call independently of the stack which will consume it."""
         self.view = dispatch.code(function)
         self.inputs, self.function = inputs, function
+        self.completed = []
         if not self.arm((self.view,)):
             return function(*args), None
         try:
             value = function(*args)
             root = self.frames[0] if self.frames else None
             if root and root.code is self.view and root.done:
-                return value, Segment(inputs, root.result)
+                calls = []
+                for trace in (root, *reversed(self.completed)):
+                    calls.append((trace.code, trace.entry, trace.result))
+                    # Literal sites retain the trace for live replacements. Drop the frame and scratch locals.
+                    trace.frame = trace.caller = trace.call = trace.loop = trace.reads = trace.values = None
+                    trace.names.clear()
+                    trace.stack.clear()
+                    trace.fresh.clear()
+                return value, Segment(inputs, root.result, tuple(calls))
             return value, None
         finally:
+            self.completed = None
             self.stop()
 
     def arm(self, codes):
@@ -1161,6 +1175,8 @@ class Recording:
                 monitor.set_local_events(_slot, code, 0)
                 del _active[key]
         self.styles.clear()
+        self.declarations.clear()
+        self.returned.clear()
         self.factories.clear()
         self.watching.clear()
         self.helpers.clear()
@@ -1219,6 +1235,10 @@ class Recording:
                 if (child is not None and child.done and child.direct and child.caller is t
                         and t.call is not None and t.stack):
                     t.stack[-1] = child.result
+                    if self.completed is not None:
+                        self.completed.append(child)
+                    elif self.site and child.result is not None:
+                        self.returned.setdefault(child.result, []).append((child.code, child.entry, child.result))
                 return t
         while frames and (frames[-1].done or not _above(frames[-1].frame, frame)):
             frames.pop()

@@ -1,7 +1,13 @@
 # Following a result across calls
 
-Design proposal, 29 December 2026. Part of the [Inspect plan](INSPECT_PLAN.md).
-[Source bindings](SOURCE_BINDINGS.md) describes current behavior.
+Design and implementation notes, 29 December 2026. Part of the [Inspect plan](INSPECT_PLAN.md).
+See [result bindings](SOURCE_BINDINGS.md#following-a-result) for the running interaction.
+
+The first implementation connects view options, completed helper calls,
+the drawing behind a selection, fill and corner trails, transient outlines
+and logical font size and weight. It uses the existing layer fold and
+per-pass recordings. Automatic worker handoff, durable recordings across
+cache generations and a public scoped recorder remain proposals.
 
 Right-click the purple part of Note tile 71. A swatch should appear beside
 `tint` in the open `note` row. Follow it to line 56 of Tile View.

@@ -830,7 +830,7 @@ class Context:
     ((layer id, entry), ...) per property, `spaces` the same for margins, `lettered` and
     `hierarchy`. `steps` remembers what each kind of call runs under."""
     __slots__ = ('layers', 'table', 'start', 'stamp', 'kids', 'steps', 'fills', 'ink', 'marks', 'spaces', 'lettered', 'hierarchy',
-                 'effect', 'parent', 'fonts', 'letters', 'fixed_margin', 'fixed_items', '__weakref__')
+                 'effect', 'parent', 'fonts', 'letters', 'fixed_margin', 'fixed_items', 'rows', '__weakref__')
 
     def __init__(self, layers, table, start=None, effect=None, parent=None):
         self.layers, self.table, self.start = layers, table, start
@@ -838,6 +838,7 @@ class Context:
         # A context keeps the one it was made from, and is kept by none: while a view holds one, the
         # contexts on the way to it are the same objects in every frame.
         self.parent = parent
+        self.rows = ()
         SERIAL[0] += 1
         # What the native memo of a view call compares (RetainedGui's wrapper): any 64 bits that differ.
         self.stamp = (SERIAL[0] * 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF if layers or table is not EMPTY else 0
@@ -870,18 +871,19 @@ class Context:
     def __repr__(self):
         return f'Context({", ".join(map(repr, self.layers))}; {self.table!r})'
 
-    def enter(self, entered, table=None, call=False):
+    def enter(self, entered, table=None, call=False, rows=()):
         """The context with `entered` on top. `table`: the one in force there (default: what the
         layer's `inside` makes of this one's). `call`: it comes into force at a view's own call."""
         if table is None:
             table = self.table if entered is None or entered.inside is None else tabled(entered.inside, self.table)
-        key = (entered, table, call)
+        key = (entered, table, call, rows)
         made = self.kids.get(key)
         if made is None:
             layers = self.layers if entered is None else self.layers + (entered,)
             start = len(self.layers) if call and entered is not None else None
             effect = self.effect if entered is None or entered.effect is None else entered.effect
             made = Context(layers, table, start, effect, self)
+            made.rows = rows
             self.kids[key] = made
         return made
 
@@ -906,7 +908,8 @@ class Context:
                 if row not in applied:
                     applied[row] = rank
                     fresh.append(row)
-        given = joined([row.style.layer() for row in sorted(applied, key=applied.get)]) if applied else None
+        rows = tuple(sorted(applied, key=applied.get))
+        given = joined([row.style.layer() for row in rows]) if rows else None
         inside = table.within(drawn, thing, name, value)
         if given is not None and given.inside is not None:
             # A table as written is the table inside; a rule is asked with the one inside.
@@ -915,7 +918,7 @@ class Context:
             inside = tabled(given.inside, inside)
         if given is None and inside is table and drawn is function:
             return None
-        return given, inside, None if drawn is function else drawn
+        return given, inside, None if drawn is function else drawn, rows
 
 
 ROOT = Context((), EMPTY)
@@ -1000,6 +1003,10 @@ class style:
         if effects._edits:
             effects._preview(sys._getframe(1), given)
         self.source, self.values, self.opened = source, given, []
+        window = _window.get()
+        if window is not None and window.cache._inspections:
+            from meltygui.model.inspect_style_model import constructed
+            constructed(self, sys._getframe(1))
         table = given.get('inside')
         # Read again each time it comes into force: a class, or a table with a row that reads one.
         self.live = source is not MISSING or (isinstance(table, dict) and any(row.__class__ is style and row.live
@@ -1267,7 +1274,12 @@ def stepped(context, function, thing, name, value, call=False):
     step = context.steps.get(key, MISSING)
     if step is MISSING:
         found_ = context.step(function, thing, name, value)
-        step = None if found_ is None else (weakref.ref(context.enter(found_[0], found_[1], call)), found_[2], found_[:2])
+        if found_ is None:
+            step = None
+        else:
+            entered, table, replacement, rows = found_
+            args = entered, table, call, rows
+            step = weakref.ref(context.enter(*args)), replacement, args
         if found_ is None or found_[0] is None or not callable(found_[0].inside):
             context.steps[key] = step       # (a row whose table is a rule is asked at each call)
     if step is None:
@@ -1275,7 +1287,7 @@ def stepped(context, function, thing, name, value, call=False):
     under = step[0]()
     if under is None:
         # Nothing ran under it since: made again from what the rows gave.
-        under = context.enter(step[2][0], step[2][1], call)
+        under = context.enter(*step[2])
         context.steps[key] = (weakref.ref(under), step[1], step[2])
     return under, step[1]
 

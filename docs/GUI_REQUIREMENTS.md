@@ -121,6 +121,14 @@ contains open questions. A promising prototype alone does not settle them.
   This extends the December 28 nested resize decision to value drags
   and supersedes the XY demo’s automatic rescaling on release.
 
+- **2026-12-29** — Follow the selected use through a [completed call](INSPECT_CALLS.md)
+  or a view option consumed outside the Python body. Keep the foreground
+  selection and let **Behind** reach the earlier drawing under it. A
+  uniquely keyed item keeps its selection across reorder and loses it
+  on removal. This extends the minimum target decision and supersedes
+  using the occurrence alone when the iteration has a stable key.
+  Include corner radii, outline width and fractional font size alongside
+  resolved colors. Color samples show the value being edited.
 - **2026-12-29** — Give Inspect one [minimum target size](INSPECT_PLAN.md#minimum-target-size)
   across the framework. Enlarge small rectangles automatically for
   inspection, including individual letters. Favor the innermost drawing

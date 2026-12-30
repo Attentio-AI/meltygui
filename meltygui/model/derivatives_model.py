@@ -493,7 +493,7 @@ class _Scope:
             for key in code.co_varnames[code.co_posonlyargcount:end]:
                 if key in keywords:
                     self.inputs[key] = keywords[key], _Argument(name, site, key)
-            if code.co_flags & 8:
+            if code.co_flags & 8 or self.view is not None:
                 for key, term in keywords.items():
                     self.inputs.setdefault(key, (term, _Argument(name, site, key)))
 
@@ -516,7 +516,7 @@ class _Scope:
             entries[key] = runtime.parameter(self.function, name, source, option, self.view)
         return entries[key]
 
-    def decoration(self, name, value):
+    def decoration(self, name, value, decorators=('gui', 'os_window')):
         """Follow a literal passed to the decorator, separately from the signature."""
         if type(value) not in _VALUES:
             return None
@@ -535,7 +535,7 @@ class _Scope:
                 skip = text.index('@') + 1
                 body = prefix + text[skip:]
                 for _, _, _, callee, arguments, _ in Source._layout(body, partial=True)[2]:
-                    if callee.rsplit('.', 1)[-1] not in ('gui', 'os_window'):
+                    if callee.rsplit('.', 1)[-1] not in decorators:
                         continue
                     for key, low, high in arguments:
                         if key == name:
@@ -543,7 +543,7 @@ class _Scope:
                             location = at + skip + len(raw[:low].decode()) - len(prefix), raw[low:high].decode()
                             term = _Keys(value, (start, low)) if type(value) is tuple else _Literal((start, low), (), value)
                             source = self.bind(term, written=location)[0]
-                            return self.parameter(name, source, True)
+                            return source if 'style' in decorators else self.parameter(name, source, True)
         except (LookupError, TypeError, ValueError, TokenError, IndentationError):
             return None
         return None
@@ -973,6 +973,7 @@ class _Origins:
         self.extra = {}
         self.outputs = []
         self.styles = []
+        self.results = {}
         self.members = {}
         self.located = {}
 
@@ -1006,7 +1007,56 @@ class _Origins:
             if isinstance(param, Pack) and isinstance(field, _Tuple):
                 for part, channel in zip(param.parts, field.parts, strict=True):
                     call.fields[self.key(part)] = channel
+        call.segment = segment
         return call
+
+    @property
+    def result(self):
+        return self.returned(self.segment.result)
+
+    def returned(self, origin):
+        if isinstance(origin, Pack):
+            return _Tuple(self.operand(part) if part is not None and part.value is not None else None
+                          for part in origin.parts)
+        return self.operand(origin)
+
+    def history(self, result=None, returned=None):
+        """Only calls which contributed to this result, including identity helpers."""
+        from os.path import basename
+        pending, used = [self.segment.result if result is None else result], {}
+        while pending:
+            origin = pending.pop()
+            if origin is None or origin in used:
+                continue
+            used[origin] = None
+            if isinstance(origin, Pack):
+                pending.extend(origin.parts)
+            elif isinstance(origin, (Calc, _Partial)):
+                pending.extend(origin.operands)
+        calls = self.segment.calls if returned is None else (call for item in used for call in returned.get(item, ()))
+        for code, entry, output in calls:
+            if output not in used or output is None:
+                continue
+            inputs = {}
+            for key, origin in (*entry.items(), ('return', output)):
+                field = self.bind(origin)
+                if isinstance(origin, Pack) and returned is None:
+                    field = _Observed(origin.value)
+                if field is not None:
+                    inputs[key] = field
+            if inputs:
+                yield code.co_name, f'{basename(code.co_filename)}:{code.co_firstlineno}', inputs
+
+    def publish(self, result, dependencies, name, field, calls):
+        while name in result._fields:
+            name = 'styled ' + name
+        result._fields[name] = field
+        self.results[name] = calls
+        for _, _, inputs in calls:
+            for part in inputs.values():
+                dependencies.follow(part, name)
+        dependencies.direct.add(field)
+        dependencies.follow(field, name)
 
     def operand(self, origin, label=None):
         """Keep measured numbers in the graph even if their owners cannot take edits."""
@@ -1085,7 +1135,7 @@ class _Origins:
         if origin.trace is not None:
             trace = origin.trace
             view = self.views.get(trace.frame)
-            function = view.func if view else trace.function or _function(trace.frame)
+            function = view.func if view else trace.function or (trace.frame and _function(trace.frame))
             literals.attach(field, function, code, origin.offset, origin.indices)
             if function is not None and '<locals>' in code.co_qualname:
                 literals.enclosing(function, self.factories, self.views.values())
@@ -1113,6 +1163,10 @@ class _Origins:
         if origin.indices:
             field = self.bind(origin.root)
             return _component(field, origin.root.value, origin.indices)[0]
+        if trace.frame is None:
+            if trace.function and origin.key in trace.code.co_freevars:
+                return runtime.captured(trace.function, origin.key, origin.value, self.items)
+            return None
         scope = self.scopes.get(trace)
         if scope is None:
             scope = self.scopes[trace] = _Scope(trace.frame, self.views, trace.function)
@@ -1398,6 +1452,9 @@ def _recorded(trace):
     result = runtime.finish(fields, views, lambda frame: _Scope(frame, views), received)
     arguments = origins.outputs[1:]  # Before controls and view reads join the drawing arguments.
     dependencies = origins.dependencies(trace)
+    for view in views.values():
+        for name, field in view.options.items():
+            dependencies.follow(field, name)
     if trace.recording.styles or trace.recording.paint:
         from meltygui.model.inspect_style_model import bind_styles
         bind_styles(result, trace, origins, dependencies)

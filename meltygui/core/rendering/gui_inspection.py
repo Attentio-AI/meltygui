@@ -28,8 +28,10 @@ class Inspection:
 
     def __init__(self, cache, node, point):
         self.cache, self.node = cache, node
-        self.drawing = Drawing(imgui, point, self.show, self.active)
+        self.drawing = Drawing(imgui, point, self.show, self.active, self.underneath)
+        self.back = None
         self.recording = Recording()
+        self.pins = {}
         self.callers = self.path = ()
         inspections.add(self)
 
@@ -45,14 +47,19 @@ class Inspection:
         self.callers = tuple(map(current, self.callers))
         self.view_code = current(self.view_code)
         self.recording.view = current(self.recording.view)
-        target = self.drawing.target
-        if isinstance(target, tuple):
-            (name, path), ordinal = target
-            path = tuple((current(code), offset) for code, offset in path)
-            self.drawing.target = (name, path), ordinal
-            self.recording.site = path[0]
-        else:
-            self.drawing.target = current(target)
+        drawing = self.drawing
+        for attr in ('target', 'behind'):
+            target = getattr(drawing, attr)
+            if isinstance(target, tuple):
+                (name, path), ordinal = target
+                changed = (name, tuple((current(code), offset) for code, offset in path)), ordinal
+                if target in drawing.keys:
+                    drawing.keys[changed] = drawing.keys.pop(target)
+                setattr(drawing, attr, changed)
+            else:
+                setattr(drawing, attr, current(target))
+        if isinstance(drawing.target, tuple):
+            self.recording.site = drawing.target[0][1][0]
 
     last_style = None
     exits = 0
@@ -77,17 +84,42 @@ class Inspection:
         stack = self.cache.stack
         return (stack[-1] if stack else 0) == self.node
 
+    def bind(self, name, caller):
+        recording = self.recording
+        recording.drawing = name if self.drawing.ordinal >= 0 else ''
+        paint = self.drawing.paint
+        if not recording.drawing and self.node:
+            paint = imgui.core._ground_paint()
+        if styles.NOW[0].lettered and ('text' in name or name in ('button', 'label_text', 'selectable')):
+            paint = {**(paint or {}), **imgui.core._font_paint()}
+        recording.paint = paint
+        try:
+            return _derivatives(caller)
+        finally:
+            recording.drawing = recording.paint = None
+
+    def underneath(self, name, caller, site):
+        if self.held is not None:
+            return
+        rec = self.recording
+        previous = rec.site, rec.parameters
+        rec.site, rec.parameters = site, _parameters(name)
+        try:
+            self.back = self.bind(name, caller)
+        finally:
+            rec.site, rec.parameters = previous
+
     def show(self, name, caller, opening):
         fields = self.held
         if fields is None:
-            self.recording.paint = self.drawing.paint
-            self.recording.drawing = name if self.drawing.ordinal >= 0 else ''
             try:
-                fields = _derivatives(caller)
+                fields = self.bind(name, caller)
             finally:
-                self.recording.drawing = self.recording.paint = None
                 self.recording.pause()
             annotate(fields)
+            if self.back is not None and fields._stack and self.back._stack:
+                fields._stack.add('behind', self.back._stack, 'Behind')
+                self.back = None
         before = styles.NOW[0]
         # Measure and render inspection controls outside the style they are measuring.
         styles.switch(styles.ROOT)
@@ -107,10 +139,11 @@ class Inspection:
 
     def run(self, draw, *args, **kwargs):
         cache = self.cache
+        self.back = None
         picking = self.drawing.target is None
         if picking:
             view = cache.records[self.node][2] if self.node else draw.__gui_definition__[0]
-            self.pins = None
+            self.pins.clear()
             self.view_code = dispatch.code(view)
             self.exits = 0
         self.remaining = self.exits
@@ -122,6 +155,10 @@ class Inspection:
             self.recording.pause()
         if picking and self.drawing.target is None:
             # The router already hit this view. Its own bounds sit behind every drawing in it.
+            scope = cache.captures.get(self.node)
+            context = getattr(scope, 'context', None)
+            if context is not None:
+                self.drawing.layers = context.layers
             self.drawing.target = self.view_code
             self.drawing.ordinal = -1
             self.drawing.opening = True
@@ -130,6 +167,8 @@ class Inspection:
             # From the next run on, record the selected call chain: its path here and the live callers above.
             self.path = (target,) if isinstance(target, CodeType) else tuple(code for code, _ in target[0][1])
             self.recording.view = self.path[-1]
+            if self.drawing.behind:
+                self.path += tuple(code for code, _ in self.drawing.behind[0][1])
             if not isinstance(target, CodeType):
                 self.recording.site = target[0][1][0]
                 self.recording.parameters = _parameters(target[0][0])

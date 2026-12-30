@@ -656,14 +656,14 @@ def chip(draw_list, left, top, right, bottom, color):
         alpha = min(max(color[3], 0.0), 1.0)
     if alpha < 1.0:
         draw_list.push_clip_rect(left, top, right, bottom, True)
-        draw_list.add_rect_filled(left, top, right, bottom, (1., 1., 1.), ROUND)
+        draw_list.add_rect_filled(left, top, right, bottom, (1., 1., 1.), ROUND, sample=True)
         for stripe in range(int((bottom - top) / CHECK) + 1):
             for column in range(stripe % 2, int((right - left) / CHECK) + 1, 2):
                 x = left + column * CHECK
                 y = top + stripe * CHECK
-                draw_list.add_rect_filled(x, y, x + CHECK, y + CHECK, (.6, .6, .6))
+                draw_list.add_rect_filled(x, y, x + CHECK, y + CHECK, (.6, .6, .6), sample=True)
         draw_list.pop_clip_rect()
-    draw_list.add_rect_filled(left, top, right, bottom, (color[0], color[1], color[2], alpha), ROUND)
+    draw_list.add_rect_filled(left, top, right, bottom, (color[0], color[1], color[2], alpha), ROUND, sample=True)
     outline = (-.000348, -.000636, -.0009, 1.)
     draw_list.add_rect(left + 0.5, top + 0.5, right - 0.5, bottom - 0.5, outline, ROUND, 0, 1.0)
 

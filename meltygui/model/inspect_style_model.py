@@ -27,11 +27,64 @@ _anchors = WeakValueDictionary()
 
 def observe(inspections):
     sites = {(rule.__code__.co_filename, rule.__code__.co_firstlineno)
-             for inspection in inspections for _, rule in inspection.drawing.layers
+             for inspection in inspections for layer in inspection.drawing.layers for rule in layer.rules
              if type(rule) is FunctionType}
     if sites or any(inspection.drawing.layers for inspection in inspections):
         from meltygui.model.inspect_fill_model import Calls
         return Calls(tuple(inspections), sites)
+
+
+def constructed(block, frame):
+    trace = recorded(frame)
+    if trace and trace.stack and isinstance(trace.stack[-1], _StyleCall):
+        trace.recording.declarations[block] = trace.stack[-1]
+
+
+class _Decoration(_ItemRef):
+    """An option read from a retained style declaration."""
+    kind = 'source'
+
+    def __init__(self, block, key, definition):
+        super().__init__(block.values, (key,), block.values)
+        self.block, self.definition = block, definition
+
+    def put(self, value):
+        from meltygui.core.styling import relative_style as styles
+        super().put(value)
+        self.block.read = None if self.block.live else styles.read(self.block.values)
+        styles.EDITS[0] += 1
+        for surface in tuple(styles.SURFACES):
+            if surface.owner and surface.owner.request_frame:
+                surface.owner.request_frame()
+
+
+def _declarations(trace, origins):
+    """The declaration that won each slot, independent of layer reuse."""
+    from meltygui.core.styling import relative_style as styles
+    from meltygui.model.derivatives_model import _Scope
+
+    declarations = trace.recording.declarations
+    context = styles.NOW[0]
+    for frame, view in origins.views.items():
+        if not view.host.retained:
+            continue
+        scope = view.host.cache().captures.get(view.host.node)
+        own = styles.DECORATED.get(getattr(scope, 'name', None))
+        if own is not None and getattr(scope, 'context', None):
+            index = len(scope.context.layers) - 1
+            if index < len(context.layers) and context.layers[index] is own.read:
+                yield index, own, _Scope(frame, origins.views), None
+    while context:
+        if context.rows:
+            for row in context.rows:
+                block = row.style
+                for _, enclosing, _ in reversed(trace.recording.styles):
+                    table = enclosing.values.get('inside')
+                    if enclosing.opened and type(table) is dict and row.key in table:
+                        block = table[row.key]
+                        break
+                yield len(context.layers) - 1, block, None, declarations.get(block)
+        context = context.parent
 
 
 def entered(block, frame):
@@ -206,7 +259,7 @@ def _block(block, call, origins, namespace):
                     bare = type(value) is effects.Effect and type(getattr(site, 'value', None)) is effects.Effect
                     target = call if bare else site if isinstance(site, _StyleCall) else None
                     _group(fields, 'effect' if not i else f'effect {i+1}', _effect(item, target, origins, bare))
-        elif key not in block.values and (type(value) in _SCALARS or (key == 'background' and type(value) is tuple)):
+        elif key not in block.values and (type(value) in _SCALARS or type(value) is tuple):
             cls = block.source
             try:
                 fields[key] = _runtime(_ClassRef(cls, (key,), cls, namespace), value)
@@ -220,14 +273,30 @@ def _block(block, call, origins, namespace):
 def bind_styles(result, trace, origins, dependencies):
     """Keep all the view's blocks for a background pick, only enclosing blocks for a drawing."""
     offsets = {}
+    if trace.recording.paint:
+        from meltygui.core.styling.relative_style import NOW
+        for index, block, scope, call in _declarations(trace, origins):
+            layer = NOW[0].layers[index]
+            entries = _block(block, call, origins, trace.frame.f_globals)
+            for key in trace.recording.paint.keys() & entries.keys():
+                field = entries[key]
+                if scope and key in block.values:
+                    value = block.values[key]
+                    source = scope.decoration(key, value, ('style',))
+                    if source is not None:
+                        field = _runtime(_Decoration(block, key, source), value)
+                        sites = _first(source).sites
+                        origins.revisions[sites] = sites.external
+                offsets[index, layer.id, key] = field
     count = 0
     for owner, block, call in trace.recording.styles:
         if not block.opened and (trace.recording.site is not None or owner is not trace):
             continue
         entries = _block(block, call, origins, owner.frame.f_globals)
-        if block.opened and 'background' in entries:
+        if block.opened:
             before, layer = block.opened[-1]
-            offsets[len(before.layers), layer.id] = entries['background']
+            for key, field in entries.items():
+                offsets[len(before.layers), layer.id, key] = field
         if not entries:
             continue
         count += 1

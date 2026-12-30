@@ -183,6 +183,26 @@ Runtime dictionary entries and instance overrides stay with their
 owners. A computed value without a literal definition can still be
 edited in memory.
 
+### Following a result
+
+Open [the cards example](GUI_VIEW_GUIDE.md#right-click-inspection).
+A card's written `rounding` and resolved `radius` have separate owners.
+Expand `radius` to see the rule and the completed `mix` call. Change
+`gain` there or drag the result to fit it. Independent corners have
+clockwise names starting at top left. Inspect an outline to compare
+`thickness` with `outline`. Text uses the logical `font_size` and
+`weight` even while a preview font is on screen.
+
+A custom inspector receives these values in the usual mapping. When
+a previous drawing also covers the point, `fields.stack["behind"]`
+contains its own stack. An expanded target over empty space may have
+no drawing beneath it. The enclosing view can supply its own `tint`.
+
+A unique string in an enclosing loop, a named key or a record's
+`id` or `key` can identify a repeated drawing. Anonymous and ambiguous
+occurrences still rely on order. A result whose rule could not be
+connected to a verified input stays visible and read-only.
+
 ### Inspecting a styled fill
 
 Run `.venv/bin/python ../cleanslate/inspect_background.py` from the
