@@ -141,32 +141,21 @@ Moving the table elsewhere would preserve the same problem.
 
 ## 5. Let styling supply the resolved properties
 
-In the sibling `meltygui-imgui` project, `relative_style.h` already keeps
-per-layer results for fill colors, corner radii and outline widths in
-`Level`. In `core.pyx`, `_paint_level` exports only the color trail.
-Start with **background and radius on the same rectangle**.
+[Following a result across calls](INSPECT_CALLS.md) describes how to
+join an earlier declaration, a cached calculation or a later paint to
+the call that used it. Start with the Note tile's `@gui(tint=...)`.
+It has a writable source even though the Python body never sees `tint`.
 
-Have the existing style evaluation report the property, winning declaration,
-parent, incoming value and applied stages on demand. Keep the declaration
-distinct from a cached layer, since equal styles can come from different
-places. Use the existing `Recording.capture` and `_Origins.connect` to join
-rule calls to these inputs. Keep color conversion in the color adapter.
-Use the ordinary solver to fit the selected result first and then minimize
-changes to other observed results. Keep style-specific code out of
-`origin_model._invoke` by recording the call arguments and letting the
-style engine connect them when it uses the rule.
+Next pick **background and radius on the same rectangle**. Replace the
+color-only traversal with the stages the renderer actually used. Check
+an offset and a callable under `with style`, `@style` and `inside`.
+In the test host, `background=.1` was editable in a block and read-only
+on the decorator. An equal value from a different declaration must
+retain its own edit.
 
-Replace the background-specific traversal in [inspect_fill_model.py](../meltygui/model/inspect_fill_model.py)
-as radius comes through the same path. Check an offset and a callable
-under `with style`, `@style` and `inside`. In the test host, `background=.1`
-was editable in a block and read-only on the decorator. Keep the written
-drawing argument separate. Allow selection of a contributing layer when
-the inner layer alone cannot reach the target. Check signed HDR reversal,
-shared rules across windows, four independent corners and clamping.
-
-Use outline width as the next check. It should need only its
-actual style observations and value representation. It should add no
-property branch to Inspect, the recorder or the solver.
+Use outline width to check the abstraction. It should need only the
+observation at the scalar call and its value representation. Keep
+the recorder, solver and popup independent of property names.
 
 ## Review each change independently
 
