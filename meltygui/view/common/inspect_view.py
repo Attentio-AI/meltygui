@@ -41,7 +41,7 @@ def draw_inspect(input_value: object = None):
     """Show the picked call above its callers. Value edits use the original bindings."""
     value = presentation(input_value)
     if isinstance(value, Group) and value:
-        with style(margin=[0, (12, 0, 0, 0)], background=lambda parent, delta: parent + delta + .018):
+        with style(margin=[0, (12, 0, 0, 0)], background=lambda parent, delta: parent + delta + -0.06006807):
             changed, _ = draw_any(value, key='stack')
     else:
         changed, _ = draw_any(value)

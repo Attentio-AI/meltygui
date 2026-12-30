@@ -408,7 +408,7 @@ def branch(input_value: bool, label='', height=0.0, event=None):
         opened = not opened
     draw_list = imgui.get_window_draw_list()
     middle, unit = height * .5, height / ROW
-    arrow = (0.2953011711148, 0.319214324862019, 0.342824433301488, .45)
+    arrow = (0.356529796640538, 0.411511726560832, 0.46459053755226, .45)
     if opened:
         draw_list.add_triangle_filled(0., middle - 3 * unit, 9 * unit, middle - 3 * unit, 4.5 * unit, middle + 4 * unit, arrow)
     else:
@@ -420,7 +420,7 @@ def branch(input_value: bool, label='', height=0.0, event=None):
 
 def box(draw_list, left, top, right, bottom):
     """The background of one dict: the collection's own, and that of every dict among its rows."""
-    draw_list.add_rect_filled(left, top, right, bottom, (0.00662174860155773, 0.0194338143096799, 0.018065309879623))
+    draw_list.add_rect_filled(left, top, right, bottom, (0.225933159722222, 0.225933159722222, 0.225933159722222))
     draw_list.add_rect(left, top, right, bottom, (.2, .2, .2))
 
 

@@ -300,7 +300,7 @@ def number(value, integer, editable, width, height, cache, draw_state, field, st
         selection = (0., .31764706, .6, .4)
         cursor = (.1034943, 1.3532532, 2.46415, 1.)
     else:
-        fill = (0., .04216, .04896, 1.)
+        fill = (0.0572160848233391, 0.0663934906159106, 0.0678718185997985, 0.44)
         outline = (0., -.00124, -.00144, 1.)
         ink = (0., 1.3175, 1.53, 1.)
         selection = (0., .51666667, .6, .4)

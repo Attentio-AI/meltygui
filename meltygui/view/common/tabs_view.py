@@ -30,7 +30,7 @@ def draw_tab(input_value: str, selected=False, width=0.0, height=0.0, canvas=Non
         height = min(height, box_row() + EXTRA_HEIGHT)
     imgui.dummy(width, height)
 
-    label = (.66578434, .99905338, 1.30455, 1.)
+    label = (-0.470364195882861, 0.962515999033724, 1.63533368624495, 1.)
     ink = imgui.get_window_draw_list()
     fill = (.026244, .037908, .0486, 1.) if event.is_hovered() else (.013396, .022372, .0306, 1.)
     if selected:
