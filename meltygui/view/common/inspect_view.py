@@ -65,12 +65,19 @@ def inspect_gui(renderer):
     return renderer
 
 
-@gui
-def _popup(input_value, event, cache, width=0., height=0.):
-    inspection = cache._inspections.get(cache.graph.parent(cache.current))
-    if inspection and inspection.last_style is not None and inspection.drawing.ordinal == -1:
-        cache.with_callers()
-    event.keys()  # Keep focus inside the popup when a drag moves from a field to the background.
+def _current_renderer():
+    # A change of renderer must wake the drawing that verifies its bindings.
     _readers.note()
+    return _renderer
+
+
+@gui
+def _popup(input_value, event, cache, renderer, width=0., height=0.):
+    inspection = cache._inspections.get(cache.graph.parent(cache.current))
+    if inspection:
+        # A custom renderer can write its mapping directly on any invocation.
+        cache.with_callers(renderer is not draw_inspect or
+                           (inspection.last_style is not None and inspection.drawing.ordinal == -1))
+    event.keys()  # Keep focus inside the popup when a drag moves from a field to the background.
     box(imgui.get_window_draw_list(), width, height)
-    _renderer(input_value)
+    renderer(input_value)

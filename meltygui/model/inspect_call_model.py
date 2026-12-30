@@ -3,7 +3,7 @@ from functools import lru_cache
 from weakref import ref
 
 from meltygui.core.runtime import dispatch
-from meltygui.model.origin_model import _table
+from meltygui.model.origin_model import _table, assigned
 from meltygui.model.source_binding_model import _sites, _source_span, _unique
 from meltygui.model.source_file_model import opened
 from meltygui.model.tree_model import keys_of
@@ -21,12 +21,8 @@ def _calls(code):
             names[start] = inst.argval
         if inst.opname not in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX') or end not in table:
             continue
-        following = table[end][1]
-        target = None
-        if following.opname in ('STORE_FAST', 'STORE_NAME', 'STORE_DEREF'):
-            target = following.argval
-        elif following.opname in ('STORE_FAST_LOAD_FAST', 'STORE_FAST_STORE_FAST'):
-            target = following.argval[0]
+        written = assigned(table[end])
+        target = written[0] if written else None
         calls[inst.offset] = inst, end, start, names.get(start), target
     return calls
 

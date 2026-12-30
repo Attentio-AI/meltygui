@@ -10,7 +10,7 @@ import math
 import sys
 from _collections import _tuplegetter
 from copy import copy
-from dis import Bytecode
+from dis import Bytecode, opmap
 from functools import lru_cache
 from inspect import getattr_static
 from operator import itemgetter
@@ -612,7 +612,7 @@ def _indexed(self, base, index, default=MISSING):
     return found
 
 
-def _store_slot(owner, key):
+def _subscript_slot(owner, key):
     if key.opname == 'LOAD_FAST_LOAD_FAST':
         return key.argval
     if owner.opname in ('LOAD_FAST', 'LOAD_DEREF') and key.opname in ('LOAD_FAST', 'LOAD_DEREF'):
@@ -622,9 +622,11 @@ def _store_slot(owner, key):
 @lru_cache(maxsize=256)
 def stores(code):
     """Observe a simple owner[key] store at the next instruction, after it succeeded."""
-    steps = list(Bytecode(code))
+    if opmap['STORE_SUBSCR'] not in code.co_code[::2]:
+        return {}
+    steps = [i for _, i, _ in _table(code)[0].values()]
     return {after.offset: slot for owner, key, store, after in zip(steps, steps[1:], steps[2:], steps[3:])
-            if store.opname == 'STORE_SUBSCR' and not after.is_jump_target and (slot := _store_slot(owner, key))}
+            if store.opname == 'STORE_SUBSCR' and not after.is_jump_target and (slot := _subscript_slot(owner, key))}
 
 
 def _store_subscript(self, t, inst):
@@ -897,18 +899,78 @@ def _independent(steps, assigned):
     return True
 
 
-def _row(body):
+def assigned(step):
+    """Local names written by one instruction, including CPython's fused stores."""
+    op, inst, _ = step
+    if op is _store_fast:
+        return (inst.argval,)
+    if op is _store_pair:
+        return inst.argval
+    return inst.argval[:1] if op is _store_load else ()
+
+
+def _variables(body):
     variables = []
-    while body and body[0][0] in (_store_fast, _unpack):
-        handler, inst, _ = body.pop(0)
-        if handler is _store_fast:
-            variables.append(inst.argval)
+    while body:
+        op, inst, _ = body[0]
+        if names := assigned(body[0]):
+            variables.extend(names)
+        elif op is not _unpack and inst.opname != 'UNPACK_EX':
+            break
+        body.pop(0)
+    return variables
+
+
+@lru_cache(maxsize=512)
+def _iterations(code, offset):
+    rows = list(_table(code)[0].values())
+    result = []
+    for i, (op, inst, _) in enumerate(rows):
+        if op is not _for_iter or not inst.offset < offset < inst.argval:
+            continue
+        names = _variables(rows[i+1:])
+        if not names:
+            continue
+        # Follow the iterable into GET_ITER, looking through a direct keys() or items().
+        source = i - 2
+        if rows[source][1].opname == 'CALL':
+            method = source - 1
+            if rows[method][1].opname == 'PRECALL':
+                method -= 1
+            attr = rows[method][1]
+            if attr.opname in ('LOAD_ATTR', 'LOAD_METHOD') and attr.argval in ('items', 'keys'):
+                source = method - 1
+        slots = []
+        ordered = False
+        for j in range(source, -1, -1):
+            handler, load, _ = rows[j]
+            if handler is _for_iter or load.opname.startswith('STORE_'):
+                break
+            if handler in (_load_fast, _load_global):
+                ordered |= load.argval in ('sorted', 'reversed')
+                if j == source:
+                    slots.append((load.argval, names[0]))
+        # A loop can also supply the key of a separate mapping, as in levels[k].
+        for j in range(i+1, len(rows)):
+            handler, step, _ = rows[j]
+            if step.offset >= offset:
+                break
+            if handler is _subscript:
+                pair = _subscript_slot(rows[j-2][1], rows[j-1][1])
+                if pair and pair[1] in names:
+                    slots.append(pair)
+        result.append((names, ordered, slots))
+    return result
+
+
+def _row(body):
+    variables = _variables(body)
     if not variables or len(body) < 4:
         return
 
     item = copy = draw = None
     if body[-1][0] is _store_subscript:
-        item = _store_slot(body[-3][1], body[-2][1])
+        item = _subscript_slot(body[-3][1], body[-2][1])
         if not item or body[-4][0] is not _build_tuple:
             return
         body = body[:-3]
@@ -1187,11 +1249,10 @@ class Recording:
                 monitor.set_local_events(_slot, code, monitor.events.INSTRUCTION)
         return True
 
-    def pause(self, keep_items=False):
-        """Stop tracing. A drawing can still be counting later uses of a picked item."""
+    def pause(self):
+        """Release this pass's hooks, objects and frames."""
         global _slot
-        if not keep_items:
-            self.objects.clear()
+        self.objects.clear()
         if not self.watching:
             return
         monitor = sys.monitoring
@@ -1349,6 +1410,53 @@ class Recording:
         if rest:
             for key, part in t.names[rest].parts.items():
                 t.entry.setdefault(key, part)
+
+    iterations = staticmethod(_iterations)
+    stores = staticmethod(stores)
+
+    def item(self, loops):
+        """One key per enclosing iteration. A stored row survives unpacking and sorting."""
+        parts, witnesses = [], []
+        for frame, (names, ordered, slots) in loops:
+            values = frame.f_locals
+            keys = []
+            row = None
+            shared = False
+            for name in names:
+                value = values.get(name, MISSING)
+                found = self.objects.get(id(value))
+                if found and found[2] is not None:
+                    if found[2] is False:
+                        shared = True
+                    elif row and row != found[2]:
+                        return None, ()
+                    else:
+                        row = found[2]
+                elif type(value) is dict:
+                    tag = value.get('id', value.get('key', MISSING))
+                    if Identities.is_key(tag):
+                        keys.append(tag)
+                    else:
+                        witnesses.append(id(value))
+                elif type(value) is str:
+                    keys.append(value)
+                elif type(value) not in (int, float, tuple, bool, type(None)):
+                    witnesses.append(id(value))
+            if row:
+                parts.append(row)
+                continue
+            for owner, index in slots:
+                if type(values.get(owner, frame.f_globals.get(owner))) is dict:
+                    key = values.get(index, MISSING)
+                    if not Identities.is_key(key):
+                        return None, ()
+                    keys = [key]
+                    break
+            if keys:
+                parts.append(tuple(keys))
+            elif shared or ordered:
+                return None, ()
+        return tuple(parts), tuple(witnesses)
 
     def stored(self, code, values, slot, origin=None, loop=None):
         """Link a tuple and its unpacked components to this execution's producing slot."""

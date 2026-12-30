@@ -165,7 +165,7 @@ class _Binding:
     """One view identity: the definition's shared native engine, this
     identity's handle and state. The native declaration table remembers the
     identity's last resolved call under the same handle."""
-    __slots__ = ('native', 'renderer', 'call', 'func', 'state', 'unique', 'handle')
+    __slots__ = ('native', 'renderer', 'call', 'func', 'state', 'unique', 'handle', 'editor')
 
     def __init__(self, native, renderer, func, state, unique, handle):
         self.native, self.renderer, self.func = native, renderer, func
@@ -470,14 +470,20 @@ class RetainedGui:
             return True
         # During a resize the popup and rows entering its viewport share the held bindings.
         moving = self._dragged_inspector()
+        router = self.imgui_input
+        editing = self._inspections and (node in self.fresh or node in router.active or node == router.capture)
+        editor = False
         while node:
             if node == moving:
                 return False
-            # A field edit must see this frame's branch and prove the selected item
-            # is still unique. A popup move or resize above keeps the held fields.
-            if node in self._inspected or (self._inspections and any(
-                    p.node == node and p.parent in self._inspections for p in self.focus.stack)):
+            if node in self._inspected:
                 return True
+            # Only an input reaching a value editor needs a fresh drawing. Folds and popup
+            # repaints can run from their existing bindings.
+            if editing:
+                editor |= getattr(self.declarations[node], 'editor', False)
+                if editor and any(p.node == node and p.parent in self._inspections for p in self.focus.stack):
+                    return True
             node = self.graph.parent(node)
         return 0 in self._inspected
 
@@ -791,7 +797,8 @@ class RetainedGui:
             identities, declared = self.identities, self.declared
             geometry, graph = self.geometry, self.graph
             kind = type(outcome)
-            if key.__class__ is KeyPath:
+            editor = key.__class__ is KeyPath
+            if editor:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
@@ -857,6 +864,7 @@ class RetainedGui:
                     unique = identities.unique(identity_handle)
                     binding = bindings[identity_handle] = _Binding(native, renderer, func, native.state(unique),
                                                                    unique, identity_handle)
+                    binding.editor = editor
                 elif binding.func is not func:
                     drawn(binding)
                 state = binding.state

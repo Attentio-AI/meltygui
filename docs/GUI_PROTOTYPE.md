@@ -59,14 +59,14 @@ Follow a dot in [Point Pair](../examples/point_pair.py) through these steps.
 1. [Dispatch](../meltygui/core/runtime/dispatch.py) identifies the written
    caller and the body that ran. Drawing, recording and derivatives follow
    the same verified forwarding steps, even after a style block exits.
-2. At the initial hit, [Drawing](../meltygui/core/rendering/drawing.py)
-   observes the stores that [Recording.stored](../meltygui/model/origin_model.py)
-   can follow. The fresh tuple and its components lead to the dictionary
-   key in this execution. Across frames keep the key and emitting view.
-3. On a later draw, bind at the matching operation while its helper is live.
-   For keyed items, count matches until the view returns. Only then present
-   the verified edit. **Behind** has its own match and binding. Editing
-   wakes the selected view through the existing caller scheduler.
+2. [Recording](../meltygui/model/origin_model.py) reads loop targets from
+   its instruction table. A direct dictionary iteration supplies the key.
+   For a sort, the stored tuple and its components lead back to the key.
+   These object references last one pass. Picking needs only the stores.
+3. [Drawing](../meltygui/core/rendering/drawing.py) matches the operation,
+   call path, emitting view and item. Each layer binds while its helper is
+   live. For a keyed hit, keep watching through the view's return. A later
+   store can produce a duplicate and cancel that layer's edit.
 4. [Selection](../meltygui/model/inspect_state_model.py) checks the current
    owner. [Bindings](../meltygui/model/source_binding_model.py) and styled
    fill preservation share `_slot`, including component paths. A
@@ -90,7 +90,9 @@ immediate operands. Collection rows handle folding, scrolling and edits.
 
 Moving or resizing Inspect reuses bindings. Resized views still draw.
 Raw ImGui owners wake only for moved pane edges. If a caller ran,
-refresh the trace on release. Field edits keep tracing live.
+refresh the trace on release. A collection editor's input requests live
+callers. Folding a branch and repainting the popup reuse the bindings.
+A custom renderer can write the mapping directly, so it keeps live callers.
 
 Local Python monitoring follows helpers, positional and keyword operands,
 both sides of limits and numeric module and class attributes. A guarded

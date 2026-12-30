@@ -40,8 +40,8 @@ class Selection:
 
     def __init__(self, sites):
         self.sites = sites
-        self.current = self.press = None
-        self.held = set()
+        self.held = {}
+        self.clear()
 
     def clear(self):
         self.current = self.press = None
@@ -54,21 +54,22 @@ class Selection:
         self.start = self.press is not press
         if self.start:
             self.press = press
-            self.held = {(key, _slot(field)) for key, field in fields._fields.items()} if press else set()
+            # Custom inspectors may write directly without asking which fields are editable.
+            self.held = {(key, _slot(field)): field for key, field in fields._fields.items()} if press else {}
 
     def live(self, fields):
         return self.current is not None and fields._dependencies is self.current._dependencies
 
-    def allows(self, fields, key, field):
+    def allows(self, fields, key, owner):
+        """Keep the actual destination alive for the press, including lazy collection rows."""
         if not self.live(fields):
             return False
         if self.press is None:
             return True
-        # A drag keeps the original component even when its displayed name stays the same.
-        address = key, _slot(field)
+        address = (id(owner), key[-1]) if isinstance(fields, _Children) else _slot(owner)
         if self.start:
-            self.held.add(address)
-        return address in self.held
+            self.held[key, address] = owner
+        return (key, address) in self.held
 
     def check(self):
         if self.current is None or not all(site.agrees() for site in self.sites):
@@ -550,6 +551,7 @@ class _Children(Branch):
     def __init__(self, value, access, parent, key, path):
         super().__init__(value, access, parent, key)
         self.path = path
+        self.row = (*parent.row, key) if isinstance(parent, _Children) else (key,)
         self._dependencies = parent._dependencies
 
     def metadata(self, key):
@@ -571,6 +573,15 @@ class _Children(Branch):
         if isinstance(self.parent, Bindings):
             return self.parent[self.key]
         return self.parent.access.get(self.parent.raw(), self.key)
+
+    def _editable(self, key, path=()):
+        if not super()._editable(key, path):
+            return False
+        # Branch follows replacements up to the first in-place writer.
+        selection = self._dependencies and self._dependencies.selection
+        if not selection or self.access.put is None:
+            return True
+        return selection.allows(self, (*self.row, key), self.value)
 
     def __setitem__(self, key, value):
         if self._dependencies and (selection := self._dependencies.selection):

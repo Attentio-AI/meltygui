@@ -647,11 +647,11 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
                                          top=row_top + GAP, width=size, height=tall)
                 if pressed:
                     if local:
-                        slot.reset()
+                        del fields[key]
                     elif slot is None:
                         fields[key] = kind()
                     else:
-                        slot.write(kind() if value is None else value)
+                        fields._local(key).write(kind() if value is None else value)
                     changed = True
                     continue
         definition = getattr(drawn, '__gui_definition__', None)

@@ -5,7 +5,7 @@ import pytest
 from editor_host import Host
 from test_derivatives_plan import scene
 from test_inspect_state import orbited_cloud
-from test_origin_paths import inspect, nodes, popup_fields
+from test_origin_paths import expand, inspect, nodes, popup_fields
 
 from meltygui import Source
 from meltygui.core.runtime import dispatch
@@ -184,6 +184,172 @@ def test_style_preserves_windowless_binding(tmp_path):
         ns['caller'](values).gain = .6
     ns['caller'](values).gain = .75
     assert values == {'upper': .5, 'lower': .75}
+
+
+@pytest.mark.parametrize('target, expression', [
+    ('k', 'levels'), ('k', 'levels.keys()'), ('k, _', 'levels.items()'), ('i, k', 'enumerate(levels)'),
+    ('k', 'order'), ('i, k', 'enumerate(levels.keys())'),
+])
+def test_pick_follows_a_dictionary_key_before_binding(tmp_path, target, expression):
+    """Iteration order and variable spelling can change. Only the picked gain should move."""
+    path = tmp_path / 'keys.py'
+    order = [39, 40]
+    app = scene(path, f"""
+        from meltygui import gui, imgui
+        @gui(width=620., height=430.)
+        def bars(levels):
+            draw = imgui.get_window_draw_list()
+            for {target} in {expression}:
+                top = 10. if k == 39 else 80.
+                gain = levels[k]
+                draw.add_rect_filled(10., top, gain * 400., top + 30., (.2, .4, .6))
+    """, order=order)['bars']
+    _ = Source(path).tree
+    levels = {39: .5, 40: .5}
+    host = Host(app, levels=levels)
+    try:
+        cache = host.cache
+        node, = nodes(cache, 'bars')
+        cache.inspect_drawing(node, (20., 20.))
+        cache.invalidate_node(node)
+        host.frame()
+        levels[39] = levels.pop(39)
+        order.reverse()
+        cache.invalidate_node(node)
+        host.frame()
+        popup_fields(host).gain = .74
+        host.frame()
+        assert levels == {39: .74, 40: .5}
+    finally:
+        host.close()
+
+
+def test_later_store_cannot_steal_a_pick(tmp_path):
+    """A repeated store can cancel the edit or preserve a provably distinct original."""
+    batches = [1]
+    path = tmp_path / 'batches.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+        @gui(width=620., height=430.)
+        def bars(levels, points: dict):
+            draw = imgui.get_window_draw_list()
+            for batch in batches:
+                for name in levels[batch]:
+                    gain = levels[batch][name]
+                    points[name] = gain * 400., 10. + batch * 50.
+                for edge, top in sorted(points.values()):
+                    draw.add_rect_filled(10., top, edge, top + 30., (.2, .4, .6))
+    """, batches=batches)['bars']
+    _ = Source(path).tree
+    levels = [{'right': .48}, {'right': .61}]
+    host = Host(app, levels=levels)
+    try:
+        fields = inspect(host, 'bars', 30., 70.)
+        assert fields.gain == .61
+        batches.insert(0, 0)
+        host.cache.invalidate(levels)
+        host.frame()
+        if host.cache.focus.stack and popup_fields(host)._editable('gain'):
+            popup_fields(host).gain = .82
+            host.frame()
+            assert levels[1]['right'] == .82
+        assert levels[0]['right'] == .48
+    finally:
+        host.close()
+
+
+def test_replacing_the_owner_of_an_open_row_stops_its_drag(tmp_path):
+    """A blocked edit can lock or cancel. A fresh gesture can edit the new owner."""
+    runs = []
+    path = tmp_path / 'settings.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+        @gui(width=760., height=555.)
+        def bars(settings):
+            runs.append(1)
+            edge = settings['gain'] * 400.
+            imgui.get_window_draw_list().add_rect_filled(10., 10., edge, 40., (.2, .4, .6))
+    """, runs=runs)['bars']
+    _ = Source(path).tree
+    old, new = {'gain': .5}, {'gain': .5}
+    host = Host(app, settings=old)
+    try:
+        cache = host.cache
+        inspect(host, 'bars', 25, 20)
+        x, y = cache.position(host.field('branch', 'add_rect_filled'))
+        host.click(x + 6, y + 7)
+        host.frame()
+        expand(host, 'bars')
+        runs.clear()
+        cache.invalidate_node(cache.focus.stack[-1].node)
+        host.frame()
+        expand(host, 'bars', 'parameters')
+        expand(host, 'bars', 'parameters', 'settings')
+        assert not runs
+        row = 'draw_float', 'bars', 'parameters', 'settings', 'gain'
+        x, y = cache.position(host.field(*row))
+        host.frame((x + 12, y + 8), True)
+        host.frame((x + 27, y + 8), True)
+        host.frame()
+        previous = old['gain']
+        assert previous > .5
+        host.frame((x + 50, y + 8), True, settings=new)
+        host.frame((x + 65, y + 8), True)
+        host.frame(down=False)
+        host.frame()
+        assert (old['gain'], new['gain']) == (previous, .5)
+        x, y = cache.position(host.field(*row))
+        for dx in (0, 38, 0):
+            host.frame((x + 12 + dx, y + 8), True)
+            host.frame()
+            assert old['gain'] == previous
+            if dx:
+                assert new['gain'] > .5
+            else:
+                assert new['gain'] == pytest.approx(.5)
+        host.frame(down=False)
+    finally:
+        host.close()
+
+
+def test_custom_inspector_can_write_on_first_drag(tmp_path):
+    """Reading a value at press is enough. A custom renderer can use any sensitivity."""
+    import meltygui
+    from meltygui.rust import draw_float
+
+    @meltygui.gui
+    def custom(input_value):
+        changed, gain = draw_float(input_value.gain)
+        if changed:
+            input_value.gain = gain
+
+    path = tmp_path / 'direct.py'
+    app = scene(path, """
+        from meltygui import gui, imgui
+        @gui(width=620., height=430.)
+        def bars(settings):
+            gain = settings['gain']
+            imgui.get_window_draw_list().add_rect_filled(10., 10., gain * 400., 40., (.2, .4, .6))
+    """)['bars']
+    _ = Source(path).tree
+    data = {'gain': .5}
+    host = Host(app, settings=data)
+    try:
+        meltygui.inspect_gui(custom)
+        inspect(host, 'bars', 25, 20)
+        node, = nodes(host.cache, 'draw_float')
+        x, y = host.cache.position(node)
+        for dx in (0, 38, 0):
+            host.frame((x + 12 + dx, y + 8), True)
+            host.frame()
+            if dx:
+                assert data['gain'] > .5
+            else:
+                assert data['gain'] == pytest.approx(.5)
+        host.frame(down=False)
+    finally:
+        meltygui.inspect_gui(None)
+        host.close()
 
 
 def test_late_duplicate_withholds_the_edit(tmp_path):

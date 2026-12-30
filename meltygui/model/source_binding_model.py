@@ -924,10 +924,13 @@ class Bindings(Mapping):
                 return False
         return bool(inputs)
 
-    def __delitem__(self, key):
+    def _local(self, key):
         selection = self._selection
         current = selection.resolve(self, key, None)[0] if selection else self
-        current._actions[key].reset()
+        return current._actions[key]
+
+    def __delitem__(self, key):
+        self._local(key).reset()
 
     def __setitem__(self, key, target):
         self._assign(key, target)

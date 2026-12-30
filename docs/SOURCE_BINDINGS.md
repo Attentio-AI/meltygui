@@ -198,14 +198,16 @@ a previous drawing also covers the point, `fields.stack["behind"]`
 contains its own stack. An expanded target over empty space may have
 no drawing beneath it. The enclosing view can supply its own `tint`.
 
-A unique loop key, a record's `id` or the dictionary key behind a
-computed tuple can identify a repeated drawing. For example, a point
+A dictionary iteration supplies its key whatever the loop variable is
+called. A record's `id` or the key behind a computed tuple can also
+identify a repeated drawing. For example, a point
 assigned to `points[key]` can be unpacked after sorting the values.
 The key survives the sort. The fresh tuple is only evidence within that run.
 
 When a keyed drawing disappears or repeats ambiguously, pick again.
 A held edit stops if its input changes owners, even between components
-of the same tuple. Earlier references to the drawing must still resolve
+of the same tuple or inside an expanded collection. A replacement travels
+up to the first mutable owner. Earlier references to the drawing must still resolve
 to a live destination. Independent Source references retain their own
 lifetime. Anonymous calls can still depend on order. Tracing cannot
 recover every producer through arbitrary Python code.
