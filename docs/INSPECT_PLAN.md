@@ -8,6 +8,8 @@ Inspect should choose a drawing and show the same editable calculation a develop
 can ask for directly. The window system can schedule those calls independently.
 
 Sections 1 and 3 led to the [identity comparison](INSPECT_IDENTITY_COMPARISON.md).
+The [execution comparison](INSPECT_EXECUTION_COMPARISON.md) follows the same edit
+through a drawing, a custom inspector and an ordinary Python call.
 See the [runtime guide](GUI_PROTOTYPE.md#drawing-inspection) for the integrated path.
 
 ## Start with two equal gains
