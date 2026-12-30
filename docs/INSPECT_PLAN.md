@@ -7,9 +7,8 @@ describe the intended behavior. [Source bindings](SOURCE_BINDINGS.md) describes 
 Inspect should choose a drawing and show the same editable calculation a developer
 can ask for directly. The window system can schedule those calls independently.
 
-Start sections 1 and 3 together with the [identity plan](INSPECT_IDENTITY.md).
-It traces the styled helper and the depth-sorted cloud through the current
-runtime, including a reorder before the popup first opens.
+Sections 1 and 3 led to the [identity comparison](INSPECT_IDENTITY_COMPARISON.md).
+See the [runtime guide](GUI_PROTOTYPE.md#drawing-inspection) for the integrated path.
 
 ## Start with two equal gains
 
@@ -45,28 +44,16 @@ fields.width = 100
 assert levels == {"left": .5, "right": .5}
 ```
 
-I ran this calculation on CPython 3.12 using the existing private
-`Recording.arm` and `Expression.gradient`. The unrecorded call returned no fields.
-Starting the recorder at `mixer` gave the expected slope and edits, and
-left the file unchanged. Naming `bar` in a style selector and leaving the block made
-`gain` read-only even with recording enabled. That isolates the first bug
-from the renderer.
+An unrecorded call in the original experiment returned no fields.
+Starting the recorder at `mixer` supplied the expected slope and edits.
+The scoped public recording API is still proposed.
 
 ## 1. Preserve the caller through styling
 
-[Dispatch](../meltygui/core/runtime/dispatch.py) installs a forwarding
-function that can outlive the style block. [Style selection](../meltygui/core/styling/relative_style.py)
-can also choose a replacement. Have these two report which function
-actually ran and how the arguments reached it. Use that information in
-both [caller discovery](../meltygui/model/derivatives_model.py)
-and [Recording.receive](../meltygui/model/origin_model.py). Follow real
-replacements into the code that ran. Skip only verified forwarding steps.
-
-Run the same width edit before, inside and after `style(inside={bar: ...})`.
-Check the dictionary, the shared literal, both rendered widths and reversal.
-In a pointer test today, dragging the second bar to 107 changed `200.` to
-`214.0` after styling and widened both bars. Choosing the shared multiplier
-explicitly should still allow that edit. Keep imported aliases working.
+[Dispatch](../meltygui/core/runtime/dispatch.py) now identifies verified
+forwarders and the actual body. The [identity tests](../tests/test_inspect_identity.py)
+edit the lower bar before, inside and after styling, and separately
+choose the multiplier shared by both bars.
 
 ## 2. Give derivatives() one way to build its answer
 
@@ -106,12 +93,10 @@ exception or dismissal. Keep unobserved code free of recording work.
 
 ## 3. Keep the selection attached to the thing being edited
 
-[Drawing](../meltygui/core/rendering/drawing.py) now follows a unique loop
-key across reorders. A drawing made from `sorted(points.values())` still
-loses its key between the loop that stores the point and the one that
-draws it. [Carry the producer's key to the hit](INSPECT_IDENTITY.md#2-carry-the-producers-key-to-the-hit)
-and recheck the selected item before applying an edit. Keep independent
-popup redraws.
+[Drawing](../meltygui/core/rendering/drawing.py) now follows the stored
+key through `sorted(points.values())`. The [regressions](../tests/test_inspect_identity.py)
+cover changes between the initial hit and the first binding, while dragging
+and after removal.
 
 ### Minimum target size
 

@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable
 from functools import lru_cache
 from io import StringIO
-from itertools import pairwise, takewhile
+from itertools import takewhile
 from json import dumps
 from tokenize import COMMENT, ENDMARKER, NEWLINE, NL, TokenError, generate_tokens
 from types import FunctionType, ModuleType
@@ -16,6 +16,7 @@ from meltygui import Expression, Source
 from meltygui.core.rendering._gui_native import NativeState
 from meltygui.core.rendering.gui_prototype import _window
 from meltygui.core.runtime import dispatch
+from meltygui.model import inspect_call_model as calls
 from meltygui.model import inspect_literal_model as literals
 from meltygui.model import inspect_state_model as runtime
 from meltygui.model.live_dict_model import LiveDict
@@ -48,6 +49,7 @@ from meltygui.model.source_binding_model import (
     _ModuleRef,
     _runtime,
     _sites,
+    _source_span,
     _Tuple,
     _unpack_line,
     literal,
@@ -420,33 +422,12 @@ def _operands(syntax, text):
     return spans
 
 
-@lru_cache(maxsize=128)
-def _calls(code, name):
-    starts, calls = set(), {}
-    for inst, following in pairwise(dis.get_instructions(code)):
-        p = inst.positions
-        start = p.lineno, p.col_offset
-        if inst.opname.startswith('LOAD_') and inst.argval == name:
-            starts.add(start)
-        if inst.opname in ('CALL', 'CALL_KW') and start in starts:
-            target = None
-            if following.opname in ('STORE_FAST', 'STORE_NAME', 'STORE_DEREF'):
-                target = following.argval
-            elif following.opname in ('STORE_FAST_LOAD_FAST', 'STORE_FAST_STORE_FAST'):
-                target = following.argval[0]
-            calls[start] = target
-    return dict(sorted(calls.items()))
-
-
 def _function(frame):
     """Resolve a module function only when the running code still belongs to it."""
     code = frame.f_code
-    candidate = frame.f_globals.get(code.co_name)
-    if type(candidate) is FunctionType:
-        definition = getattr(candidate, '__gui_definition__', None)
-        function = definition[0] if definition else candidate
-        if dispatch.code(function) is code and not code.co_freevars:
-            return function
+    body = dispatch.body(frame.f_globals.get(code.co_name))
+    if body is not None and dispatch.code(body) is code and not code.co_freevars:
+        return body
 
 
 class _Scope:
@@ -572,8 +553,8 @@ class _Scope:
         return doc, self.origin
 
     def argument(self, doc, path, owner):
-        calls = _calls(literals.original(self.code), owner.name)
-        target = calls[owner.position]
+        positions = calls.named(literals.original(self.code), owner.name)
+        target = positions[owner.position]
         if target is not None:
             body = doc.tree.down(path)
             call = body[target]
@@ -585,10 +566,10 @@ class _Scope:
 
         line = doc.tree.down(path[:-1]).span[0] if path else None
         current = _arguments(doc, doc.head, line, owner.name)
-        if len(calls) != len(current):
+        if len(positions) != len(current):
             raise ValueError('The call sites changed')
-        args = current[list(calls).index(owner.position)]
-        if len(calls) > 1:
+        args = current[list(positions).index(owner.position)]
+        if len(positions) > 1:
             # Equal gains can belong to different channels. Check the other
             # arguments that distinguish these calls before trusting the order.
             _, positional, keywords, _ = self.call
@@ -601,6 +582,15 @@ class _Scope:
                 elif isinstance(other, _Literal) and not _same(_literal_text(text), other.value):
                     raise ValueError('The call argument changed')
         return args[owner.key]
+
+    def verify_call(self):
+        """Check named operands again when an inspected call moves in Source."""
+        if self.call:
+            name, args, kwargs, pos = self.call
+            if type(name) is str and name.isidentifier():
+                for key, term in (*enumerate(args), *kwargs.items()):
+                    if isinstance(term, (str, _Item, _Literal)):
+                        self.expression(_Argument(name, (pos.lineno, pos.col_offset), key), term)
 
     def expression(self, owner, term):
         """Locate the current RHS or call argument through Source, even after preceding edits."""
@@ -931,8 +921,7 @@ def _caller(frame, code, views=None):
     """The live Python call that is running `code`, as a scope."""
     # A retained view runs inside the renderer. Its arguments live at the
     # enclosing Python call to the decorated view.
-    while frame and frame.f_globals.get('__package__') == 'meltygui.core.rendering':
-        frame = frame.f_back
+    frame, public, actual, _ = dispatch.caller(frame, code)
     if frame is None:
         return None
     caller = _Scope(frame, views)
@@ -940,21 +929,22 @@ def _caller(frame, code, views=None):
         return None
     name = caller.call[0]
     function = caller.locals.get(name, frame.f_globals.get(name))
-    if type(function) is not FunctionType:
+    if type(function) is not FunctionType or public is not None and public is not function:
         return None
-    definition = getattr(function, '__gui_definition__', None)
-    caller.callee = definition[0] if definition else function
+    caller.callee = actual or dispatch.body(function)
     if dispatch.code(caller.callee) is not code:
         return None
     return caller
 
 
-def _callers(frame, code):
+def _callers(frame, code, sites=None):
     """Code objects of the live calls leading into `code`, innermost first. Inspect records these."""
     found = []
     caller = _caller(frame, code)
     while caller is not None:
         found.append(caller.code)
+        if sites is not None:
+            sites.append((caller.code, caller.frame.f_lasti, caller.function))
         caller = _caller(caller.frame.f_back, caller.code)
     return found
 
@@ -1144,12 +1134,8 @@ class _Origins:
     @staticmethod
     def element(doc, sites, origin, start, end):
         """One element of a tuple that CPython folded into a single constant."""
-        (line, low), (last, high) = start, end
-        native = doc.native
-        rows = native.texts(line - 1, last - line + 1)
-        start = native.start(line - 1) + len(rows[0].encode()[:low].decode())
-        end = native.start(last - 1) + len(rows[-1].encode()[:high].decode())
-        text = native.slice(start, end)
+        start, end = _source_span(doc, start, end)
+        text = doc.native.slice(start, end)
         for index in origin.indices:
             a, b = _elements(text)[index]
             start, text = start + a, text[a:b]

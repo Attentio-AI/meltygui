@@ -525,9 +525,12 @@ a point. Melty [tracks these reads](DIFF_PAIR.md#use-another-producer).
 
 ### Right-click inspection
 
-Right-click a dot in [Linked points](../examples/point_pair.py). Drag
-`yaw` to rotate just its cloud. The [two-bar mixer](DESIGN.md#inspect-a-drawing-while-it-runs)
-shows how equal values can have different owners.
+Orbit the right cloud in [Linked points](../examples/point_pair.py) to
+give it a local camera angle. Right-click a dot, choose **yaw** beside
+**x**, then drag **x** past another point and back before releasing.
+The same dot stays selected through the depth sort. The
+[two-bar mixer](DESIGN.md#inspect-a-drawing-while-it-runs) shows how
+equal values can have different owners.
 
 Keep RGB or RGBA on the stack in the drawing or pass it to a helper.
 A cached palette can hide its origin. An unclaimed right-click opens

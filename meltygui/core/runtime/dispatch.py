@@ -74,8 +74,61 @@ class Record:
 def recorded(function):
     """The record of an instrumented function, or None. (A dispatcher's last constant is its record;
     code written over it by anything else has none, and the function is plain again.)"""
-    consts = function.__code__.co_consts
-    return consts[-1] if consts and consts[-1].__class__ is Record else None
+    return record_at(function.__code__)
+
+
+def record_at(body):
+    consts = body.co_consts
+    return consts[-1] if consts and type(consts[-1]) is Record else None
+
+
+def body(function):
+    """The Python body of a view or plain function."""
+    if type(function) is types.FunctionType:
+        return getattr(function, '__gui_definition__', (function,))[0]
+
+
+trace_target = None
+_choosers = {}
+
+
+def chooser(method):
+    """Mark a call(record, args, kwargs) that forwards to its local target."""
+    _choosers[id(method.__code__)] = method.__code__
+    return method
+
+
+def forwarded(frame, executed):
+    """The written caller, public function and actual body. Only cross a proven forwarding chain."""
+    outer = frame
+    record = target = None
+    if outer and _choosers.get(id(outer.f_code)) is outer.f_code:
+        local = outer.f_locals
+        record = local['record']
+        target = local.get('target')
+        outer = outer.f_back
+    if outer and outer.f_code is Record.forward.__code__:
+        owner = outer.f_locals['self']
+        if record is not None and record is not owner:
+            return frame, None, None
+        record, outer = owner, outer.f_back
+    entry = outer and record_at(outer.f_code)
+    if entry is not None and (record is None or record is entry):
+        public = entry.live()
+        if public is not None and public.__code__ is outer.f_code:
+            actual = body(public if target is None or target is entry.original else target)
+            if actual is not None and code(actual) is executed:
+                return outer.f_back, public, actual
+    return frame, None, None
+
+
+def caller(frame, executed):
+    """A view crosses the renderer. Only plain helpers return directly to Python."""
+    direct = True
+    while frame and frame.f_globals.get('__package__') == 'meltygui.core.rendering':
+        frame, direct = frame.f_back, False
+    frame, public, actual = forwarded(frame, executed)
+    return frame, public, actual, direct
 
 
 def layout(code):

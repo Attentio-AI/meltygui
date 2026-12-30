@@ -2,10 +2,14 @@
 import sys
 from contextlib import ExitStack
 from ctypes import c_float, c_uint16, c_uint32
-from dis import get_instructions
+from dis import get_instructions, opmap
 from functools import lru_cache
 from threading import get_ident
 from types import BuiltinFunctionType, CodeType, MethodDescriptorType
+from typing import NamedTuple
+
+from meltygui.core.rendering._gui_native import Identities, _active_views
+from meltygui.core.runtime import dispatch
 
 
 def _distance(box, x, y, minimum, clip):
@@ -143,46 +147,82 @@ def _loop_keys(code, offset):
     """Names bound by the enclosing loops. Keep data keys, never coordinates or indices."""
     instructions = list(get_instructions(code))
     keys = []
+    ordered = False
     for i, op in enumerate(instructions):
         if op.opname != 'FOR_ITER' or not op.offset < offset < op.argval:
             continue
+        for item in reversed(instructions[:i]):
+            if item.opname.startswith('STORE_') or item.opname == 'FOR_ITER':
+                break
+            if item.opname in ('LOAD_GLOBAL', 'LOAD_DEREF', 'LOAD_NAME') and item.argval in ('sorted', 'reversed'):
+                ordered = True
         for item in instructions[i+1:]:
             if item.opname.startswith('UNPACK_'):
                 continue
             if item.opname not in ('STORE_FAST', 'STORE_DEREF'):
                 break
             keys.append(item.argval)
-    return keys
+    return (keys, ordered) if keys else None
 
 
-def _identity(frame, path):
-    parts = []
-    for i, (code, offset) in enumerate(path):
-        names = _loop_keys(code, offset)
-        if names:
-            values = frame.f_locals
-            for name in names:
-                value = values.get(name)
-                if type(value) is dict:
-                    value = value.get('id', value.get('key'))
-                elif type(value) is not str and name not in ('key', 'id', 'name'):
-                    continue
-                if type(value) in (str, int):
-                    parts.append((i, name, value))
-        frame = frame.f_back
-    return tuple(parts)
+class Hit(NamedTuple):
+    """A paint site within one live view. Only anonymous items consume ordinals."""
+    site: tuple
+    owner: object
+    key: tuple | None
+    order: tuple
+
+    @property
+    def path(self):
+        return self.site[1]
+
+    def same_site(self, name, path, owner):
+        return (self.owner is owner and self.site[0] == name and len(self.path) == len(path)
+                and all(a is b and x == y for (a, x), (b, y) in zip(self.path, path)))
+
+
+def _identity(loops, objects):
+    """Recover a producer's item first. For an ambiguous sort even the old ordinal is unsafe."""
+    parts, anonymous = [], []
+    for i, frame, (names, ordered) in loops:
+        values = frame.f_locals
+        row = None
+        shared = False
+        for name in names:
+            value = values.get(name)
+            if objects and (found := objects.get(id(value))) and found[2] is not None:
+                if found[2] is False:
+                    shared = True
+                elif row and row != found[2]:
+                    return None, ()
+                else:
+                    row = found[2]
+                continue
+            if type(value) is dict:
+                tag = value.get('id', value.get('key', value))
+                if Identities.is_key(tag):
+                    parts.append((i, name, tag))
+                else:
+                    anonymous.append(id(value))
+            elif type(value) is str or name in ('key', 'id', 'name') and Identities.is_key(value):
+                parts.append((i, name, value))
+            elif type(value) not in (int, float, tuple, bool, type(None)):
+                anonymous.append(id(value))
+        if row:
+            parts.append((i, 'store', row))
+        elif (shared or ordered) and not parts:
+            return None, ()
+    return tuple(parts), tuple(anonymous)
 
 
 class Drawing:
-    """Watch native ImGui calls only on a pick or while the selected drawing runs.
+    """Observe only the pick and the selected draw. Keep Python frames within this pass."""
 
-    The binding's return event happens inside the caller's CALL instruction.
-    That is where the popup runs. Never keep a Python frame in the selection.
-    """
-    def __init__(self, ui, point, popup, active=None, underneath=None):
-        self.underneath = underneath
+    def __init__(self, ui, point, popup, active=None, underneath=None, recording=None, capture=None):
+        self.underneath, self.recording, self.capture = underneath, recording, capture
         self.behind = None
-        self.keys = {}
+        self.verify = self.rejected = False
+        self.functions = {}
         self.ui, self.point, self.popup = ui, point, popup
         self.begin_paint = getattr(getattr(ui, 'core', None), '_begin_paint', None)
         self.paint = None
@@ -192,7 +232,7 @@ class Drawing:
         self.opening = False
 
     def _before(self, code, offset, fn, first):
-        if self.site is not None and ((code, offset) not in self.sites or self.visible):
+        if self.site is not None and (code, offset) not in self.sites:
             return sys.monitoring.DISABLE
         if get_ident() != self.thread or self.start is not None:
             return
@@ -203,6 +243,14 @@ class Drawing:
         else:
             return
         self.called = fn
+        if self.site is not None and self.verify:
+            # Reject other keyed rows before opening a paint capture.
+            if not self._path(sys._getframe(1)):
+                return
+            self.evidence = _identity(self.loops, self.recording and self.recording.objects)
+            key = self.evidence[0]
+            if key != self.target.key and (self.behind is None or key != self.behind.key):
+                return
         if type(receiver) is self.ui.core._DrawList:
             # A repeated draw on the same list in this invocation already has its path.
             if self.site is not None and receiver is self.receiver and self.checked is sys._getframe(1):
@@ -220,49 +268,70 @@ class Drawing:
 
     def _begin(self):
         self.start = self.draw.idx_buffer_size
-        if self.site is not None and self.begin_paint and (
-                self.remaining == 0 or self.keys or self.behind is not None):
+        if self.site is not None and self.begin_paint and not self.visible and (
+                self.remaining == 0 or self.verify or self.behind is not None):
             self.paint_start = self.begin_paint()
 
-    @staticmethod
-    def _path(frame):
-        path = []
+    def _path(self, caller):
+        if caller is self.checked and self.route and self.route[0][1] == caller.f_lasti:
+            return self.route
+        frame, path, loops = caller, [], []
         while frame is not None and frame.f_code is not Drawing._observe.__code__:
-            path.append((frame.f_code, frame.f_lasti))
-            frame = frame.f_back
-        return tuple(path) if frame is not None else None
+            code, offset = frame.f_code, frame.f_lasti
+            if self.underneath and (names := _loop_keys(code, offset)):
+                loops.append((len(path), frame, names))
+            path.append((code, offset))
+            outer, _, function = dispatch.forwarded(frame.f_back, code)
+            if self.recording and self.target is None and id(code) not in self.functions:
+                body = function or dispatch.body(frame.f_globals.get(code.co_name))
+                if body and dispatch.code(body) is code:
+                    self.functions[id(code)] = body
+            frame = outer
+        self.loops, self.checked = loops, caller
+        self.route = tuple(path) if frame is not None else None
+        self.owner = None
+        if self.route and self.underneath:
+            views = _active_views()
+            if views:
+                self.owner = views[-1][1]
+        return self.route
+
+    def _order(self, site, key, witness):
+        """Count anonymous uses once per drawing, even when both layers use the same loop."""
+        index = site, id(self.owner)
+        n = self.counts.get(index, 0)
+        if not key:
+            self.counts[index] = n + 1
+        return n, witness
 
     def _follow(self, caller, name):
-        for target in (self.behind, self.target):
-            if target is None:
+        route = self._path(caller)
+        if not route:
+            return
+        key, witness = self.evidence if self.site is not None and self.verify else _identity(self.loops, None)
+        order = None if key else self._order((name, route), key, witness)
+        for hit in (self.behind, self.target):
+            if not hit or hit.key != key or not hit.same_site(name, route, self.owner):
                 continue
-            (expected, path), _ = target
-            if name != expected:
-                continue
-            if caller is not self.checked or not self.route or self.route[0][1] != caller.f_lasti:
-                self.checked, self.route = caller, self._path(caller)
-            if self.route != path:
-                continue
-            identity = self.keys.get(target)
-            if identity:
-                if _identity(caller, path) != identity:
-                    continue
-            else:
-                n = self.counts.get(target, 0)
-                self.counts[target] = n + 1
-                if target is self.target:
+            if not key:
+                if hit is self.target:
                     self.remaining -= 1
-                if n != target[1]:
+                if order != hit.order:
                     continue
-            if target is self.behind:
-                self.underneath(name, caller, path[0])
+            self.matches[hit] = self.matches.get(hit, 0) + 1
+            if self.matches[hit] != 1:
                 continue
+            if hit is self.behind:
+                self.underneath(name, caller, route[0])
+            elif self.verify:
+                # Bind now, while the helper is live. Only the view's return rules
+                # out a later duplicate and completes the layer behind the hit.
+                self.capture(name, caller)
             else:
                 self._show(name, caller)
             return
 
     def _show(self, name, caller):
-        # The match is final. Give the popup its own drawing events, even inside this callback.
         self.watch.close()
         self.visible = sys.call_tracing(self.popup, (name, caller, self.opening))
         self.opening = False
@@ -288,14 +357,9 @@ class Drawing:
         if path is None:
             return
         site = fn.__name__, path
-        ordinal = self.counts.get(site, 0)
-        self.counts[site] = ordinal + 1
-        key = site, ordinal
+        item, witness = _identity(self.loops, self.recording and self.recording.objects)
+        key = Hit(site, self.owner, item, self._order(site, item, witness))
         self.spans.append((start, stop, key))
-        if self.underneath:
-            identity = _identity(caller, path)
-            if identity:
-                self.identities[key] = identity
         if self.begin_paint:
             from meltygui.core.styling.relative_style import NOW
             if NOW[0].fills or NOW[0].lettered:
@@ -316,9 +380,9 @@ class Drawing:
         self.start = self.draw = None
         self.paint_start, self.paint = 0, None
         self.site = self.checked = self.receiver = None
-        self.remaining = self.target[1] if isinstance(self.target, tuple) else 0
+        self.remaining = self.target.order[0] if isinstance(self.target, Hit) else 0
         self.spans, self.counts, self.items = [], {}, None
-        self.contexts, self.identities = {}, {}
+        self.contexts, self.matches, self.probes = {}, {}, {}
         self.thread = get_ident()
         self.visible = False
         try:
@@ -331,7 +395,7 @@ class Drawing:
                     self.ordinal = next(i for i, (_, _, key) in enumerate(self.spans) if key == self.target)
                     self.behind = behind[0] if behind else None
                     self.select()
-            elif not self.visible:
+            elif not self.visible or self.rejected:
                 self.target = None
             return result
         finally:
@@ -339,34 +403,71 @@ class Drawing:
                 self.ui.core._end_paint(self.paint_start)
             self.paint = None
             self.contexts = self.checked = self.receiver = self.called = self.draw = None
-            self.spans = self.counts = self.items = self.identities = None
+            self.spans = self.counts = self.items = None
+            self.loops = self.owner = self.probes = None
 
     def select(self):
         layers = []
-        for target in (self.target, self.behind):
-            if not target:
+        for hit in (self.target, self.behind):
+            if not hit:
                 continue
-            if context := self.contexts.get(target):
+            if context := self.contexts.get(hit):
                 layers.extend(context.layers)
-            identity = self.identities.get(target)
-            if identity and sum(site == target[0] and key == identity
-                                for (site, _), key in self.identities.items()) == 1:
-                self.keys[target] = identity
+            if hit.key:
+                self.verify = True
+                if not any(other is not hit and other.key == hit.key and
+                           other.same_site(*hit.site, hit.owner) for _, _, other in self.spans):
+                    continue
+            elif hit.key is not None:
+                continue
+            if hit is self.target:
+                self.rejected = True
+            else:
+                self.behind = None
         self.layers = tuple(layers)
 
     def _return(self, code, offset, value, frame=None):
-        # The view has finished painting, but its arguments, locals and callers are still live.
-        if get_ident() == self.thread and self.active():
+        if get_ident() != self.thread or not self.active():
+            return
+        if isinstance(self.target, CodeType):
             self._show(code.co_name, frame or sys._getframe(1))
+        elif self.matches.get(self.target) == 1:
+            self._show(self.target.site[0], frame or sys._getframe(1))
 
     def _profile(self, frame, event, fn):
         if isinstance(self.target, CodeType):
             if event == 'return' and frame.f_code is self.target:
                 self._return(frame.f_code, frame.f_lasti, fn, frame)
+        elif event == 'return' and self.verify and self.recording and frame.f_code is self.recording.view:
+            self._return(frame.f_code, frame.f_lasti, None, frame)
         elif event == 'c_call':
             self._before(None, None, fn, None)
         elif event == 'c_return':
             self._after(None, None, fn, None, frame)
+
+    def _enable(self, code, event):
+        """One cleanup per code object, even when we watch both its draws and return."""
+        monitor = sys.monitoring
+        previous = monitor.get_local_events(self.slot, code)
+        monitor.set_local_events(self.slot, code, previous | event)
+        if not previous:
+            self.watch.callback(monitor.set_local_events, self.slot, code, 0)
+
+    def _producer(self, code, offset):
+        if (get_ident() != self.thread or id(code) in self.probes
+                or opmap['STORE_SUBSCR'] not in code.co_code[::2]):
+            return
+        from meltygui.model.origin_model import stores
+        self.probes[id(code)] = stores(code)
+        if self.probes[id(code)]:
+            self._enable(code, sys.monitoring.events.INSTRUCTION)
+
+    def _stored(self, code, offset):
+        slot = self.probes[id(code)].get(offset)
+        if slot is None:
+            return sys.monitoring.DISABLE
+        if get_ident() == self.thread and self.active():
+            self.recording.stored(code, sys._getframe(1).f_locals, slot)
 
     def _observe(self, body, *args, **kwargs):
         monitor = getattr(sys, 'monitoring', None)
@@ -378,6 +479,7 @@ class Drawing:
                     self.watch.callback(sys.setprofile, None)
                     sys.setprofile(self._profile)
             else:
+                self.slot = slot
                 monitor.use_tool_id(slot, 'ImGui drawing')
                 self.watch.callback(monitor.free_tool_id, slot)
 
@@ -387,20 +489,26 @@ class Drawing:
 
                 if isinstance(self.target, CodeType):
                     listen(monitor.events.PY_RETURN, self._return)
-                    monitor.set_local_events(slot, self.target, monitor.events.PY_RETURN)
-                    self.watch.callback(monitor.set_local_events, slot, self.target, 0)
+                    self._enable(self.target, monitor.events.PY_RETURN)
                 else:
                     listen(monitor.events.CALL, self._before)
                     listen(monitor.events.C_RETURN, self._after)
+                    if self.recording and (self.target is None or not self.recording.watching):
+                        listen(monitor.events.PY_START, self._producer)
+                        listen(monitor.events.INSTRUCTION, self._stored)
+                        monitor.set_events(slot, monitor.events.PY_START)
+                        self.watch.callback(monitor.set_events, slot, 0)
                     if self.target is None:
-                        monitor.set_events(slot, monitor.events.CALL)
+                        monitor.set_events(slot, monitor.events.CALL | monitor.get_events(slot))
                         self.watch.callback(monitor.set_events, slot, 0)
                     else:
-                        leaf, self.site = self.target[0][1][0]
+                        leaf, self.site = self.target.path[0]
                         self.sites = {(leaf, self.site)}
                         if self.behind:
-                            self.sites.add(self.behind[0][1][0])
+                            self.sites.add(self.behind.path[0])
                         for code in {code for code, _ in self.sites}:
-                            monitor.set_local_events(slot, code, monitor.events.CALL)
-                            self.watch.callback(monitor.set_local_events, slot, code, 0)
+                            self._enable(code, monitor.events.CALL)
+                        if self.verify and self.recording:
+                            listen(monitor.events.PY_RETURN, self._return)
+                            self._enable(self.recording.view, monitor.events.PY_RETURN)
             return body(*args, **kwargs)

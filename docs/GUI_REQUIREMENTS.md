@@ -112,6 +112,14 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-29** — Keep common editing behavior in the framework.
+  A view can present or return a value without knowing where it will be
+  written. The [bindings](SOURCE_BINDINGS.md#following-a-result) own that
+  decision, including during a drag and when a style replaces a renderer.
+  This extends the December 29 stateless picker and keyed item decisions.
+  It supersedes keeping the rule for recognizing an edit destination
+  specific to one editor or one kind of styled result.
+
 - **2026-12-29** — Let the layout move to accommodate the edit. When
   the pointer crosses an XY pad’s edge, keep the point under the pointer
   and extend the pad in that direction. The existing [collision system](WINDOW_COLLISION_COLUMNS.md#connected-edges)

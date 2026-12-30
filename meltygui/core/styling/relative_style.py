@@ -1318,6 +1318,7 @@ class Calls:
     def on(self):
         return TABLE.get() is not EMPTY
 
+    @dispatch.chooser
     def call(self, record, args, kwargs):
         before, function = NOW[0], record.live()
         selection = None
@@ -1349,6 +1350,8 @@ class Calls:
         target = record.original
         if view is not None:
             target, retained = drawer(function, view)
+            if dispatch.trace_target is not None:
+                dispatch.trace_target(target)
             if not retained and self.kind == 'view':
                 context = context.body()
         if retained:

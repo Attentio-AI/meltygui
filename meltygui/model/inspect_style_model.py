@@ -15,6 +15,7 @@ from meltygui.model.source_binding_model import (
     _literal_text,
     _runtime,
     _sites,
+    _source_span,
     _Tuple,
 )
 from meltygui.model.source_expression_model import _Observed
@@ -111,11 +112,10 @@ def _insertion(call, bare):
     if anchor is not None:
         return anchor
     pos = call.positions
-    rows = file.native.texts(pos.lineno - 1, pos.end_lineno - pos.lineno + 1)
-    if len(rows) != pos.end_lineno - pos.lineno + 1 or pos.end_col_offset > len(rows[-1].encode()):
+    try:
+        start, end = _source_span(file, (pos.lineno, pos.col_offset), (pos.end_lineno, pos.end_col_offset))
+    except ValueError:
         return None
-    start = file.native.start(pos.lineno - 1) + len(rows[0].encode()[:pos.col_offset].decode())
-    end = file.native.start(pos.end_lineno - 1) + len(rows[-1].encode()[:pos.end_col_offset].decode())
     prefix = 'def f():\n    '
     text = prefix + file.native.slice(start, end)
     raw = text.encode()
@@ -149,6 +149,10 @@ class _Keyword(_ItemRef):
         self.code = ref(base, lambda _, edits=effects._edits: edits.pop(identity, None))
         self.sites = anchor.sites if anchor else _first(definition).sites
         self.revision = self.sites.external
+
+    @property
+    def address(self):
+        return self.sites, self.offset, self.key
 
     def current(self):
         return self.sites.external == self.revision and self.code() is not None

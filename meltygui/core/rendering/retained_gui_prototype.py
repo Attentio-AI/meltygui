@@ -473,7 +473,10 @@ class RetainedGui:
         while node:
             if node == moving:
                 return False
-            if node in self._inspected:
+            # A field edit must see this frame's branch and prove the selected item
+            # is still unique. A popup move or resize above keeps the held fields.
+            if node in self._inspected or (self._inspections and any(
+                    p.node == node and p.parent in self._inspections for p in self.focus.stack)):
                 return True
             node = self.graph.parent(node)
         return 0 in self._inspected

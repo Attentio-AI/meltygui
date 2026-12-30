@@ -15,6 +15,7 @@ from meltygui.model.source_binding_model import (
     _ItemRef,
     _Literal,
     _Member,
+    _slot,
     _Tuple,
 )
 from meltygui.model.source_expression_model import Expression, _Observed
@@ -192,15 +193,6 @@ def _restrict(part, active):
     fixed = {item: item.value for item in refs if item not in active}
     return Expression(lambda **trial: part._run({**fixed, **dict(zip(chosen, trial.values()))}),
                       **{str(i): active[item] for i, item in enumerate(chosen)})
-
-
-def _slot(ref):
-    """Rebind a drag by source owner, even when live references were rebuilt."""
-    if isinstance(ref, _Member):
-        return _slot(ref.entry), ref.indices
-    if isinstance(ref, _ItemRef) and hasattr(ref, 'keys'):
-        return id(ref.owner), ref.keys[-1]
-    return ref
 
 
 class _Pins:

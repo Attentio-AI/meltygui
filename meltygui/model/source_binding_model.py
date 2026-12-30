@@ -164,11 +164,25 @@ def _literal_text(token):
     return _number(value)
 
 
+def _source_span(document, start, end, *, numeric=False):
+    """Convert CPython's one-based lines and UTF-8 byte columns to Source offsets."""
+    (line, low), (last, high) = start, end
+    native = document.native
+    rows = native.texts(line - 1, last - line + 1)
+    if len(rows) != last - line + 1 or low >= len(first := rows[0].encode()) or high > len(rows[-1].encode()):
+        raise ValueError('The source range is outside the document')
+    if numeric and ((low and first[low-1:low] in b'0123456789_.') or (
+            high < len(first) and first[high:high+1] in b'0123456789_.eEjJ')):
+        raise ValueError('The source location covers only part of a number')
+    return (native.start(line - 1) + len(first[:low].decode()),
+            native.start(last - 1) + len(rows[-1].encode()[:high].decode()))
+
+
 def literal(owner, start, end, value):
     """Positions use the one-based lines and UTF-8 byte columns of co_positions()."""
     _scalar(value)
     line, low = start
-    last, high = end
+    last, _ = end
     if line < 1 or low < 0 or end <= start or (last != line and type(value) is not str):
         raise ValueError('Expected a literal range')
     if isinstance(owner, CodeType):
@@ -184,14 +198,7 @@ def literal(owner, start, end, value):
         file.ready()
         if not file.loaded:
             raise LookupError('Source is still loading')
-    rows = file.native.texts(line - 1, last - line + 1)
-    if len(rows) != last - line + 1 or low >= len(first := rows[0].encode()) or high > len(rows[-1].encode()):
-        raise ValueError('The literal is outside the document')
-    if type(value) in (int, float) and ((low and first[low-1:low] in b'0123456789_.') or (
-            high < len(first) and first[high:high+1] in b'0123456789_.eEjJ')):
-        raise ValueError('The source location covers only part of a number')
-    offset = file.native.start(line - 1) + len(first[:low].decode())
-    stop = file.native.start(last - 1) + len(rows[-1].encode()[:high].decode())
+    offset, stop = _source_span(file, start, end, numeric=type(value) in (int, float))
     current = _literal_text(file.native.slice(offset, stop))
     if type(current) is not type(value) or current != value:
         raise ValueError('The literal has changed since the calculation')
@@ -525,6 +532,10 @@ class _ItemRef:
     definition = None
     kind = 'runtime'
 
+    @property
+    def address(self):
+        return id(self.owner), self.keys[-1]
+
     def ready(self):
         if isinstance(self.definition, File):
             self.definition.ready(reading=True)
@@ -780,6 +791,19 @@ def _owner(field):
     return 'observation'
 
 
+def _slot(field):
+    """Where an edit lands across recordings. Aliases share a slot, tuple components do not."""
+    if isinstance(field, _Member):
+        return _slot(field.entry), field.indices
+    if isinstance(field, _ItemRef):
+        return field.address
+    if isinstance(field, _Tuple):
+        return tuple(map(_slot, field.parts))
+    if isinstance(field, Expression):
+        return tuple(map(_slot, field._order))
+    return field
+
+
 class _Dependencies:
     """The outputs reached by each binding or container entry, for one selection only."""
 
@@ -788,6 +812,7 @@ class _Dependencies:
         self.direct = set()
         self.uncertain = set()
         self.complete = complete
+        self.selection = None
 
     def add(self, key, output):
         if output is None:
@@ -813,7 +838,7 @@ class _Dependencies:
         elif isinstance(field, _Member):
             self.follow(field.entry, output)
         elif isinstance(field, _ItemRef) and hasattr(field, 'keys'):
-            self.add((id(field.owner), field.keys[-1]), output)
+            self.add(field.address, output)
 
     def metadata(self, field, owner):
         access = getattr(field, 'access', None)
@@ -848,8 +873,19 @@ class Bindings(Mapping):
     def __len__(self):
         return len(self._fields)
 
+    @property
+    def _selection(self):
+        return self._dependencies and self._dependencies.selection
+
     def __getitem__(self, key):
-        return self._fields[key].value
+        try:
+            return self._fields[key].value
+        except ValueError:
+            selection = self._selection
+            if selection and not selection.live(self):
+                current, _ = selection.resolve(self, key, None)
+                return current[key]
+            raise
 
     def metadata(self, key, *path, result=None) -> Metadata:
         """Describe a field relative to the picked drawing or a named calculation."""
@@ -870,6 +906,9 @@ class Bindings(Mapping):
 
     def _editable(self, key, indices=()):
         field = self._fields[key]
+        selection = self._selection
+        if selection and not selection.allows(self, key, field):
+            return False
         for index in indices:
             if not isinstance(field, _Tuple):
                 break
@@ -886,7 +925,9 @@ class Bindings(Mapping):
         return bool(inputs)
 
     def __delitem__(self, key):
-        self._actions[key].reset()
+        selection = self._selection
+        current = selection.resolve(self, key, None)[0] if selection else self
+        current._actions[key].reset()
 
     def __setitem__(self, key, target):
         self._assign(key, target)
@@ -910,11 +951,18 @@ class Bindings(Mapping):
         return {names[item]: item for item in field._order if item in names}
 
     def _assign(self, key, target, through=None):
+        selection = self._selection
+        if selection:
+            current, via = selection.resolve(self, key, through)
+            if current is not self:
+                return current._assign(key, target, via)
         if self._host is not None:
             self._host.check()
         if not self._editable(key):
             raise ValueError(f'{key} has no writable input')
         field = self._fields[key]
+        if through is not None and (not isinstance(field, Expression) or through not in field._depths):
+            raise ValueError('The selected input changed')
         # A direct name follows its Source path. Other rows rely on the
         # calculation or call that discovery matched in this revision.
         site = field.field if isinstance(field, _Literal) else field.site if isinstance(field, _Tuple) else None

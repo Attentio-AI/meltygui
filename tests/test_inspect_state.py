@@ -11,24 +11,31 @@ from meltygui import Source
 from meltygui.model.source_file_model import flush
 
 
-def test_orbited_cloud_edit_and_reset(tmp_path):
+def orbited_cloud(tmp_path):
     path = shutil.copyfile(EXAMPLES / 'point_pair.py', tmp_path / 'pair.py')
-    before = path.read_text()
-    app = run_path(str(path))
+    ns = run_path(str(path))
     _ = Source(path).tree
-    cloud = app['helix'](0)
-    host = Host(app['draw_pair'], before=cloud, after=cloud, left=0., top=0., width=780., height=390.)
+    data = ns['helix'](0)
+    host = Host(ns['draw_pair'], before=data, after=data, left=0., top=0., width=780., height=390.)
+    host.frame()
+    cache = host.cache
+    left, right = nodes(cache, 'draw_cloud')
+    state = cache.states[right]
+    x, y = cache.position(right)
+    host.frame((x + 150, y + 140), True)
+    host.frame((x + 174, y + 140), True)
+    host.frame(down=False)
+    key = max(state.points, key=lambda k: state.points[k][2])
+    return host, data, cache.states[left], state, right, key
+
+
+def test_orbited_cloud_edit_and_reset(tmp_path):
+    path = tmp_path / 'pair.py'
+    before = (EXAMPLES / 'point_pair.py').read_text()
+    host, _, a, b, _, key = orbited_cloud(tmp_path)
     try:
-        host.frame()
-        cache = host.cache
-        left, right = nodes(cache, 'draw_cloud')
-        a, b = cache.states[left], cache.states[right]
-        x, y = cache.position(right)
-        host.frame((x + 150, y + 140), True)
-        host.frame((x + 174, y + 140), True)
-        host.frame((x + 174, y + 140), False)
         assert b.yaw != a.yaw == .32
-        px, py, _ = max(b.points.values(), key=lambda p: p[2])
+        px, py, _ = b.points[key]
         fields = inspect(host, 'draw_cloud', px, py, 1)
         assert fields.yaw == b.yaw and fields.defaults.yaw == .32
         assert fields.points is b.points and 'nearest' in fields

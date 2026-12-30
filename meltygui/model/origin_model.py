@@ -25,7 +25,7 @@ from types import (
 )
 from typing import NamedTuple
 
-from meltygui.core.rendering._gui_native import NativeState
+from meltygui.core.rendering._gui_native import Identities, NativeState
 from meltygui.core.runtime import dispatch
 from meltygui.core.styling.effect import Effect
 from meltygui.core.styling.relative_style import style
@@ -612,17 +612,35 @@ def _indexed(self, base, index, default=MISSING):
     return found
 
 
+def _store_slot(owner, key):
+    if key.opname == 'LOAD_FAST_LOAD_FAST':
+        return key.argval
+    if owner.opname in ('LOAD_FAST', 'LOAD_DEREF') and key.opname in ('LOAD_FAST', 'LOAD_DEREF'):
+        return owner.argval, key.argval
+
+
+@lru_cache(maxsize=256)
+def stores(code):
+    """Observe a simple owner[key] store at the next instruction, after it succeeded."""
+    steps = list(Bytecode(code))
+    return {after.offset: slot for owner, key, store, after in zip(steps, steps[1:], steps[2:], steps[3:])
+            if store.opname == 'STORE_SUBSCR' and not after.is_jump_target and (slot := _store_slot(owner, key))}
+
+
 def _store_subscript(self, t, inst):
     index, base, value = t.pop(), t.pop(), t.pop()
     key = _constant_key(index)
+    if type(value) in (Calc, Pack):
+        slot = stores(t.code).get(t.table[inst.offset][2])
+        if slot and (type(base) is Map or isinstance(base, Live) and type(base.value) is dict):
+            t.pending.append(('store', slot, value))
+        elif key is not MISSING and isinstance(base, Live) and type(base.value) in (dict, list):
+            t.pending.append(('item', base.value, key, value))
     if type(base) is Map:
         if key is MISSING:
             base.parts.clear()
         else:
             base.parts[key] = value
-    elif (key is not MISSING and isinstance(base, Live) and type(base.value) in (dict, list)
-          and type(value) in (Calc, Pack)):
-        t.pending.append(('item', base.value, key, value))
 
 
 def _unpack(self, t, inst):
@@ -680,12 +698,9 @@ def _invoke(self, t, inst, callee, args, kw):
         return
     if type(function) is MethodType:
         function = function.__func__
-    if type(function) is FunctionType and not hasattr(function, '__gui_definition__'):
-        # Follow the real call once, including helpers with no arguments or only defaults.
-        code = function.__code__
-        if id(code) not in self.watching and function.__module__ not in (__name__, 'meltygui.model.derivatives_model'):
-            self.arm((code,))
-            self.helpers.add(id(code))
+    if (type(function) is FunctionType and not hasattr(function, '__gui_definition__')
+            and function.__module__ not in (__name__, 'meltygui.model.derivatives_model')):
+        self.helper(dispatch.code(function))
     result = None if kw else self.pure(t, callee, args)
     t.stack.append(result if result is not None else _Opaque(callee, *args, *kw.values()))
 
@@ -893,9 +908,9 @@ def _row(body):
 
     item = copy = draw = None
     if body[-1][0] is _store_subscript:
-        if [s[0] for s in body[-4:-1]] != [_build_tuple, _load_fast, _load_fast]:
+        item = _store_slot(body[-3][1], body[-2][1])
+        if not item or body[-4][0] is not _build_tuple:
             return
-        item = body[-3][1].argval, body[-2][1].argval
         body = body[:-3]
     else:
         if body[-1][0] is _store_fast and body[-2][0] is _load_fast:
@@ -987,17 +1002,7 @@ class _Loop:
         values = self.t.frame.f_locals
         self.last = self.inputs(values)
         if self.item:
-            owner, key = self.item
-            if type(values[key]) not in (int, str):
-                return
-            value = values[owner][values[key]]
-            if type(value) is tuple:
-                objects = self.t.recording.objects
-                row = self, self.last, value
-                objects[id(value)] = value, row
-                for part in value:
-                    if type(part) is float:
-                        objects.setdefault(id(part), (part, row))
+            self.t.recording.stored(self.t.code, values, self.item, loop=(self, self.last))
 
     def expand(self, inputs, index=None):
         source = self.t
@@ -1054,6 +1059,19 @@ _active = {}  # id(code) -> its recordings. Equal code can belong to different s
 _slot = None
 
 
+def _replacement(target):
+    """Observe a style replacement before its first instruction, only for a recorded call."""
+    actual = dispatch.body(target)
+    if actual is None:
+        return
+    code = dispatch.code(actual)
+    frame, public, _ = dispatch.forwarded(sys._getframe(1), code)
+    if public is not None and frame is not None:
+        for recording in _active.get(id(frame.f_code), ()):
+            if recording.frames and recording.frames[-1].frame is frame:
+                recording.helper(code, plain=actual is target)
+
+
 def _dispatch(code, offset):
     owners = _active.get(id(code), ())
     frame = sys._getframe(1)
@@ -1063,8 +1081,10 @@ def _dispatch(code, offset):
             if t is None or t.frame is not frame:
                 if get_ident() != recording.thread:
                     continue
-                if id(code) in recording.helpers and not any(c.frame is frame.f_back for c in recording.frames):
-                    continue
+                if id(code) in recording.helpers:
+                    back = dispatch.forwarded(frame.f_back, code)[0]
+                    if not any(c.frame is back for c in recording.frames):
+                        continue
                 t = recording.switch(frame, code)
             recording.events += 1
             if t.loop and offset == t.loop.end:
@@ -1136,6 +1156,10 @@ class Recording:
             self.completed = None
             self.stop()
 
+    def helper(self, code, *, plain=True):
+        if id(code) not in self.watching and self.arm((code,)) and plain:
+            self.helpers.add(id(code))
+
     def arm(self, codes):
         """Record these code objects from their next call on. Returns False without sys.monitoring."""
         global _slot
@@ -1149,8 +1173,11 @@ class Recording:
             monitor.use_tool_id(slot, 'MeltyGUI origins')
             monitor.register_callback(slot, monitor.events.INSTRUCTION, _dispatch)
             _slot = slot
+            dispatch.trace_target = _replacement
         self.thread = get_ident()
         for code in codes:
+            if entry := dispatch.record_at(code):
+                code = entry.original.__code__
             owners = _active.setdefault(id(code), [])
             if self not in owners:
                 if owners:  # Another inspector may have disabled some offsets.
@@ -1160,9 +1187,11 @@ class Recording:
                 monitor.set_local_events(_slot, code, monitor.events.INSTRUCTION)
         return True
 
-    def pause(self):
-        """Release this pass's hooks and frames, keeping the list of codes it visited."""
+    def pause(self, keep_items=False):
+        """Stop tracing. A drawing can still be counting later uses of a picked item."""
         global _slot
+        if not keep_items:
+            self.objects.clear()
         if not self.watching:
             return
         monitor = sys.monitoring
@@ -1181,11 +1210,11 @@ class Recording:
         self.watching.clear()
         self.helpers.clear()
         self.frames.clear()
-        self.objects.clear()
         if not _active:
             monitor.register_callback(_slot, monitor.events.INSTRUCTION, None)
             monitor.free_tool_id(_slot)
             _slot = None
+            dispatch.trace_target = None
 
     def stop(self):
         self.pause()
@@ -1252,9 +1281,7 @@ class Recording:
     def receive(self, t):
         """Parameters take the origins of the recorded call that is running this frame."""
         frame, code = t.frame, t.code
-        back = frame.f_back
-        while back is not None and back.f_globals.get('__package__') == 'meltygui.core.rendering':
-            back = back.f_back
+        back, public, actual, direct = dispatch.caller(frame.f_back, code)
         given = {}
         only, positional_names, keywords_only, extra, rest = dispatch.layout(code)
         names = only + positional_names
@@ -1267,10 +1294,11 @@ class Recording:
             shift = int(isinstance(callee, Live) and callee.bound)
             if type(function) is MethodType:
                 function, shift = function.__func__, 1
-            definition = getattr(function, '__gui_definition__', None)
-            if type(function) is FunctionType and dispatch.code(definition[0] if definition else function) is code:
-                t.function = definition[0] if definition else function
-                t.caller, t.direct = caller, frame.f_back is back
+            target = actual or dispatch.body(function)
+            if (type(target) is FunctionType and (public is None or function is public)
+                    and dispatch.code(target) is code):
+                t.function = target
+                t.caller, t.direct = caller, direct
                 if t.direct and caller.reads is not None:
                     t.reads = caller.reads
                 given.update(zip(names[shift:], positional))
@@ -1322,6 +1350,36 @@ class Recording:
             for key, part in t.names[rest].parts.items():
                 t.entry.setdefault(key, part)
 
+    def stored(self, code, values, slot, origin=None, loop=None):
+        """Link a tuple and its unpacked components to this execution's producing slot."""
+        name, index = slot
+        owner, key = values.get(name), values.get(index, MISSING)
+        if type(owner) is not dict or not Identities.is_key(key):
+            return
+        value = owner.get(key, MISSING)
+        if type(value) is not tuple:
+            if origin is not None:
+                self.note(value, origin)
+            return
+        path = code.co_filename, code.co_qualname, name, key
+        if loop:
+            origin = (*loop, value)
+        self.remember(value, origin, path)
+        for i, item in enumerate(value):
+            if type(item) is float:
+                part = origin.parts[i] if type(origin) is Pack and i < len(origin.parts) else origin
+                self.remember(item, part, path)
+
+    def remember(self, value, origin, path=None):
+        address = id(value)
+        previous = self.objects.get(address)
+        if previous is not None:
+            if path is None:
+                path = previous[2]
+            elif previous[2] is not None and previous[2] != path:
+                path = False  # A shared component proves neither item.
+        self.objects[address] = value, origin, path
+
     def live(self, value):
         """The origin of an object seen again, or a constant."""
         found = self.objects.get(id(value))
@@ -1335,10 +1393,13 @@ class Recording:
                     t.fresh.clear()
             found = self.objects.get(id(value))
         if found is not None and found[0] is value:
+            if found[2] is False or found[1] is None:
+                return Live(value)
             if type(found[1]) is not tuple:
                 return found[1]
             loop, inputs, stored = found[1]
-            del self.objects[id(value)]
+            # A tuple can contain a value used to compute that same row.
+            self.remember(value, None)
             self.note(stored, loop.expand(inputs).pop())
             return self.live(value)
         return Live(value)
@@ -1347,17 +1408,17 @@ class Recording:
         """Follow a fresh object by identity. Constants and small integers are shared, so never those."""
         if type(origin) is Calc:
             if type(value) is float and value == origin.value:
-                self.objects[id(value)] = value, origin
+                self.remember(value, origin)
         elif type(origin) is Pack:
             if origin.fresh and type(value) is tuple and len(value) == len(origin.parts):
-                self.objects[id(value)] = value, origin
+                self.remember(value, origin)
                 for item, part in zip(value, origin.parts):
                     if part is not None:
                         self.note(item, part)
         elif ((type(origin) is _Record and type(value) is origin.cls)
               or (type(origin) is Map and type(value) is dict and value.keys() == origin.parts.keys())):
             origin.value = value
-            self.objects[id(value)] = value, origin
+            self.remember(value, origin)
 
     def settle(self, t, offset):
         for kind, *rest in t.pending:
@@ -1368,6 +1429,8 @@ class Recording:
                     kept = _Record(fresh.cls, (), fresh.parts)
                     kept.value = cached.value
                     self.objects[cached.keys] = cached.root.value, kept
+            elif kind == 'store':
+                self.stored(t.code, t.frame.f_locals, *rest)
             elif kind == 'iter':
                 if offset == rest[0]:
                     iterator = t.stack[-1] if t.stack else None

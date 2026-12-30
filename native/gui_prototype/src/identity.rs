@@ -229,6 +229,12 @@ impl Identities {
         self.registry = PyDict::new(py).unbind();
     }
 
+    /// Inspect can follow a typed item without declaring a child or consuming an occurrence.
+    #[staticmethod]
+    fn is_key(value: &Bound<'_, PyAny>) -> bool {
+        Key::read(value).is_ok()
+    }
+
     pub fn set_scope(&mut self, scope: &Bound<'_, PyAny>) -> PyResult<()> {
         self.root = self.token(Key::read(scope)?);
         Ok(())

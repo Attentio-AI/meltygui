@@ -25,6 +25,7 @@ from meltygui.model.source_binding_model import (
     _Dependencies,
     _ItemRef,
     _runtime,
+    _slot,
 )
 from meltygui.model.source_expression_model import _Observed
 
@@ -32,6 +33,64 @@ from meltygui.model.source_expression_model import _Observed
 _SERVICES = {'cache', 'event', 'view_events', 'draw_state', 'canvas', 'font_manager', 'style_manager'}
 _LAYOUT = {'width', 'height', 'left', 'top', 'scroll_offset', 'content_offset'}
 _CORE = _LAYOUT | {'unique', 'dlt_count', 'content_width', 'content_height', 'measured_width'}
+
+
+class Selection:
+    """One selected use across redraws. Its mapping and calculation belong to the current pass."""
+
+    def __init__(self, sites):
+        self.sites = sites
+        self.current = self.press = None
+        self.held = set()
+
+    def clear(self):
+        self.current = self.press = None
+        self.held.clear()
+
+    def bind(self, fields, press):
+        annotate(fields)
+        fields._dependencies.selection = self
+        self.current = fields
+        self.start = self.press is not press
+        if self.start:
+            self.press = press
+            self.held = {(key, _slot(field)) for key, field in fields._fields.items()} if press else set()
+
+    def live(self, fields):
+        return self.current is not None and fields._dependencies is self.current._dependencies
+
+    def allows(self, fields, key, field):
+        if not self.live(fields):
+            return False
+        if self.press is None:
+            return True
+        # A drag keeps the original component even when its displayed name stays the same.
+        address = key, _slot(field)
+        if self.start:
+            self.held.add(address)
+        return address in self.held
+
+    def check(self):
+        if self.current is None or not all(site.agrees() for site in self.sites):
+            raise ValueError('The selected drawing changed')
+
+    def resolve(self, held, key, through):
+        """Rebind an old handle only if the same input still drives this result."""
+        self.check()
+        current = self.current
+        if self.live(held):
+            return held, through
+        if key in current._fields:
+            if through is None:
+                if _slot(held._fields[key]) == _slot(current._fields[key]):
+                    return current, None
+            else:
+                for label, item in held._inputs(key).items():
+                    if item is through:
+                        via = current._inputs(key).get(label)
+                        if via is not None and _slot(via) == _slot(item):
+                            return current, via
+        raise ValueError('The selected input changed')
 
 
 class _Owner:
@@ -137,6 +196,10 @@ class _Slot(_ItemRef):
         self.original = self.value
 
     @property
+    def address(self):
+        return id(self.owner), self.name
+
+    @property
     def value(self):
         return self.owner._local(self.name, self.fallback)
 
@@ -161,6 +224,10 @@ class _Return(_ItemRef):
 
     def __init__(self, host, value):
         self.host, self.original = host, value
+
+    @property
+    def address(self):
+        return id(self.host.state), _Return
 
     @property
     def value(self):
@@ -506,6 +573,10 @@ class _Children(Branch):
         return self.parent.access.get(self.parent.raw(), self.key)
 
     def __setitem__(self, key, value):
+        if self._dependencies and (selection := self._dependencies.selection):
+            selection.check()
+            if not selection.live(self):
+                raise ValueError('The selected drawing changed')
         if self.raw() is not self.value:
             raise ValueError('The inspected object has changed')
         if not self._editable(key):

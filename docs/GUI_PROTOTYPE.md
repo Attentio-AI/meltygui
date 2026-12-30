@@ -54,12 +54,27 @@ neighbor wins over the extra area. Empty space selects the view.
 [Inspection](../meltygui/core/rendering/gui_inspection.py)
 opens a popup there on the next drawing pass.
 
-The pick keeps the nearest earlier drawing at the same point in the
-same view. Bind it when its own call returns, then attach that stack
-to the foreground selection. A unique loop key takes precedence over
-the occurrence on subsequent passes. When the key disappears, the
-popup closes. The [result bindings](SOURCE_BINDINGS.md#following-a-result)
-share the same Source and runtime owners as the call arguments.
+Follow a dot in [Point Pair](../examples/point_pair.py) through these steps.
+
+1. [Dispatch](../meltygui/core/runtime/dispatch.py) identifies the written
+   caller and the body that ran. Drawing, recording and derivatives follow
+   the same verified forwarding steps, even after a style block exits.
+2. At the initial hit, [Drawing](../meltygui/core/rendering/drawing.py)
+   observes the stores that [Recording.stored](../meltygui/model/origin_model.py)
+   can follow. The fresh tuple and its components lead to the dictionary
+   key in this execution. Across frames keep the key and emitting view.
+3. On a later draw, bind at the matching operation while its helper is live.
+   For keyed items, count matches until the view returns. Only then present
+   the verified edit. **Behind** has its own match and binding. Editing
+   wakes the selected view through the existing caller scheduler.
+4. [Selection](../meltygui/model/inspect_state_model.py) checks the current
+   owner. [Bindings](../meltygui/model/source_binding_model.py) and styled
+   fill preservation share `_slot`, including component paths. A
+   [CallSite](../meltygui/model/inspect_call_model.py) uses Source and
+   the executing operands to reconcile a structural edit.
+
+See [identity regressions](../tests/test_inspect_identity.py) and
+[what happens when an input changes](SOURCE_BINDINGS.md#following-a-result).
 
 Each view keeps its own selection and [recorder](../meltygui/model/origin_model.py).
 Caller tracing starts before the root. Drawing tracing starts with the
