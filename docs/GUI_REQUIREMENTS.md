@@ -520,6 +520,14 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Runtime
 
+- **2026-12-30** — Judge recorder complexity by how often a new way of
+  writing ordinary Python forces us to change existing rules. A larger
+  mechanism can be worthwhile if it remains stable. Aim to [follow an
+  edit through combinations of supported operations](INSPECT_PROVENANCE.md)
+  without new rules for each combination. This extends the earlier
+  December 30 decision and supersedes using handwritten line count alone
+  to judge simplification. The proposed implementation is still open.
+
 - **2026-12-30** — For Inspect and `derivatives()`, prioritize correct edits
   and fewer handwritten rules. Keep the feature set on stock Python.
   [Deriving instruction rules from CPython](INSPECT_INSTRUCTIONS.md) is the

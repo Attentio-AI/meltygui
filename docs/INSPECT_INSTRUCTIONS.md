@@ -8,6 +8,10 @@ about instructions from CPython. Give each question about a value's origin
 one handwritten answer in MeltyGUI. Judge the work by edits that land on
 the right owner and rules we can delete. Leave performance tuning for later.
 
+The [next proposal](INSPECT_PROVENANCE.md) tackles ownership through
+calls, temporary containers and composed iterators. It includes measured
+cases where the current recorder edits the wrong destination.
+
 ## The first edit to protect
 
 Use the [partly consumed iterator](../tests/test_running_calculation.py)
