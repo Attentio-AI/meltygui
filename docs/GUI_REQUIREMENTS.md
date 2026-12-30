@@ -548,6 +548,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Color and styling
 
+- **2026-12-29** — Style font sizes change continuously. Keep fractional
+  sizes and character advances through layout, wrapping and input. Preserve
+  LCD coverage and hinting by placing native glyphs on the subpixel grid.
+  Use nearby glyphs during a drag and bake the exact size asynchronously
+  after a pause. This supersedes half-point lookup and whole-pixel
+  advances and keeps the December 17 asynchronous loading decision.
+
 - **2026-12-29** — Resolve the [renderer of a nested value](GUI_STYLING.md#replace-a-renderer)
   before deciding whether to flatten it into a collection. A replacement
   gets its own height and sends edits to the same owner. Removing the rule

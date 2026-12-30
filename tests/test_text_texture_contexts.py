@@ -22,6 +22,7 @@ def test_labels_bake_in_two_contexts_reuse_and_release_resources(gl_context):
             # Each real surface owns an ImGui context and its font texture.
             # Do not borrow the suite's mock/recovered headless font atlas.
             context = imgui.create_context()
+            imgui.set_current_context(context)
             renderer = GlfwRenderer(window, attach_callbacks=False)
             imgui.get_io().ini_file_name = None
             state = GLState()

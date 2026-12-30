@@ -2309,9 +2309,57 @@ def test_a_font_rule_that_reads_a_live_value_follows_it(rules, typeface):
     host = typeface(lambda: PANEL(size[0], name='panel', left=10.0, top=10.0))
     host.settle()
     assert (SEEN['panel'], SEEN['a'], SEEN['a pushed'], SEEN['block']) == (14, 14, 14, 16)
-    for size[0] in (15.0, 31.5):
+    for size[0] in (15.125, 15.1875, 31.5):
         assert host.settle() <= 4
         assert (SEEN['panel'], SEEN['a'], SEEN['block'], SEEN['b']) == (size[0], size[0], size[0] + 2, size[0] + 4)
+
+
+def test_fractional_spacing_moves_the_next_button_and_its_hit_area(typeface):
+    """Any button padding or glyph widths work. Only the measured motion and press owner matter."""
+    from meltygui import gui, imgui
+    from meltygui.rust import draw_button
+
+    widths, presses = {}, []
+
+    @gui(height=None)
+    def row(input_value: float):
+        RAN.append('row')
+        line = 'M' * 30
+        widths[input_value] = imgui.calc_text_size(line).x
+        imgui.text(line)
+        imgui.same_line()
+        if draw_button('Go', width=42, key='go')[0]:
+            presses.append(input_value)
+
+    def app(size=18.125):
+        with style(font_size=size - 18):
+            row(size, name='row', left=0, top=0, width=760)
+
+    host = typeface(app)
+    host.settle()
+    button, = [node for node, record in host.cache.records.items() if record[2] is draw_button.__gui_definition__[0]]
+
+    def point(size):
+        host.step(size=size)
+        first = widths[size]
+        host.settle()
+        assert widths[size] == pytest.approx(first)
+        return host.cache.graph.convert_point((21., 10.), source=button)
+
+    small = point(18.125)
+    point(18.1875)
+    assert 0 < widths[18.1875] - widths[18.125] < 3
+    large = point(24.125)
+    assert large[0] > small[0] + 42
+    for size, here, gone in [(24.125, large, small), (18.125, small, large)]:
+        assert point(size) == pytest.approx(here)
+        presses.clear()
+        for at, expected in [(gone, []), (here, [size])]:
+            host.step(position=at, down=True)
+            host.step(position=at, down=False)
+            host.step()
+            assert presses == expected
+        assert host.step() == []
 
 
 TWO_SMALLER = {'panel': 16, 'a': 14, 'a pushed': 18, 'block': 18, 'b': 20, 'b pushed': 22,
@@ -2369,13 +2417,14 @@ def test_sizes_no_view_asks_for_leave_the_atlas(rules, typeface, monkeypatch):
     from meltygui.core.styling.fonts import FontSpec
     monkeypatch.setattr(Toggles.Fonts, 'freetype_hinting', False)  # its edits bake multiple atlases: a third of each is the hint
     host = typeface(lambda: PANEL(name='panel', left=10.0, top=10.0))
-    alive = []
+    alive, seen = [], set()
     for smaller in range(1, 15):
         style(font_size=eval(f'lambda parent, delta: parent + delta - {smaller}'))(PANEL)
         host.settle()
-        alive.append(sum(isinstance(font, FontSpec) and not font.merge for font in host.fonts._loaded))
-    asked = len(host.fonts._variant_memo)
-    assert alive[-4:] == [alive[-1]] * 4 and alive[-1] < asked, (alive, asked)     # level, under all asked
+        variants = {font for font in host.fonts._loaded if isinstance(font, FontSpec) and not font.merge}
+        seen.update(variants)
+        alive.append(len(variants))
+    assert alive[-4:] == [alive[-1]] * 4 and alive[-1] < len(seen), (alive, len(seen))
 
 
 def margin_chip(typeface):

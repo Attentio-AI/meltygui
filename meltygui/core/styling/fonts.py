@@ -1,4 +1,3 @@
-import math
 import os
 import re
 import shutil
@@ -6,8 +5,7 @@ import sys
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass, field, replace
-from enum import Enum
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -568,6 +566,9 @@ class FontManager:
     # through, which filled the atlas past its 3x rungs. 0: a bake when the frame that asked ends,
     # keeping what Toggles.Fonts.variant_idle_bakes keeps.
     BAKE_AFTER = 0.3
+    # Each temporary font carries its own glyph lookup tables. Retire old sizes in batches
+    # between frames even when a continuous drag keeps deferring the bake.
+    PREVIEWS = 24
     # Frames so far (`dispatch`), the frame each size was last asked for in, the frame of the newest
     # size, when it was asked for and when its pause ends; the frame every view runs in before a
     # bake (`_census`, -1: none asked for) and the timer that brings a frame when the pause ends.
@@ -605,7 +606,7 @@ class FontManager:
         self._variant_last_used = {}
         # Atlas bakes so far: retained glyphs (the @gui host's packets) are stale after one.
         self.bakes = 0
-        # (base font, half-pixel size, native weight) -> variant FontSpec, so
+        # (base font, authored size, native weight) -> variant FontSpec, so
         # the per-frame get() of a steady style allocates nothing.
         self._variant_memo = {}
         # Every font get() was asked for since boot, until the first frame is
@@ -672,6 +673,8 @@ class FontManager:
         none was new for BAKE_AFTER. Then every view runs once and asks for its fonts anew
         (relative_style.EDITS, `tell`), and the bake takes what that frame asked for: what is on
         screen, not every size a scrub passed."""
+        if self._stand_ins and len(self._stand_ins) > self.PREVIEWS and self._new_frame == self._frame:
+            self._trim_previews()
         self._frame += 1
         if self._baking is None and self._pending and not (self.booting and self._unseen()):
             include = self._loaded | self._pending
@@ -697,12 +700,44 @@ class FontManager:
             self._retain(include)
             self._baking = Bake(self, include)
 
+    def _trim_previews(self):
+        """Only the resolver's private style handles can go. A retained draw has UVs and a
+        font token. The binding forgets the corresponding pointers before freeing the fonts."""
+        previews = self._stand_ins
+        asked = self._asked or {}
+        stale = [f for f in previews if isinstance(f, FontSpec) and f not in _FACE_GROUPS
+                 and asked.get(f, -1) < self._frame
+                 and sys.getrefcount(previews[f]) == 2]  # the dictionary and getrefcount itself
+        if not stale:
+            return
+        imgui.core._discard_stand_ins(self.io.fonts, [previews.pop(f) for f in stale])
+        if not self.booting and self.BAKE_AFTER > 0 and self._quiet_at > _now():
+            # The census will ask again for any of these still visible in cached views.
+            self._pending = self._visible(self._pending, self._frame)
+            for font in stale:
+                self._asked.pop(font, None)
+            self._trim_variants()
+
+    def _trim_variants(self):
+        """Keep the origins and icon groups of live fonts, including jobs and the boot hint."""
+        keep = self._loaded.union(self._pending, self._stand_ins or (), self._used or ())
+        if self._baking is not None:
+            keep.update(self._baking.include)
+        self._variant_memo = {k: f for k, f in self._variant_memo.items() if f in keep}
+        self._variant_groups = {f: group for f, group in self._variant_groups.items()
+                                if f in keep or f in _FACE_GROUPS}
+        self._variant_last_used = {f: t for f, t in self._variant_last_used.items() if f in keep}
+
     def _shown(self, include):
         """What of `include` a bake keeps: what is not a size, and the sizes the frame every view
         ran in asked for (`_census`). A size a scrub passed leaves, with the icons merged into it
         that no size shown has; asked for again, it stands in and queues again."""
-        census, self._census = self._census, -1
-        asked, self._asked = self._asked or {}, {}
+        include = self._visible(include, self._census)
+        self._census, self._asked = -1, {}
+        return include
+
+    def _visible(self, include, census):
+        asked = self._asked or {}
         group = lambda head: self._variant_groups.get(head, _GROUP_OF.get(head, (head,)))
         shown = {member for head, frame in asked.items() if frame >= census for member in group(head)}
         sizes = {font for font in include if isinstance(font, FontSpec) and not font.merge}
@@ -739,6 +774,7 @@ class FontManager:
         self._handles = dict(zip(job.fonts, handles))
         self._handles.update((font, None) for font in job.include if font not in self._handles)
         self._loaded = job.include
+        self._trim_variants()
         self.io.font_global_scale = 1.0 / self.pixel_scale
         self.hint_stats = {self._font_name(font): counts for font, counts in zip(job.fonts, stats) if any(counts)}
         self.bakes += 1
@@ -820,12 +856,13 @@ class FontManager:
                 names.add(font.name)
                 continue
             base, size, weight = sized.get(font) or (font, font.size, font.weight)
+            points = str(int(size)) if size == int(size) else repr(size)
             if isinstance(base, Font):
-                names.add(f'{base.name}@{size:g}@{weight}')
+                names.add(f'{base.name}@{points}@{weight}')
             elif base in _FACE_OF:
                 named = _NAMED[_FACE_OF[base] - len(_FAMILIES)]
                 listed = ','.join(f'{native}={_pack(path)}' for native, path in sorted(named.faces.items()))
-                names.add(f'face:{_pack(named.name)}@{size:g}@{weight}@{listed}')
+                names.add(f'face:{_pack(named.name)}@{points}@{weight}@{listed}')
         return sorted(names)
 
     def waiting(self):
@@ -920,8 +957,6 @@ class FontManager:
         for base in keep:
             retained.update(self._variant_groups.get(base, (base,)))
         include.intersection_update(retained)
-        self._variant_last_used = {f: t for f, t in self._variant_last_used.items()
-                                   if f in include or f in self._pending}   # queued: the next bake's
 
     def _entries(self, include):
         """The fonts of `include` in the order an atlas adds them (a merge right after its base:
@@ -964,7 +999,7 @@ class FontManager:
         # oversample_v is 1 (glyph Y is never sub-pixel positioned, and the LCD shader's taps are
         # horizontal); base fonts without ranges get _UI_RANGE, not imgui's Latin-only default.
         hint = Toggles.Fonts.freetype_hinting and spec.hint and size <= HINT_MAX_SIZE
-        return (_font_bytes(spec.path), size, spec.glyph_ranges or _UI_RANGE, False, spec.oversample, True,
+        return (_font_bytes(spec.path), size, spec.glyph_ranges or _UI_RANGE, False, spec.oversample, False,
                 0.0, 0.0, hint)
 
     def get(self, font: Font):
@@ -1006,9 +1041,8 @@ class FontManager:
 
     def _stand_in(self, font):
         """The font that draws `font` until its bake: the letters of the nearest baked size of
-        its face (of any face when none is, once the first frame is on screen), scaled to its size,
-        with its own advances and line height, so nothing moves when the bake arrives
-        (meltygui-imgui: font_stand_in). The shaders draw scaled letters grey. Freed at the next adopt."""
+        its face with the requested advances and line height. The binding keeps nearby glyphs
+        at native resolution for LCD text. Larger jumps scale in grayscale until the bake arrives."""
         if self._stand_ins is None:
             self._stand_ins = {}
         elif font in self._stand_ins:
@@ -1020,8 +1054,8 @@ class FontManager:
                    and not (self.booting and self._face(other) != face)]    # no other style in a first frame
         if family is None or not sources:
             return None
-        source = min(sources, key=lambda item: (_spec(item[0]).path != spec.path,
-                                                abs(math.log(_spec(item[0]).size / spec.size))))[1]
+        source = min(sources, key=lambda item: (self._face(item[0]) != face, _spec(item[0]).path != spec.path,
+                                                abs(_spec(item[0]).size - spec.size)))[1]
         try:
             targets = [self._entry(_spec(member))
                        for member in self._variant_groups.get(font, _GROUP_OF.get(font, (font,)))]
@@ -1050,7 +1084,7 @@ class FontManager:
 
         DejaVu offers extra-light/regular/bold. Bundled JetBrains Mono offers
         weights 100 through 800. Choose the nearest available native weight.
-        Half-pixel size steps bound atlas churn while preserving 3x LCD texels.
+        Keep fractional advances for the base face and every size of it.
         """
         group = _GROUP_OF.get(font) or _FACE_GROUPS.get(font) or (font,)
         base = group[0]
@@ -1060,7 +1094,7 @@ class FontManager:
             return font
         size = context[0] if context[2] else spec.size + context[0]
         weight = context[1] if context[3] else spec.weight + context[1]
-        size = round(2 * max(self.MIN_SIZE, min(96.0, size))) / 2
+        size = max(self.MIN_SIZE, min(96.0, size))
         weight = max(100, min(900, weight))
         available = _native_faces(spec.path, spec.weight)
         chosen = min(available, key=lambda w: abs(w - weight)) if available else spec.weight
@@ -1120,7 +1154,7 @@ class FontManager:
 
     def sized(self, family, size, weight):
         """The font of `family` (`tell`) at `size` points and `weight`, as the binding asks for
-        one a style rule answered: the nearest half point and native face (`styled_font`).
+        one a style rule answered: the requested size and nearest native face (`styled_font`).
         While it is not baked it is queued like any font asked for (`_get`), and a stand-in at
         its size draws it until the bake; while booting, None for a face the atlas has no size
         of (the frame is held for it, `_seed`)."""

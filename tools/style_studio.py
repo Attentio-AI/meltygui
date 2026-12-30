@@ -69,7 +69,7 @@ class StylePresets:
         radius = (33, 13, 19, 36)
         margin = (11, 0, 3, 0)
         level = 0.42
-        font_size: ClassVar[list] = [0, -1]
+        font_size: ClassVar[list] = [0.0, -1.0]
         effect = meltygui.effects.shadow(strength=0.26, blur=0.3, offset=(0., 6.96))
 
     class Prism(RootStyle):
@@ -78,7 +78,7 @@ class StylePresets:
 
     class Plain:
         background = (0.0, 0.0, 0.0)
-        font_size = -1
+        font_size = -1.0
 
     class Glass:
         test = 69
@@ -110,7 +110,7 @@ class StylePresets:
         effect = gloss(shine=0.025)
 
     class Compact:
-        font_size = -3
+        font_size = -3.0
         font = "JetBrains Mono"
         background = (0.04, 0.04, 0.05)
         margin = -1
@@ -135,7 +135,7 @@ class StylePresets:
         radius = (14, 26, 17, 18)
         margin = (8, 0, 4, 4)
         level = 0.42
-        font_size: ClassVar[list] = [0, -1]
+        font_size: ClassVar[list] = [0.0, -1.0]
         effect = meltygui.effects.shadow(strength=0.26, blur=0.3, offset=(0., 6.96))
 
 

@@ -650,6 +650,35 @@ def test_a_scrubbed_size_bakes_after_a_pause_with_what_is_on_screen(io, monkeypa
     assert manager._baking.done.wait(10)
 
 
+def test_a_continuous_drag_reuses_native_ink_and_retires_old_sizes(io, monkeypatch):
+    """Allow any small preview cache and different glyph boxes at settlement."""
+    manager, clock, _ = scrub(io, monkeypatch)
+    manager.asked()
+    family = fonts._FAMILY_OF[Font.DEJAVU_SANS_18]
+    base = manager.get(Font.DEJAVU_SANS_18)
+    pinned = manager.sized(family, 18.375, 400.)
+    manager.dispatch()
+    for step in range(1, 121):
+        clock[0] += .005
+        size = 18 + step / 128
+        font = manager.sized(family, size, 400.)
+        assert font.size == size
+        advance, x0, y0, x1, y1, u0, v0, u1, v1, visible = font.glyph(ord('H'))
+        assert visible and (u1 - u0) * io.fonts.texture_width == pytest.approx(3 * (x1 - x0), abs=.001)
+        assert (v1 - v0) * io.fonts.texture_height == pytest.approx(y1 - y0, abs=.001)
+        manager.dispatch()
+        assert manager._baking is None
+    assert io.fonts.stand_ins < 60
+    assert base.size == 18 and pinned.size == 18.375
+    clock[0] += manager.BAKE_AFTER
+    manager.dispatch()
+    manager.sized(family, size, 400.)
+    manager.dispatch()
+    assert manager._baking.done.wait(3) and manager.flush_pending()
+    assert manager.sized(family, size, 400.).glyph(ord('H'))[0] == pytest.approx(advance)
+    assert io.fonts.stand_ins == 0
+
+
 def test_one_edit_that_asks_for_sizes_in_one_frame_bakes_them_at_once(io, monkeypatch):
     """Found 12-10 in the theming lab: one Font factor edit asks for a size of each level in the
     same frame; the first is new after a quiet spell, and so is the frame, so none waits."""

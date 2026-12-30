@@ -48,6 +48,40 @@ def test_font_texels_follow_backing_density_without_enlarging_layout(font_contex
     assert texels[0] / quad[0] == pytest.approx(3 * density, abs=.001)
 
 
+@pytest.mark.parametrize('density', [1., 1.5, 2.])
+def test_fractional_text_stays_on_the_lcd_grid_before_and_after_baking(font_context, density):
+    """Ink can change on settlement. Origins stay on stripes and rows without rounding each advance."""
+    io = font_context
+    io.display_fb_scale = (density, density)
+    manager = fonts.FontManager(io, pixel_scale=density)
+    manager.expect(['JETBRAINS_MONO_14'])
+    manager.prewarm()
+    family = fonts._FAMILY_OF[fonts.Font.JETBRAINS_MONO_14]
+
+    def line():
+        font = manager.sized(family, 14.375, 400.)
+        imgui.new_frame()
+        imgui.push_font(font)
+        width = imgui.calc_text_size('H' * 16).x
+        draw = imgui.get_background_draw_list()
+        draw.add_text(3.2, 4.7, 0xffffffff, 'H' * 17 + '\nH')
+        imgui.pop_font()
+        imgui.render()
+        assert draw.vtx_buffer_size == 4 * 18
+        data = ctypes.string_at(draw.vtx_buffer_data, draw.vtx_buffer_size * imgui.VERTEX_SIZE)
+        left = [struct.unpack_from('ff', data, i * 4 * imgui.VERTEX_SIZE) for i in range(18)]
+        for x, y in left:
+            assert x * density * 3 == pytest.approx(round(x * density * 3), abs=.001)
+            assert y * density == pytest.approx(round(y * density), abs=.001)
+        assert abs(left[16][0] - left[0][0] - width) * density <= .334
+        return width
+
+    preview = line()
+    manager.dispatch()
+    assert manager._baking.done.wait(3) and manager.flush_pending()
+    assert line() == pytest.approx(preview)
+
+
 def test_backing_density_rebuilds_only_when_it_changes(font_context):
     manager = fonts.FontManager(font_context)
     manager.prewarm()

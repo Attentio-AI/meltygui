@@ -6,7 +6,7 @@ from meltygui.rust import draw_any
 class Dusk:
     radius = 12
     margin = 4
-    font_size = 2
+    font_size = 2.0
     background = (0.04, 0.08, 0.16)
     effect = effects.shadow(blur=6, strength=0.4)
 

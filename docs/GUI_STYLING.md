@@ -11,7 +11,7 @@ from meltygui.rust import draw_any
 @save(to_code=True)
 class Dusk:
     radius = 3
-    font_size = 2
+    font_size = 2.0
     background = (0.04, 0.08, 0.16)
 
 
@@ -124,6 +124,15 @@ For one decision across a color compare `parent.r`. Indexing,
 Interpolation keeps signs. Drawing floors radii and outline widths at
 zero and bounds alpha to 0–1. Font lookup uses 4–96 points and weights
 100–900. Several weights can share the nearest face.
+
+Use a float in an editable preset so the control drags through fractions.
+`style(font_size=0.125)` adds an eighth of a point and
+`style(font_size=lambda: 18.375)` sets an exact size. Layout and wrapping
+use fractional advances immediately. On a 3× horizontal atlas the renderer
+places each letter on a third of a physical pixel and aligns lines to pixel
+rows. During a drag, a font within one physical pixel of the requested
+height keeps its native bitmap. Larger jumps use a scaled grayscale
+preview. The exact size bakes in the background after a pause.
 
 In [Style Studio](../tools/style_studio.py) open **Studio** or **Dusk**
 then **background**. In `tone`, +1 stop doubles light and −1 halves
