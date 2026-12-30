@@ -9,6 +9,7 @@ from test_inspect_state import orbited_cloud
 from test_origin_paths import expand, inspect, nodes, popup_fields
 
 from meltygui import Source, derivatives
+from meltygui.model.source_file_model import flush
 
 
 @pytest.mark.parametrize('lookup', ['direct', 'items'])
@@ -42,6 +43,73 @@ def test_edit_a_returned_calculation_once(tmp_path, lookup):
         assert fields['return'] == pytest.approx(goal)
         assert levels == {other: .5, chosen: pytest.approx(gain)}
     assert calls == [2, 1, 0]
+
+
+@pytest.mark.parametrize('iterator, target, read', [
+    ('enumerate(levels)', '_, key', 'gain = levels[key]'),
+    ('enumerate(levels.items())', '_, (key, gain)', ''),
+    ('iter(levels.items())', 'key, gain', ''),
+    ('enumerate(levels.items())', '_, (_, gain)', ''),
+    ('zip(range(len(levels)), list(levels))', '_, key', 'gain = levels[key]'),
+])
+@pytest.mark.parametrize('skipped', [3., 5.])
+def test_partly_consumed_iterator(tmp_path, iterator, target, read, skipped):
+    """Equal or distinct values are fine. Only the entry Python actually used can change."""
+    path = tmp_path / 'skip.py'
+    total = scene(path, f"""
+        def total(levels):
+            rows = {iterator}
+            next(rows)
+            for {target} in rows:
+                {read}
+                return gain * 4
+    """)['total']
+    _ = Source(path).tree
+    levels = {39: skipped, 40: 5.}
+    fields = derivatives(total, levels)
+    assert fields['return'] == 20.
+    for goal in (24., 20.):
+        fields.assign('return', goal, through='gain')
+        assert fields['return'] == total(levels) == goal
+        assert levels == {39: skipped, 40: goal / 4}
+
+
+@pytest.mark.parametrize('iterator', ['enumerate(levels)', 'enumerate(levels, start=7)', 'zip(range(7, 3, -2), levels)'])
+def test_partly_consumed_list(tmp_path, iterator):
+    """The counter may start anywhere. The skipped equal value stays untouched."""
+    path = tmp_path / 'sequence.py'
+    total = scene(path, f"""
+        def total(levels):
+            rows = {iterator}
+            next(rows)
+            for index, gain in rows:
+                return gain * 4
+    """)['total']
+    _ = Source(path).tree
+    levels = [5., 5.]
+    fields = derivatives(total, levels)
+    for goal in (24., 20.):
+        fields.assign('return', goal, through='gain')
+        assert fields['return'] == total(levels) == goal
+        assert levels == [5., goal / 4]
+
+
+def test_saved_pair_keeps_the_value_that_python_read(tmp_path):
+    """A detached pair may be read-only. Its value still comes from the saved row."""
+    path = tmp_path / 'rows.py'
+    total = scene(path, """
+        def total(levels):
+            rows = list(levels.items())
+            levels[39] = 6.
+            for pair in rows:
+                key, gain = pair
+                return gain * 4
+    """)['total']
+    _ = Source(path).tree
+    levels = {39: 3., 40: 5.}
+    fields = derivatives(total, levels)
+    assert fields['return'] == 12.
+    assert levels == {39: 6., 40: 5.}
 
 
 @pytest.mark.parametrize('result', ['gain', 'gain * 1.'])
@@ -199,10 +267,69 @@ def test_replaced_intermediate_owner(tmp_path, wrap, access, share):
             assert old['gain'] == .5
 
 
+@pytest.mark.parametrize('access', ['price', 'cost()'])
+@pytest.mark.parametrize('override', [False, True])
+def test_replaced_receiver(tmp_path, access, override):
+    """A fresh edit may change a shared default or a private override. An old one can do neither."""
+    path = tmp_path / 'prices.py'
+    app = scene(path, f"""
+        class Item:
+            price = 5.
+
+            def cost(self):
+                return self.price
+
+        def total(settings):
+            item = settings['item']
+            price = item.{access}
+            return price * 4
+    """)
+    _ = Source(path).tree
+    before = path.read_text()
+    original, current = app['Item'](), app['Item']()
+    if override:
+        original.price = current.price = 5.
+    settings = {'item': original}
+    held = derivatives(app['total'], settings)
+    settings['item'] = current
+    with pytest.raises(ValueError):
+        held.assign('return', 24., through='price')
+    flush()
+    assert original.price == current.price == app['Item'].price == 5.
+    assert path.read_text() == before
+
+    fresh = derivatives(app['total'], settings)
+    for goal in (24., 20.):
+        fresh.assign('return', goal, through='price')
+        assert fresh['return'] == app['total'](settings) == goal
+        flush()
+        if override:
+            assert original.price == app['Item'].price == 5.
+            assert path.read_text() == before
+        else:
+            assert app['Item'].price == run_path(str(path))['Item'].price == goal / 4
+
+    # Change the owner of the same value on the same receiver.
+    before = path.read_text()
+    if override:
+        del current.price
+    else:
+        current.price = app['Item'].price
+    with pytest.raises(ValueError):
+        fresh.assign('return', 24., through='price')
+    flush()
+    assert current.price == app['Item'].price == 5.
+    assert path.read_text() == before
+
+
 @pytest.mark.parametrize('iteration, read', [
     ('key, gain in levels.items()', ''),
     ('pair in levels.items()', 'key, gain = pair'),
     ('i, key in zip(range(len(levels)), levels)', 'gain = levels[key]'),
+    ('i, key in zip(range(len(levels)), list(levels))', 'gain = levels[key]'),
+    ('i, key in zip(range(len(levels)), reversed(levels))', 'gain = levels[key]'),
+    ('i, key in enumerate(levels)', 'gain = levels[key]'),
+    ('i, key in rows', 'gain = levels[key]'),
     ('row in zip(range(len(levels)), levels.items())', 'i, (key, gain) = row'),
     ('i, pair in enumerate(levels.items())', 'key, gain = pair'),
     ('pair in pairs', 'key, gain = pair'),
@@ -218,6 +345,7 @@ def test_drag_follows_the_entry_after_reorder(tmp_path, iteration, read):
         def bars(levels):
             draw = imgui.get_window_draw_list()
             pairs = levels.items()
+            rows = enumerate(levels)
             for {iteration}:
                 {read}
                 top = 10. if key == 39 else 80.

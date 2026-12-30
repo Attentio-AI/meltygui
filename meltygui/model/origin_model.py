@@ -22,7 +22,6 @@ from types import (
     MemberDescriptorType,
     MethodType,
     ModuleType,
-    SimpleNamespace,
 )
 from typing import NamedTuple
 
@@ -32,7 +31,13 @@ from meltygui.core.styling.effect import Effect
 from meltygui.core.styling.relative_style import style
 from meltygui.model import inspect_literal_model as literals
 from meltygui.model.live_dict_model import LiveDict
-from meltygui.model.source_binding_model import _SCALARS, _VALUES, Identity, _Located
+from meltygui.model.source_binding_model import (
+    _SCALARS,
+    _VALUES,
+    Identity,
+    _Attribute,
+    _Located,
+)
 
 MISSING = object()
 _NUMBER = (int, float)
@@ -194,7 +199,7 @@ class Live(Origin):
 
     def __init__(self, value):
         Origin.__init__(self, value)
-        self.root, self.keys, self.owner, self.indices, self.bound = None, (), None, (), False
+        self.root, self.keys, self.owner, self.indices, self.bound = None, (), None, (), None
         self.access = None
         self.original = None  # The whole class field, even after indexing a tuple.
         self.namespace = None
@@ -360,7 +365,8 @@ def _store_pair(self, t, inst):
 
 def _store_load(self, t, inst):
     self.store(t, inst.argval[0], t.pop(), inst)
-    t.stack.append(self.load(t, inst.argval[1]))
+    # The fused load sees the new locals, including any just-unpacked dictionary row.
+    t.pending.append(('load', inst.argval[1]))
 
 
 def _delete_fast(self, t, inst):
@@ -410,21 +416,6 @@ def _attribute(obj, name):
     return value
 
 
-def _attribute_owner(obj, name):
-    """An instance can read a class default without having an override of its own."""
-    cls = type(obj)
-    if cls is SimpleNamespace:
-        return obj
-    if (type(cls) is not type or cls.__getattribute__ is not object.__getattribute__
-            or cls.__setattr__ is not object.__setattr__):
-        return None
-    try:
-        own = object.__getattribute__(obj, '__dict__')
-    except AttributeError:
-        own = {}
-    return obj if name in own or type(getattr_static(cls, name, None)) is MemberDescriptorType else cls
-
-
 def _load_attr(self, t, inst):
     base = t.pop()
     if isinstance(base, Vector) and inst.argval in ('r', 'g', 'b', 'a'):
@@ -465,29 +456,28 @@ def _load_attr(self, t, inst):
             if type(origin) is Live:
                 origin.root, origin.keys = base, key
     elif type(found) is FunctionType:
-        origin.bound = not isinstance(base.value, (ModuleType, type))
+        if not isinstance(base.value, (ModuleType, type)):
+            origin.bound = base
     elif type(found) in (type, *_VALUES) and type(base.value) is type:
-        # Retain the lookup path through aliases. An inherited value can belong to a base class.
-        if type(base.owner) is type:
-            origin.root, origin.keys = base.root, (*base.keys, inst.argval)
-        else:
-            origin.root, origin.keys = base, (inst.argval,)
-        origin.owner, origin.original = base.value, found
-        origin.namespace = t.frame.f_globals
+        origin.root, origin.keys, origin.owner = base, (inst.argval,), base.value
+        origin.original, origin.namespace = found, t.frame.f_globals
+        origin.reached(base, inst.argval)
     elif type(found) in _VALUES and type(base.value) is ModuleType:
         namespace = vars(base.value)
         origin.root, origin.keys, origin.owner = Live(namespace), (inst.argval,), namespace
         origin.name, origin.namespace = inst.argval, namespace
     elif type(found) in _VALUES:
-        owner = _attribute_owner(base.value, inst.argval)
+        field = _Attribute(inst.argval)
+        owner = field.owner(base.value)
         if owner is not None:
             origin.root, origin.keys, origin.owner = base if owner is base.value else Live(owner), (inst.argval,), owner
             origin.name, origin.original = inst.argval, found
+            origin.route = (*base.route, (base.value, field, owner), (owner, inst.argval, found))
             if type(owner) is type:
                 origin.namespace = t.frame.f_globals
     elif inst.argval == 'append' and isinstance(base, Live) and type(base.value) is list:
-        origin = Live(base.value)   # list.append: the stored object is read back after the call
-        origin.bound = None
+        origin = Live(list.append)
+        origin.bound = base
     if origin is None:
         # Attribute access requires the receiver even when the descriptor is opaque.
         origin = _Opaque()
@@ -495,7 +485,8 @@ def _load_attr(self, t, inst):
     elif type(origin) is Live and isinstance(base, Live) and not isinstance(base.value, (ModuleType, type)):
         origin.links = (base,)
         origin.access = id(base.value), inst.argval
-        origin.reached(base, inst.argval)
+        if not origin.route:
+            origin.reached(base, inst.argval)
     if inst.arg & 1:
         t.stack.append(None)
     t.stack.append(origin)
@@ -706,8 +697,9 @@ def _call(self, t, inst):
 
 def _invoke(self, t, inst, callee, args, kw):
     t.call = inst.offset, callee, args, kw
-    if isinstance(callee, Live) and callee.bound is None and len(args) == 1 and type(args[0]) in (Calc, Pack):
-        t.pending.append(('item', callee.value, -1, args[0]))
+    if (isinstance(callee, Live) and callee.value is list.append and callee.bound is not None
+            and len(args) == 1 and type(args[0]) in (Calc, Pack)):
+        t.pending.append(('item', callee.bound.value, -1, args[0]))
     source = _iterable(callee, args, kw)
     if source is not None:
         t.stack.append(source)
@@ -796,10 +788,32 @@ def _iterable(callee, args, kw):
     if ((function is dict.items or function is dict.keys) and not (args or kw)
             and callee.root is not None and type(callee.root.value) is dict):
         return _Items(callee.root, function is dict.items)
+    if len(args) == 1 and (function is iter or function is list or function is tuple or function is reversed):
+        source = args[0]
+        if type(source) in (_Items, _Columns):
+            return source
+        if isinstance(source, Live) and type(source.value) is dict:
+            return _Items(source, False)
     if function is zip:
-        return _Columns(args)
+        return _Columns(args, _range_column(args))
     if function is enumerate and args:
-        return _Columns((None, args[0]))
+        start = args[1] if len(args) > 1 else kw.get('start', MISSING)
+        first = 0 if start is MISSING else getattr(start, 'value', None)
+        return _Columns((None, args[0]), (0, first, 1) if type(first) is int else None)
+
+
+def _range_column(columns):
+    """A range in zip supplies a row number just like the counter in enumerate."""
+    for index, column in enumerate(columns):
+        if isinstance(column, Live) and type(column.value) is range:
+            return index, column.value.start, column.value.step
+        if type(column) is _Opaque and column.possible:
+            function, *args = column.possible
+            if isinstance(function, Live) and function.value is range and args:
+                start = 0 if len(args) == 1 else getattr(args[0], 'value', None)
+                step = 1 if len(args) < 3 else getattr(args[2], 'value', None)
+                if type(start) is int and type(step) is int and step:
+                    return index, start, step
 
 
 class _Items(Origin):
@@ -817,13 +831,12 @@ class _Items(Origin):
 
 class _Columns(Origin):
     """Parallel iterables contribute independent origins. Never run a user iterator."""
-    __slots__ = ('sources',)
+    __slots__ = ('counter', 'sources')
 
-    def __init__(self, sources):
+    def __init__(self, sources, counter):
         super().__init__(MISSING)
-        self.sources = self.links = tuple(
-            _Items(source, False) if isinstance(source, Live) and type(source.value) is dict else source
-            for source in sources)
+        self.sources = self.links = tuple(sources)
+        self.counter = counter
 
 
 _DICT_ITEMS = type({}.items())
@@ -847,23 +860,15 @@ def _entry_keys(source, path=()):
 class _Iteration(Origin):
     """Track the index of a plain sequence without advancing the user's iterator."""
 
-    __slots__ = ('index', 'keys', 'offset', 'source')
+    __slots__ = ('index', 'offset', 'source')
 
-    def __init__(self, source, offset=None):
+    def __init__(self, source, offset):
         super().__init__(MISSING)
         self.source, self.index, self.offset = source, 0, offset
-        if type(source) is _Items:
-            self.keys = iter(source.mapping.value)
-        elif type(source) is _Columns:
-            self.keys = tuple(_Iteration(column) for column in source.sources)
         self.links = (source,)
 
     def entry(self, recorder, index):
         source = self.source
-        if type(source) is _Items:
-            return source.entry(recorder, next(self.keys, MISSING))
-        if type(source) is _Columns:
-            return Pack(tuple(column.entry(recorder, index) for column in self.keys), False)
         if source is None or type(source.value) not in (tuple, list):
             return None
         item = recorder.entry(source, index)
@@ -1012,6 +1017,83 @@ def _targets(steps):
             return
 
 
+@lru_cache(maxsize=256)
+def _stores_for_row(code, offset):
+    rows = list(_table(code)[0].values())
+    start = next(i for i, (_, inst, _) in enumerate(rows) if inst.offset == offset)
+    targets = tuple(_targets(rows[start:]))
+    if targets:
+        # Repeated targets such as _, (_, gain) expose only their last store.
+        last = {name: path for path, name, _ in targets}
+        return rows[start + targets[-1][2] - 1][2], last
+
+
+def _bind_row(recorder, trace, iterator, targets):
+    """Use the keys Python actually stored, even after next() on a saved iterator."""
+    values = {path: trace.local(name) for name, path in targets.items()}
+
+    def read(column, path, packed=MISSING, position=None):
+        value = values.get(path, packed)
+        if type(column) is _Columns:
+            # A saved iterator may already have advanced. Only use its actual counter.
+            if column.name is not None:
+                position = None
+            if column.counter:
+                index, start, step = column.counter
+                counter = value[index] if type(value) is tuple else values.get((*path, index))
+                if type(counter) is int:
+                    position = (counter - start) // step
+            return Pack(tuple(read(part, (*path, i), value[i] if type(value) is tuple else MISSING, position)
+                              for i, part in enumerate(column.sources)), False)
+        if isinstance(column, Live) and type(column.value) in (tuple, list) and position is not None and position >= 0:
+            item = recorder.entry(column, position)
+            if item is not None and (value is MISSING or item.value is value):
+                return item
+        if type(column) is _Items and column.pairs:
+            if value is MISSING:
+                return column.entry(recorder, values.get((*path, 0), MISSING))
+            if type(value) is tuple and len(value) == 2:
+                pair = column.entry(recorder, value[0])
+                # A materialized pair can predate a change to the dictionary.
+                if pair is not None and pair.value is not MISSING and pair.value[1] is value[1]:
+                    return pair
+        return recorder.live(value) if value is not MISSING else None
+
+    row = read(iterator.source, (), position=iterator.index - 1)
+    for name, path in targets.items():
+        item = row
+        for index in path:
+            item = recorder.entry(item, index)
+        if item is not None and (type(item) is Pack or item.value is values[path]):
+            trace.names[name] = item
+
+
+def _header(rows, end):
+    """Keep the iterator expression and the local assignments it reads, in execution order."""
+    blocks, needed = [], set()
+    for i in range(end - 1, -1, -1):
+        op, inst, _ = rows[i]
+        if end is not None:
+            if op is _for_iter or inst.opname.startswith('STORE_') or inst.opname == 'POP_TOP':
+                blocks.append(rows[i+1:end])
+                end = None
+            else:
+                if op is _load_fast:
+                    needed.add(inst.argval)
+                elif op is _load_pair:
+                    needed.update(inst.argval)
+                continue
+        if not needed or op is _for_iter:
+            break
+        if op is _store_fast and inst.argval in needed:
+            needed.remove(inst.argval)
+            if i and rows[i-1][0] in (_call, _load_fast):
+                end = i + 1
+    if end is not None:
+        blocks.append(rows[:end])
+    return tuple(step for block in reversed(blocks) for step in block)
+
+
 @lru_cache(maxsize=512)
 def _iterations(code, offset):
     """The locals carrying data at a repeated use. Ignore synthetic positions."""
@@ -1020,21 +1102,15 @@ def _iterations(code, offset):
     for i, (op, inst, _) in enumerate(rows):
         if op is not _for_iter or not inst.offset < offset < inst.argval:
             continue
-        functions, methods = set(), set()
-        start = i - 1
-        for handler, load, _ in reversed(rows[:i-1]):
-            if handler is _for_iter or load.opname.startswith('STORE_') or load.opname == 'POP_TOP':
-                break
-            start -= 1
-            if handler is _load_global or load.opname in ('LOAD_DEREF', 'LOAD_NAME'):
-                functions.add(load.argval)
-            elif load.opname in ('LOAD_ATTR', 'LOAD_METHOD'):
-                methods.add(load.argval)
+        header = _header(rows, i)
+        functions = {load.argval for op, load, _ in header
+                     if op is _load_global or load.opname in ('LOAD_DEREF', 'LOAD_NAME')}
+        methods = {load.argval for op, load, _ in header if op is _load_attr}
         targets = tuple(_targets(rows[i+1:]))
         names = tuple(name for path, name, _ in targets
                       if 'enumerate' not in functions or not path or path[0] != 0)
         ordered = bool(functions & {'sorted', 'reversed'} or 'values' in methods)
-        result.append((targets, names, ordered, 'values' in methods, 'range' in functions, rows[start:i]))
+        result.append((targets, names, ordered, 'values' in methods, 'range' in functions, header))
     return result
 
 
@@ -1444,6 +1520,7 @@ class Recording:
     def receive(self, t):
         """Parameters take the origins of the recorded call that is running this frame."""
         frame, code = t.frame, t.code
+        values = frame.f_locals
         back, public, actual, direct = dispatch.caller(frame.f_back, code)
         given = {}
         only, positional_names, keywords_only, extra, rest = dispatch.layout(code)
@@ -1454,9 +1531,11 @@ class Recording:
                 and caller.call[0] <= back.f_lasti < caller.table[caller.call[0]][2]):
             _, callee, positional, keywords = caller.call
             function = callee.value if isinstance(callee, Live) else None
-            shift = int(isinstance(callee, Live) and callee.bound)
+            receiver = callee.bound if isinstance(callee, Live) else None
             if type(function) is MethodType:
-                function, shift = function.__func__, 1
+                receiver = Live(function.__self__)
+                receiver.reached(callee, '__self__')
+                function = function.__func__
             target = actual or dispatch.body(function)
             if (type(target) is FunctionType and (public is None or function is public)
                     and dispatch.code(target) is code):
@@ -1464,16 +1543,18 @@ class Recording:
                 t.caller, t.direct = caller, direct
                 if t.direct and caller.reads is not None:
                     t.reads = caller.reads
-                given.update(zip(names[shift:], positional))
+                # A bound method receives the same path as an explicit first argument.
+                if receiver is not None and (not names or values.get(names[0]) is receiver.value):
+                    positional = (receiver, *positional)
+                given.update(zip(names, positional))
                 given.update((k, keywords[k]) for k in positional_names + keywords_only if k in keywords)
                 if extra:
-                    t.names[extra] = Pack(positional[len(names) - shift:], False)
+                    t.names[extra] = Pack(positional[len(names):], False)
                 if rest:
                     t.names[rest] = Map({k: v for k, v in keywords.items() if k not in positional_names + keywords_only})
         if self.inputs is not None and not self.frames and code is self.view:
             t.function = self.function
             given.update(zip(names, self.inputs))
-        values = frame.f_locals
         for name in names + keywords_only:
             value = values.get(name, MISSING)
             origin = given.get(name)
@@ -1519,15 +1600,14 @@ class Recording:
     def iterations(self, frame, offset):
         for targets, names, ordered, values_only, positional, header in _iterations(frame.f_code, offset):
             keys = []
-            if not ordered:
-                source = self.iterator_source(frame, header)
-                for key in _entry_keys(source):
-                    for path, name, _ in targets:
-                        if key[:len(path)] == path:
-                            keys.append((name, key[len(path):]))
-                        elif path[:len(key)] == key:
-                            # The dictionary key itself was unpacked.
-                            keys.append((name, ()))
+            source = self.iterator_source(frame, header) if not values_only and header else None
+            for key in _entry_keys(source):
+                for path, name, _ in targets:
+                    if key[:len(path)] == path:
+                        keys.append((name, key[len(path):]))
+                    elif path[:len(key)] == key:
+                        # The dictionary key itself was unpacked.
+                        keys.append((name, ()))
             if keys or not positional:
                 yield names, ordered, values_only, keys
 
@@ -1547,7 +1627,7 @@ class Recording:
         for op, inst, _ in header[:-1]:
             if op is _call:
                 trace.stack.append(_iterable(*_arguments(trace, inst)))
-            elif op in (_load_fast, _load_pair, _load_global, _load_attr, _load_const, _kw_names):
+            elif op in (_load_fast, _load_pair, _load_global, _load_attr, _load_const, _kw_names, _store_fast):
                 op(self, trace, inst)
             elif op is _subscript:
                 index, base = trace.pop(), trace.pop()
@@ -1675,7 +1755,8 @@ class Recording:
             self.remember(value, origin)
 
     def settle(self, t, offset):
-        for kind, *rest in t.pending:
+        pending, t.pending = t.pending, []
+        for kind, *rest in pending:
             if kind == 'cache':
                 target, cached, fresh = rest
                 if offset == target and cached.root is not None:
@@ -1690,18 +1771,30 @@ class Recording:
                     iterator = t.stack[-1] if t.stack else None
                     entry = None
                     if isinstance(iterator, _Iteration):
-                        entry = iterator.entry(self, iterator.index)
+                        source = iterator.source
+                        if type(source) is _Columns or (type(source) is _Items and source.pairs):
+                            if plan := _stores_for_row(t.code, offset):
+                                t.pending.append(('row', *plan, iterator))
+                        else:
+                            entry = iterator.entry(self, iterator.index)
                         iterator.index += 1
                     t.stack.append(entry)
                 else:
                     t.pop()
+            elif kind == 'row':
+                after, targets, iterator = rest
+                if offset == after:
+                    _bind_row(self, t, iterator, targets)
+                elif offset < after:
+                    t.pending.append((kind, *rest))
+            elif kind == 'load':
+                t.stack.append(self.load(t, rest[0]))
             else:
                 owner, key, origin = rest
                 try:
                     self.note(owner[key], origin)
                 except (LookupError, TypeError):
                     pass
-        t.pending.clear()
 
     def load(self, t, name, *, reading=True):
         origin = t.names.get(name)
@@ -1717,6 +1810,11 @@ class Recording:
                 origin.name = name
         if type(origin) is _Partial and origin.value is MISSING:
             origin.value = t.local(name)
+        elif (type(origin) in (_Items, _Columns) and type(value := t.local(name)) in (tuple, list)
+              and origin.value is not value):
+            # Materialized rows support indexing as well as iteration.
+            origin = t.names[name] = copy(origin)
+            origin.value = value
         t.labels[id(origin)] = name
         if reading and t.reads is not None and t.code is self.view:
             t.note_read(origin, (name, origin is t.entry.get(name)))
@@ -1739,6 +1837,8 @@ class Recording:
         """One element of a tuple or one entry of a plain dictionary, by the key this run used."""
         if key is MISSING or base is None:
             return None
+        if type(base) in (_Items, _Columns) and type(base.value) in (tuple, list):
+            base = Live(base.value)
         if type(base) in (Pack, Vector):
             if type(key) is int and -len(base.parts) <= key < len(base.parts):
                 return base.parts[key]

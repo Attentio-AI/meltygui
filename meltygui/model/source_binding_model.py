@@ -11,7 +11,7 @@ from functools import lru_cache
 from importlib.util import resolve_name
 from inspect import getattr_static
 from operator import getitem
-from types import CodeType, MemberDescriptorType, ModuleType
+from types import CodeType, MemberDescriptorType, ModuleType, SimpleNamespace
 from weakref import WeakSet, WeakValueDictionary
 
 from meltygui.core.rendering.keyed import FROZEN_SEQUENCE
@@ -501,6 +501,25 @@ class _Numbers(_Tuple):
                 yield part, item
 
 
+@dataclass(frozen=True, slots=True)
+class _Attribute:
+    """An override can move a read between a class and its instance without changing the value."""
+    name: str
+
+    def owner(self, obj):
+        cls = type(obj)
+        if cls is SimpleNamespace:
+            return obj
+        if (type(cls) is not type or cls.__getattribute__ is not object.__getattribute__
+                or cls.__setattr__ is not object.__setattr__):
+            return None
+        try:
+            own = object.__getattribute__(obj, '__dict__')
+        except AttributeError:
+            own = {}
+        return obj if self.name in own or type(getattr_static(cls, self.name, None)) is MemberDescriptorType else cls
+
+
 def _route_key(route, *, moving=False):
     # A list item can move between frames while the same objects still own it.
     return tuple((id(parent), None if moving and type(parent) is list else key, id(child))
@@ -517,6 +536,10 @@ class _Member:
     entry: object
     indices: tuple
     route: tuple = data_field(default=(), compare=False)
+
+    @property
+    def owner(self):
+        return self.entry.owner
 
     @property
     def value(self):
@@ -562,8 +585,6 @@ class _ItemRef:
 
     def bind_path(self, items, route):
         """Intern the destination separately from the path that authorizes each use."""
-        if type(self) not in (_ItemRef, _AttributeRef):
-            return _runtime(self, self.original)
         slot = type(self), self.address, id(self.original)
         entry = items.setdefault(slot, self)
         self.check(route)
@@ -573,7 +594,9 @@ class _ItemRef:
     def check(route):
         """Reject a detached container even when its leaf is still shared."""
         for obj, key, expected in route:
-            if type(obj) in (dict, list, tuple, LiveDict):
+            if type(key) is _Attribute:
+                current = key.owner(obj)
+            elif type(obj) in (dict, list, tuple, LiveDict):
                 try:
                     current = obj[key]
                 except (LookupError, TypeError) as exc:

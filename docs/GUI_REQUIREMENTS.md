@@ -112,6 +112,13 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-30** — Use the key Python actually yielded, including after
+  `next(rows)`. Keep the same selection when saving the iterator in a
+  local or wrapping dictionary keys in `list` or `reversed`. A bound
+  method and a class default retain the path to the instance that supplied
+  the read. This extends the dictionary and read-path decision below and
+  supersedes inferring a dictionary key from the loop's position.
+
 - **2026-12-30** — Follow the dictionary entry through unpacking and
   `zip`, even when a counter moves after a reorder. Preserve each read
   path to a shared value and reject a detached path, including through a

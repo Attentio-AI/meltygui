@@ -31,7 +31,6 @@ from meltygui.model.origin_model import (
     Recording,
     Site,
     _attribute,
-    _attribute_owner,
     _Opaque,
     _Partial,
     _same,
@@ -42,6 +41,7 @@ from meltygui.model.source_binding_model import (
     _VALUES,
     Bindings,
     _arguments,
+    _Attribute,
     _AttributeRef,
     _branch,
     _ClassRef,
@@ -49,9 +49,9 @@ from meltygui.model.source_binding_model import (
     _ItemRef,
     _literal_text,
     _Located,
+    _Member,
     _ModuleRef,
     _path_key,
-    _runtime,
     _sites,
     _source_span,
     _Tuple,
@@ -811,16 +811,19 @@ class _Scope:
         if type(root) is ModuleType:
             field = _ModuleRef.bind(self.items, vars(root), key)
         else:
+            route = ()
             if type(root) is not type and len(keys) == 1:
-                root = _attribute_owner(root, key)
+                lookup = _Attribute(key)
+                obj, root = root, lookup.owner(root)
+                route = ((obj, lookup, root),)
             owner = _ClassRef.resolve(root, keys)
-            identity = id(owner), key
+            identity = _path_key(owner, key, None, route)
             if identity not in self.items:
                 if type(owner) is type:
                     ref = _ClassRef(root, tuple(keys), owner, self.frame.f_globals)
                 else:
                     ref = _AttributeRef(owner, key, _attribute(owner, key))
-                self.items[identity] = _runtime(ref, ref.original)
+                self.items[identity] = ref.bind_path(self.items, route)
             field = self.items[identity]
         self.fields[path] = field
         return field, field.value
@@ -1411,12 +1414,11 @@ def _recorded(trace, returned=MISSING):
                     origins.drawn(arg, parameters[i] if i < len(parameters) else f'arg{i + 1}')
                 for name, arg in trace.call[3].items():
                     origins.drawn(arg, name)
-            names = [f.keys[-1] for f in origins.rows.values() if isinstance(f, _ClassRef)]
-            for label, field in origins.rows.items():
-                if trace.recording.site and isinstance(field, _ClassRef):
-                    key = field.keys[-1]
-                    if key not in fields and names.count(key) == 1:
-                        label = key
+            names = [field.entry.keys[-1] if isinstance(field, _Member) and isinstance(field.entry, _ClassRef) else None
+                     for field in origins.rows.values()]
+            for (label, field), key in zip(origins.rows.items(), names, strict=True):
+                if trace.recording.site and key and key not in fields and names.count(key) == 1:
+                    label = key
                 add(scope.frame, label, field)
         scope = scope.caller
     revisions = origins.revisions

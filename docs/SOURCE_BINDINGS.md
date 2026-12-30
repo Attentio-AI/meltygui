@@ -71,6 +71,9 @@ returns `price` directly, `through="price"` still works. Two paths to the
 same price share one editable value. Replacing a parent on one path
 invalidates edits through that path, even when the new parent contains
 the same child. This includes tuples and objects with a `__call__` method.
+A read of `item.price` inside `item.cost()` keeps the same checks as a
+direct read. Replacing the item or adding an instance override cancels an
+old edit to the class default before it can change the Python file.
 
 Recording needs CPython 3.12 or 3.13 and an available monitoring slot.
 Without one, the function still runs once and the return is read-only.
@@ -236,11 +239,13 @@ contains its own stack. An expanded target over empty space may have
 no drawing beneath it. The enclosing view can supply its own `tint`.
 
 A dictionary iteration supplies its key even if you unpack the pair
-from `levels.items()` inside the loop. In `zip(range(len(levels)), levels)`
-the selection follows the dictionary key across reorders. A record's
-`id` or the key behind a computed tuple can also identify a repeated
-drawing. For example, a point
-assigned to `points[key]` can be unpacked after sorting the values.
+from `levels.items()` inside the loop. Saving `rows = enumerate(levels)`
+and calling `next(rows)` before the loop preserves the actual key of each
+remaining row. In `zip(range(len(levels)), levels)` the selection follows
+the key across reorders, including with `list(levels)` or `reversed(levels)`
+as the second argument. A record's `id` or the key behind a computed tuple
+can also identify a repeated drawing. For example, a point assigned to
+`points[key]` can be unpacked after sorting the values.
 The key survives the sort. The fresh tuple is only evidence within that run.
 
 When a keyed drawing disappears or repeats ambiguously, pick again.
