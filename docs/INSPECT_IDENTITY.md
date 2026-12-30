@@ -3,6 +3,9 @@
 Implementation plan, 29 December 2026. This covers [caller identity and drawing
 selection](INSPECT_PLAN.md) under the existing [Inspect decisions](GUI_REQUIREMENTS.md#inputs-identity-and-edits).
 
+See the [comparison of 16 implementations](INSPECT_IDENTITY_COMPARISON.md)
+for observed failures, timings and the separate tuple-key experiment.
+
 Orbit the right cloud in [Point Pair](../examples/point_pair.py). Inspect a dot,
 choose `yaw` beside `x` and drag until another dot passes in front. Reverse
 before releasing. The same dot should follow the horizontal motion both ways.
