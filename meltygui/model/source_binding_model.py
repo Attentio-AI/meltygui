@@ -6,6 +6,7 @@ import weakref
 from bisect import bisect_left
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field as data_field
 from functools import lru_cache
 from importlib.util import resolve_name
 from inspect import getattr_static
@@ -500,25 +501,38 @@ class _Numbers(_Tuple):
                 yield part, item
 
 
-class _Member:
-    """One component of a tuple stored on a live owner."""
+def _route_key(route, *, moving=False):
+    # A list item can move between frames while the same objects still own it.
+    return tuple((id(parent), None if moving and type(parent) is list else key, id(child))
+                 for parent, key, child in route)
 
-    def __init__(self, entry, indices):
-        self.entry, self.indices = entry, indices
+
+def _path_key(owner, key, original, route):
+    return id(owner), key, id(original), _route_key(route)
+
+
+@dataclass(frozen=True, slots=True)
+class _Member:
+    """One read path. Numeric trials share a variable for the same slot and component."""
+    entry: object
+    indices: tuple
+    route: tuple = data_field(default=(), compare=False)
 
     @property
     def value(self):
+        if self.route:
+            self.entry.check(self.route)
         value = self.entry.value
         for index in self.indices:
             value = value[index]
         return value
 
 
-def _runtime(entry, value, indices=()):
+def _runtime(entry, value, indices=(), route=None):
     if type(value) is tuple:
-        return _Tuple(_runtime(entry, part, (*indices, i)) for i, part in enumerate(value))
+        return _Tuple(_runtime(entry, part, (*indices, i), route) for i, part in enumerate(value))
     _scalar(value)
-    return _Member(entry, indices) if indices else entry
+    return _Member(entry, indices, route or ()) if indices or route is not None else entry
 
 
 def _replace(value, indices, new):
@@ -545,11 +559,20 @@ class _ItemRef:
     """A value owned by a live dictionary, including normal @save state."""
     definition = None
     kind = 'runtime'
-    route = ()
 
-    def check(self):
+    def bind_path(self, items, route):
+        """Intern the destination separately from the path that authorizes each use."""
+        if type(self) not in (_ItemRef, _AttributeRef):
+            return _runtime(self, self.original)
+        slot = type(self), self.address, id(self.original)
+        entry = items.setdefault(slot, self)
+        self.check(route)
+        return _runtime(entry, entry.original, route=route)
+
+    @staticmethod
+    def check(route):
         """Reject a detached container even when its leaf is still shared."""
-        for obj, key, expected in self.route:
+        for obj, key, expected in route:
             if type(obj) in (dict, list, tuple, LiveDict):
                 try:
                     current = obj[key]
@@ -572,14 +595,12 @@ class _ItemRef:
             self.locate()
         return not isinstance(self.definition, File)
 
-    def __init__(self, root, keys, owner, route=()):
+    def __init__(self, root, keys, owner):
         self.root, self.keys, self.owner = root, keys, owner
-        self.route = route
         self.original = owner[keys[-1]]
 
     @property
     def value(self):
-        self.check()
         owner = self.owner
         value = owner[self.keys[-1]] if type(owner) is list else owner.get(self.keys[-1])
         if type(self.original) is tuple:
@@ -689,7 +710,6 @@ class _AttributeRef(_ItemRef):
 
     @property
     def value(self):
-        self.check()
         value = getattr_static(self.owner, self.keys[0])
         if type(value) is MemberDescriptorType:
             value = value.__get__(self.owner)
@@ -822,12 +842,10 @@ def _owner(field):
 def _slot(field, *, strict=False):
     """Where an edit lands across recordings. Aliases share a slot, tuple components do not."""
     if isinstance(field, _Member):
-        return _slot(field.entry, strict=strict), field.indices
+        slot = _slot(field.entry, strict=strict), field.indices
+        return (*slot, _route_key(field.route, moving=True)) if strict and field.route else slot
     if isinstance(field, _ItemRef):
         address = type(field), field.address
-        if strict and field.route:
-            # A list position may move while every enclosing object stays the same.
-            address += tuple((id(obj), id(value)) for obj, _, value in field.route)
         if strict and field.kind != 'source' and type(field.original) is tuple:
             return address, Identity(field.original)
         return address
@@ -1011,17 +1029,19 @@ class Bindings(Mapping):
     def _choices(field, catalog):
         names = {}
         for name, item in catalog.items():
-            if item in field._depths:
-                names.setdefault(item, name)
-            elif isinstance(item, _Observed) and isinstance(item.value, Bindings):
+            names.setdefault(id(item), name)
+            if isinstance(item, _Observed) and isinstance(item.value, Bindings):
                 for label, inner in item.value._fields.items():
-                    if inner in field._depths:
-                        names.setdefault(inner, label)
-        return {names[item]: item for item in field._order if item in names}
+                    names.setdefault(id(inner), label)
+        return {names[id(item)]: item for item in field._order if id(item) in names}
 
     def assign(self, key, target, *, through):
         """Fit a result using only the named input, as in the collection's input selector."""
-        self._assign(key, target, self._inputs(key)[through])
+        field = self._fields[key]
+        if not isinstance(field, Expression) and self._fields.get(through) is field:
+            self._assign(key, target)
+        else:
+            self._assign(key, target, self._inputs(key)[through])
 
     def _assign(self, key, target, through=None):
         selection = self._selection
@@ -1036,7 +1056,7 @@ class Bindings(Mapping):
         if not self._editable(key):
             raise ValueError(f'{key} has no writable input')
         field = self._fields[key]
-        if through is not None and (not isinstance(field, Expression) or through not in field._depths):
+        if through is not None and (not isinstance(field, Expression) or id(through) not in field._depths):
             raise ValueError('The selected input changed')
         # A direct name follows its Source path. Other rows rely on the
         # calculation or call that discovery matched in this revision.

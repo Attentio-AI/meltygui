@@ -32,7 +32,7 @@ from meltygui.core.styling.effect import Effect
 from meltygui.core.styling.relative_style import style
 from meltygui.model import inspect_literal_model as literals
 from meltygui.model.live_dict_model import LiveDict
-from meltygui.model.source_binding_model import Identity, _SCALARS, _VALUES, _Located
+from meltygui.model.source_binding_model import _SCALARS, _VALUES, Identity, _Located
 
 MISSING = object()
 _NUMBER = (int, float)
@@ -201,9 +201,13 @@ class Live(Origin):
         self.route = ()
 
     def reached(self, base, key):
-        self.route = base.route
-        if type(self.value) not in _VALUES and self.value is not None and not callable(self.value):
-            self.route += ((base.value, key, self.value),)
+        # A tuple or callable can itself own the next lookup.
+        self.route = (*base.route, (base.value, key, self.value))
+
+    @property
+    def parents(self):
+        # The writable slot owns the whole tuple, including any component being edited.
+        return self.route[:-(1 + len(self.indices))]
 
 
 class Arg(Live):
@@ -426,7 +430,7 @@ def _load_attr(self, t, inst):
     if isinstance(base, Vector) and inst.argval in ('r', 'g', 'b', 'a'):
         t.stack.append(base.parts['rgba'.index(inst.argval)])
         return
-    if inst.argval in ('get', 'items') and (
+    if inst.argval in ('get', 'items', 'keys') and (
             type(base) is Map or isinstance(base, Live) and type(base.value) in (dict, LiveDict)):
         method = Live(getattr(dict, inst.argval))
         method.root = base
@@ -683,24 +687,32 @@ def _kw_names(self, t, inst):
     t.kw = inst.argval
 
 
-def _call(self, t, inst, kw=None):
-    if kw is None:
+def _arguments(t, inst):
+    if inst.opname == 'CALL_KW':
+        names = t.pop()
+        kw = names.value if names is not None and type(names.value) is tuple else ()
+    else:
         kw, t.kw = t.kw, ()
     args = t.take(inst.arg)
     b, a = t.pop(), t.pop()
     callee = b if b is not None else a
     split = len(args) - len(kw)
-    _invoke(self, t, inst, callee, args[:split], dict(zip(kw, args[split:])))
+    return callee, args[:split], dict(zip(kw, args[split:]))
+
+
+def _call(self, t, inst):
+    _invoke(self, t, inst, *_arguments(t, inst))
 
 
 def _invoke(self, t, inst, callee, args, kw):
     t.call = inst.offset, callee, args, kw
     if isinstance(callee, Live) and callee.bound is None and len(args) == 1 and type(args[0]) in (Calc, Pack):
         t.pending.append(('item', callee.value, -1, args[0]))
-    function = callee.value if isinstance(callee, Live) else None
-    if function is dict.items and callee.root is not None and type(callee.root.value) is dict and not (args or kw):
-        t.stack.append(_Items(callee.root))
+    source = _iterable(callee, args, kw)
+    if source is not None:
+        t.stack.append(source)
         return
+    function = callee.value if isinstance(callee, Live) else None
     if function is dict.get and callee.root is not None and not kw and len(args) in (1, 2):
         found = _indexed(self, callee.root, args[0], args[1] if len(args) == 2 else Live(None))
         if found is not None:
@@ -721,11 +733,6 @@ def _invoke(self, t, inst, callee, args, kw):
         self.helper(dispatch.code(function))
     result = None if kw else self.pure(t, callee, args)
     t.stack.append(result if result is not None else _Opaque(callee, *args, *kw.values()))
-
-
-def _call_kw(self, t, inst):
-    names = t.pop()
-    _call(self, t, inst, names.value if names is not None and type(names.value) is tuple else ())
 
 
 def _compare(self, t, inst):
@@ -783,35 +790,80 @@ def _condition(self, t, inst):
         t.conditions[inst.offset] = choices
 
 
+def _iterable(callee, args, kw):
+    """Origins shared by the full recording and the picker. Never invoke a factory."""
+    function = callee.value if isinstance(callee, Live) else None
+    if ((function is dict.items or function is dict.keys) and not (args or kw)
+            and callee.root is not None and type(callee.root.value) is dict):
+        return _Items(callee.root, function is dict.items)
+    if function is zip:
+        return _Columns(args)
+    if function is enumerate and args:
+        return _Columns((None, args[0]))
+
+
 class _Items(Origin):
     """A plain dictionary exposes exactly the same slots through items() and indexing."""
-    __slots__ = ('mapping',)
+    __slots__ = ('mapping', 'pairs')
 
-    def __init__(self, mapping):
+    def __init__(self, mapping, pairs):
         super().__init__(MISSING)
-        self.mapping, self.links = mapping, (mapping,)
+        self.mapping, self.pairs, self.links = mapping, pairs, (mapping,)
 
-    def pair(self, recorder, key):
+    def entry(self, recorder, key):
         if Identities.is_key(key):
-            return Pack((Live(key), recorder.entry(self.mapping, key)), False)
+            return Pack((Live(key), recorder.entry(self.mapping, key)), False) if self.pairs else Live(key)
+
+
+class _Columns(Origin):
+    """Parallel iterables contribute independent origins. Never run a user iterator."""
+    __slots__ = ('sources',)
+
+    def __init__(self, sources):
+        super().__init__(MISSING)
+        self.sources = self.links = tuple(
+            _Items(source, False) if isinstance(source, Live) and type(source.value) is dict else source
+            for source in sources)
+
+
+_DICT_ITEMS = type({}.items())
+_DICT_KEYS = type({}.keys())
+
+
+def _entry_keys(source, path=()):
+    """Paths to dictionary keys in one result, including a view saved in a local."""
+    if type(source) is _Columns:
+        for i, column in enumerate(source.sources):
+            yield from _entry_keys(column, (*path, i))
+    elif type(source) is _Items:
+        yield (*path, 0) if source.pairs else path
+    elif isinstance(source, Live):
+        if type(source.value) is _DICT_ITEMS:
+            yield (*path, 0)
+        elif type(source.value) in (dict, _DICT_KEYS):
+            yield path
 
 
 class _Iteration(Origin):
     """Track the index of a plain sequence without advancing the user's iterator."""
 
-    __slots__ = ('index', 'keys', 'source')
+    __slots__ = ('index', 'keys', 'offset', 'source')
 
-    def __init__(self, source):
+    def __init__(self, source, offset=None):
         super().__init__(MISSING)
-        self.source, self.index = source, 0
+        self.source, self.index, self.offset = source, 0, offset
         if type(source) is _Items:
             self.keys = iter(source.mapping.value)
+        elif type(source) is _Columns:
+            self.keys = tuple(_Iteration(column) for column in source.sources)
         self.links = (source,)
 
     def entry(self, recorder, index):
         source = self.source
         if type(source) is _Items:
-            return source.pair(recorder, next(self.keys, MISSING))
+            return source.entry(recorder, next(self.keys, MISSING))
+        if type(source) is _Columns:
+            return Pack(tuple(column.entry(recorder, index) for column in self.keys), False)
         if source is None or type(source.value) not in (tuple, list):
             return None
         item = recorder.entry(source, index)
@@ -821,7 +873,7 @@ class _Iteration(Origin):
 
 
 def _get_iter(self, t, inst):
-    t.stack.append(_Iteration(t.pop()))
+    t.stack.append(_Iteration(t.pop(), inst.offset))
 
 
 def _for_iter(self, t, inst):
@@ -845,7 +897,7 @@ _OPS = {
     'LOAD_GLOBAL': _load_global, 'LOAD_ATTR': _load_attr, 'BINARY_OP': _binary_op, 'UNARY_NEGATIVE': _negative,
     'BUILD_TUPLE': _build_tuple, 'BUILD_MAP': _build_map, 'BUILD_CONST_KEY_MAP': _build_const_key_map,
     'BINARY_SUBSCR': _subscript, 'STORE_SUBSCR': _store_subscript, 'UNPACK_SEQUENCE': _unpack,
-    'COPY': _copy, 'SWAP': _swap, 'KW_NAMES': _kw_names, 'CALL': _call, 'CALL_KW': _call_kw,
+    'COPY': _copy, 'SWAP': _swap, 'KW_NAMES': _kw_names, 'CALL': _call, 'CALL_KW': _call,
     'GET_ITER': _get_iter, 'FOR_ITER': _for_iter, 'RETURN_VALUE': _return_value, 'RETURN_CONST': _return_const,
     'MAP_ADD': _map_add, 'CALL_FUNCTION_EX': _call_ex, 'DICT_MERGE': _merge, 'DICT_UPDATE': _merge,
     'COMPARE_OP': _compare, 'IS_OP': _compare, 'CONTAINS_OP': _compare,
@@ -969,25 +1021,20 @@ def _iterations(code, offset):
         if op is not _for_iter or not inst.offset < offset < inst.argval:
             continue
         functions, methods = set(), set()
-        for handler, load, _ in reversed(rows[:i]):
+        start = i - 1
+        for handler, load, _ in reversed(rows[:i-1]):
             if handler is _for_iter or load.opname.startswith('STORE_') or load.opname == 'POP_TOP':
                 break
+            start -= 1
             if handler is _load_global or load.opname in ('LOAD_DEREF', 'LOAD_NAME'):
                 functions.add(load.argval)
             elif load.opname in ('LOAD_ATTR', 'LOAD_METHOD'):
                 methods.add(load.argval)
-        if 'range' in functions:
-            continue
-        names = []
-        for path, name, _ in _targets(rows[i+1:]):
-            if 'enumerate' in functions and path:
-                if path[0] == 0:
-                    continue
-                path = path[1:]
-            if 'items' not in methods or not path or path[0] == 0:
-                names.append(name)
+        targets = tuple(_targets(rows[i+1:]))
+        names = tuple(name for path, name, _ in targets
+                      if 'enumerate' not in functions or not path or path[0] != 0)
         ordered = bool(functions & {'sorted', 'reversed'} or 'values' in methods)
-        result.append((tuple(names), ordered, 'values' in methods))
+        result.append((targets, names, ordered, 'values' in methods, 'range' in functions, rows[start:i]))
     return result
 
 
@@ -1054,7 +1101,7 @@ def _install_loops(table):
 
 def _begin(end, spec):
     def begin(recorder, t, inst):
-        loop = _Loop(t, end, spec, _Iteration(t.pop()))
+        loop = _Loop(t, end, spec, _Iteration(t.pop(), inst.offset))
         if recorder.site and loop.valid():
             t.loop = loop
         else:
@@ -1081,6 +1128,8 @@ class _Loop:
                         for op, i, _ in self.steps if op is _load_global}
 
     def valid(self):
+        if type(self.iterator.source) is _Columns:
+            return False
         if self.item:
             target = self.item[0]
             if type(self.t.local(target)) is not dict or type(self.names.get(target)) is Map:
@@ -1107,7 +1156,7 @@ class _Loop:
         row.globals = self.globals
         # The checkpoint already holds the real key. Use the ordinary unpack handlers.
         if type(self.iterator.source) is _Items:
-            entry = self.iterator.source.pair(recorder, inputs[0]) if inputs else None
+            entry = self.iterator.source.entry(recorder, inputs[0] if self.iterator.source.pairs else inputs)
         else:
             entry = self.iterator.entry(recorder, index) if index is not None else None
         if entry is not None:
@@ -1465,14 +1514,67 @@ class Recording:
             for key, part in t.names[rest].parts.items():
                 t.entry.setdefault(key, part)
 
-    iterations = staticmethod(_iterations)
     stores = staticmethod(stores)
+
+    def iterations(self, frame, offset):
+        for targets, names, ordered, values_only, positional, header in _iterations(frame.f_code, offset):
+            keys = []
+            if not ordered:
+                source = self.iterator_source(frame, header)
+                for key in _entry_keys(source):
+                    for path, name, _ in targets:
+                        if key[:len(path)] == path:
+                            keys.append((name, key[len(path):]))
+                        elif path[:len(key)] == key:
+                            # The dictionary key itself was unpacked.
+                            keys.append((name, ()))
+            if keys or not positional:
+                yield names, ordered, values_only, keys
+
+    def iterator_source(self, frame, header):
+        """Read the running iterator. The initial pick has no arithmetic trace yet."""
+        offset = header[-1][1].offset
+        for trace in reversed(self.frames):
+            if trace.frame is frame:
+                if trace.loop and trace.loop.iterator.offset == offset:
+                    return trace.loop.iterator.source
+                for item in trace.stack:
+                    if type(item) is _Iteration and item.offset == offset:
+                        return item.source
+                break
+
+        trace = Trace(self, frame, frame.f_code)
+        for op, inst, _ in header[:-1]:
+            if op is _call:
+                trace.stack.append(_iterable(*_arguments(trace, inst)))
+            elif op in (_load_fast, _load_pair, _load_global, _load_attr, _load_const, _kw_names):
+                op(self, trace, inst)
+            elif op is _subscript:
+                index, base = trace.pop(), trace.pop()
+                mapping = isinstance(base, Live) and type(base.value) is dict
+                trace.stack.append(_indexed(self, base, index, None) if mapping else None)
+            elif type(op) is tuple:
+                self.instruction(trace, inst.offset)
+            else:
+                trace.stack.clear()
+        return trace.pop()
 
     def item(self, loops):
         """One key per enclosing iteration. A stored row survives unpacking and sorting."""
         parts, witnesses = [], []
-        for frame, (names, ordered, values_only) in loops:
+        for frame, (names, ordered, values_only, entries) in loops:
             values = frame.f_locals
+            if entries:
+                keys = []
+                for name, path in entries:
+                    key = values.get(name, MISSING)
+                    for index in path:
+                        key = key[index] if type(key) is tuple and index < len(key) else MISSING
+                    if not Identities.is_key(key):
+                        return None, ()
+                    keys.append(key)
+                parts.append(('item', tuple(keys)))
+                continue
             keys, row = [], None
             for name in names:
                 value = values.get(name, MISSING)
@@ -1667,6 +1769,7 @@ class Recording:
                 found = Arg(base.trace, base.key, owner[key])
                 found.root, found.omitted = base.root or base, base.omitted
                 found.indices = (*base.indices, key % len(owner))
+                found.reached(base, key)
                 return found
             if type(found) is Live and type(owner) is list:
                 found.root, found.keys, found.owner = base, (key % len(owner),), owner

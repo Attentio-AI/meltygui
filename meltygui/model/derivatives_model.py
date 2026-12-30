@@ -38,9 +38,9 @@ from meltygui.model.origin_model import (
     recorded,
 )
 from meltygui.model.source_binding_model import (
-    Bindings,
     _SCALARS,
     _VALUES,
+    Bindings,
     _arguments,
     _AttributeRef,
     _branch,
@@ -50,6 +50,7 @@ from meltygui.model.source_binding_model import (
     _literal_text,
     _Located,
     _ModuleRef,
+    _path_key,
     _runtime,
     _sites,
     _source_span,
@@ -722,7 +723,8 @@ class _Scope:
         root = self.locals.get(name, self.frame.f_globals.get(name))
         owner, route = root, []
         for i, key in enumerate(keys):
-            if type(owner) is tuple:
+            if type(owner) is tuple and i == len(keys) - 1:
+                # Rebuild a tuple component, but follow a tuple containing the writable owner.
                 if not i:
                     return _component(self.named(name), owner, keys)
                 parent = _Item(name, keys[:i])
@@ -732,7 +734,7 @@ class _Scope:
                 return _component(field, value, keys[i:])
             if type(owner) in (dict, LiveDict):
                 value = owner.get(key)
-            elif type(owner) is list and type(key) is int and -len(owner) <= key < len(owner):
+            elif type(owner) in (list, tuple) and type(key) is int and -len(owner) <= key < len(owner):
                 key %= len(owner)
                 keys = (*keys[:i], key, *keys[i + 1:])
                 value = owner[key]
@@ -743,9 +745,9 @@ class _Scope:
                 owner = value
         if type(value) not in _VALUES:
             return None, None
-        # A dictionary display with tuple keys has no per-key Source branch.
-        # Keep the actual mapping writable after following any caller aliases.
-        live = type(self.stores.get(name)) is dict and any(type(k) is tuple for k in keys)
+        # A tuple key or an intervening tuple has no per-key dictionary branch in Source.
+        live = type(self.stores.get(name)) is dict and (
+            any(type(k) is tuple for k in keys) or any(type(parent) is tuple for parent, _, _ in route))
         if name in self.stores and not live:
             term = self.stores[name]
             if isinstance(term, (str, _Item)):
@@ -781,9 +783,9 @@ class _Scope:
                 self.caller.expression(site, arg)
                 base, prefix = (arg, ()) if isinstance(arg, str) else arg
                 return self.caller.item(_Item(base, prefix + keys))
-        identity = id(owner), keys[-1]
+        identity = _path_key(owner, keys[-1], value, route)
         if identity not in self.items:
-            self.items[identity] = _runtime(_ItemRef(root, keys, owner, tuple(route)), value)
+            self.items[identity] = _ItemRef(root, keys, owner).bind_path(self.items, tuple(route))
         return self.items[identity], value
 
     def setting(self, path):
@@ -985,7 +987,7 @@ class _Origins:
             owner = origin.trace.function if origin.trace else None
             return id(origin.code), id(owner), origin.start, origin.end, origin.indices
         if isinstance(origin, Live) and origin.owner is not None:
-            return id(origin.owner), origin.keys[-1], id(origin.original), origin.indices
+            return _path_key(origin.owner, origin.keys[-1], origin.original, origin.parents), origin.indices
         return id(origin)
 
     def bind(self, origin):
@@ -1198,7 +1200,7 @@ class _Origins:
                     field = self.rows[f'{origin.root.name}.{key}'] = source._fields[key]
                     return _component(field, field.value, origin.indices)[0]
             return None
-        identity = id(owner), key, id(origin.original)
+        identity = _path_key(owner, key, origin.original, origin.parents)
         entry = self.items.get(identity)
         if entry is None:
             if type(owner) is dict and origin.namespace is not None:
@@ -1212,14 +1214,12 @@ class _Origins:
                     ref = _AttributeRef(owner, key, origin.original)
                 if origin.original is not None and ref.original is not origin.original:
                     return None
-                ref.route = origin.route
-                ref.check()
-                entry = _runtime(ref, ref.original)
+                entry = ref.bind_path(self.items, origin.parents)
             self.items[identity] = entry
             if type(owner) is type or origin.root.name or origin.name:
                 self.rows[self.item_label(origin)] = entry
                 if origin.root.name:
-                    self.members[entry] = origin.root, origin.keys
+                    self.members[id(entry)] = origin.root, origin.keys
         for index in origin.indices:
             if not isinstance(entry, _Tuple):
                 return None

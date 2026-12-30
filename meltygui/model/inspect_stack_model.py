@@ -117,7 +117,7 @@ class Group(Bindings):
             for channel in field.parts:
                 inputs = channel.inputs.items() if isinstance(channel, Expression) else [('', channel)]
                 for label, part in inputs:
-                    name, whole, _ = self.index.get(part, (label, part, ''))
+                    name, whole, _ = self.index.get(id(part), (label, part, ''))
                     if name and whole is not field:
                         parts[name] = whole
         else:
@@ -146,7 +146,7 @@ class Group(Bindings):
     def title(self, key, expanded):
         label = self.labels.get(key, key)
         if expanded:
-            info = self.index.get(self._fields[key])
+            info = self.index.get(id(self._fields[key]))
             if info and info[2]:
                 return info[2]
         return label
@@ -190,11 +190,11 @@ def _frame_title(frame, view):
 
 
 def _index(group, key, item, expression=''):
-    if expression or item not in group.index:
-        group.index[item] = key, item, expression
+    if expression or id(item) not in group.index:
+        group.index[id(item)] = key, item, expression
     if isinstance(item, _Tuple):
         for part in item.parts:
-            group.index.setdefault(part, (key, item, ''))
+            group.index.setdefault(id(part), (key, item, ''))
 
 
 def _frame(frame, current, entries, view, root, styles, members, origins):
@@ -280,16 +280,16 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
     entries = locals_by_frame.setdefault(trace.frame, {})
     members = {}
     for name, field in origins.rows.items():
-        if field not in origins.members or name not in entries:
+        if id(field) not in origins.members or name not in entries:
             continue
-        base, keys = origins.members[field]
+        base, keys = origins.members[id(field)]
         members[name, field] = base.name, keys
         for frame, scope in chain.items():
             if scope.names.get(base.name) is base or scope.entry.get(base.name) is base:
                 locals_by_frame.setdefault(frame, {})[name] = entries.pop(name)
                 break
     drawn = Group(root, _frame_title(trace.frame, None))
-    names = {item: name for name, item in reversed(fields._fields.items())}
+    names = {id(item): name for name, item in reversed(fields._fields.items())}
     packed = set()
     helpers = {}
     for origin, parameter in arguments:
@@ -302,7 +302,7 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
                 field = _Tuple(parts)
                 packed.update(f'{parameter}[{i}]' for i in range(len(parts)))
         if field is not None:
-            name = parameter if parameter == 'return' else names.get(field, parameter)
+            name = parameter if parameter == 'return' else names.get(id(field), parameter)
             if name.startswith('input.') and origin.name:
                 name = origin.name
             if name.startswith('@') or name in drawn:

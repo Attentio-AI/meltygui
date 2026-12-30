@@ -112,6 +112,14 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-30** — Follow the dictionary entry through unpacking and
+  `zip`, even when a counter moves after a reorder. Preserve each read
+  path to a shared value and reject a detached path, including through a
+  tuple or callable. A [named edit](SOURCE_BINDINGS.md#editing-the-return-value)
+  works when the function returns that input directly. This extends the
+  December 29 ordinary-call decision and supersedes identifying an entry
+  by loop target spelling or a read by its destination alone.
+
 - **2026-12-29** — Use the [same bindings](SOURCE_BINDINGS.md#editing-the-return-value)
   for an ordinary Python call and an inspected drawing. `derivatives(f, *args, **kwargs)`
   runs the call once. Edit its return through a named input without running

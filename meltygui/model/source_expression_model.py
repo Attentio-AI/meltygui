@@ -91,12 +91,14 @@ class Expression:
         depths = {}
         for item in inputs.values():
             if isinstance(item, Expression):
-                for ref, depth in item._depths.items():
-                    depths[ref] = max(depths.get(ref, 0), depth + 1)
+                for key, (ref, depth) in item._depths.items():
+                    if key not in depths or depths[key][1] <= depth:
+                        depths[key] = ref, depth + 1
             elif not isinstance(item, _Observed):
-                depths.setdefault(item, 0)
+                depths.setdefault(id(item), (item, 0))
+        # Read every occurrence before the trial dictionary combines aliases.
         self._depths = depths
-        self._order = sorted(depths, key=depths.get, reverse=True)
+        self._order = [ref for ref, _ in sorted(depths.values(), key=lambda pair: -pair[1])]
 
     def __call__(self, **overrides):
         return self.function(**{k: overrides[k] if k in overrides else v.value  # noqa: SIM401

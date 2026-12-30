@@ -44,6 +44,83 @@ def test_edit_a_returned_calculation_once(tmp_path, lookup):
     assert calls == [2, 1, 0]
 
 
+@pytest.mark.parametrize('result', ['gain', 'gain * 1.'])
+def test_named_input_of_a_direct_return(tmp_path, result):
+    """An identity operation can disappear without changing the available edit."""
+    path = tmp_path / 'direct.py'
+    read = scene(path, f"""
+        def read(levels):
+            gain = levels['left']
+            other = levels['right']
+            return {result}
+    """)['read']
+    _ = Source(path).tree
+    levels = {'left': .5, 'right': .5}
+    fields = derivatives(read, levels)
+    with pytest.raises((KeyError, ValueError)):
+        fields.assign('return', .8, through='other')
+    assert levels == {'left': .5, 'right': .5}
+    for value in (.75, .5):
+        fields.assign('return', value, through='gain')
+        assert fields['return'] == value
+        assert levels == {'left': value, 'right': .5}
+
+
+def test_alias_keeps_the_path_used_in_the_calculation(tmp_path):
+    """Both names can edit a shared price until their paths diverge."""
+    path = tmp_path / 'order.py'
+    total = scene(path, """
+        def total(settings):
+            a = settings['a']['price']
+            b = settings['b']['price']
+            return b * 4
+    """)['total']
+    _ = Source(path).tree
+    shared = {'price': 5.}
+    settings = {'a': shared, 'b': shared}
+    held = derivatives(total, settings)
+    with pytest.raises((KeyError, ValueError)):
+        held.assign('return', 24., through='a')
+    held.assign('return', 24., through='b')
+    assert held.a == held.b == 6.
+    held.b = 5.
+    settings['b'] = settings['b'].copy()
+    with pytest.raises(ValueError):
+        held.b = 6.
+    with pytest.raises(ValueError):
+        held.assign('return', 24., through='b')
+    assert settings['a']['price'] == settings['b']['price'] == 5.
+    fresh = derivatives(total, settings)
+    for goal in (24., 20.):
+        fresh.assign('return', goal, through='b')
+        assert fresh['return'] == total(settings) == goal
+        assert settings['a']['price'] == 5.
+
+
+def test_two_paths_to_one_price(tmp_path):
+    """Either name can solve for the shared price. Both paths must still be live."""
+    path = tmp_path / 'shared.py'
+    total = scene(path, """
+        def total(settings):
+            a = settings['a']['price']
+            b = settings['b']['price']
+            return a + b
+    """)['total']
+    _ = Source(path).tree
+    shared = {'price': 5.}
+    settings = {'a': shared, 'b': shared}
+    fields = derivatives(total, settings)
+    for name, goal in (('a', 12.), ('b', 10.)):
+        fields.assign('return', goal, through=name)
+        assert fields['return'] == total(settings) == goal
+    settings['b'] = settings['b'].copy()
+    with pytest.raises(ValueError):
+        fields.assign('return', 12., through='a')
+    assert total(settings) == 10.
+    fields.a = 6.
+    assert total(settings) == 11.
+
+
 def test_current_scope_tuple_key(tmp_path):
     """Either spelling of a tuple key can address a live input."""
     path = tmp_path / 'scope.py'
@@ -62,24 +139,111 @@ def test_current_scope_tuple_key(tmp_path):
     assert levels['lane', 39] == .6
 
 
-def test_replaced_parent_with_a_shared_leaf(tmp_path):
-    """The new calculation may reuse the leaf. Only the new path can change it."""
+def test_tuple_owner_in_the_current_scope(tmp_path):
+    """A live nested dictionary may move to a new tuple, but an old path cannot follow it."""
+    path = tmp_path / 'scope.py'
+    read = scene(path, """
+        def read(settings):
+            gain = settings['inner'][0]['gain']
+            return derivatives()
+    """)['read']
+    _ = Source(path).tree
+    leaf = {'gain': .5}
+    settings = {'inner': (leaf,)}
+    fields = read(settings)
+    fields.gain = .6
+    assert leaf['gain'] == .6
+    settings['inner'] = (leaf,)
+    with pytest.raises(ValueError):
+        fields.gain = .7
+    assert leaf['gain'] == .6
+
+
+class _Channel:
+    def __init__(self, shared):
+        self.shared = shared
+
+    def __call__(self):
+        raise AssertionError('Inspecting the path must never call the channel')
+
+
+@pytest.mark.parametrize('wrap, access', [
+    (lambda leaf: {'shared': leaf}, "['shared']"),
+    (lambda leaf: [leaf], '[0]'),
+    (lambda leaf: (leaf,), '[0]'),
+    (_Channel, '.shared'),
+])
+@pytest.mark.parametrize('share', [False, True])
+def test_replaced_intermediate_owner(tmp_path, wrap, access, share):
+    """The new parent can retain the leaf or replace it. Only a fresh path can write."""
     path = tmp_path / 'settings.py'
-    compute = scene(path, """
+    compute = scene(path, f"""
         def compute(settings):
-            gain = settings['inner']['shared']['gain']
+            gain = settings['inner']{access}['gain']
             return gain * 80.
     """)['compute']
     _ = Source(path).tree
-    leaf = {'gain': .5}
-    settings = {'inner': {'shared': leaf}}
+    old = {'gain': .5}
+    settings = {'inner': wrap(old)}
     held = derivatives(compute, settings)
-    settings['inner'] = settings['inner'].copy()
+    current = old if share else old.copy()
+    settings['inner'] = wrap(current)
     with pytest.raises(ValueError):
         held.assign('return', 48., through='gain')
-    assert leaf['gain'] == .5
-    derivatives(compute, settings).assign('return', 48., through='gain')
-    assert leaf['gain'] == pytest.approx(.6)
+    assert old['gain'] == current['gain'] == .5
+    fresh = derivatives(compute, settings)
+    for goal, gain in ((48., .6), (40., .5)):
+        fresh.assign('return', goal, through='gain')
+        assert current['gain'] == pytest.approx(gain)
+        if not share:
+            assert old['gain'] == .5
+
+
+@pytest.mark.parametrize('iteration, read', [
+    ('key, gain in levels.items()', ''),
+    ('pair in levels.items()', 'key, gain = pair'),
+    ('i, key in zip(range(len(levels)), levels)', 'gain = levels[key]'),
+    ('row in zip(range(len(levels)), levels.items())', 'i, (key, gain) = row'),
+    ('i, pair in enumerate(levels.items())', 'key, gain = pair'),
+    ('pair in pairs', 'key, gain = pair'),
+    ('row in enumerate(levels)', 'key, gain = row[1], levels[row[1]]'),
+])
+def test_drag_follows_the_entry_after_reorder(tmp_path, iteration, read):
+    """Any positive drag sensitivity is fine. Key 39 owns both directions."""
+    path = tmp_path / 'bars.py'
+    bars = scene(path, f"""
+        from meltygui import gui, imgui
+
+        @gui(width=720., height=510.)
+        def bars(levels):
+            draw = imgui.get_window_draw_list()
+            pairs = levels.items()
+            for {iteration}:
+                {read}
+                top = 10. if key == 39 else 80.
+                edge = gain * 400.
+                draw.add_rect_filled(10., top, edge, top + 30., (.2, .4, .6))
+    """)['bars']
+    _ = Source(path).tree
+    levels = {39: .5, 40: .5}
+    host = Host(bars, levels=levels)
+    try:
+        inspect(host, 'bars', 25., 20.)
+        levels[39] = levels.pop(39)
+        host.cache.invalidate(levels)
+        host.frame()
+        x, y = choose(host, host.field('draw_float', 'add_rect_filled', 'edge'), 'gain')
+        for dx in (0, 38, 0):
+            host.frame((x + dx, y), True)
+            host.frame()
+            assert levels[40] == .5
+            if dx:
+                assert levels[39] > .5
+            else:
+                assert levels[39] == pytest.approx(.5)
+        host.frame(down=False)
+    finally:
+        host.close()
 
 
 def test_tuple_drag_accepts_its_own_replacement_only(tmp_path):
@@ -123,7 +287,7 @@ def test_tuple_drag_accepts_its_own_replacement_only(tmp_path):
         assert drag(0) == .5
         assert drag(26) > .5
         assert drag(0) == pytest.approx(.5)
-        twin = levels['pair'] = tuple(list(levels['pair']))
+        twin = levels['pair'] = (*levels['pair'],)
         cache.invalidate(levels)
         for dx in (38, 50, 0):
             assert drag(dx) == pytest.approx(.5)

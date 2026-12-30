@@ -59,10 +59,12 @@ Follow a dot in [Point Pair](../examples/point_pair.py) through these steps.
 1. [Dispatch](../meltygui/core/runtime/dispatch.py) identifies the written
    caller and the body that ran. Drawing, recording and derivatives follow
    the same verified forwarding steps, even after a style block exits.
-2. [Recording](../meltygui/model/origin_model.py) reads loop targets from
-   its instruction table. A direct dictionary iteration supplies the key.
-   For a sort, the stored tuple and its components lead back to the key.
-   These object references last one pass. Picking needs only the stores.
+2. [Recording](../meltygui/model/origin_model.py) follows the dictionary key
+   through the iterator and any unpacking. During the initial pick it reads
+   the loop header without calling the iterator again. During binding the
+   running iterator supplies the same information. For a sort, the stored
+   tuple and its components lead back to the key. These object references
+   last one pass.
 3. [Drawing](../meltygui/core/rendering/drawing.py) matches the operation,
    call path, emitting view and item. Each layer binds while its helper is
    live. Once all selected layers bind, stop recording arithmetic.

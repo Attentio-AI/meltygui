@@ -215,7 +215,7 @@ class Drawing:
         while frame is not None and frame.f_code is not Drawing._observe.__code__:
             code, offset = frame.f_code, frame.f_lasti
             if self.recording:
-                for loop in self.recording.iterations(code, offset):
+                for loop in self.recording.iterations(frame, offset):
                     loops.append((frame, loop))
             path.append((code, offset))
             outer, _, function = dispatch.forwarded(frame.f_back, code)

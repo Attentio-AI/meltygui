@@ -107,7 +107,7 @@ class Selection:
             if through is not None:
                 inputs = current._inputs(key)
                 label = self.label(inputs, through)
-                if label is None or through not in held._inputs(key).values():
+                if label is None or not any(item is through for item in held._inputs(key).values()):
                     raise ValueError('The selected input changed')
                 through = inputs[label]
             return current, through
