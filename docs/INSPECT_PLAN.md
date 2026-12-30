@@ -7,6 +7,10 @@ describe the intended behavior. [Source bindings](SOURCE_BINDINGS.md) describes 
 Inspect should choose a drawing and show the same editable calculation a developer
 can ask for directly. The window system can schedule those calls independently.
 
+Start sections 1 and 3 together with the [identity plan](INSPECT_IDENTITY.md).
+It traces the styled helper and the depth-sorted cloud through the current
+runtime, including a reorder before the popup first opens.
+
 ## Start with two equal gains
 
 In this proposal `record(mixer)` asks for the execution history before
@@ -102,18 +106,12 @@ exception or dismissal. Keep unobserved code free of recording work.
 
 ## 3. Keep the selection attached to the thing being edited
 
-[Drawing](../meltygui/core/rendering/drawing.py) picks geometry and then
-counts calls along a path. Reordering two bars in one loop switched an open
-popup from B to A. Use the occurrence to find the first hit. When the
-view or data supplies a stable key, follow that key on subsequent draws.
-Recompute its dependencies each time, including a newly chosen branch.
-A disappearing item must never transfer a drag to its neighbor. For
-indistinguishable unkeyed items, leave the ambiguity visible and require
-a fresh pick if the target becomes uncertain. The open question is how
-much identity we can recover for an anonymous drawing after a sort.
-
-Check a reorder, removal, reversal and two identical values. Repeat in a
-floating window and a nested inspector. Keep independent popup redraws.
+[Drawing](../meltygui/core/rendering/drawing.py) now follows a unique loop
+key across reorders. A drawing made from `sorted(points.values())` still
+loses its key between the loop that stores the point and the one that
+draws it. [Carry the producer's key to the hit](INSPECT_IDENTITY.md#2-carry-the-producers-key-to-the-hit)
+and recheck the selected item before applying an edit. Keep independent
+popup redraws.
 
 ### Minimum target size
 
