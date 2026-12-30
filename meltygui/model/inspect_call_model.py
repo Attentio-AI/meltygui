@@ -3,7 +3,7 @@ from functools import lru_cache
 from weakref import ref
 
 from meltygui.core.runtime import dispatch
-from meltygui.model.origin_model import _table, assigned
+from meltygui.model.origin_model import _table, local_access
 from meltygui.model.source_binding_model import _sites, _source_span, _unique
 from meltygui.model.source_file_model import opened
 from meltygui.model.tree_model import keys_of
@@ -18,12 +18,17 @@ def _calls(code):
         p = inst.positions
         start = p.lineno, p.col_offset
         # On 3.13 CALL_KW loads the tuple of keyword names at the callee's source position.
-        if inst.opname.startswith('LOAD_') and inst.opname != 'LOAD_CONST':
-            names[start] = inst.argval[0] if inst.opname == 'LOAD_FAST_LOAD_FAST' else inst.argval
+        _, reads = local_access(inst)
+        if reads:
+            names[start] = reads[0]
+        elif inst.opname.startswith('LOAD_') and inst.opname != 'LOAD_CONST':
+            names[start] = inst.argval
         if inst.opname not in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX') or end not in table:
             continue
-        written = assigned(table[end])
-        target = written[0] if written else None
+        following = table[end][1]
+        written, _ = local_access(following)
+        # A store at a branch join can receive the result of either arm.
+        target = written[0] if written and not following.is_jump_target else None
         calls[inst.offset] = inst, end, start, names.get(start), target
     return calls
 

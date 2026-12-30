@@ -1,16 +1,16 @@
 """Record the instructions a selected drawing runs. Each value keeps where it came from.
 
 Recording starts with the code objects passed to `arm` and can follow helpers
-as they run. `stop` releases the recording. For a new opcode, add a handler
-in `_OPS` or describe its pops and pushes in `_EFFECTS` to retain possible
-inputs. An unlisted opcode currently clears the tracked operand stack and
-can lose dependencies.
+as they run. `stop` releases the recording. Put origin rules in `_OPS`.
+For ordinary stack effects see tools/inspection/instructions.py. An
+unrecognized operation discards the uncertain stack.
 """
 import math
+import operator
 import sys
 from _collections import _tuplegetter
 from copy import copy
-from dis import Bytecode, opmap
+from dis import Bytecode, opmap, stack_effect
 from functools import lru_cache
 from inspect import getattr_static
 from operator import itemgetter
@@ -39,9 +39,15 @@ from meltygui.model.source_binding_model import (
     _Located,
 )
 
+if sys.version_info[:2] == (3, 13):
+    from meltygui.model._stack13 import EFFECTS, STORES
+elif sys.version_info[:2] == (3, 12):
+    from meltygui.model._stack12 import EFFECTS, STORES
+else:
+    EFFECTS, STORES = {}, {}
 MISSING = object()
 _NUMBER = (int, float)
-_SYMBOLS = ('+', '-', '*', '/', '**')
+_BINARY = {'+': operator.add, '-': operator.sub, '*': operator.mul, '/': operator.truediv, '**': operator.pow}
 # Pure C functions the calculation can follow: name -> slope at a value.
 MATH = {
     math.cos: lambda v: -math.sin(v), math.sin: math.cos, math.sqrt: lambda v: .5 / math.sqrt(v),
@@ -343,9 +349,28 @@ def _load_fast(self, t, inst):
     t.stack.append(self.load(t, inst.argval))
 
 
-def _load_pair(self, t, inst):
-    for name in inst.argval:
-        t.stack.append(self.load(t, name))
+def local_access(inst):
+    """Names written and then read at one physical instruction offset."""
+    if inst.opname in STORES:
+        split = STORES[inst.opname]
+        return inst.argval[:split], inst.argval[split:]
+    if inst.opname in ('LOAD_FAST', 'LOAD_FAST_CHECK', 'LOAD_DEREF', 'LOAD_NAME'):
+        return (), (inst.argval,)
+    if inst.opname in ('STORE_FAST', 'STORE_DEREF', 'STORE_NAME'):
+        return (inst.argval,), ()
+    return (), ()
+
+
+def _pair(self, t, inst):
+    writes, reads = local_access(inst)
+    for name in writes:
+        self.store(t, name, t.pop(), inst)
+    for name in reads:
+        if writes:
+            # The stored local and any unpacked dictionary row settle at the next event.
+            t.pending.append(('load', name))
+        else:
+            t.stack.append(self.load(t, name))
 
 
 def _load_clear(self, t, inst):
@@ -356,17 +381,6 @@ def _load_clear(self, t, inst):
 
 def _store_fast(self, t, inst):
     self.store(t, inst.argval, t.pop(), inst)
-
-
-def _store_pair(self, t, inst):
-    for name in inst.argval:
-        self.store(t, name, t.pop(), inst)
-
-
-def _store_load(self, t, inst):
-    self.store(t, inst.argval[0], t.pop(), inst)
-    # The fused load sees the new locals, including any just-unpacked dictionary row.
-    t.pending.append(('load', inst.argval[1]))
 
 
 def _delete_fast(self, t, inst):
@@ -503,13 +517,11 @@ def _binary_op(self, t, inst):
 
 
 def _binary(symbol, a, b, labels):
-    if (a is None or b is None or symbol not in _SYMBOLS
+    if (a is None or b is None or symbol not in _BINARY
             or type(a.value) not in _NUMBER or type(b.value) not in _NUMBER):
         return _Partial((a, b))
     try:
-        x, y = a.value, b.value
-        value = x + y if symbol == '+' else x - y if symbol == '-' else x * y if symbol == '*' \
-            else x / y if symbol == '/' else x ** y
+        value = _BINARY[symbol](a.value, b.value)
     except (ArithmeticError, ValueError):
         return None
     if type(value) not in _NUMBER:
@@ -621,10 +633,13 @@ def _indexed(self, base, index, default=MISSING):
 
 
 def _subscript_slot(owner, key):
-    if key.opname == 'LOAD_FAST_LOAD_FAST':
-        return key.argval
-    if owner.opname in ('LOAD_FAST', 'LOAD_DEREF') and key.opname in ('LOAD_FAST', 'LOAD_DEREF'):
-        return owner.argval, key.argval
+    _, keys = local_access(key)
+    if len(keys) == 2:
+        return keys
+    if keys and key.opname not in STORES:
+        _, owners = local_access(owner)
+        if owners:
+            return owners[-1], keys[0]
 
 
 @lru_cache(maxsize=256)
@@ -733,6 +748,14 @@ def _compare(self, t, inst):
     t.stack.append(_Partial((left, right)))
 
 
+def _convert(self, t, inst):
+    # Python did the conversion. Keep the condition or format input without calling it again.
+    value = t.pop()
+    if type(value) is _Partial or (inst.opname == 'TO_BOOL' and value is not None and type(value.value) is bool):
+        t.stack.append(value)
+    else:
+        t.stack.append(_Partial((value,)))
+
 def _formatted(self, t, inst):
     if inst.opname == 'FORMAT_WITH_SPEC' or (inst.opname == 'FORMAT_VALUE' and inst.arg & 4):
         t.pop()
@@ -773,10 +796,11 @@ def _condition(self, t, inst):
     depth = len(t.stack)
     # In "left or right", right replaces the copy of left still on the stack.
     following = t.table[inst.offset][2]
-    if depth and t.stack[-1] is condition and t.table[following][1].opname == 'POP_TOP':
+    parts = condition.operands if type(condition) is _Partial else (condition,)
+    if depth and t.table[following][1].opname == 'POP_TOP' and (
+            t.stack[-1] is condition or len(parts) == 1 and t.stack[-1] is parts[0]):
         depth -= 1
     t.guards.append(_Guard(inst.offset, _joins(t.version.base if t.version else t.code)[inst.offset], depth, condition))
-    parts = condition.operands if type(condition) is _Partial else (condition,)
     choices = tuple(p for p in parts if p is not None and type(p.value) in (bool, str))
     if choices:
         t.conditions[inst.offset] = choices
@@ -896,9 +920,9 @@ def _return_const(self, t, inst):
 
 _OPS = {
     'LOAD_CONST': _load_const, 'LOAD_FAST': _load_fast, 'LOAD_FAST_CHECK': _load_fast, 'LOAD_DEREF': _load_fast,
-    'LOAD_NAME': _load_fast, 'LOAD_FAST_LOAD_FAST': _load_pair, 'LOAD_FAST_AND_CLEAR': _load_clear,
+    'LOAD_NAME': _load_fast, 'LOAD_FAST_AND_CLEAR': _load_clear, **dict.fromkeys(STORES, _pair),
     'STORE_FAST': _store_fast, 'STORE_DEREF': _store_fast, 'STORE_NAME': _store_fast,
-    'STORE_FAST_STORE_FAST': _store_pair, 'STORE_FAST_LOAD_FAST': _store_load, 'DELETE_FAST': _delete_fast,
+    'DELETE_FAST': _delete_fast, 'TO_BOOL': _convert, 'CONVERT_VALUE': _convert,
     'LOAD_GLOBAL': _load_global, 'LOAD_ATTR': _load_attr, 'BINARY_OP': _binary_op, 'UNARY_NEGATIVE': _negative,
     'BUILD_TUPLE': _build_tuple, 'BUILD_MAP': _build_map, 'BUILD_CONST_KEY_MAP': _build_const_key_map,
     'BINARY_SUBSCR': _subscript, 'STORE_SUBSCR': _store_subscript, 'UNPACK_SEQUENCE': _unpack,
@@ -911,21 +935,15 @@ _OPS = {
     'UNARY_NOT': _formatted, 'FORMAT_VALUE': _formatted, 'FORMAT_SIMPLE': _formatted,
     'FORMAT_WITH_SPEC': _formatted, 'BUILD_STRING': _build_string,
 }
-# Exact (pops, pushes) of opcodes that carry no origin. A callable takes the argument.
-_EFFECTS = {
-    'RESUME': (0, 0), 'NOP': (0, 0), 'EXTENDED_ARG': (0, 0), 'MAKE_CELL': (0, 0), 'COPY_FREE_VARS': (0, 0),
-    'JUMP_FORWARD': (0, 0), 'JUMP_BACKWARD': (0, 0), 'JUMP_BACKWARD_NO_INTERRUPT': (0, 0),
-    'PUSH_NULL': (0, 1), 'POP_TOP': (1, 0), 'END_FOR': (2, 0), 'GET_LEN': (0, 1),
-    'UNARY_INVERT': (1, 1), 'TO_BOOL': (0, 0), 'BINARY_SLICE': (3, 1), 'STORE_SLICE': (4, 0), 'DELETE_SUBSCR': (2, 0),
-    'STORE_ATTR': (2, 0), 'DELETE_ATTR': (1, 0), 'STORE_GLOBAL': (1, 0), 'LIST_APPEND': (1, 0), 'SET_ADD': (1, 0),
-    'LIST_EXTEND': (1, 0), 'SET_UPDATE': (1, 0),
-    'LIST_TO_TUPLE': (1, 1), 'CALL_INTRINSIC_1': (1, 1), 'CALL_INTRINSIC_2': (2, 1), 'BEFORE_WITH': (1, 2),
-    'LOAD_BUILD_CLASS': (0, 1), 'CONVERT_VALUE': (0, 0),
-    'BUILD_LIST': lambda n: (n, 1), 'BUILD_SET': lambda n: (n, 1), 'BUILD_SLICE': lambda n: (n, 1),
-    'UNPACK_EX': lambda n: (1, (n & 0xff) + (n >> 8) + 1),
-    'MAKE_FUNCTION': (lambda flags: (1 + flags.bit_count(), 1)) if sys.version_info < (3, 13) else (1, 1),
-    'SET_FUNCTION_ATTRIBUTE': (2, 1),
-}
+
+
+def _effect(inst):
+    pair = EFFECTS.get(inst.opname)
+    if pair is None or None not in pair:
+        return pair
+    pops, pushes = pair
+    delta = stack_effect(inst.opcode, inst.arg)
+    return (pushes - delta, pushes) if pops is None else (pops, pops + delta)
 
 
 def _cache(self, t, inst):
@@ -953,11 +971,7 @@ def _table(code):
     rows = list(code_)
     table = {}
     for inst, following in zip(rows, [*rows[1:], None]):
-        handler = _OPS.get(inst.opname)
-        if handler is None:
-            handler = _EFFECTS.get(inst.opname)
-            if callable(handler):
-                handler = handler(inst.arg)
+        handler = _OPS.get(inst.opname) or _effect(inst)
         table[inst.offset] = handler, inst, following.offset if following else -1
     for i, inst in enumerate(rows):
         if inst.opname == 'COMPARE_OP' and _cache_guard(rows[i-3:i+5]):
@@ -989,26 +1003,16 @@ def _independent(steps, assigned):
     return True
 
 
-def assigned(step):
-    """Local names written by one instruction, including CPython's fused stores."""
-    op, inst, _ = step
-    if op is _store_fast:
-        return (inst.argval,)
-    if op is _store_pair:
-        return inst.argval
-    return inst.argval[:1] if op is _store_load else ()
-
-
 def _targets(steps):
     """Paths within one iterator result, including nested unpacking and fused local stores."""
     pending = [()]
     for index, step in enumerate(steps):
         op, inst, _ = step
-        if op is _unpack or inst.opname == 'UNPACK_EX':
-            size = inst.arg if op is _unpack else (inst.arg & 255) + (inst.arg >> 8) + 1
+        if op is _unpack or (inst.opname == 'UNPACK_EX' and op):
+            size = inst.arg if op is _unpack else op[1]
             parent = pending.pop()
             pending.extend((*parent, i) for i in reversed(range(size)))
-        elif names := assigned(step):
+        elif names := local_access(inst)[0]:
             for name in names:
                 yield pending.pop(), name, index + 1
                 if not pending:
@@ -1078,10 +1082,7 @@ def _header(rows, end):
                 blocks.append(rows[i+1:end])
                 end = None
             else:
-                if op is _load_fast:
-                    needed.add(inst.argval)
-                elif op is _load_pair:
-                    needed.update(inst.argval)
+                needed.update(local_access(inst)[1])
                 continue
         if not needed or op is _for_iter:
             break
@@ -1627,7 +1628,7 @@ class Recording:
         for op, inst, _ in header[:-1]:
             if op is _call:
                 trace.stack.append(_iterable(*_arguments(trace, inst)))
-            elif op in (_load_fast, _load_pair, _load_global, _load_attr, _load_const, _kw_names, _store_fast):
+            elif op in (_load_fast, _pair, _load_global, _load_attr, _load_const, _kw_names, _store_fast):
                 op(self, trace, inst)
             elif op is _subscript:
                 index, base = trace.pop(), trace.pop()

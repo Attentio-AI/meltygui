@@ -1,4 +1,5 @@
 """An ordinary function and its Inspect controls share the same editable calculation."""
+import sys
 from runpy import run_path
 
 import pytest
@@ -187,6 +188,35 @@ def test_two_paths_to_one_price(tmp_path):
     assert total(settings) == 10.
     fields.a = 6.
     assert total(settings) == 11.
+
+
+@pytest.fixture
+def levels():
+    # Live input from outside the inspected caller. An inline dictionary can own a source edit.
+    return {'left': 2., 'right': 2.}
+
+
+@pytest.mark.parametrize('record', [False, True])
+def test_edit_the_same_formula_from_a_scope_or_a_call(tmp_path, record, levels):
+    """Any expression grouping is fine. Both routes must edit only the chosen equal input."""
+    if record and not hasattr(sys, 'monitoring'):
+        pytest.skip('Recording requires Python 3.12 or newer')
+    path = tmp_path / 'two.py'
+    result = 'answer' if record else 'derivatives()'
+    total = scene(path, f"""
+        def total(levels):
+            gain = levels['right']
+            answer = min(40., max(1., gain * gain * 4. - 1.))
+            return {result}
+    """)['total']
+    _ = Source(path).tree
+    fields = derivatives(total, levels) if record else total(levels)
+    key = 'return' if record else 'answer'
+    assert fields[key] == 15.
+    for goal, gain in ((35., 3.), (15., 2.)):
+        fields.assign(key, goal, through='gain')
+        assert fields[key] == pytest.approx(goal)
+        assert levels == {'left': 2., 'right': pytest.approx(gain)}
 
 
 def test_current_scope_tuple_key(tmp_path):

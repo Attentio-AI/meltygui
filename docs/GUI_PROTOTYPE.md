@@ -106,7 +106,10 @@ cache update can retain namedtuple fields. A skipped assignment links
 new inputs only to the compared attribute. On CPython 3.12 independent
 loops can retain inputs per iteration. The same opcode handlers expand
 rows and recognize tuples by identity. Other loops record instructions.
-See [recorder comparisons](INSPECT_RECORDER_DESIGN.md) and [editor experiments](INSPECT_EDITOR.md).
+The [instruction audit](INSPECT_INSTRUCTIONS.md) describes how the recorder
+and late scope inspection share CPython's local instruction rules and
+arithmetic. See [recorder comparisons](INSPECT_RECORDER_DESIGN.md) and
+[editor experiments](INSPECT_EDITOR.md).
 
 [Native calls](../native/gui_prototype/src/lib.rs) supply entry arguments
 and their origins. [State bindings](../meltygui/model/inspect_state_model.py)

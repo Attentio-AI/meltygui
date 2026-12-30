@@ -47,29 +47,12 @@ choose the multiplier shared by both bars.
 
 ## 2. Give derivatives() one way to build its answer
 
-The [instruction plan](INSPECT_INSTRUCTIONS.md) starts this work by checking
-CPython's stack rules and sharing local reads and writes across the recorder,
-late scope inspection and call matching.
-
-Inspect and `derivatives(f, ...)` both reach `_recorded`. A late
-`derivatives()` without an active recording still uses `_scan` to
-recover what it can. Both paths use
-[Bindings](../meltygui/model/source_binding_model.py). Remaining work follows.
-- Use one set of instruction handlers to describe inputs and arithmetic.
-  An executed path supplies actual reads. A late request can supply only
-  facts still provable from the frame and code. Both should create the
-  same `Site`, `Arg` and `Calc` nodes for the same computation. Route
-  them through `_Origins` and one expression builder. Retain Source
-  checks for stale definitions and the native view's argument precedence.
-- Start with the existing recorder. Its operand stack carries information
-  that Python locals have lost, including earlier values of reassigned
-  names. [Earlier trials](INSPECT_PATH_DISCOVERY.md#common-comparison)
-  show which cases a smaller implementation would have to match.
-- Retire `_Calculation`, `_combine` and the second arithmetic and binding
-  logic in `_Scope` as those cases pass. Keep the [loop optimization](INSPECT_RECORDER_DESIGN.md)
-  only as a way to reduce recording work. Adding a supported operation
-  should require one definition for both entry points. Keep the same
-  conservative behavior on Python 3.11 or when monitoring is unavailable.
+The [instruction audit](INSPECT_INSTRUCTIONS.md) covers the shared local
+reads and writes and the generated stack rules. Inspect and
+`derivatives(f, ...)` reach `_recorded`. A late `derivatives()` still uses
+`_scan` to identify provable inputs. Both paths build `Calc` nodes and use
+`_expression` to turn them into editable [bindings](SOURCE_BINDINGS.md).
+This replaces the separate `_Calculation` and `_combine` implementation.
 
 **The timing constraint matters.** After an opaque branch has run, two
 identical numbers can hide different owners. A bare first call should give

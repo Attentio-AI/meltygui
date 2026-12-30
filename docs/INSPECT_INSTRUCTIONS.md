@@ -1,6 +1,6 @@
 # Generate the instruction rules shared by Inspect and derivatives()
 
-Implementation plan, 30 December 2026. [Decision](GUI_REQUIREMENTS.md#runtime) and
+Implementation and audit, 30 December 2026. [Decision](GUI_REQUIREMENTS.md#runtime) and
 [current behavior](GUI_PROTOTYPE.md#drawing-inspection).
 
 **Keep ordinary Python and the existing edits.** Get the mechanical facts
@@ -38,99 +38,84 @@ different skipped value and a counted helper. The real call runs once.
 In the bar view, reorder the dictionary after picking and reverse the drag
 before release. Check both keys and the next drawing.
 
-## 1. Find disagreements before changing execution
+## Generate the rules
 
-Start with a development tool in `tools/inspection/`. Give it pinned CPython
-source checkouts for 3.12 and 3.13. Use each release's existing generator
-to read instruction definitions. Start with the [3.12 metadata writer](https://github.com/python/cpython/blob/v3.12.3/Tools/cases_generator/generate_cases.py)
-and [3.13 analyzer](https://github.com/python/cpython/blob/v3.13.12/Tools/cases_generator/analyzer.py).
-Reuse the input and output descriptions before they collapse to a net
-stack change. Keep adapters for differences between releases in the tool.
+Run the [generator](../tools/inspection/instructions.py) with the matching
+Python minor version and an unpacked, trusted CPython release. It uses the
+[3.12 metadata writer](https://github.com/python/cpython/blob/v3.12.3/Tools/cases_generator/generate_cases.py)
+or [3.13 analyzer](https://github.com/python/cpython/blob/v3.13.12/Tools/cases_generator/analyzer.py).
+Only `Tools/cases_generator` and `Python/bytecodes.c` are needed.
+The tool checks the pinned instruction file before loading upstream tools.
 
-Compare those descriptions with the 48 opcode mappings and 36 stack effects in
-[the current recorder](../meltygui/model/origin_model.py). Report each
-difference alongside the affected instruction, Python version and a small
-example. Distinguish a missing rule from a deliberate treatment of a
-retained input. For instance, `GET_LEN` leaves the object and adds a result.
-Replacing both slots with unknown values would lose a known origin.
+```sh
+python3.12 tools/inspection/instructions.py /path/to/Python-3.12.3
+python3.13 tools/inspection/instructions.py /path/to/Python-3.13.12
+```
 
-Check the audit against two observations from a separate loop over
-`for key, gain in levels.items()` with two rows and a return after the loop.
+The default checks for drift. Pass `--write` to regenerate and review
+[_stack12.py](../meltygui/model/_stack12.py) or
+[_stack13.py](../meltygui/model/_stack13.py). Use `--audit` in a matching
+MeltyGUI environment to list instructions without a rule. A normal wheel
+contains both tables. Generation never runs when installing or drawing.
 
-- `dis.stack_effect` reports −2 for `END_FOR` on 3.12.3 and −1 on 3.13.12.
-  Melty currently lists two pops for both. A monitored two-row dictionary
-  loop skipped `END_FOR` on both interpreters. Report the disagreement
-  separately from any demonstrated wrong edit.
-- The same loop on 3.13.12 emitted one `STORE_FAST_STORE_FAST` per row.
-  On 3.12.3 it used separate stores. Both must yield the same key and gain.
+For a new release update `RELEASES` and inspect the differences.
+Add an operation to `OPAQUE` only when an unknown result and its possible
+inputs are enough. Otherwise implement the meaning of the read or write
+in [the recorder](../meltygui/model/origin_model.py). If neither applies,
+clear the uncertain operand stack. Independent locals remain available.
 
-The first deliverable is a difference report with execution traces on
-both stock interpreters. Leave the running recorder unchanged. If the
-generator needs its own C parser or a second hand-maintained opcode table,
-narrow it to the facts the upstream tools already expose.
+## What the comparison found
 
-## 2. Replace one repeated decision end to end
+The original recorder listed 48 handler mappings and 36 stack effects
+across versions. The counts below cover the ordinary physical opcodes in
+each interpreter's `dis.opmap`, excluding instrumented and pseudo opcodes.
+Unclassified entries include reserved slots and operations such as
+generator suspension. These counts describe instructions only.
 
-Start with local loads and stores, including the three fused pairs on 3.13.
-Keep `dis` for instruction boundaries, decoded arguments and source positions.
-Expose the local reads and writes of each instruction in order. For example,
-`STORE_FAST_LOAD_FAST (gain, scale)` stores `gain` then reads `scale`.
-Use one explicit rule for operand order where the upstream description is
-insufficient. Stack counts alone cannot identify which local was read.
+| CPython | Origin handlers | Generated stack effects | Unclassified |
+| --- | ---: | ---: | ---: |
+| 3.12.3 | 42 | 32 | 37 |
+| 3.13.12 | 48 | 33 | 38 |
 
-Keep the real offset, the next physical offset and the source span on the
-group. A fused store followed by a load can read the just-written local.
-Settle the write using the observed frame before resolving that load.
-Never invent a monitoring event between the two operations.
+- A two-row `for key, gain in levels.items()` loop followed by a return
+  skipped `END_FOR` on both interpreters. The instruction itself pops two
+  items on 3.12 and one on 3.13. The old table specified two for both.
+  The discrepancy alone demonstrates no wrong edit in that loop.
+- `TO_BOOL` and `CONVERT_VALUE` on 3.13 consume and replace a value. The
+  old table treated them as no-ops. The recorder keeps the inputs behind
+  conditions and formatted strings without repeating the conversion.
+- A shared input/output prefix stays in place. For example, `GET_LEN`
+  keeps the object and pushes a new result. For a variable count such as
+  `UNPACK_EX`, the generated table gives the fixed side. At decode time
+  [dis.stack_effect](https://docs.python.org/3.13/library/dis.html#dis.stack_effect)
+  determines the other side from the actual argument.
 
-| Consumer | Replace |
-| --- | --- |
-| [Recording](../meltygui/model/origin_model.py) | Separate pair handlers and repeated tests in `assigned`, `_header` and `_subscript_slot` |
-| [Late scope inspection](../meltygui/model/derivatives_model.py) | Fused-op branches in `_scan` |
-| [Call matching](../meltygui/model/inspect_call_model.py) | Special casing the first name of a fused load in `_calls` |
+## One instruction, one offset
 
-Preserve [literal positions](../meltygui/model/inspect_literal_model.py) and
-test a moved call after a Source edit. Remove each old interpretation as its
-consumer moves. Verify that changing a local instruction rule now takes one edit.
+CPython 3.13 combined the two stores in that loop. Its analyzer identifies
+fused instructions. The generator checks their operand order and records
+how many operands are stores. `local_access` splits the names supplied by
+`dis` into writes and reads. A store followed by a load must see the new
+local. The recorder settles the load at the next event after binding the
+unpacked row. Both operations keep the real offset and source positions.
 
-## 3. Generate only the stack mechanics we can prove
+The recorder, [late scope inspection](../meltygui/model/derivatives_model.py)
+and [call matching](../meltygui/model/inspect_call_model.py) use this same
+split. The live frame still supplies the key yielded after `next(rows)`.
+The [bindings](SOURCE_BINDINGS.md#from-an-edit-to-its-owner) check that
+the selected path still reaches the intended owner before writing.
 
-Replace the applicable entries in `_EFFECTS` with small, deterministic
-Python tables keyed by CPython minor version and instruction name.
-Keep retained slots distinct from consumed inputs and fresh results.
-Cover fixed effects first, then argument-dependent sizes such as tuple
-construction and unpacking. Check both counts against upstream metadata
-and their difference against the running interpreter's [dis.stack_effect](https://docs.python.org/3.13/library/dis.html#dis.stack_effect).
+## One calculation, different evidence
 
-Keep `sys.monitoring` and the existing `_table` as the execution path.
-Use the observed successor for jumps and loop exhaustion. Account for
-exceptions separately. Preserve specific handling for calls, aliases,
-copies, mutation and branch dependencies. Unknown provenance must never
-authorize a write. Keep independently known inputs visible and editable.
-A new unclassified instruction should appear in the regeneration report.
+Inspect and `derivatives(f, ...)` record the executed path. A late
+`derivatives()` request can only recover provable inputs. Both describe
+arithmetic as `Calc` nodes. The shared expression builder handles operators,
+powers and limits. Late inspection verifies the source, checks for shadowed
+builtins and compares against the value in the frame. Recording supplies
+the observed operands and their labels. Neither path replays the function.
+Python 3.11 retains late scope inspection without instruction monitoring.
 
-Generate during development, record the upstream revision, and include the
-reviewed tables in the normal wheel. Regeneration from the same inputs must
-produce the same files. No CPython source download, code generation or
-new interpreter hook at install or startup.
-
-## 4. Share the calculation while preserving the evidence
-
-Follow [the existing calculation plan](INSPECT_PLAN.md#2-give-derivatives-one-way-to-build-its-answer)
-one operation family at a time. Start with multiplication through a named
-input. Use the same expression builder for a live recording and a late
-`derivatives()` request when both have enough evidence. Remove the
-corresponding duplicate arithmetic in `_scan` and `_combine` as it moves.
-Keep the late path conservative when an earlier branch or overwrite has
-erased the evidence. Never rerun user code to find it.
-
-CPython's descriptions cannot tell us which dictionary entry survived
-`next()`, which point was picked after sorting, or whether a replaced
-parent still owns an edit. Preserve the actual reads, selected item and
-[write validation](SOURCE_BINDINGS.md#from-an-edit-to-its-owner). Leave
-the solver, persistence policy, public calls and popup scheduling intact.
-
-## When to adopt each change
+## How to verify changes
 
 - Compare the old and proposed builds on independent copies of the same
   inputs. Use the intended owner, actual return and next drawing as the

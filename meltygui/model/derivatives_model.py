@@ -2,7 +2,6 @@
 import dis
 import operator
 import sys
-from collections.abc import Callable
 from functools import lru_cache
 from io import StringIO
 from itertools import takewhile
@@ -31,9 +30,11 @@ from meltygui.model.origin_model import (
     Recording,
     Site,
     _attribute,
+    _BINARY,
     _Opaque,
     _Partial,
     _same,
+    local_access,
     recorded,
 )
 from meltygui.model.source_binding_model import (
@@ -163,49 +164,10 @@ class _Argument(NamedTuple):
     key: str | int
 
 
-class _Calculation(NamedTuple):
-    run: Callable
-    inputs: dict
-    syntax: tuple
-    limits: frozenset
-
-    def __call__(self, **values):
-        return self.run(values)
-
-
-_BINARY = {'+': operator.add, '-': operator.sub, '*': operator.mul, '/': operator.truediv, '**': operator.pow}
-
-
-def _combine(symbol, *operands):
-    """One Expression per assignment. Repeated reads like gain * gain share a named input."""
-    if any(not isinstance(o, (str, _Item, _Literal, _Calculation)) for o in operands):
-        return None
-    inputs = {}
-    syntax = (symbol, *(o.syntax if isinstance(o, _Calculation) else o for o in operands))
-
-    def read(term):
-        if isinstance(term, _Calculation):
-            inputs.update(term.inputs)
-            return term.run
-        if isinstance(term, _Item):
-            key = term.label
-        else:
-            key = term if isinstance(term, str) else f'@{term.start[0]}:{term.start[1]}'
-        inputs[key] = term
-        return operator.itemgetter(key)
-
-    limits = frozenset().union(*(o.limits for o in operands if isinstance(o, _Calculation)))
-    if symbol in ('min', 'max'):
-        parts = [read(o) for o in operands]
-        choose = min if symbol == 'min' else max
-        return _Calculation(lambda values: _extreme(choose, *(part(values) for part in parts)),
-                            inputs, syntax, limits | {symbol})
-    left = read(operands[0])
-    if len(operands) == 1:
-        return _Calculation(lambda values: -left(values), inputs, syntax, limits)
-    right = read(operands[1])
-    function = _BINARY[symbol]
-    return _Calculation(lambda values: function(left(values), right(values)), inputs, syntax, limits)
+def _planned(symbol, *operands):
+    """Late inspection knows the syntax. Only a recording knows the intermediate values."""
+    if all(isinstance(o, (str, _Item, _Literal, Calc)) for o in operands):
+        return Calc(symbol, operands, (None,) * len(operands), MISSING)
 
 
 def _mapping(stack, count, constant):
@@ -271,18 +233,15 @@ def _scan(code, here, instructions, version=None):
             stack.clear()
             keywords = ()
         call = None
-        if op in ('LOAD_FAST', 'LOAD_FAST_CHECK', 'LOAD_DEREF', 'LOAD_GLOBAL', 'LOAD_NAME'):
+        written, read = local_access(inst)
+        if written or read:
+            for name in written:
+                store(name)
+            stack.extend(read)
+        elif op == 'LOAD_GLOBAL':
             stack.append(arg)
         elif op == 'LOAD_ATTR' and stack and type(stack[-1]) is str:
             stack[-1] = f'{stack[-1]}.{arg}' if inst.offset > last_change else None
-        elif op == 'LOAD_FAST_LOAD_FAST':
-            stack.extend(arg)
-        elif op == 'STORE_FAST_LOAD_FAST':
-            store(arg[0])
-            stack.append(arg[1])
-        elif op == 'STORE_FAST_STORE_FAST':
-            store(arg[0])
-            store(arg[1])
         elif op == 'LOAD_CONST':
             if version:
                 arg = code.co_consts[version.slots.get(inst.offset, inst.arg)]
@@ -293,8 +252,6 @@ def _scan(code, here, instructions, version=None):
                 stack.append(_Keys(arg, (p.lineno, p.col_offset), inst.offset))
             else:
                 stack.append(None)
-        elif op in ('STORE_FAST', 'STORE_DEREF', 'STORE_NAME'):
-            store(arg)
         elif op == 'BUILD_TUPLE':
             if len(stack) >= arg:
                 start = len(stack) - arg
@@ -322,12 +279,9 @@ def _scan(code, here, instructions, version=None):
         elif op == 'BINARY_OP' and len(stack) >= 2:
             b, a = stack.pop(), stack.pop()
             symbol = inst.argrepr
-            if symbol in _BINARY:
-                stack.append(_combine(symbol, a, b))
-            else:
-                stack.append(None)
+            stack.append(_planned(symbol, a, b) if symbol in _BINARY else None)
         elif op == 'UNARY_NEGATIVE' and stack:
-            stack.append(_combine('-', stack.pop()))
+            stack.append(_planned('neg', stack.pop()))
         elif op == 'KW_NAMES':
             keywords = code.co_consts[inst.arg]
         elif op in ('CALL', 'CALL_KW'):
@@ -342,7 +296,7 @@ def _scan(code, here, instructions, version=None):
             else:
                 stack.clear()
             if call and call[0] in ('min', 'max') and not keywords and arg >= 2:
-                stack.append(_combine(call[0], *call[1]))
+                stack.append(_planned(call[0], *call[1]))
             else:
                 stack.append(None)  # Never replay a call to discover its result.
             keywords = ()
@@ -395,7 +349,8 @@ def _operands(syntax, text):
             value = _literal_text(text[low:high])
             spans[term] = (low, high, value)
             return True
-        if term[0] in ('min', 'max') and parts[0].string == term[0]:
+        symbol = '-' if term.symbol == 'neg' else term.symbol
+        if symbol in ('min', 'max') and parts[0].string == symbol:
             if len(parts) < 4 or parts[1].string != '(' or parts[-1].string != ')':
                 return False
             args, depth, start = [], 0, 2
@@ -406,7 +361,7 @@ def _operands(syntax, text):
                 depth += int(token.string in ('(', '[')) - int(token.string in (')', ']'))
             if start < len(parts) - 1:
                 args.append(parts[start:-1])
-            return len(args) == len(term) - 1 and all(match(arg, tokens) for arg, tokens in zip(term[1:], args))
+            return len(args) == len(term.operands) and all(match(a, b) for a, b in zip(term.operands, args))
         # Look for the outermost operation, respecting parentheses, signs
         # and right-associative powers. Never evaluate text from the file.
         depth, split, rank, unary = 0, None, 10, True
@@ -423,8 +378,8 @@ def _operands(syntax, text):
             unary = word in ('(', '[', '+', '-', '*', '/', '**')
         if split is None:
             return parts[0].string == '(' and parts[-1].string == ')' and match(term, parts[1:-1])
-        return (parts[split].string == term[0] and len(term) == (3 if split else 2)
-                and (not split or match(term[1], parts[:split])) and match(term[-1], parts[split+1:]))
+        return (parts[split].string == symbol and len(term.operands) == (2 if split else 1)
+                and (not split or match(term.operands[0], parts[:split])) and match(term.operands[-1], parts[split+1:]))
 
     if not match(syntax, tokens):
         raise ValueError('The calculation changed')
@@ -617,8 +572,7 @@ class _Scope:
 
     @staticmethod
     def match(term, offset, text):
-        syntax = term.syntax if isinstance(term, _Calculation) else term
-        return offset, _operands(syntax, text)
+        return offset, _operands(term, text)
 
     def literal(self, term, path=None, location=None):
         doc, _ = self.source()
@@ -891,7 +845,7 @@ class _Scope:
         """Match the running calculation to its original operands. The editor sees the live ones."""
         if _packed(term):
             return self.pack(term, owner, written=written)
-        if not isinstance(term, (str, _Item, _Literal, _Calculation)):
+        if not isinstance(term, (str, _Item, _Literal, Calc)):
             return None, None
         if written is not None:
             location = self.match(term, *written)
@@ -915,23 +869,23 @@ class _Scope:
             return field, value
         if isinstance(term, _Literal):
             return self.literal(term, location=location), term.value
-        if isinstance(term, _Calculation):
-            for name in term.limits:
-                fn = self.locals.get(name, self.frame.f_globals.get(name, self.frame.f_builtins.get(name)))
-                if fn is not (min if name == 'min' else max):
-                    return None, None
-            inputs, values = {}, {}
-            for key, item in term.inputs.items():
-                if isinstance(item, _Literal):
-                    inputs[key], values[key] = self.literal(item, location=location), item.value
-                else:
-                    inputs[key], values[key] = self.bind(item)
-                if inputs[key] is None and type(values[key]) in (int, float) and self.stores.get(key) is _MEASURED:
-                    inputs[key] = _Observed(values[key])
-                if inputs[key] is None or type(values[key]) not in (int, float):
-                    return None, None
-            return Expression(term, **inputs), term.run(values)
-        return None, None
+
+        def read(item, label):
+            if isinstance(item, _Literal):
+                key = f'@{item.start[0]}:{item.start[1]}'
+                field, value = self.literal(item, location=location), item.value
+            else:
+                key = item.label if isinstance(item, _Item) else item
+                field, value = self.bind(item)
+            if type(value) not in (int, float):
+                raise ValueError('Expected a scalar operand')
+            if field is None and self.stores.get(key) is _MEASURED:
+                field = _Observed(value)
+            if field is None:
+                raise ValueError('Unknown operand')
+            return key, field, value
+
+        return _expression(term, read, self)
 
 
 def _caller(frame, code, views=None):
@@ -967,6 +921,57 @@ def _callers(frame, code, sites=None):
 
 
 _SLOPES = {function.__name__: (function, slope) for function, slope in MATH.items()}
+
+
+def _expression(root, read, scope=None):
+    """Inline unnamed arithmetic and keep named inputs as separate editable fields."""
+    inputs = {}
+    originals = {} if scope is not None else None
+
+    def operand(node, label):
+        name, field, value = read(node, label)
+        key = name
+        if originals is not None:
+            originals[key] = value
+        else:
+            index = 1
+            while key in inputs and inputs[key] is not field:
+                key = f'{name}#{index}'
+                index += 1
+        inputs[key] = field
+        return operator.itemgetter(key)
+
+    run = _formula(root, operand, scope)
+    field = Expression(lambda **values: run(values), **inputs)
+    return field, run(originals) if originals is not None else root.value
+
+
+def _formula(node, operand, scope):
+    symbol = node.symbol
+    parts = [_formula(part, operand, scope) if type(part) is Calc and part.name is None else operand(part, label)
+             for part, label in zip(node.operands, node.labels)]
+    if symbol in ('min', 'max'):
+        choose = min if symbol == 'min' else max
+        if scope is not None:
+            frame = scope.frame
+            fn = scope.locals.get(symbol, frame.f_globals.get(symbol, frame.f_builtins.get(symbol)))
+            if fn is not choose:
+                raise ValueError('Shadowed builtin')
+        return lambda values: _extreme(choose, *(part(values) for part in parts))
+    if symbol in _BINARY:
+        function, (a, b) = _BINARY[symbol], parts
+        return lambda values: function(a(values), b(values))
+    a, = parts
+    if symbol == 'neg':
+        return lambda values: -a(values)
+    function, slope = _SLOPES[symbol]
+
+    def unary(values):
+        x = a(values)
+        if isinstance(x, _Dual):
+            return x._combine(0, function(x.value), slope(x.value), 0)
+        return function(x)
+    return unary
 
 
 class _Origins:
@@ -1314,40 +1319,11 @@ class _Origins:
         return '@'
 
     def expression(self, origin):
-        inputs = {}
-
-        def build(node, label, top=False):
-            if type(node) is Calc and (top or node.name is None):
-                symbol = node.symbol
-                parts = [build(*pair) for pair in zip(node.operands, node.labels)]
-                if symbol in ('min', 'max'):
-                    choose = min if symbol == 'min' else max
-                    return lambda values: _extreme(choose, *(part(values) for part in parts))
-                if symbol in _BINARY:
-                    function, (a, b) = _BINARY[symbol], parts
-                    return lambda values: function(a(values), b(values))
-                a, = parts
-                if symbol == 'neg':
-                    return lambda values: -a(values)
-                function, slope = _SLOPES[symbol]
-
-                def unary(values):
-                    x = a(values)
-                    if isinstance(x, _Dual):
-                        return x._combine(0, function(x.value), slope(x.value), 0)
-                    return function(x)
-                return unary
+        def read(node, label):
             field = self.operand(node, label)
-            key = name = label or self.label(node)
-            index = 1
-            while key in inputs and inputs[key] is not field:
-                key = f'{name}#{index}'
-                index += 1
-            inputs[key] = field
-            return operator.itemgetter(key)
+            return label or self.label(node), field, node.value
 
-        run = build(origin, None, True)
-        return Expression(lambda **values: run(values), **inputs) if inputs else None
+        return _expression(origin, read)[0]
 
 
 def _recorded(trace, returned=MISSING):
