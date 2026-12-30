@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from importlib.util import resolve_name
 from inspect import getattr_static
+from operator import getitem
 from types import CodeType, MemberDescriptorType, ModuleType
 from weakref import WeakSet, WeakValueDictionary
 
@@ -527,10 +528,39 @@ def _replace(value, indices, new):
     return FROZEN_SEQUENCE.edit(value, key, _replace(value[key], indices[1:], new))
 
 
+class Identity:
+    __slots__ = ('value',)
+
+    def __init__(self, value):
+        self.value = value
+
+    def __hash__(self):
+        return id(self.value)
+
+    def __eq__(self, other):
+        return type(other) is Identity and self.value is other.value
+
+
 class _ItemRef:
     """A value owned by a live dictionary, including normal @save state."""
     definition = None
     kind = 'runtime'
+    route = ()
+
+    def check(self):
+        """Reject a detached container even when its leaf is still shared."""
+        for obj, key, expected in self.route:
+            if type(obj) in (dict, list, tuple, LiveDict):
+                try:
+                    current = obj[key]
+                except (LookupError, TypeError) as exc:
+                    raise ValueError('The selected path disappeared') from exc
+            else:
+                current = getattr_static(obj, key, None)
+                if type(current) is MemberDescriptorType:
+                    current = current.__get__(obj)
+            if current is not expected:
+                raise ValueError('The selected owner changed')
 
     @property
     def address(self):
@@ -542,22 +572,15 @@ class _ItemRef:
             self.locate()
         return not isinstance(self.definition, File)
 
-    def __init__(self, root, keys, owner):
+    def __init__(self, root, keys, owner, route=()):
         self.root, self.keys, self.owner = root, keys, owner
+        self.route = route
         self.original = owner[keys[-1]]
 
     @property
     def value(self):
-        owner = self.root
-        for key in self.keys[:-1]:
-            if type(owner) in (dict, LiveDict):
-                owner = owner.get(key)
-            elif type(owner) is list and type(key) is int and 0 <= key < len(owner):
-                owner = owner[key]
-            else:
-                raise ValueError('The collection changed')
-        if owner is not self.owner:
-            raise ValueError('The dictionary changed')
+        self.check()
+        owner = self.owner
         value = owner[self.keys[-1]] if type(owner) is list else owner.get(self.keys[-1])
         if type(self.original) is tuple:
             if value is not self.original:
@@ -666,8 +689,13 @@ class _AttributeRef(_ItemRef):
 
     @property
     def value(self):
+        self.check()
         value = getattr_static(self.owner, self.keys[0])
-        return value.__get__(self.owner) if type(value) is MemberDescriptorType else value
+        if type(value) is MemberDescriptorType:
+            value = value.__get__(self.owner)
+        if type(self.original) is tuple and value is not self.original:
+            raise ValueError('The attribute tuple changed')
+        return value
 
     def put(self, value):
         setattr(self.owner, self.keys[0], value)
@@ -791,16 +819,22 @@ def _owner(field):
     return 'observation'
 
 
-def _slot(field):
+def _slot(field, *, strict=False):
     """Where an edit lands across recordings. Aliases share a slot, tuple components do not."""
     if isinstance(field, _Member):
-        return _slot(field.entry), field.indices
+        return _slot(field.entry, strict=strict), field.indices
     if isinstance(field, _ItemRef):
-        return field.address
+        address = type(field), field.address
+        if strict and field.route:
+            # A list position may move while every enclosing object stays the same.
+            address += tuple((id(obj), id(value)) for obj, _, value in field.route)
+        if strict and field.kind != 'source' and type(field.original) is tuple:
+            return address, Identity(field.original)
+        return address
     if isinstance(field, _Tuple):
-        return tuple(map(_slot, field.parts))
+        return tuple(_slot(part, strict=strict) for part in field.parts)
     if isinstance(field, Expression):
-        return tuple(map(_slot, field._order))
+        return tuple(_slot(part, strict=strict) for part in field._order)
     return field
 
 
@@ -853,7 +887,8 @@ class _Dependencies:
 
 class Bindings(Mapping):
     """A fixed set of keys. Attribute and item assignment share the same write path."""
-    __slots__ = ('_actions', '_dependencies', '_fields', '_host', '_optimizer', '_revisions', '_stack', '_types')
+    __slots__ = ('_actions', '_dependencies', '_fields', '_host', '_optimizer', '_revisions',
+                 '_route', '_stack', '_types')
 
     def __init__(self, fields, *, optimizer=Deepest):
         if not all(isinstance(v, (_Literal, _ItemRef, _Member, _Tuple, Expression, _Observed)) for v in fields.values()):
@@ -861,6 +896,7 @@ class Bindings(Mapping):
         object.__setattr__(self, '_fields', fields.copy())
         object.__setattr__(self, '_optimizer', optimizer)
         object.__setattr__(self, '_stack', None)
+        object.__setattr__(self, '_route', None)
         object.__setattr__(self, '_revisions', {})
         object.__setattr__(self, '_actions', {})
         object.__setattr__(self, '_dependencies', None)
@@ -873,19 +909,38 @@ class Bindings(Mapping):
     def __len__(self):
         return len(self._fields)
 
+    def _destination(self, key):
+        return _slot(self._fields[key], strict=True)
+
+    def _project(self, parent, step, key):
+        # The same group can also appear inside a loop or a second layer.
+        if self._route is None and parent._route is not None and self._dependencies is parent._dependencies:
+            object.__setattr__(self, '_route', (*parent._route, (step, key)))
+        return self
+
     @property
     def _selection(self):
         return self._dependencies and self._dependencies.selection
 
     def __getitem__(self, key):
+        field = self._fields[key]
+        selection = self._selection
+        if not selection:
+            return field.value
         try:
-            return self._fields[key].value
-        except ValueError:
-            selection = self._selection
-            if selection and not selection.live(self):
-                current, _ = selection.resolve(self, key, None)
+            value = field.value
+        except (LookupError, ValueError, AttributeError):
+            if not selection.live(self):
+                current, _ = selection.resolve(self, key, None, reading=True)
                 return current[key]
+            # During input the preceding presentation can outlive a moved owner.
+            # Keep the row under the pointer. Writes always recheck the live path.
+            if field in selection.values:
+                return selection.values[field]
             raise
+        if selection.live(self):
+            selection.values[field] = value
+        return value._project(self, getitem, key) if isinstance(value, Bindings) else value
 
     def metadata(self, key, *path, result=None) -> Metadata:
         """Describe a field relative to the picked drawing or a named calculation."""
@@ -907,7 +962,7 @@ class Bindings(Mapping):
     def _editable(self, key, indices=()):
         field = self._fields[key]
         selection = self._selection
-        if selection and not selection.allows(self, key, field):
+        if selection and not selection.allows(self, key):
             return False
         for index in indices:
             if not isinstance(field, _Tuple):
@@ -924,20 +979,31 @@ class Bindings(Mapping):
                 return False
         return bool(inputs)
 
-    def _local(self, key):
-        selection = self._selection
-        current = selection.resolve(self, key, None)[0] if selection else self
-        return current._actions[key]
-
     def __delitem__(self, key):
-        self._local(key).reset()
+        self._local(key)
+
+    def _local(self, key, *override):
+        selection = self._selection
+        if selection:
+            current, _ = selection.resolve(self, key, None)
+            if current is not self:
+                if _slot(current._actions[key]) != _slot(self._actions[key]):
+                    raise ValueError('The local owner changed')
+                return current._local(key, *override)
+            if selection.defer(self._local, key, *override):
+                return
+        slot = self._actions[key]
+        if override:
+            slot.write(*override)
+        else:
+            slot.reset()
 
     def __setitem__(self, key, target):
         self._assign(key, target)
 
     def _inputs(self, key):
         field = self._fields[key]
-        if not isinstance(field, Expression) or len(field._order) < 2:
+        if not isinstance(field, Expression):
             return {}
         return self._choices(field, self._fields)
 
@@ -953,12 +1019,18 @@ class Bindings(Mapping):
                         names.setdefault(inner, label)
         return {names[item]: item for item in field._order if item in names}
 
+    def assign(self, key, target, *, through):
+        """Fit a result using only the named input, as in the collection's input selector."""
+        self._assign(key, target, self._inputs(key)[through])
+
     def _assign(self, key, target, through=None):
         selection = self._selection
         if selection:
             current, via = selection.resolve(self, key, through)
             if current is not self:
                 return current._assign(key, target, via)
+            if selection.defer(self._assign, key, target, through):
+                return
         if self._host is not None:
             self._host.check()
         if not self._editable(key):
@@ -990,6 +1062,8 @@ class Bindings(Mapping):
                 _write({through: values[through]})
         else:
             _write(field.solve(_number(target), self._optimizer))
+        if selection:
+            selection.wrote(self, key)
         if self._host is not None:
             self._host.wake(getattr(field, 'owner', None))
 

@@ -168,6 +168,8 @@ class Drawing:
         self.rejected = False
         self.functions = {}
         self.ui, self.point, self.popup = ui, point, popup
+        # CPython 3.13 can report a Cython callable for both module and draw-list methods.
+        self.binding = type(ui.core._DrawList.add_circle_filled)
         self.begin_paint = getattr(getattr(ui, 'core', None), '_begin_paint', None)
         self.paint = None
         self.active = active
@@ -183,7 +185,11 @@ class Drawing:
         if type(fn) is BuiltinFunctionType:
             if type(fn.__self__) is not self.ui.core._DrawList and fn.__module__ != self.ui.core.__name__:
                 return
-        elif type(fn) is not MethodDescriptorType or type(first) is not self.ui.core._DrawList:
+        elif type(fn) is MethodDescriptorType:
+            if type(first) is not self.ui.core._DrawList:
+                return
+        elif type(fn) is not self.binding or (type(first) is not self.ui.core._DrawList
+                                              and getattr(self.ui.core, fn.__name__, None) is not fn):
             return
         if self.active and not self.active():
             return
@@ -264,6 +270,11 @@ class Drawing:
                 else:
                     # Bind in the emitting helper. A second use cancels that layer.
                     self.matches[key] = None if key in self.matches else self.capture(key, caller)
+                    if (self.finish and self.slot is not None and self.recording.watching
+                            and len(self.matches) == len(self.wanted)):
+                        # A later store can still cancel a layer. Arithmetic is already bound.
+                        self.recording.pause(keep_items=True)
+                        self._watch_stores(self.recording.codes)
             return
         self.spans.append((start, stop, key))
         if self.begin_paint:
@@ -368,9 +379,23 @@ class Drawing:
         if get_ident() == self.thread and self.active():
             self.recording.stored(code, sys._getframe(1).f_locals, slot)
 
+    def _listen(self, event, callback):
+        monitor = sys.monitoring
+        monitor.register_callback(self.slot, event, callback)
+        self.watch.callback(monitor.register_callback, self.slot, event, None)
+
+    def _watch_stores(self, codes=()):
+        monitor = sys.monitoring
+        self._listen(monitor.events.PY_START, self._producer)
+        self._listen(monitor.events.INSTRUCTION, self._stored)
+        for code in codes:
+            self._producer(code, 0)
+        monitor.set_events(self.slot, monitor.events.PY_START)
+        self.watch.callback(monitor.set_events, self.slot, 0)
+
     def _observe(self, body, *args, **kwargs):
         monitor = getattr(sys, 'monitoring', None)
-        slot = next((i for i in (4, 3) if monitor and monitor.get_tool(i) is None), None)
+        self.slot = slot = next((i for i in (4, 3) if monitor and monitor.get_tool(i) is None), None)
         with ExitStack() as self.watch:
             if slot is None:
                 # Python 3.11 or both monitoring slots in use. Leave existing profilers alone.
@@ -378,29 +403,21 @@ class Drawing:
                     self.watch.callback(sys.setprofile, None)
                     sys.setprofile(self._profile)
             else:
-                self.slot = slot
                 monitor.use_tool_id(slot, 'ImGui drawing')
                 self.watch.callback(monitor.free_tool_id, slot)
 
-                def listen(event, callback):
-                    monitor.register_callback(slot, event, callback)
-                    self.watch.callback(monitor.register_callback, slot, event, None)
-
                 events = monitor.events
                 if self.finish:
-                    listen(events.PY_RETURN, self._return)
+                    self._listen(events.PY_RETURN, self._return)
                     self._enable(self.finish, events.PY_RETURN)
                 if not isinstance(self.target, CodeType):
-                    listen(events.CALL, self._before)
-                    listen(events.C_RETURN, self._after)
+                    self._listen(events.CALL, self._before)
+                    self._listen(events.C_RETURN, self._after)
                     for hit in self.wanted:
                         self._enable(hit.path[0][0], events.CALL)
-                    flags = events.CALL if self.target is None else 0
                     if self.recording and not self.recording.watching:
-                        listen(events.PY_START, self._producer)
-                        listen(events.INSTRUCTION, self._stored)
-                        flags |= events.PY_START
-                    if flags:
-                        monitor.set_events(slot, flags)
+                        self._watch_stores()
+                    if self.target is None:
+                        monitor.set_events(slot, events.CALL | monitor.get_events(slot))
                         self.watch.callback(monitor.set_events, slot, 0)
             return body(*args, **kwargs)

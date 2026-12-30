@@ -65,9 +65,10 @@ Follow a dot in [Point Pair](../examples/point_pair.py) through these steps.
    These object references last one pass. Picking needs only the stores.
 3. [Drawing](../meltygui/core/rendering/drawing.py) matches the operation,
    call path, emitting view and item. Each layer binds while its helper is
-   live. For a keyed hit, keep watching through the view's return. A later
-   store can produce a duplicate and cancel that layer's edit.
-4. [Selection](../meltygui/model/inspect_state_model.py) checks the current
+   live. Once all selected layers bind, stop recording arithmetic.
+   Keep watching stores in active and newly called helpers until the
+   view returns. A later duplicate cancels that layer's edit.
+4. [Selection](../meltygui/model/selection_model.py) checks the current
    owner. [Bindings](../meltygui/model/source_binding_model.py) and styled
    fill preservation share `_slot`, including component paths. A
    [CallSite](../meltygui/model/inspect_call_model.py) uses Source and
@@ -90,9 +91,11 @@ immediate operands. Collection rows handle folding, scrolling and edits.
 
 Moving or resizing Inspect reuses bindings. Resized views still draw.
 Raw ImGui owners wake only for moved pane edges. If a caller ran,
-refresh the trace on release. A collection editor's input requests live
-callers. Folding a branch and repainting the popup reuse the bindings.
-A custom renderer can write the mapping directly, so it keeps live callers.
+refresh the trace on release. Folding a branch and repainting the popup
+reuse the bindings. A write from an independent reader requests a fresh
+execution. When the selected result is available, the binding follows
+the steps to the row and checks its destination before applying the edit.
+Custom inspectors use the same path.
 
 Local Python monitoring follows helpers, positional and keyword operands,
 both sides of limits and numeric module and class attributes. A guarded

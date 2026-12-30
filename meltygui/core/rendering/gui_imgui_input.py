@@ -126,6 +126,8 @@ class ImGuiInput:
             event = inputs.get(node)
             if event is not None and event.asked & asks:
                 return node
+            if self.cache._inspection_popup(node):
+                break
             node = parent(node)
         return None
 

@@ -14,41 +14,29 @@ See the [runtime guide](GUI_PROTOTYPE.md#drawing-inspection) for the integrated 
 
 ## Start with two equal gains
 
-In this proposal `record(mixer)` asks for the execution history before
-the first call. Both that spelling and `fields.gradient` are suggestions.
-Existing `derivatives()` calls keep working.
+The [ordinary-call API](SOURCE_BINDINGS.md#editing-the-return-value) now
+records the real call and exposes its result. The function needs no edits.
 
 ```python
-from meltygui import derivatives, record
+from meltygui import derivatives
 
 
 def bar(gain):
-    width = gain * 200.
-    return derivatives()
+    return gain * 200.
 
 
 def mixer(levels, right):
-    if right:
-        gain = levels["right"]
-    else:
-        gain = levels["left"]
+    gain = levels["right"] if right else levels["left"]
     return bar(gain)
 
 
 levels = {"left": .5, "right": .5}
-with record(mixer):
-    fields = mixer(levels, True)
-
-assert fields.gradient("width")["gain"] == 200
-fields.width = 120
+fields = derivatives(mixer, levels, True)
+fields.assign("return", 120., through="gain")
 assert levels == {"left": .5, "right": .6}
-fields.width = 100
+fields.assign("return", 100., through="gain")
 assert levels == {"left": .5, "right": .5}
 ```
-
-An unrecorded call in the original experiment returned no fields.
-Starting the recorder at `mixer` supplied the expected slope and edits.
-The scoped public recording API is still proposed.
 
 ## 1. Preserve the caller through styling
 
@@ -59,16 +47,10 @@ choose the multiplier shared by both bars.
 
 ## 2. Give derivatives() one way to build its answer
 
-Both entry points already reach `_derivatives(frame)`. The split happens
-there. `_scan` builds its own calculation from bytecode. With an active
-recording, `_recorded` follows the executed instructions. Both eventually
-use [Bindings](../meltygui/model/source_binding_model.py).
-
-- Expose the scoped recording used above. Let Inspect select the target
-  and supply drawing arguments. Query the same bindings and gradients
-  through the public calls with the popup closed. Compare the common
-  inputs, slopes and edits on a helper, equal branches, reassignment and
-  a sorted loop. A drawing can also have results such as its styled color.
+Inspect and `derivatives(f, ...)` both reach `_recorded`. A late
+`derivatives()` without an active recording still uses `_scan` to
+recover what it can. Both paths use
+[Bindings](../meltygui/model/source_binding_model.py). Remaining work follows.
 - Use one set of instruction handlers to describe inputs and arithmetic.
   An executed path supplies actual reads. A late request can supply only
   facts still provable from the frame and code. Both should create the

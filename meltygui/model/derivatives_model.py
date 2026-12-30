@@ -13,7 +13,7 @@ from typing import NamedTuple
 from weakref import WeakValueDictionary
 
 from meltygui import Expression, Source
-from meltygui.core.rendering._gui_native import NativeState
+from meltygui.core.rendering._gui_native import Identities, NativeState
 from meltygui.core.rendering.gui_prototype import _window
 from meltygui.core.runtime import dispatch
 from meltygui.model import inspect_call_model as calls
@@ -22,11 +22,13 @@ from meltygui.model import inspect_state_model as runtime
 from meltygui.model.live_dict_model import LiveDict
 from meltygui.model.origin_model import (
     MATH,
+    MISSING,
     Arg,
     Calc,
     Live,
     Map,
     Pack,
+    Recording,
     Site,
     _attribute,
     _attribute_owner,
@@ -36,6 +38,7 @@ from meltygui.model.origin_model import (
     recorded,
 )
 from meltygui.model.source_binding_model import (
+    Bindings,
     _SCALARS,
     _VALUES,
     _arguments,
@@ -76,7 +79,8 @@ class _Item(NamedTuple):
 
     @property
     def label(self):
-        return self.name + ''.join(f'[{dumps(key, ensure_ascii=False)}]' for key in self.keys)
+        labels = (dumps(key, ensure_ascii=False) if type(key) is str else repr(key) for key in self.keys)
+        return self.name + ''.join(f'[{label}]' for label in labels)
 
 
 class _Keys(NamedTuple):
@@ -216,14 +220,14 @@ def _mapping(stack, count, constant):
             return None
         keys, values = parts[-1].value, parts[:-1]
     else:
-        keys = [k.value if isinstance(k, (_Keys, _Literal)) else None for k in parts[::2]]
+        keys = [k.value if isinstance(k, (_Keys, _Literal)) else MISSING for k in parts[::2]]
         values = parts[1::2]
-    if all(type(k) in (str, int) for k in keys) and len(set(keys)) == count:
+    if all(map(Identities.is_key, keys)) and len(set(keys)) == count:
         return dict(zip(keys, values))
 
 
 def _subscript(base, index):
-    if isinstance(index, (_Keys, _Literal)) and type(index.value) in (str, int):
+    if isinstance(index, (_Keys, _Literal)) and Identities.is_key(index.value):
         if isinstance(base, str):
             return _Item(base, (index.value,))
         if isinstance(base, _Item):
@@ -367,13 +371,17 @@ def _operands(syntax, text):
                 return False
             at = 1
             for key in term.keys:
-                size = 4 if type(key) is int and key < 0 else 3
-                if at + size > len(parts) or parts[at].string != '[' or parts[at + size - 1].string != ']':
+                stop = next((i for i in range(at + 1, len(parts)) if parts[i].string == ']'), None)
+                if stop is None or parts[at].string != '[':
                     return False
-                found = ''.join(t.string for t in parts[at+1:at+size-1])
-                if found not in (repr(key), dumps(key, ensure_ascii=False)):
+                found = ''.join(t.string for t in parts[at+1:stop])
+                if type(key) is tuple:
+                    value = Source(f'key = ({found})')['key']
+                    if not Identities.is_key(value) or value != key:
+                        return False
+                elif found not in (repr(key), dumps(key, ensure_ascii=False)):
                     return False
-                at += size
+                at = stop + 1
             return at == len(parts)
         if isinstance(term, str):
             return ''.join(token.string for token in parts) == term
@@ -712,7 +720,7 @@ class _Scope:
         """Follow a subscript through aliases and parameters to a literal or live dictionary."""
         name, keys = item
         root = self.locals.get(name, self.frame.f_globals.get(name))
-        owner = root
+        owner, route = root, []
         for i, key in enumerate(keys):
             if type(owner) is tuple:
                 if not i:
@@ -731,10 +739,14 @@ class _Scope:
             else:
                 return None, None
             if i < len(keys) - 1:
+                route.append((owner, key, value))
                 owner = value
         if type(value) not in _VALUES:
             return None, None
-        if name in self.stores:
+        # A dictionary display with tuple keys has no per-key Source branch.
+        # Keep the actual mapping writable after following any caller aliases.
+        live = type(self.stores.get(name)) is dict and any(type(k) is tuple for k in keys)
+        if name in self.stores and not live:
             term = self.stores[name]
             if isinstance(term, (str, _Item)):
                 self.expression(name, term)
@@ -771,7 +783,7 @@ class _Scope:
                 return self.caller.item(_Item(base, prefix + keys))
         identity = id(owner), keys[-1]
         if identity not in self.items:
-            self.items[identity] = _runtime(_ItemRef(root, keys, owner), value)
+            self.items[identity] = _runtime(_ItemRef(root, keys, owner, tuple(route)), value)
         return self.items[identity], value
 
     def setting(self, path):
@@ -1200,6 +1212,8 @@ class _Origins:
                     ref = _AttributeRef(owner, key, origin.original)
                 if origin.original is not None and ref.original is not origin.original:
                     return None
+                ref.route = origin.route
+                ref.check()
                 entry = _runtime(ref, ref.original)
             self.items[identity] = entry
             if type(owner) is type or origin.root.name or origin.name:
@@ -1333,7 +1347,7 @@ class _Origins:
         return Expression(lambda **values: run(values), **inputs) if inputs else None
 
 
-def _recorded(trace):
+def _recorded(trace, returned=MISSING):
     """Combine recorded locals, drawing arguments and conditions with the enclosing views' inputs.
     Usage metadata describes dependencies separately from the available fields.
     """
@@ -1386,7 +1400,11 @@ def _recorded(trace):
             else:
                 add(scope.frame, name, origins.fields.get(origins.key(origin)))
         if scope is trace:
-            if trace.call and trace.recording.site == (trace.code, trace.call[0]):
+            if returned is not MISSING:
+                origins.drawn(trace.result, 'return')
+                field = origins.bind(trace.result)
+                add(None, 'return', field if field is not None else _Observed(returned))
+            elif trace.call and trace.recording.site == (trace.code, trace.call[0]):
                 origins.outputs.append((trace.call[1], 'receiver'))
                 parameters = trace.recording.parameters
                 for i, arg in enumerate(trace.call[2]):
@@ -1436,7 +1454,7 @@ def _recorded(trace):
                 observed = origins.fields[origins.key(origin)] = _Observed(trace.frame.f_locals[name])
                 add(trace.frame, name, observed)
     result = runtime.finish(fields, views, lambda frame: _Scope(frame, views), received)
-    arguments = origins.outputs[1:]  # Before controls and view reads join the drawing arguments.
+    arguments = [(item, key) for item, key in origins.outputs if key != 'receiver']
     dependencies = origins.dependencies(trace)
     for view in views.values():
         for name, field in view.options.items():
@@ -1446,14 +1464,24 @@ def _recorded(trace):
         bind_styles(result, trace, origins, dependencies)
     runtime.annotate(result, dependencies)
     object.__setattr__(result, '_revisions', revisions)
-    if trace.recording.drawing is not None:
+    if trace.recording.drawing is not None or returned is not MISSING:
         from meltygui.model.inspect_stack_model import stack
         stack(result, trace, origins, arguments, locals_by_frame)
     return result
 
 
-def derivatives():
-    """Expose live inputs and calculations, following the recorded path when available."""
+def derivatives(function=None, /, *args, **kwargs) -> Bindings:
+    """Expose this scope, or observe one call to an unchanged Python function.
+
+    derivatives() reads the caller. derivatives(total, order) executes total(order)
+    once and includes fields['return']. Use fields.assign('return', 90., through='discount')
+    to change a single input. Without instruction monitoring the return is read-only.
+    """
+    if function is not None:
+        value, fields = Recording().capture(function, args, (), kwargs=kwargs, bind=_recorded)
+        return fields if fields is not None else Bindings({'return': _Observed(value)})
+    if args or kwargs:
+        raise TypeError('Pass a function before its arguments')
     window = _window.get()
     if window is not None:
         window.cache.with_callers()

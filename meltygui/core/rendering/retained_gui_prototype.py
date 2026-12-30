@@ -165,7 +165,7 @@ class _Binding:
     """One view identity: the definition's shared native engine, this
     identity's handle and state. The native declaration table remembers the
     identity's last resolved call under the same handle."""
-    __slots__ = ('native', 'renderer', 'call', 'func', 'state', 'unique', 'handle', 'editor')
+    __slots__ = ('native', 'renderer', 'call', 'func', 'state', 'unique', 'handle')
 
     def __init__(self, native, renderer, func, state, unique, handle):
         self.native, self.renderer, self.func = native, renderer, func
@@ -464,26 +464,19 @@ class RetainedGui:
                 return popup.node
         return None
 
+    def _inspection_popup(self, node):
+        return self._inspections and any(p.node == node and p.parent in self._inspections for p in self.focus.stack)
+
     def _needs_callers(self, node):
-        # A control inside the inspector can wake without the inspector itself.
+        # Explicit live callers include their whole subtree. A result's readers
+        # can run independently until an edit requests a fresh execution.
         if node in self._callers:
             return True
-        # During a resize the popup and rows entering its viewport share the held bindings.
-        moving = self._dragged_inspector()
-        router = self.imgui_input
-        editing = self._inspections and (node in self.fresh or node in router.active or node == router.capture)
-        editor = False
         while node:
-            if node == moving:
-                return False
             if node in self._inspected:
                 return True
-            # Only an input reaching a value editor needs a fresh drawing. Folds and popup
-            # repaints can run from their existing bindings.
-            if editing:
-                editor |= getattr(self.declarations[node], 'editor', False)
-                if editor and any(p.node == node and p.parent in self._inspections for p in self.focus.stack):
-                    return True
+            if self._inspection_popup(node):
+                return False
             node = self.graph.parent(node)
         return 0 in self._inspected
 
@@ -565,6 +558,12 @@ class RetainedGui:
         self.since = self.executor.runs
         if self.hosted:
             self.before_input = len(self.woken)
+            # Give independent result readers a chance to propose edits before
+            # the application runs. The normal queue skips a reader that ran.
+            if self._inspections and self.before_input:
+                for popup in self.focus.stack:
+                    if popup.parent in self._inspections and popup.node in self.woken:
+                        self.graph.invalidate_node(popup.node)
             self.confirming = self.graph.confirm(self.graphics)
             self._renew()
         if self.later:
@@ -797,8 +796,7 @@ class RetainedGui:
             identities, declared = self.identities, self.declared
             geometry, graph = self.geometry, self.graph
             kind = type(outcome)
-            editor = key.__class__ is KeyPath
-            if editor:
+            if key.__class__ is KeyPath:
                 # A collection's key (keyed.py): what is remembered of the call is the text, as it always
                 # was. Asked here and not above, where a call that is as it was has been finished: the
                 # native side reads such a key as its text (identity.rs: Key::read, retained.rs: same_argument).
@@ -864,7 +862,6 @@ class RetainedGui:
                     unique = identities.unique(identity_handle)
                     binding = bindings[identity_handle] = _Binding(native, renderer, func, native.state(unique),
                                                                    unique, identity_handle)
-                    binding.editor = editor
                 elif binding.func is not func:
                     drawn(binding)
                 state = binding.state
@@ -1898,6 +1895,10 @@ class RetainedGui:
         router = self.imgui_input
         old = router.sample
         router.process(imgui.get_io(), resizing)
+        if self._inspections:
+            press = router.presses[0] if router.sample[1][0] else None
+            for inspection in self._inspections.values():
+                inspection.gesture(press)
         # A frame with a new size and no button pressed or released: what the input still woke (a
         # view with a live widget ticks on every frame, a key reaches the focused one) runs with
         # the tree, at the new size. A run here would be at the old one, and the tree's a second.

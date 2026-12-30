@@ -1,5 +1,6 @@
 """Resolve Inspect rows against the call that is executing, including omitted inputs."""
 import inspect
+from operator import getitem
 from types import FunctionType
 from typing import get_args
 from weakref import ref
@@ -21,11 +22,11 @@ from meltygui.model.inspect_literal_model import original
 from meltygui.model.source_binding_model import (
     _SCALARS,
     Bindings,
+    Identity,
     Metadata,
     _Dependencies,
     _ItemRef,
     _runtime,
-    _slot,
 )
 from meltygui.model.source_expression_model import _Observed
 
@@ -33,65 +34,6 @@ from meltygui.model.source_expression_model import _Observed
 _SERVICES = {'cache', 'event', 'view_events', 'draw_state', 'canvas', 'font_manager', 'style_manager'}
 _LAYOUT = {'width', 'height', 'left', 'top', 'scroll_offset', 'content_offset'}
 _CORE = _LAYOUT | {'unique', 'dlt_count', 'content_width', 'content_height', 'measured_width'}
-
-
-class Selection:
-    """One selected use across redraws. Its mapping and calculation belong to the current pass."""
-
-    def __init__(self, sites):
-        self.sites = sites
-        self.held = {}
-        self.clear()
-
-    def clear(self):
-        self.current = self.press = None
-        self.held.clear()
-
-    def bind(self, fields, press):
-        annotate(fields)
-        fields._dependencies.selection = self
-        self.current = fields
-        self.start = self.press is not press
-        if self.start:
-            self.press = press
-            # Custom inspectors may write directly without asking which fields are editable.
-            self.held = {(key, _slot(field)): field for key, field in fields._fields.items()} if press else {}
-
-    def live(self, fields):
-        return self.current is not None and fields._dependencies is self.current._dependencies
-
-    def allows(self, fields, key, owner):
-        """Keep the actual destination alive for the press, including lazy collection rows."""
-        if not self.live(fields):
-            return False
-        if self.press is None:
-            return True
-        address = (id(owner), key[-1]) if isinstance(fields, _Children) else _slot(owner)
-        if self.start:
-            self.held[key, address] = owner
-        return (key, address) in self.held
-
-    def check(self):
-        if self.current is None or not all(site.agrees() for site in self.sites):
-            raise ValueError('The selected drawing changed')
-
-    def resolve(self, held, key, through):
-        """Rebind an old handle only if the same input still drives this result."""
-        self.check()
-        current = self.current
-        if self.live(held):
-            return held, through
-        if key in current._fields:
-            if through is None:
-                if _slot(held._fields[key]) == _slot(current._fields[key]):
-                    return current, None
-            else:
-                for label, item in held._inputs(key).items():
-                    if item is through:
-                        via = current._inputs(key).get(label)
-                        if via is not None and _slot(via) == _slot(item):
-                            return current, via
-        raise ValueError('The selected input changed')
 
 
 class _Owner:
@@ -481,8 +423,8 @@ def finish(fields, views, scopes, origins=None):
     return result
 
 
-def annotate(fields, dependencies=None):
-    """Share the selection across groups. Do not expand the inspected objects."""
+def annotate(fields, dependencies=None, route=()):
+    """Give shared groups a stable path before the stack presents aliases for them."""
     if dependencies is None:
         if fields._dependencies is not None:
             return
@@ -490,12 +432,13 @@ def annotate(fields, dependencies=None):
     if fields._dependencies is dependencies:
         return
     object.__setattr__(fields, '_dependencies', dependencies)
-    for field in fields._fields.values():
+    object.__setattr__(fields, '_route', route)
+    for key, field in fields._fields.items():
         if isinstance(field, _Observed) and isinstance(field.value, Bindings):
-            annotate(field.value, dependencies)
+            annotate(field.value, dependencies, (*route, (getitem, key)) if route is not None else None)
     if fields._host is not None:
         for linked in fields._host.links.values():
-            annotate(linked, dependencies)
+            annotate(linked, dependencies, None)
 
 
 class _Summary:
@@ -523,8 +466,8 @@ def display(binding, name):
         linked = link(binding._host, value)
         if linked is not None:
             if binding._dependencies is not None:
-                annotate(linked, binding._dependencies)
-            return linked
+                annotate(linked, binding._dependencies, None)
+            return linked._project(binding, display, name)
     return _present(value, binding, name, ())
 
 
@@ -551,9 +494,13 @@ class _Children(Branch):
     def __init__(self, value, access, parent, key, path):
         super().__init__(value, access, parent, key)
         self.path = path
-        self.row = (*parent.row, key) if isinstance(parent, _Children) else (key,)
         self._dependencies = parent._dependencies
+        step = display if isinstance(parent, Bindings) else getitem
+        self._route = (*(parent._route or ()), (step, key))
 
+    def _destination(self, key):
+        value = self.access.get(self.value, key)
+        return self.path, key, Identity(value) if type(value) is tuple else None
     def metadata(self, key):
         return self._describe(key, self._dependencies)
 
@@ -575,19 +522,18 @@ class _Children(Branch):
         return self.parent.access.get(self.parent.raw(), self.key)
 
     def _editable(self, key, path=()):
-        if not super()._editable(key, path):
-            return False
-        # Branch follows replacements up to the first in-place writer.
         selection = self._dependencies and self._dependencies.selection
-        if not selection or self.access.put is None:
-            return True
-        return selection.allows(self, (*self.row, key), self.value)
+        return (not selection or selection.allows(self, key)) and super()._editable(key, path)
 
     def __setitem__(self, key, value):
-        if self._dependencies and (selection := self._dependencies.selection):
-            selection.check()
-            if not selection.live(self):
-                raise ValueError('The selected drawing changed')
+        selection = self._dependencies and self._dependencies.selection
+        if selection:
+            current, _ = selection.resolve(self, key)
+            if current is not self:
+                current[key] = value
+                return
+            if selection.defer(self.__setitem__, key, value):
+                return
         if self.raw() is not self.value:
             raise ValueError('The inspected object has changed')
         if not self._editable(key):
@@ -599,6 +545,8 @@ class _Children(Branch):
         if host:
             host.check()
         self._edit(self.value, key, value)
+        if selection:
+            selection.wrote(self, key)
         if host and self.access.put is not None:
             host.wake(outer.value)
 

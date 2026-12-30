@@ -525,6 +525,11 @@ a point. Melty [tracks these reads](DIFF_PAIR.md#use-another-producer).
 
 ### Right-click inspection
 
+For a calculation without a window, use
+[`fields = derivatives(function, *args, **kwargs)`](SOURCE_BINDINGS.md#editing-the-return-value).
+Read `fields['return']` and use `fields.assign('return', goal, through='price')`
+to change the result through a specific input.
+
 Orbit the right cloud in [Linked points](../examples/point_pair.py) to
 give it a local camera angle. Right-click a dot, choose **yaw** beside
 **x**, then drag **x** past another point and back before releasing.

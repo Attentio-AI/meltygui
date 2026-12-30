@@ -19,6 +19,7 @@ CORE = {
     'Shaped': 'meltygui.core.rendering.shaped',
     'Keyed': 'meltygui.core.rendering.keyed',
     'keyed_as': 'meltygui.core.rendering.keyed',
+    'derivatives': 'meltygui.model.derivatives_model',
 }
 
 # stubs.py writes the lines down to `# end`

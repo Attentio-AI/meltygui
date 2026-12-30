@@ -10,9 +10,10 @@ from meltygui.core.styling import relative_style as styles
 from meltygui.model.derivatives_model import _callers, _derivatives, _Scope
 from meltygui.model.inspect_call_model import CallSite
 from meltygui.model.inspect_literal_model import inspections
-from meltygui.model.inspect_state_model import Selection
+from meltygui.model.inspect_state_model import annotate
 from meltygui.model.origin_model import Recording
-from meltygui.view.common.inspect_view import _current_renderer, _opening, _popup
+from meltygui.model.selection_model import Selection
+from meltygui.view.common.inspect_view import _opening, _popup
 
 
 @lru_cache(maxsize=128)
@@ -35,10 +36,27 @@ class Inspection:
         self.pins = {}
         self.callers = ()
         self.sites, self.moved = [], set()
-        self.front, self.back = Selection(self.sites), Selection(self.sites)
+        self.front, self.back = Selection(self.sites, self.request), Selection(self.sites, self.request)
+        self.publishing = False
         self.paused = None
         inspections.add(self)
 
+    def request(self):
+        """A control running independently has an edit. Ask for the next real execution."""
+        if self.publishing or self.cache.since is None:
+            return False
+        if self.node:
+            self.cache.invalidate_node(self.node)
+        elif self.cache.request_frame:
+            self.cache.request_frame()
+        return True
+
+    def gesture(self, press):
+        for selection in (self.front, self.back):
+            if released := selection.gesture(press):
+                self.cache.invalidate(released)
+                if self.front.current and self.front.current._stack:
+                    self.cache.invalidate(self.front.current._stack)
     def remember(self, view, caller):
         functions, self.drawing.functions = self.drawing.functions, {}
         functions[id(self.recording.view)] = view
@@ -113,6 +131,7 @@ class Inspection:
 
     def close(self):
         inspections.discard(self)
+        self.front.request = self.back.request = None
         self.front.clear()
         self.back.clear()
         self.paused = None
@@ -155,6 +174,19 @@ class Inspection:
             recording.drawing = recording.paint = None
 
     def show(self, name, caller, opening):
+        self.publishing = self.held is None
+        try:
+            return self.publish(name, caller, opening)
+        finally:
+            self.publishing = False
+
+    def publish(self, name, caller, opening):
+        if opening:
+            # The unclaimed right press gave raw ImGui focus to the hit rectangle.
+            # Only a real active widget needs a subsequent outside click to blur.
+            router = self.cache.imgui_input
+            if router.focus == self.node and self.node not in router.active:
+                router.focus = None
         if self.paused is not None:
             for site in self.sites:
                 site.sites.file.tree.at()
@@ -166,10 +198,12 @@ class Inspection:
             self.recording.pause()
             if self.drawing.rejected:
                 return False
-            self.front.bind(fields, self.press)
+            annotate(fields)
+            self.front.bind(fields)
             back = self.drawing.matches.get(self.drawing.behind)
             if back is not None:
-                self.back.bind(back, self.press)
+                annotate(back)
+                self.back.bind(back)
                 if fields._stack and back._stack:
                     fields._stack.add('behind', back._stack, 'Behind')
             else:
@@ -187,7 +221,7 @@ class Inspection:
                 x, y = x - self.cache.origin[0], y - self.cache.origin[1]
             x, y = self.cache._fit(self.node, x, y, w, h)
             _, _, state = _popup(fields, key=(name, self.drawing.ordinal), popup=opening, return_extras=True,
-                                 renderer=_current_renderer(), movable=True, resizable=True,
+                                 movable=True, resizable=True,
                                  initial={'left': x, 'top': y, 'width': w, 'height': h})
         finally:
             styles.switch(before)
@@ -212,8 +246,6 @@ class Inspection:
 
     def run(self, draw, *args, **kwargs):
         cache = self.cache
-        router = cache.imgui_input
-        self.press = router.presses[0] if router.sample and router.sample[1][0] else None
         picking = self.drawing.target is None
         if picking:
             view = cache.records[self.node][2] if self.node else draw.__gui_definition__[0]

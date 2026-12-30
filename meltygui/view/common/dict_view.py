@@ -626,7 +626,10 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
             elif len(inputs) > 1 and editable:
                 from meltygui.view.common.choice_view import draw_dropdown
                 selected = getattr(tree, 'through', {}).get(name)
-                if selected not in inputs:
+                result = fields._selection
+                if result:
+                    selected = result.choice(name, inputs, selected)
+                elif selected not in inputs:
                     selected = 'Auto'
                 size = min(100., wide * .46)
                 room = max(1., wide - size - GAP)
@@ -635,7 +638,7 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
                 if picked:
                     if not hasattr(tree, 'through'):
                         tree.through = {}
-                    tree.through[name] = selected
+                    tree.through[name] = result.choice(name, inputs, selected, picked=True) if result else selected
                 via = inputs.get(selected)
             elif editable and ((slot is not None and (value is not None or slot.name in slot.owner._overrides()))
                                or (value is None and kind is not None and writable)):
@@ -651,7 +654,7 @@ def _draw_rows(input_value, tree, expand, editable, width, height, scroll_offset
                     elif slot is None:
                         fields[key] = kind()
                     else:
-                        fields._local(key).write(kind() if value is None else value)
+                        fields._local(key, kind() if value is None else value)
                     changed = True
                     continue
         definition = getattr(drawn, '__gui_definition__', None)

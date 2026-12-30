@@ -112,6 +112,15 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Inputs, identity and edits
 
+- **2026-12-29** — Use the [same bindings](SOURCE_BINDINGS.md#editing-the-return-value)
+  for an ordinary Python call and an inspected drawing. `derivatives(f, *args, **kwargs)`
+  runs the call once. Edit its return through a named input without running
+  it again. Keep `derivatives()` for the current scope. A gesture stays
+  with its original owners, including intermediate containers and tuple
+  components. Refresh the calculation for an edit while letting the popup
+  redraw independently. This implements the December 29 ordinary-call
+  decision and supersedes the proposed separate `record` context manager.
+
 - **2026-12-29** — Keep common editing behavior in the framework.
   A view can present or return a value without knowing where it will be
   written. The [bindings](SOURCE_BINDINGS.md#following-a-result) own that

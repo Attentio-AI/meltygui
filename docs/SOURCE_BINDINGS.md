@@ -6,7 +6,7 @@ Save this as `bars.py` in a scratch folder. Run it with
 editable mapping. Edits here change that file.
 
 ```python
-from meltygui.model.derivatives_model import derivatives
+from meltygui import derivatives
 
 
 def meter(gain):
@@ -39,6 +39,40 @@ values. The next draw reads the edit.
 In `min(width, limit)` a higher limit contributes with zero slope.
 An opaque operation can leave a dependency unknown. A known measurement
 can still lack a writable owner.
+
+## Editing the return value
+
+Pass an ordinary Python function to `derivatives` to run it once. Try
+`.venv/bin/python ../cleanslate/inspect_calculation.py` or run this example.
+
+```python
+from meltygui import derivatives
+
+
+def total(order, *, product):
+    price = order[product]["price"]
+    return price * order[product]["quantity"]
+
+
+order = {"coffee": {"price": 5., "quantity": 4},
+         "tea": {"price": 5., "quantity": 4}}
+fields = derivatives(total, order, product="tea")
+start = fields["return"]
+fields.assign("return", 24., through="price")
+assert order["tea"]["price"] == 6. and order["coffee"]["price"] == 5.
+fields.assign("return", start, through="price")
+```
+
+Read back `fields["return"]` for the achieved result. The solver uses
+recorded arithmetic. Side effects in the function and its helpers happen
+only on the original call. The returned mapping describes that execution.
+Call again for a changed branch or a replaced owner. Iterating over
+`dict.items()` can expose the same writable entry as `data[key]`.
+
+Recording needs CPython 3.12 or 3.13 and an available monitoring slot.
+Without one, the function still runs once and the return is read-only.
+Operations the recorder cannot follow may also yield read-only results.
+Use `derivatives()` inside a function to ask about the current scope.
 
 ## From an edit to its owner
 
@@ -116,8 +150,8 @@ as in `mixer(Mixer.levels)`, edits it in place under its [usual save
 policy](APPS.md#where-state-lives).
 
 Standalone `derivatives()` follows straight-line Python arithmetic, tuples,
-direct calls, `min`, `max`, numeric module values and constant string or
-integer keys through nested dictionaries and aliases. Custom lookups,
+direct calls, `min`, `max`, numeric module values and constant string,
+integer and tuple keys through nested dictionaries and aliases. Custom lookups,
 dynamic keys, branches or a file still loading can leave rows missing.
 Without recording, class ownership can be lost across a finished helper
 call or a possible mutation. Fresh reads and independent inputs survive.
@@ -206,9 +240,10 @@ The key survives the sort. The fresh tuple is only evidence within that run.
 
 When a keyed drawing disappears or repeats ambiguously, pick again.
 A held edit stops if its input changes owners, even between components
-of the same tuple or inside an expanded collection. A replacement travels
-up to the first mutable owner. Earlier references to the drawing must still resolve
-to a live destination. Independent Source references retain their own
+of the same tuple or inside an expanded collection. Replacing a parent
+ends the gesture even when its child is shared. A tuple rebuilt by the
+gesture remains editable. An external replacement requires a fresh press.
+Independent Source references retain their own
 lifetime. Anonymous calls can still depend on order. Tracing cannot
 recover every producer through arbitrary Python code.
 

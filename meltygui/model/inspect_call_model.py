@@ -17,8 +17,9 @@ def _calls(code):
     for _, inst, end in table.values():
         p = inst.positions
         start = p.lineno, p.col_offset
-        if inst.opname.startswith('LOAD_'):
-            names[start] = inst.argval
+        # On 3.13 CALL_KW loads the tuple of keyword names at the callee's source position.
+        if inst.opname.startswith('LOAD_') and inst.opname != 'LOAD_CONST':
+            names[start] = inst.argval[0] if inst.opname == 'LOAD_FAST_LOAD_FAST' else inst.argval
         if inst.opname not in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX') or end not in table:
             continue
         written = assigned(table[end])

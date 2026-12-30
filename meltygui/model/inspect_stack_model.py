@@ -97,12 +97,16 @@ class Group(Bindings):
 
     def _inputs(self, key):
         field = self._fields[key]
-        if isinstance(field, Expression) and len(field._order) > 1:
+        if isinstance(field, Expression):
             return self._choices(field, self.catalog)
         return {}
 
     def detail(self, key):
         """Open only the next step. The same calculation can occur along several paths."""
+        child = self._detail(key)
+        return child._project(self, Group.detail, key) if child is not None else None
+
+    def _detail(self, key):
         if key in self.details:
             return self.details[key]
         field = self._fields[key]
@@ -298,7 +302,7 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
                 field = _Tuple(parts)
                 packed.update(f'{parameter}[{i}]' for i in range(len(parts)))
         if field is not None:
-            name = names.get(field, parameter)
+            name = parameter if parameter == 'return' else names.get(field, parameter)
             if name.startswith('input.') and origin.name:
                 name = origin.name
             if name.startswith('@') or name in drawn:
@@ -343,6 +347,13 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
 
     # Opening the emitting function reveals the active blocks, including a call with no locals.
     root.expanded.add(next(iter(root)))
+    # Detail rows need the names of the completed stack, including tuple aliases.
+    remaining = {name: item for name, item in fields._fields.items()
+                 if item not in shown and not (isinstance(item, _Observed) and isinstance(item.value, Bindings))}
+    for name, field in remaining.items():
+        _index(root, name, field)
+    for key, calls in helpers.items():
+        drawn.calls(key, calls)
     if drawn and not recording.drawing:
         for name, item in drawn._fields.items():
             key = selected.add(name, item)
@@ -358,13 +369,6 @@ def stack(fields, trace, origins, arguments, locals_by_frame):
             key = recording.drawing
             target.add(key, drawn, root.title(key, False))
 
-    remaining = {name: item for name, item in fields._fields.items()
-                 if item not in shown and not (isinstance(item, _Observed) and isinstance(item.value, Bindings))}
     if remaining:
         selected.child('operands')._fields.update(remaining)
-        for name, field in remaining.items():
-            _index(root, name, field)
-    # Detail rows need the names of the completed stack, including tuple aliases.
-    for key, calls in helpers.items():
-        drawn.calls(key, calls)
     object.__setattr__(fields, '_stack', root)
