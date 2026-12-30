@@ -121,6 +121,14 @@ contains open questions. A promising prototype alone does not settle them.
   This extends the December 28 nested resize decision to value drags
   and supersedes the XY demo’s automatic rescaling on release.
 
+- **2026-12-29** — Give Inspect one [minimum target size](INSPECT_PLAN.md#minimum-target-size)
+  across the framework. Enlarge small rectangles automatically for
+  inspection, including individual letters. Favor the innermost drawing
+  over its enclosing background so its callers remain available below
+  it in Inspect. This supersedes requiring a direct hit on a small
+  drawing in the December 27 picking decision. Keep the view under the
+  pointer, existing right-click handlers and menus in charge of routing.
+
 - **2026-12-29** — Let Inspect mirror the [call stack, code and nested
   values](DESIGN.md#follow-a-drawing-back-to-the-view) behind the selection.
   Start with the selected call open, followed by its callers in stack

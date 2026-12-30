@@ -115,6 +115,61 @@ much identity we can recover for an anonymous drawing after a sort.
 Check a reorder, removal, reversal and two identical values. Repeat in a
 floating window and a nested inspector. Keep independent popup redraws.
 
+### Minimum target size
+
+Right-click between two letters on a button. Open `add_text` and keep
+`draw_button` and its callers below it. The same gesture beside a narrow
+bar should open that bar's drawing. Both examples use unchanged view code.
+
+**Proposed setting** — add `inspect_min_size` beside `developer_mode` in
+[Toggles](../meltygui/core/runtime/toggles.py). Start with 14 logical
+pixels. Read it once on each new pick. Zero restores today's exact
+picking. Changing it leaves an open inspection attached to its call.
+
+```python
+import meltygui
+
+meltygui.toggles.inspect_min_size = 14
+```
+
+The starting value comes from a small geometry probe. With ImGui's
+default font, 297 of 637 integer positions in the 49 by 13 box of
+`Inspect` hit the text. Expanding the captured glyph rectangles to a
+minimum of 12 covered 554 positions. At 14 it covered 609. Check the
+tradeoff with nearby tokens and rows in the running editor before
+settling on the default.
+
+1. **Grow each rectangle around its center.** Give each axis the larger
+   of its original length and the minimum. A 3 by 40 bar becomes 14 by
+   40 for picking. Keep the pointer and the visible part of the original
+   target inside the same clip and owning view. Skip fully clipped or
+   degenerate geometry.
+2. **Use the existing pick pass.** In [`_pick`](../meltygui/core/rendering/drawing.py),
+   recognize rectangular pairs of triangles within a single drawing
+   occurrence and draw command. Each glyph gets its own rectangle even
+   when one call paints a paragraph. Wide gaps stay available to the
+   background. Apply the same rule to ImGui item rectangles in
+   `Drawing._after`. Keep exact triangle tests for other shapes, including
+   hollow outlines. Leave layout, rendering, ordinary input and the
+   [right-release route](../meltygui/core/input/context_menu.py) alone.
+3. **Resolve overlaps in paint order.** Walk front to back. Keep nearby
+   candidates until the first direct hit. A small foreground target can
+   win over a rectangle painted behind it that contains it. A direct hit
+   on a neighboring token still wins over another token's expanded area.
+   Among nearby peers prefer the closest original rectangle, then the
+   frontmost. Return the existing call path and occurrence. Inspect can
+   show that call's ancestors. Unrelated drawings are separate calls,
+   so counting Python frames would give an arbitrary helper priority.
+
+**Verify with real clicks.** Extend [drawing picks](../tests/test_drawing_inspector.py)
+and [view inspection](../tests/test_gui_inspection.py) with a glyph gap
+over a fill, adjacent tokens with different editable colors, a thin bar,
+a small widget, clipping, and the zero setting. Confirm the selected
+owner by editing and reversing its value. Repeat inside Inspect and in
+a floating view. Keep menus, right drags, and empty space working.
+Measure opening cost on dense text and the workloads below. Keep the
+extra geometry work confined to the initial pick.
+
 ## 4. Make a new keyword a real edit to the call
 
 Changing `blur=4.` is an ordinary [live literal edit](../meltygui/model/inspect_literal_model.py).
