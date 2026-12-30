@@ -520,6 +520,12 @@ contains open questions. A promising prototype alone does not settle them.
 
 ## Runtime
 
+- **2026-12-30** — For Inspect and `derivatives()`, prioritize correct edits
+  and fewer handwritten rules. Keep the feature set on stock Python.
+  [Deriving instruction rules from CPython](INSPECT_INSTRUCTIONS.md) is the
+  next approach to try. This supersedes pursuing a custom interpreter or
+  faster recording as the next goal. The December 29 editing behavior stands.
+
 - **2026-12-29** — Give the person using Inspect the experience of
   editing inside the selected call. The drawing and popup can run
   independently. This clarifies the December 27 popup decision and

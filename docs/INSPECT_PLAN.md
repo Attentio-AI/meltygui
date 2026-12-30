@@ -47,6 +47,10 @@ choose the multiplier shared by both bars.
 
 ## 2. Give derivatives() one way to build its answer
 
+The [instruction plan](INSPECT_INSTRUCTIONS.md) starts this work by checking
+CPython's stack rules and sharing local reads and writes across the recorder,
+late scope inspection and call matching.
+
 Inspect and `derivatives(f, ...)` both reach `_recorded`. A late
 `derivatives()` without an active recording still uses `_scan` to
 recover what it can. Both paths use
