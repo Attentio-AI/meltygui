@@ -77,6 +77,35 @@ The challenge chooses the destination before composing the program. For
 each failure kind it searches shorter combinations for the same symptom
 and prints the smallest reproducer it finds.
 
+### When a label stops being evidence
+
+The initial 14,440-case check covered nonrepeating combinations of nine
+supported transformations on four input slots. Each transformation was
+already known. It missed two distinct failures. An unknown consumer could
+advance or mutate a tracked input without changing its recorded labels.
+A generator could advance a shared cursor before the recorder accounted
+for a preceding column of the same zip.
+
+[Unknown effects](../tests/test_unknown_origins.py) invalidate the affected
+positions across aliases and dependent cursors. An unknown list order
+stays unknown after appending. A separate iterator over the same source
+and reads completed before the effect keep their own evidence. A disagreement
+with Python's actual return value rules out the recorded answer. Equal
+values alone cannot prove a write destination.
+
+[Generator order](../tests/test_generator_order.py) is checked as the
+generator runs. For `next(zip(it, (x for x in it)))` the first column has
+already advanced `it` when Python enters the generator. The recorder
+accounts for that pull before accepting the generator's label. Only the
+application resumes user generators.
+
+[Dictionary stores](../tests/test_dictionary_recording.py) share key
+validation for the lifetime of the observed owner. After checking the
+initial keys, each observed store checks its own key. An unobserved
+mutation invalidates that evidence. The next lookup must recheck key
+safety before reading, and a successful explicit store can establish
+a new origin for the slot it wrote.
+
 ### Implementation status
 
 [Recording](../meltygui/model/origin_model.py) uses the actual instruction

@@ -181,6 +181,13 @@ can use observed Python key results with ordinary scalar and tuple order.
 When a native callback hides a permutation, that route can remain read-only.
 Inspection never calls a user key function again to recover the order.
 
+A call can affect a cursor even if its return value is discarded.
+For example, `any(rows)` can advance `rows`. If the recorder cannot
+account for the movement, the following `next(rows)` supplies no writable
+position. The result remains visible at the value Python returned.
+[Ownership checks](INSPECT_PROVENANCE.md#when-a-label-stops-being-evidence)
+also cover mutations through aliases and pulls shared with a generator.
+
 ## Inspecting a drawing
 
 Right-click `print` in `draw_editor`. Open the purple swatch beside
