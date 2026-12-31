@@ -5,7 +5,7 @@ from meltygui import columns, gui, imgui, os_window
 
 
 @gui(no_save=('points', 'nearest'))
-def draw_cloud(input_value: dict, points: dict, yaw=.32, pitch=.15, nearest=None, pin=None,
+def draw_cloud(input_value: dict, points: dict, yaw=0.407916458622677, pitch=.15, nearest=None, pin=None,
                event=None, draw_state=None, width=0., height=0.):
     if event.left_mouse_drag():
         draw_state.yaw = yaw = yaw + event.dx / 90

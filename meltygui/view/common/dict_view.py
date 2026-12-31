@@ -420,7 +420,7 @@ def branch(input_value: bool, label='', height=0.0, event=None):
 
 def box(draw_list, left, top, right, bottom):
     """The background of one dict: the collection's own, and that of every dict among its rows."""
-    draw_list.add_rect_filled(left, top, right, bottom, (0.225933159722222, 0.225933159722222, 0.225933159722222))
+    draw_list.add_rect_filled(left, top, right, bottom, (0.0, 0.0, 0.0))
     draw_list.add_rect(left, top, right, bottom, (.2, .2, .2))
 
 
